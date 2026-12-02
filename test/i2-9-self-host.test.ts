@@ -11,7 +11,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { copyStorePrefix, isSelfProject, liveDatabaseName, liveStorePrefix, rewriteEnvText, sameDatabase, selfCopyEnv, selfRunProblem } from "../src/self/plania-self.js";
 import { defaultSelfDbBuild, selfCopyDatabase, selfCopyEnvFile } from "../src/self/self-copy.js";
-import { readLastGood, recordsGoodStart, restartWithFallback, writeLastGood, type GoodStart, type RestartDeps } from "../src/ops/last-good.js";
+import { readLastGood, recordsGoodStart, RESTART_WAIT_MS, restartWithFallback, writeLastGood, type GoodStart, type RestartDeps } from "../src/ops/last-good.js";
 import { DENY_RULES, deniedBy, selfRules } from "../src/runner/deny.js";
 
 const TMP = mkdtempSync(path.join(tmpdir(), "plania-i2-9-"));
@@ -240,6 +240,27 @@ test("check 2: a deliberately broken commit is not left down: back to the last g
   assert.equal(w.restarts, 2);
   assert.equal(w.running, "good111", "the live server is up again");
   assert.match(out.lines.join(" "), /no arrancó en el commit bad2222.*Volví al commit good111/);
+});
+
+test("check 2: a start that is only slow is waited for, not rolled back, and the wait is said up front", async () => {
+  // A restart on a new commit rebuilds the screen and replays the whole store: minutes on a big store.
+  const { w, deps } = world({ head: "new3333", broken: new Set() });
+  let slept = 0;
+  const said: string[] = [];
+  const out = await restartWithFallback({
+    ...deps,
+    timeoutMs: undefined,
+    pollMs: undefined,
+    say: (line) => said.push(`${line} (restarts ${w.restarts})`),
+    health: async () => (slept >= 4 * 60_000 ? { commit: w.running, version: "0.9.0" } : null),
+    sleep: async (ms) => {
+      slept += ms;
+    },
+  });
+  assert.equal(out.status, "up");
+  assert.equal(w.checkouts.length, 0, "no fall back while the server is still starting");
+  assert.match(said[0]!, /Reiniciando Plania en el commit new3333.*\(restarts 0\)/);
+  assert.ok(RESTART_WAIT_MS >= 10 * 60_000, "longer than the screen build's own 5-minute limit plus a store replay");
 });
 
 test("check 2: a good commit just restarts; without a record, or on a package, it says what to do", async () => {
