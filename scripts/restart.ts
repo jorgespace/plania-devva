@@ -37,6 +37,7 @@ if (!restart) {
 const port = Number(process.env.PLANIA_PORT) || 3737;
 const git = (args: string[]) => execFileSync("git", args, { cwd: ROOT_DIR, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const out = await restartWithFallback({
+  say: (line) => console.log(line),
   restart: () => execFileSync(restart.cmd, restart.args, { stdio: "inherit", cwd: ROOT_DIR }),
   health: async () => {
     const r = await fetch(`http://127.0.0.1:${port}/health/ui`, { signal: AbortSignal.timeout(3_000) }).catch(() => null);
