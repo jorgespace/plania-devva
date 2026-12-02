@@ -457,4 +457,3 @@ export type MachineTotals = { servers: number; databases: number; worktree_kb: n
 export type MachineFinding = { code: string; key: string | null; detail: string; fix_hint: string };
 export type MachineBackup = { at: string | null; path: string | null; bytes: number | null; error: string | null; attempted_at: string | null };
 export type Machine = { machine: string; totals: MachineTotals; backup?: MachineBackup; findings: MachineFinding[]; items: FootprintItem[] };
-
