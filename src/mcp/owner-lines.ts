@@ -5,6 +5,7 @@ import { UUID_TEXT } from "./blockers.js";
 import { ToolError } from "./errors.js";
 import type { WriteWarning } from "./queries.js";
 import type { Ctx, Emit, Q } from "./tx.js";
+import { isRunSession } from "../runner/run-session.js";
 import { OWNER, OWNER_LINE_PARSED, OWNER_LINE_PREFIX, oldSpelling, ownerGivenName, ownerLineWords } from "../owner.js";
 
 // 2.10 (item 1): what waits on the owner, written as free text, becomes a human_action blocker they see
@@ -81,6 +82,15 @@ export function parseOwnerLines(text: string | null | undefined, opts: { prefixO
   return [...out.values()];
 }
 
+// PLA-I82-28 (guided test 4): a run's or the server's next_action («Pendiente: <owner> revisa la muestra») described a
+// card the owner already had, and parsing it made a second inbox task with «mark done». An initiative's running notes
+// written by a run or by the server never become human actions: a run that needs the owner uses ask. Lines a human
+// (an interactive session or the owner's screen) writes there still do, and a run's blocked_note or note still does.
+const RUN_SILENT: readonly ParsedField[] = ["next_action", "in_progress_note", "state_note"];
+export const writtenByRun = (ctx: Pick<Ctx, "system" | "runSession" | "actor" | "human"> | undefined): boolean =>
+  !!ctx && !ctx.human && (!!ctx.system || isRunSession(ctx.runSession) || isRunSession(ctx.actor?.session_id));
+export const RUN_LINE_IGNORED = "RUN_OWNER_LINE_IGNORED";
+
 type ParsedSpec = { assignee: string; text: string; source: "parsed"; field: ParsedField; line_hash: string };
 
 /** A parsed blocker holds claims and keeps a ticket Blocked only when it came from blocked_note. */
@@ -92,7 +102,13 @@ export const isGating = (spec: Record<string, unknown>) => spec.source !== "pars
  * parsed blocker (satisfied ones stay as history); new lines become blockers unless the task
  * already has one with that hash. Returns the warnings for the reply.
  */
-export async function syncOwnerLines(tx: Q, emit: Emit, t: Pick<Task, "id" | "key">, texts: Partial<Record<ParsedField, string | null>>): Promise<WriteWarning[]> {
+export async function syncOwnerLines(
+  tx: Q,
+  emit: Emit,
+  t: Pick<Task, "id" | "key">,
+  texts: Partial<Record<ParsedField, string | null>>,
+  opts: { fromRun?: boolean; changed?: ReadonlySet<string> } = {},
+): Promise<WriteWarning[]> {
   const entries = Object.entries(texts) as [ParsedField, string | null][];
   if (!entries.length) return [];
   const uow = uowOf(tx);
@@ -111,6 +127,12 @@ export async function syncOwnerLines(tx: Q, emit: Emit, t: Pick<Task, "id" | "ke
     }
     for (const l of lines) {
       if (known.has(l.hash)) continue;
+      if (opts.fromRun && RUN_SILENT.includes(field)) {
+        // Only a field this write set warns; the others are the row's earlier text, resynced.
+        if (!opts.changed || opts.changed.has(field))
+          warnings.push({ code: RUN_LINE_IGNORED, field, text: l.text, fix_hint: "a run's next_action makes no task for the owner: use ask for a decision, or blocked_by human_action" });
+        continue;
+      }
       const spec: ParsedSpec = { assignee: OWNER, text: l.text, source: "parsed", field, line_hash: l.hash };
       const row = await uow.insert("blockers", { taskId: t.id, type: "human_action", spec });
       known.add(l.hash);

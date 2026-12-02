@@ -52,6 +52,8 @@ const ROWS: [string, Partial<TurnInput>, string][] = [
   ["CI runs on its PR", { status: "In review", etapa: "en_revision", ci: "pending", statusChangedAt: ago(10) }, "outside:ci"],
   ["it waits for a set time", { workable: false, typed: { type: "time_after", at: new Date(NOW.getTime() + 3_600_000).toISOString(), text: null } }, "outside:time"],
   ["merged, waiting for the deploy", { status: "Merged", etapa: "integrado", statusChangedAt: ago(10) }, "outside:deploy"],
+  ["merged on a project that publishes by branch (PLA-207)", { status: "Merged", etapa: "integrado", statusChangedAt: ago(600), release: "publish" }, "owner:publish"],
+  ["merged on a trunk project with no deploy (PLA-207)", { status: "Merged", etapa: "integrado", statusChangedAt: ago(10), release: "branch" }, "outside:close"],
   ["released, waiting for Plania to close it", { status: "Released", etapa: "publicado", statusChangedAt: ago(10) }, "outside:close"],
   ["its PR merged, the poller has not moved it", { status: "In review", etapa: "integrado", statusChangedAt: ago(5) }, "outside:merge"],
   ["its newest run could not start", { couldNotStart: "fail: worktree: no repo" }, "failed"],
@@ -61,6 +63,9 @@ const ROWS: [string, Partial<TurnInput>, string][] = [
   ["sent back and nobody took it", { status: "Ready", etapa: "devuelto" }, "nobody:sent_back"],
   ["CI red, nobody on it", { status: "In review", etapa: "en_revision", ci: "failure" }, "nobody:ci_red"],
   ["the deploy is two hours late", { status: "Merged", etapa: "integrado", statusChangedAt: ago(120) }, "nobody:overdue"],
+  ["a run took it and handed it back with a reason (PLA-188)", { handedBack: { agent: "taller", text: "No veo el log del build" } }, "nobody:handed_back"],
+  ["handed back, sent back by the owner before (PLA-188)", { etapa: "devuelto", handedBack: { agent: "taller", text: "Falta la llave" } }, "nobody:handed_back"],
+  ["handed back while its agent works another step (PLA-188)", { workerBusy: true, handedBack: { agent: "taller", text: "x" } }, "nobody:handed_back"],
 ];
 
 const label = (t: NonNullable<ReturnType<typeof turnOf>>) =>
@@ -78,7 +83,7 @@ for (const [name, facts, want] of ROWS) {
 test("turnOf: every one of the five turns appears in the table, and nobody's reasons all carry a heal", () => {
   const got = ROWS.map(([, f]) => turnOf({ ...base, ...f }, NOW)!);
   for (const k of TURNS) assert.ok(got.some((t) => t.turn === k), k);
-  for (const t of got) if (t.turn === "nobody") assert.ok(t.why === "overdue" ? t.heal.kind === "none" : t.heal.kind === "wake", t.why);
+  for (const t of got) if (t.turn === "nobody") assert.ok(t.why === "overdue" || t.why === "handed_back" ? t.heal.kind === "none" : t.heal.kind === "wake", t.why);
   const held = turnOf({ ...base, status: "In progress", lease: endedLease }, NOW)!;
   assert.deepEqual(held.turn === "nobody" && held.heal, { kind: "wake", release: true, reason: "its run ended holding it" });
 });
@@ -93,4 +98,13 @@ test("turnOf: a closed item has no turn; an outside wait carries its time limit"
 test("turnOf: a live run wins over everything; a question wins over a queued run", () => {
   assert.equal(turnOf({ ...base, liveRun: run, question: true, paused: true }, NOW)!.turn, "agent_working");
   assert.equal(turnOf({ ...base, question: true, queuedRun: { id: "r", agent: "taller" } }, NOW)!.turn, "owner");
+});
+
+test("turnOf (PLA-188): a handed-back step is never re-woken and carries what the run said; a live or queued run still wins", () => {
+  const back = { handedBack: { agent: "taller", text: "No puedo ver el log del build del host" } };
+  assert.deepEqual(turnOf({ ...base, ...back }, NOW), { turn: "nobody", why: "handed_back", heal: { kind: "none" }, agent: "taller", detail: "No puedo ver el log del build del host" });
+  assert.equal(turnOf({ ...base, ...back, liveRun: run }, NOW)!.turn, "agent_working");
+  assert.equal(turnOf({ ...base, ...back, queuedRun: { id: "r2", agent: "taller" } }, NOW)!.turn, "agent_queued");
+  assert.equal(turnOf({ ...base, ...back, question: true }, NOW)!.turn, "owner");
+  assert.equal(turnOf({ ...base, ...back, onHold: true }, NOW)!.turn, "owner");
 });

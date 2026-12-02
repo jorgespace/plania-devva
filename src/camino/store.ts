@@ -1,6 +1,7 @@
 // PLA-I68-2: the camino row and its history, and the one read the screen gets (GET /api/company/projects/:slug/camino).
 // Discovery runs on «Volver a comprobar», on the first open, and in the background when the last one is older than
 // STALE_MS; one at a time per project. Every outside call is injected (caminoDeps) so tests never reach GitHub.
+import { releasesByBranch } from "../jobs/deploy-truth.js";
 import pg from "pg";
 import type { Db } from "../db/client.js";
 import type { CaminoDest, Project } from "../db/schema.js";
@@ -20,6 +21,16 @@ import path from "node:path";
 import { envValue } from "../captures/prueba.js";
 import { ENV_FILES } from "../maquinas/env.js";
 import { caminoSay } from "./words.js";
+import { dataEvidence, type DataEvidence } from "./evidence.js";
+import { listOn, localDbUrl, localServers, type LocalServer } from "./local-db.js";
+import { isLocalHost } from "./evidence.js";
+import { isLeftover } from "./mac.js";
+import { readBranches } from "./repo-facts.js";
+import { dumpFolder } from "./backup.js";
+import { homedir } from "node:os";
+import { appliedFor, type Applied } from "./applied.js";
+import { checkEnv, type CheckOut } from "./check.js";
+import { listFor } from "./envs.js";
 import { runActionlint, type Actionlint } from "./actionlint.js";
 import type { HttpFetch } from "./providers.js";
 import type { CaminoConfig, Discovery, ProviderId } from "./types.js";
@@ -33,6 +44,8 @@ export type CaminoDeps = {
   env: NodeJS.ProcessEnv;
   now: () => Date;
   listDatabases: () => Promise<string[] | null>;
+  /** PLA-I79-6: the databases on one local server other than Plania's own (listDatabases reads that one). */
+  listServer?: (s: LocalServer) => Promise<string[] | null>;
 };
 
 // The local Postgres server, on this machine only. Plania's own data is in the devva store, so there is no DATABASE_URL
@@ -101,6 +114,15 @@ export async function workPatternOf(db: Db, projectId: string): Promise<string> 
 /** PLA-158 (F-26): the name of the database the project's own env file (in its folder) points at, read as the copies
  * read it (appBaseUrl: the copies' variable, else the usual database variables), or null. Names only, never a value. */
 export function ownDatabaseOf(p: Project, folder: string): string | null {
+  const url = ownDatabaseUrlOf(p, folder);
+  if (!url) return null;
+  const name = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
+  return /^[A-Za-z0-9_-]{1,63}$/.test(name) ? name : null;
+}
+
+/** PLA-I79-6: the URL itself, kept server side to reach that database's server with the project's own credentials.
+ * It never reaches the screen or a log. */
+export function ownDatabaseUrlOf(p: Project, folder: string): string | null {
   const cfg = p.settings.capture?.database;
   const vars = cfg ? [cfg.env_var] : ["DATABASE_URL", "POSTGRES_URL", "POSTGRES_PRISMA_URL", "PG_URL", "DB_URL"];
   for (const f of p.settings.maquinas?.env_file ? [p.settings.maquinas.env_file] : ENV_FILES) {
@@ -115,13 +137,49 @@ export function ownDatabaseOf(p: Project, folder: string): string | null {
       if (!url || !/^postgres(ql)?:/.test(url)) continue;
       try {
         const name = decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
-        if (/^[A-Za-z0-9_-]{1,63}$/.test(name)) return name;
+        if (/^[A-Za-z0-9_-]{1,63}$/.test(name)) return url;
       } catch {
         // not a URL: try the next one
       }
     }
   }
   return null;
+}
+
+/** PLA-I79-6: the local Postgres servers this project's environments can use (Plania's own and its env file's). */
+export function serversFor(p: Project, deps: Pick<CaminoDeps, "env"> = caminoDeps): LocalServer[] {
+  const folder = p.settings.local?.no_code ? null : repoPathOf(p.slug, p.settings, deps.env);
+  return localServers(deps.env.DATABASE_URL, folder ? ownDatabaseUrlOf(p, folder) : null);
+}
+
+/** PLA-I79-1: counts of test-domain and other accounts on one local database of the project (never a value). */
+export async function dataEvidenceFor(p: Project, name: string, port: number | null, deps: Pick<CaminoDeps, "env"> = caminoDeps): Promise<DataEvidence> {
+  const url = localDbUrl(serversFor(p, deps), name, port);
+  return url ? dataEvidence(url) : { ok: false, reason: "not_local" };
+}
+
+/** PLA-I79-5: how many migrations an environment's database applied, read from that database (see applied.ts). */
+export async function appliedForEnv(db: Db, p: Project, envId: string, deps: CaminoDeps = caminoDeps): Promise<Applied> {
+  const row = await caminoRow(db, p.id);
+  const env = effectiveConfig(p.settings, row.config, null).envs.find((e) => e.id === envId);
+  if (!env) return { ok: false, reason: "no_database" };
+  const branch = env.runs.kind === "branch" ? env.runs.branch : null;
+  const facts = branch ? row.discovery?.repo?.[branch] : null;
+  const tool = (facts?.ok ? facts.migrations?.tool : null) ?? row.discovery?.mac.migrations?.tool ?? null;
+  return appliedFor(p, env, tool, serversFor(p, deps), deps.fetch);
+}
+
+/** PLA-I79-7: «Comprobar ahora» for one environment, as stored, with the host's public alias when Vercel lists one. */
+export async function checkForEnv(db: Db, p: Project, envId: string, deps: CaminoDeps = caminoDeps): Promise<CheckOut> {
+  const row = await caminoRow(db, p.id);
+  const env = effectiveConfig(p.settings, row.config, null).envs.find((e) => e.id === envId);
+  if (!env) return { at: deps.now().toISOString(), items: [], suggestion: null };
+  let alias: string | null = null;
+  if (env.server.provider === "vercel" && env.server.project) {
+    const l = await listFor(p, "vercel", deps.fetch, {}).catch(() => null);
+    alias = l?.items.find((x) => x.name === env.server.project || x.id === env.server.project)?.url ?? null;
+  }
+  return checkEnv(env, deps.fetch, alias, () => deps.now().getTime());
 }
 
 /** Runs discovery and stores it. Errors become the discovery's own ok:false, never a throw. */
@@ -148,7 +206,63 @@ export async function discover(db: Db, p: Project, deps: CaminoDeps = caminoDeps
       : github.ok
         ? github
         : { ...github, source: api?.source ?? null };
-  const d: Discovery = { checked_at: now.toISOString(), took_ms: Date.now() - t0, github: kept, mac };
+  // PLA-I79: each environment's branch as it is on GitHub (cached by head commit).
+  let repoFacts: Discovery["repo"] = row.discovery?.repo;
+  if (api && repo && github.ok) {
+    const names = [...new Set([...base.envs.flatMap((e) => (e.runs.kind === "branch" ? [e.runs.branch] : [])), base.branches.published])];
+    const heads = names.flatMap((n) => {
+      const b = github.branches.find((x) => x.name === n);
+      return b ? [{ name: n, sha: b.sha }] : [];
+    });
+    repoFacts = await readBranches(api, repo, heads, row.discovery?.repo, now).catch(() => row.discovery?.repo);
+  }
+  // PLA-I79-5: the local folder against its branch on GitHub (one compare call when they differ).
+  const head = mac.folder?.head;
+  if (head?.branch && api && repo && github.ok) {
+    const remote = github.branches.find((b) => b.name === head.branch)?.sha ?? null;
+    head.remote_sha = remote;
+    if (remote && remote !== head.sha) {
+      try {
+        const r = await api.call("GET", `/repos/${repo.split("/").map(encodeURIComponent).join("/")}/compare/${head.sha}...${remote}`);
+        const j = r.status === 200 ? ((await r.json()) as { ahead_by: number; behind_by: number }) : null;
+        // compare local...remote: commits the remote has (ahead_by) are the ones the folder is behind.
+        head.behind = j?.ahead_by ?? null;
+        head.ahead = j?.behind_by ?? null;
+      } catch {
+        head.behind = null;
+      }
+    } else if (remote) head.behind = 0;
+  }
+  // PLA-I79-6: every local server this project can use, each with its databases.
+  if (mac.postgres) {
+    const servers = serversFor(p, deps);
+    const ownUrl = folder ? ownDatabaseUrlOf(p, folder) : null;
+    const slugish = p.slug.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const mine = (name: string, s: LocalServer) => (!!mac.postgres?.own && name === mac.postgres.own && (!ownAt || ownAt.port === s.port)) || (slugish.length >= 3 && name.toLowerCase().replace(/[^a-z0-9]/g, "").includes(slugish));
+    let ownAt: { host: string; port: number | null; local: boolean } | null = null;
+    if (ownUrl) {
+      try {
+        const u = new URL(ownUrl);
+        ownAt = isLocalHost(u.hostname) ? { host: u.hostname, port: Number(u.port || 5432), local: true } : { host: u.hostname, port: null, local: false };
+      } catch {
+        ownAt = null;
+      }
+    }
+    mac.postgres.own_at = ownAt;
+    mac.postgres.servers = await Promise.all(
+      servers.map(async (s) => {
+        const names = s.plania ? (mac.postgres!.ok ? await deps.listDatabases().catch(() => null) : null) : await (deps.listServer ?? listOn)(s).catch(() => null);
+        const shown = (names ?? []).filter((n) => !isLeftover(n) || (n === mac.postgres!.own && ownAt?.port === s.port));
+        return { host: s.host, port: s.port, ok: names !== null, plania: s.plania, databases: shown.map((name) => ({ name, mine: mine(name, s) })).sort((a, b) => Number(b.mine) - Number(a.mine) || a.name.localeCompare(b.name)) };
+      }),
+    );
+  }
+  const d: Discovery = { checked_at: now.toISOString(), took_ms: Date.now() - t0, github: kept, mac, ...(repoFacts ? { repo: repoFacts } : {}) };
+  // PLA-I78-13: security fixes merged into the published branch come back to the integration branch as a PR.
+  if (api && github.ok) {
+    const { bringBackSecurity } = await import("./security-back.js");
+    await bringBackSecurity(db, p, api, github, base, now).catch(() => {});
+  }
   // PLA-I68-3: what changed on GitHub since the last read and was not Plania's own doing goes to Historial.
   const prev = row.discovery;
   await writeVia(
@@ -218,7 +332,7 @@ export type CaminoRead = {
   title: string;
   version: number;
   config: EffectiveConfig;
-  settings: { repo: string | null; folder: string | null; no_code: boolean; release: { from: string; into: string; env: string; mode: "command" | "merge"; prod_migrations: string | null } | null; capture: boolean; capture_pages: string[]; vercel: boolean;
+  settings: { repo: string | null; folder: string | null; no_code: boolean; release: { from: string; into: string; env: string; mode: "command" | "merge"; prod_migrations: string | null } | null; capture: boolean; capture_pages: string[]; capture_session_pages?: string[]; backup_dir?: string; vercel: boolean;
     // PLA-133: the four settings Camino edits since they left Ajustes › Avanzado, as stored (null: the default holds).
     start_branch: string | null; start_default: string; github_token_env: string | null; release_on: "env" | "branch" | null; release_target: string | null;
     vercel_config: { project_id: string; team_id: string | null; token_env: string | null; targets: Record<string, string> | null } | null };
@@ -226,12 +340,20 @@ export type CaminoRead = {
   checked_at: string | null;
   checking: boolean;
   plania: {
-    envs: { env: string; commit: string | null; branch: string | null; migrations_applied: number | null; migrations: number; deployed_at: string | null }[];
+    /** PLA-I79-4: migrations_applied is a COUNT (the list's length; null when the record keeps no list). The record's
+     * own column is the highest number applied (migration_gte blockers read it): it is migrations_last here. names is
+     * the list itself, so the screen can tell which ones the code has and the record does not. */
+    envs: { env: string; commit: string | null; branch: string | null; migrations_applied: number | null; migrations_last: number | null; migrations: number; migration_names: string[]; deployed_at: string | null }[];
+    // PLA-I82-29 (guided test 4): a project that releases by branch has no deploy to stamp deployed_at; its last
+    // Publicar (release.merged) is when it was published.
+    by_branch: boolean;
+    released_at: string | null;
     note_stale: boolean;
     keys_store: "keychain" | "file" | "memory";
   };
   proposals: Proposal[];
-  history: { at: string; who: string; label: string; dest: CaminoDest; undo: string | null }[];
+  /** PLA-I78-5: revert is the change that undoes it, when one button can (GitHub's security settings). */
+  history: { at: string; who: string; label: string; dest: CaminoDest; undo: string | null; revert?: unknown }[];
 };
 
 export async function caminoRead(db: Db, slug: string): Promise<CaminoRead> {
@@ -255,6 +377,8 @@ export async function caminoRead(db: Db, slug: string): Promise<CaminoRead> {
   const taskIds = [...new Set(recent.flatMap((pr) => (pr.taskId ? [pr.taskId] : [])))];
   const keyOf = new Map((taskIds.length ? await r.find("tasks", { id: taskIds }) : []).map((t) => [t.id, t.key]));
   const prRows = recent.map((pr) => ({ pr, key: pr.taskId ? (keyOf.get(pr.taskId) ?? null) : null }));
+  const byBranch = await releasesByBranch(db, p);
+  const [released] = byBranch ? await r.find("events", { projectId: p.id, type: "release.merged" }, { orderBy: [{ column: "id", desc: true }], limit: 1 }) : [];
   const s = p.settings;
   return {
     slug: p.slug,
@@ -268,6 +392,10 @@ export async function caminoRead(db: Db, slug: string): Promise<CaminoRead> {
       release: s.release ? { from: s.release.from, into: s.release.into, env: s.release.env, mode: s.release.mode ?? "command", prod_migrations: s.release.prod_migrations ?? null } : null,
       capture: !!s.capture,
       capture_pages: [...new Set((s.capture?.pages ?? []).map((x) => x.path))],
+      // PLA-I79-7: the pages El Probador opens signed in; production never offers them.
+      // PLA-I79-9: where Plania keeps the copy of production it takes before a release with migrations.
+      backup_dir: dumpFolder(p.slug).replace(homedir(), "~"),
+      capture_session_pages: [...new Set((s.capture?.pages ?? []).filter((x) => x.session).map((x) => x.path))],
       vercel: !!s.vercel,
       start_branch: s.start_branch ?? null,
       start_default: startBranchOf({}),
@@ -280,7 +408,18 @@ export async function caminoRead(db: Db, slug: string): Promise<CaminoRead> {
     checked_at: row.checkedAt?.toISOString() ?? null,
     checking: discovering(p.id),
     plania: {
-      envs: envRows.map((e) => ({ env: e.env, commit: e.commit, branch: e.branch, migrations_applied: e.migrationsApplied, migrations: e.migrations.length, deployed_at: e.deployedAt?.toISOString() ?? null })),
+      envs: envRows.map((e) => ({
+        env: e.env,
+        commit: e.commit,
+        branch: e.branch,
+        migrations_applied: e.migrations.length ? e.migrations.length : null,
+        migrations_last: e.migrationsApplied,
+        migrations: e.migrations.length,
+        migration_names: e.migrations,
+        deployed_at: e.deployedAt?.toISOString() ?? null,
+      })),
+      by_branch: byBranch,
+      released_at: released?.createdAt.toISOString() ?? null,
       note_stale: !!proj?.headlineNoteStale,
       keys_store: caminoKeys().kind,
     },
@@ -296,7 +435,7 @@ export async function caminoRead(db: Db, slug: string): Promise<CaminoRead> {
       merged_at: pr.mergedAt?.toISOString() ?? null,
       updated_at: (pr.ghUpdatedAt ?? pr.updatedAt).toISOString(),
     })),
-    history: hist.map((h) => ({ at: h.at.toISOString(), who: h.who, label: h.label, dest: h.dest, undo: h.undo })),
+    history: hist.map((h) => ({ at: h.at.toISOString(), who: h.who, label: h.label, dest: h.dest, undo: h.undo, ...((h.detail as { revert?: unknown } | null)?.revert ? { revert: (h.detail as { revert: unknown }).revert } : {}) })),
   };
 }
 

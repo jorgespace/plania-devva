@@ -361,7 +361,9 @@ export async function getDigest(db: Q, input: DigestInput = {}) {
 }
 
 // The reader key behind a connection: an agent token's id, or the static env token's scope.
-export function readerOf(identity: { tokenId: string } | undefined, scopes: readonly string[]): string {
+// PLA-I76-1: every run has its own token now; runs keep sharing one reader, as they did on the runner's token.
+export function readerOf(identity: { tokenId: string; runId?: string } | undefined, scopes: readonly string[]): string {
+  if (identity?.runId) return "runner";
   if (identity) return identity.tokenId;
   return `static:${scopes.includes("write") ? "bearer" : "read"}`;
 }

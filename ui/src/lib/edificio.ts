@@ -13,6 +13,7 @@ import { pending, waitingPlan } from "./v2";
 import { LOCALE } from "./locale.js";
 import { getLanguage, words, type Language } from "./i18n.js";
 import { EDIFICIO_WORDS } from "./edificio-words";
+import { ideaName } from "./nombre.js";
 // PLA-I2-10: the words are in EDIFICIO_WORDS (lib/edificio-words.ts), in both languages; the functions that return
 // words take the language last, the screen's by default.
 const W = (language: Language) => words(EDIFICIO_WORDS, language);
@@ -251,12 +252,13 @@ export function askedLine(r: AskResult, project?: string, language: Language = g
   // PLA-I57-1: a question creates nothing; the answer comes back in Pedir's side page.
   if (r.mode === "pregunta") return r.wake === "queued" ? w.questionQueued(Who) : w.questionBusy(Who);
   // PLA-I54-1: Darle forma lands in the tube, not on the board.
-  if (r.mode === "forma") return r.wake === "queued" ? w.formaQueued(r.key, who) : w.formaLater(r.key, who);
+  if (r.mode === "forma") return r.wake === "queued" ? w.formaQueued(ideaName(r.title), who) : w.formaLater(ideaName(r.title), who);
   if (r.woke?.woke) return w.wokeNow(toWho);
   if (r.woke) return w.woke(toWho, r.woke.reason === "busy" ? w.wokeBusy : r.woke.reason === "starting" ? w.wokeStarting : r.woke.reason === "queued" ? w.wokeQueued : w.wokeTurn);
   return r.wake === "busy" ? w.wakeBusy(toWho) : r.wake === "queued" ? w.wakeQueued(toWho) : w.wakeLater(toWho);
 }
 export const RECIBIRIA = EDIFICIO_WORDS.es.recibiria;
+
 
 // ---- Ahora (PLA-I40-4): what is happening on a floor, why, until when, and the one thing the owner can do
 

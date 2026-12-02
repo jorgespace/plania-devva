@@ -534,11 +534,18 @@ const screenCtx = { ...webCtx, verbose: true };
 
 // Status and priority changes from the screen go through the same set_task path agents use, as the owner:
 // any move is allowed (Done included) and leases do not stop him, but the version shown must be current.
+// PLA-I80-3: El mando also renames, sets the date, the tasks this one waits for (blocked_by: task keys; other
+// blockers stay) and moves a step to another initiative (parent_key; it is re-keyed, the old key stays as an alias).
 const taskPatch = z.object({
   status: z.string().optional(),
   priority: z.string().optional(),
   note: z.string().optional(),
   reason: z.string().optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  summary: z.string().max(2000).optional(),
+  due_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  blocked_by: z.array(z.string().min(1).max(40)).max(20).optional(),
+  parent_key: z.string().min(1).max(40).optional(),
   version: z.number().int().optional(),
 });
 
@@ -546,7 +553,8 @@ api.patch("/projects/:slug/tasks/:key", async (c) => {
   const body = await readJson(c, taskPatch);
   if (body instanceof Response) return body;
   try {
-    const result = await withDb((db) => setTask(db, { project: c.req.param("slug"), key: c.req.param("key"), ...body }, screenCtx));
+    const { blocked_by, ...rest } = body;
+    const result = await withDb((db) => setTask(db, { project: c.req.param("slug"), key: c.req.param("key"), ...rest, ...(blocked_by ? { wait_for: blocked_by } : {}) }, screenCtx));
     // warnings ride along: closing a ticket that still has things running on the machine names each one.
     return c.json(result.warnings?.length ? { ...result.task, warnings: result.warnings } : result.task);
   } catch (e) {
@@ -592,7 +600,9 @@ api.post("/projects/:slug/blockers/:id/resolve", async (c) => {
 api.post("/projects/:slug/release/ship", async (c) => {
   if (/^\s*bearer\b/i.test(c.req.header("Authorization") ?? "")) return c.json({ error: "HUMAN_ONLY", hint: "the release ships from the screen only" }, 403);
   try {
-    return c.json(await withDb((db) => shipRelease(db, c.req.param("slug"), webCtx)));
+    // PLA-I79-9: skip_backup, only after the sheet said Plania could not copy production and the owner chose to go on.
+    const body = (await c.req.json().catch(() => ({}))) as { skip_backup?: unknown };
+    return c.json(await withDb((db) => shipRelease(db, c.req.param("slug"), webCtx, { skip_backup: body?.skip_backup === true })));
   } catch (e) {
     return errorResponse(c, e);
   }

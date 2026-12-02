@@ -63,6 +63,9 @@ export const PEDIR = defineWords({
     carriesAnswer: "Lleva adjunta la respuesta del PO.",
     how: "Cómo lo quieres",
     sending: "Enviando…",
+    // PLA-I82-15 (guided test 4): the box clears at once and says what is on its way.
+    onItsWay: (title: string, question: boolean) => `${question ? "Tu pregunta" : "Tu pedido"} «${title}» va en camino al PO…`,
+    restored: "No se pudo enviar; tu texto volvió a la caja.",
     seeInPedidos: "Ver en Pedidos",
     receivedBy: (title: string) => `Lo recibe el PO de ${title}.`,
     noProjects: "No hay proyectos encendidos.",
@@ -143,6 +146,8 @@ export const PEDIR = defineWords({
     carriesAnswer: "The PO's answer is attached.",
     how: "How you want it",
     sending: "Sending…",
+    onItsWay: (title: string, question: boolean) => `${question ? "Your question" : "Your request"} «${title}» is on its way to the PO…`,
+    restored: "It could not be sent; your text is back in the box.",
     seeInPedidos: "See in Pedidos",
     receivedBy: (title: string) => `The PO of ${title} gets it.`,
     noProjects: "No projects are on.",

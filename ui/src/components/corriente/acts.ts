@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ApiError, api, uploadPedidoImages, type Decision, type DecisionInput, type IdeaAnswerInput, type IdeaDecisionInput, type PedidoStop } from "@/lib/api";
 import { arranqueLine } from "@/lib/arranque";
+import { refreshAfter } from "@/lib/refresco";
 import { words } from "@/lib/i18n";
 import { ACTS_WORDS } from "@/lib/acts-words";
 
@@ -53,15 +54,25 @@ export function useCorrienteActs() {
       if (v.input.action === "cambiar" && v.d.project && typeof r.state?.result?.text === "string") setPrefill((x) => ({ ...x, [v.d.project!]: r.state.result.text as string }));
       refresh();
       void client.invalidateQueries({ queryKey: ["thread"] });
+      // PLA-I82-20 (guided test 4): an accepted delivery was still offered on the open view.
+      if (v.d.project && (v.input.action === "aceptar" || v.input.action === "fusionar")) void refreshAfter(client, "aceptar", v.d.project);
     },
-    onError: (e, v) =>
+    onError: (e, v) => {
+      // PLA-I82-27 (guided test 4): a PR that clashes goes back to Taller; the card stays and says so (the server
+      // closed the message the same way), instead of an error or a card that vanishes on the next read.
+      if (e instanceof ApiError && e.code === "MERGE_CONFLICT") {
+        setActed((a) => ({ ...a, [v.d.id]: { ...v.d, state: { action: "cambios", at: new Date().toISOString(), result: { conflict: true, by: "plania" } }, actions: [] } }));
+        refresh();
+        return;
+      }
       setErrors((x) => ({
         ...x,
         [v.d.id]:
           e instanceof ApiError
             ? (w.decisionRefusal[e.code] ?? ((e.code.startsWith("FILE_") || e.code === "NOT_WOKEN" || e.code === "NO_OWNER") && typeof e.detail.hint === "string" ? e.detail.hint : w.decisionFailed(e.code)))
             : w.sleepy,
-      })),
+      }));
+    },
     onSettled: () => setBusy(null),
   });
   const decide = (d: Decision, input: DecisionInput, key: string = input.action) => act.mutate({ d, input, key });
@@ -96,6 +107,7 @@ export function useCorrienteActs() {
     busy: quick,
     failed,
     stopRun: (id: string) => run(`stop-${id}`, () => api.stopRun(id)),
+    entregar: (slug: string, key: string) => run(`entregar-${key}`, () => api.entregar(slug, key), () => w.entregado),
     resumeRun: (id: string) => run(`resume-${id}`, () => api.resumeRun(id)),
     start: (slug: string, agent: string, pastGuard = false, key: string | null = null) => run(`${slug}:start`, () => api.startTeammate(slug, agent, pastGuard, key), (r) => (r.started ? null : ((r.reason === "fail" && arranqueLine(r.summary)) || (w.start[r.reason] ?? w.notStarted)))),
     plan: (slug: string, text: string) => run(`${slug}:plan`, () => api.askProject(slug, { text, mode: "ya" }), () => w.planAsked),
@@ -169,6 +181,8 @@ export function useCorrienteActs() {
         async () => {
           const t = await api.task(slug, key);
           await api.patchTask(slug, key, { status: "Ready", version: t.version });
+          // PLA-I82-20 (guided test 4): the card kept «Está en Backlog» after «Pasar a Lista».
+          await refreshAfter(client, "a-lista", slug, key);
         },
         () => w.toReady,
         (e) => (e instanceof ApiError && e.code === "INVALID_TRANSITION" ? w.notInBacklog : e instanceof ApiError && e.code === "STALE_VERSION" ? w.stale : refusal(e)),

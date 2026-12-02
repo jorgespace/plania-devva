@@ -36,13 +36,13 @@ const project = (over: Record<string, unknown> = {}): any => ({
 });
 const links = { open: (c: any) => `/x/${c.key}`, hecha: (k: string) => `/h/${k}`, hecho: "/hecho" };
 
-test("I64-2/7: the list is the project's entry; t=todo still opens it", () => {
+test("I64-2/7, PLA-I81-1: the Panel is the project's entry; t=todo opens the list", () => {
   assert.deepEqual(lib.atOf("?proyecto=filmia&t=todo"), { view: "corriente", slug: "filmia", tab: "todo", ver: null });
-  assert.deepEqual(lib.atOf("?proyecto=filmia"), { view: "corriente", slug: "filmia", tab: "todo", ver: null });
+  assert.deepEqual(lib.atOf("?proyecto=filmia"), { view: "corriente", slug: "filmia", tab: "panel", ver: null });
   assert.equal(lib.searchOf({ slug: "filmia", tab: "todo", ver: { kind: "idea", key: "FIL-IDEA1" } }), "?proyecto=filmia&ver=idea%3AFIL-IDEA1");
   // PLA-I66-2: Marca joins the doors, before Ajustes.
   // PLA-I68-2: Camino, before Ajustes. PLA-135: Archivo is gone.
-  assert.deepEqual([...lib.TABS], ["todo", "hecho", "equipo", "motores", "maquinas", "marca", "camino", "ajustes"]);
+  assert.deepEqual([...lib.TABS], ["panel", "todo", "hecho", "equipo", "motores", "maquinas", "marca", "camino", "ajustes"]);
   assert.deepEqual([...lib.DOORS], ["equipo", "maquinas", "marca", "camino", "ajustes"]);
 });
 
@@ -52,14 +52,14 @@ test("I64-7 #2: every old address lands on its new place", () => {
     return lib.searchOf(a);
   };
   const cases: [string, string][] = [
-    ["?proyecto=f&t=ahora", "?proyecto=f"],
-    ["?proyecto=f&t=pedidos", "?proyecto=f"],
-    ["?proyecto=f&t=tablero", "?proyecto=f"],
-    ["?proyecto=f&t=ideas", "?proyecto=f"],
+    ["?proyecto=f&t=ahora", "?proyecto=f&t=todo"],
+    ["?proyecto=f&t=pedidos", "?proyecto=f&t=todo"],
+    ["?proyecto=f&t=tablero", "?proyecto=f&t=todo"],
+    ["?proyecto=f&t=ideas", "?proyecto=f&t=todo"],
     // PLA-135: Archivo is gone: its address and Diseño's land on the list, the old Docs tab on Ajustes (the
     // project's docs), and a doc opens over the list.
-    ["?proyecto=f&t=diseno", "?proyecto=f"],
-    ["?proyecto=f&t=archivo", "?proyecto=f"],
+    ["?proyecto=f&t=diseno", "?proyecto=f&t=todo"],
+    ["?proyecto=f&t=archivo", "?proyecto=f&t=todo"],
     ["?proyecto=f&t=archivo&ver=doc:abc", "?proyecto=f&ver=doc%3Aabc"],
     ["?proyecto=f&t=ajustes&ver=doc:abc", "?proyecto=f&t=ajustes&ver=doc%3Aabc"],
     // PLA-I68-2: PRs live in Camino's Propuestas.
@@ -70,10 +70,10 @@ test("I64-7 #2: every old address lands on its new place", () => {
     ["?proyecto=f&t=maquinas", "?proyecto=f&t=maquinas"],
     ["?proyecto=f&t=ahora&ver=entrega:d1", "?proyecto=f&ver=entrega%3Ad1"],
     ["?proyecto=f&t=pedidos&ver=pedido:F-IDEA2", "?proyecto=f&ver=idea%3AF-IDEA2"],
-    ["?proyecto=f&t=pedidos&ver=guardadas", "?proyecto=f"],
+    ["?proyecto=f&t=pedidos&ver=guardadas", "?proyecto=f&t=todo"],
     ["?proyecto=f&t=tablero&ver=paso:F-3", "?proyecto=f&ver=paso%3AF-3"],
     ["?proyecto=f&t=tablero&ver=iniciativa:F-I1", "?proyecto=f&ver=iniciativa%3AF-I1"],
-    ["?proyecto=f&t=tablero&ver=sueltos", "?proyecto=f"],
+    ["?proyecto=f&t=tablero&ver=sueltos", "?proyecto=f&t=todo"],
     ["?proyecto=f&t=ideas&ver=idea:F-IDEA1", "?proyecto=f&ver=idea%3AF-IDEA1"],
     ["?proyecto=f&t=diseno&ver=lienzo:F-IDEA1", "?proyecto=f&ver=idea%3AF-IDEA1"],
     ["?proyecto=f&t=prs&ver=pr:12", "?proyecto=f&t=camino&ver=pr%3A12"],

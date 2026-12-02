@@ -91,7 +91,7 @@ test("I3-7: the phone's words", () => {
 test("I3-7 #1: the bar keeps back, the switcher and the state on one row; the doors and the counts alone scroll sideways", () => {
   const out = html(h(strip.ProjectBar, { slug: "filmia", title: "Filmia", lanes: [], tab: "todo", href: (t: string) => `/t/${t}`, projectHref: () => "/p", back: "/c", paused: false, pauseHref: "/pausar" }));
   // Back keeps its word as its name; a phone shows the chevron alone.
-  assert.match(out, /data-control="corriente" href="\/c"[^>]*><svg[^]*?<\/svg><span class="cor-strip-back-t">Corriente<\/span><\/a>/);
+  assert.match(out, /data-control="corriente" href="\/c"[^>]*><svg[^]*?<\/svg><span class="cor-strip-back-t">Proyectos<\/span><\/a>/);
   assert.match(rule(".cor-topbar"), /display: grid; grid-template-columns: auto minmax\(0, 1fr\) auto; grid-template-areas: "back switch end" "doors doors doors";/);
   assert.match(rule(".cor-topbar .cor-strip-back-t"), /position: absolute; width: 1px; height: 1px;/);
   assert.match(rule(".cor-topbar .cor-doors"), /grid-area: doors;[^]*flex-wrap: nowrap; overflow-x: auto;/);
@@ -103,15 +103,12 @@ test("I3-7 #1: the bar keeps back, the switcher and the state on one row; the do
   // The list scrolls with the page; the card's grid never grows past the screen.
   assert.match(rule(".cor-todo-scroll"), /overflow: visible;/);
   assert.match(rule(".cor-cosa, .cor-cosa.you, .cor-cosa.liv, .cor-cosa.ghost"), /grid-template-columns: minmax\(0, 1fr\);/);
-  // The sentence at 34 px; the pulse as one small line.
-  assert.match(rule(".cor-frase-h.cor-h1"), /font-size: 34px;/);
+  // The pulse as one small line (PLA-I77-5: the sentence above it is gone).
   assert.match(rule(".cor-pulso-n, .cor-pulso-chart"), /display: none;/);
   assert.match(rule(".cor-pulso-line"), /display: block;/);
-  const c = new QueryClient();
-  c.setQueryData(["pulso", "filmia"], { days: Array.from({ length: 14 }, (_, i) => ({ day: `2026-11-${String(5 + i).padStart(2, "0")}`, n: i % 3 })), total: 13, tz: "UTC" });
-  const head = html(h(todo.Cabeza, { f: { mueve: "Taller construye el registro.", toca: null, falta: "Faltan 3 pasos." }, slug: "filmia" }), c);
-  assert.match(head, /<p class="cor-pulso-line" data-pulso-line="true">13 pasos hechos en 14 días<\/p>/);
-  assert.match(head, /<b class="cor-figure">13<\/b>/, "a wide screen keeps the figure and the bars");
+  // The owner removed the pulse from the head: no figure, no bars, no line.
+  const head = html(h(todo.Cabeza, { slug: "filmia" }));
+  assert.ok(!head.includes("cor-pulso"), "no pulse in the head");
 });
 
 test("I3-7 #2: each thing is a card; an initiative's steps are one 44 px control, an idea keeps its small thread", () => {
@@ -203,7 +200,6 @@ test("I3-7 #4: Pedir is the mode as one chip, the input and a 44 px send with an
 
 test("I3-7: no hover tooltips on touch; every control on the phone is 44 px or more", () => {
   assert.match(css, /@media \(hover: none\) \{\n  \.cor-tip \{ display: none; \}\n  \.cor-paso:hover i, \.cor-paso\.on i \{ transform: none; \}/);
-  assert.match(rule(".cor-pmeta .cor-btn.link"), /min-height: 44px;/, "Fijar meta was 32 px");
   assert.match(rule(".cor-pedir-said a"), /min-height: 44px;/);
   for (const sel of [".cor-cuenta", ".cor-topbar .cor-door"]) assert.match(rule(sel), /(height|min-height): 44px;/, sel);
   // The phone keeps room for the app's tab bar (the .cor rule is unchanged).

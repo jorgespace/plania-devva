@@ -251,14 +251,20 @@ test("AUDIT-1: the builder's prompt names the project's checks, and its settings
   await wake("taller", f.deps, "KIT-V");
   const taller = f.spawned[0]!;
   assert.match(taller.prompt, /finish runs them again and refuses a delivery that fails one:\n- test: `pnpm test`\n- types: `pnpm tsc --noEmit`/);
-  assert.deepEqual(taller.settings.hooks, { PostToolUse: [{ matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [{ type: "command", command: "pnpm prettier --write .", timeout: 20 }] }] });
+  const hooks = taller.settings.hooks as { PreToolUse: { matcher: string; hooks: { command: string }[] }[]; PostToolUse: unknown };
+  assert.deepEqual(hooks.PostToolUse, [{ matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [{ type: "command", command: "pnpm prettier --write .", timeout: 20 }] }]);
+  // PLA-I76-2: every writing run also checks its commits and pushes for secrets.
+  assert.deepEqual(hooks.PreToolUse.map((h) => h.matcher), ["Bash"]);
+  assert.match(hooks.PreToolUse[0]!.hooks[0]!.command, /secret-delivery-hook\.mjs/);
   assert.ok(Array.isArray((taller.settings.permissions as { deny: string[] }).deny), "the deny rules are still there");
   taller.child.exit(0);
   await runner.waitForAllRuns();
   await wake("research", f.deps, "KIT-V");
   const research = f.spawned[1]!;
   assert.doesNotMatch(research.prompt, /Checks Plania runs/);
-  assert.equal(research.settings.hooks, undefined);
+  // No after-edit hook for research; only the secret check (PLA-I76-2).
+  assert.deepEqual(Object.keys(research.settings.hooks as object), ["PreToolUse"]);
+  assert.match(JSON.stringify(research.settings.hooks), /secret-delivery-hook/);
   research.child.exit(0);
 });
 
@@ -401,7 +407,7 @@ test("AUDIT-1: finish runs the project's checks in the ticket's workspace and re
     ran.push(`${command} @ ${opts.cwd}`);
     return command === "pnpm test" ? { code: 1, stdout: `${"noise\n".repeat(60)}\x1b[31m✖ sucursales.test.ts: expected 2, got 3\x1b[0m\n`, stderr: "1 failing\n" } : { code: 0, stdout: "ok", stderr: "" };
   };
-  await assert.rejects(surface.finish(db, input as never, me as never, { exec: failing }), (e: { code: string; detail: { failed: { name: string; exit_code: number; tail: string }; passed: string[]; hint: string } }) => {
+  await assert.rejects(surface.finish(db, input as never, me as never, { exec: failing, load: () => 0 }), (e: { code: string; detail: { failed: { name: string; exit_code: number; tail: string }; passed: string[]; hint: string } }) => {
     assert.equal(e.code, "VERIFY_FAILED");
     assert.equal(e.detail.failed.name, "test");
     assert.equal(e.detail.failed.exit_code, 1);
@@ -486,10 +492,48 @@ test("AUDIT-6: a QA walk-through adds the browser tools to that run's servers; a
   assert.deepEqual(Object.keys(runner.mcpConfig("http://x/mcp").mcpServers), ["plania"]);
   // A finish that runs the project's checks is silent for minutes; without this Claude Code drops the call at five.
   assert.equal(runner.mcpConfig("http://x/mcp").mcpServers.plania.timeout, 30 * 60_000);
-  assert.deepEqual(runner.browserServer({}), { command: "npx", args: ["-y", "@playwright/mcp@latest", "--headless", "--isolated"] });
+  assert.deepEqual(runner.browserServer({}), { command: "npx", args: ["-y", "@playwright/mcp@0.0.86", "--headless", "--isolated"] });
   const cfg = runner.mcpConfig("http://x/mcp", runner.browserServer({ PLANIA_BROWSER_MCP: "node  /opt/browser.js --headless" }));
   assert.deepEqual(cfg.mcpServers.browser, { command: "node", args: ["/opt/browser.js", "--headless"] });
   const idea = runner.userPrompt({ agent: "Research", role: "research", project: { slug: "micasa", title: "MiCasa" }, goal: null, task: { key: "MIC-IDEA3", title: "Sucursales" }, workspace: null, sessionId: "run-1", verify: [{ name: "test", command: "pnpm test" }] });
   assert.match(idea, /deliver your stage with deliver_stage \(key MIC-IDEA3/);
   assert.doesNotMatch(idea, /Checks Plania runs/, "an idea has no delivery to check");
+});
+
+test("PLA-I75 review: a run with a connection carries its server, its deny rules and the allowlist hook; the hook file lists only its tools", async () => {
+  await setSettings({});
+  await ready("KIT-CX");
+  const id = (await store.get("agents", { slug: "research" }))!.id;
+  await store.fix(async (uow) => {
+    await uow.delete("agentConnections", { agentId: id });
+    await uow.insert("agentConnections", { agentId: id, server: "github", version: "2.2.0", keys: { GITHUB_PERSONAL_ACCESS_TOKEN: "MY_GH_RO" }, writesOn: [], toolsSeen: null });
+  });
+  const f = fakes({ MY_GH_RO: "ghp_fake_for_test" });
+  await wake("research", f.deps, "KIT-CX");
+  const run = f.spawned[0]!;
+  const mcp = JSON.parse(readFileSync(argAfter(run.args, "--mcp-config")!, "utf8")) as { mcpServers: Record<string, { url?: string; headers?: Record<string, string> }> };
+  // PLA-I76-1: the remote server goes through Plania's proxy with the run's own token; the key stays on the server.
+  try {
+    assert.equal(mcp.mcpServers.github?.headers?.Authorization, "Bearer ${PLANIA_RUNNER_TOKEN}");
+    assert.match(mcp.mcpServers.github?.url ?? "", /\/mcp-conexion\/github$/);
+    assert.doesNotMatch(JSON.stringify(mcp), /ghp_fake_for_test|MY_GH_RO/, "no value and no key name in the config");
+    assert.equal(run.env.MY_GH_RO, undefined, "the value never reaches the run's environment");
+    assert.ok(!Object.values(run.env).includes("ghp_fake_for_test"));
+  } catch (e) {
+    run.child.exit(0);
+    await runner.waitForAllRuns();
+    throw e;
+  }
+  const deny = (run.settings.permissions as { deny: string[] }).deny;
+  assert.ok(deny.includes("mcp__github__push_files") && deny.includes("mcp__github__merge_pull_request"));
+  const pre = (run.settings.hooks as { PreToolUse: { matcher: string; hooks: { command: string }[] }[] }).PreToolUse;
+  const hook = pre.find((h) => h.matcher.includes("github"))!;
+  assert.ok(hook.hooks[0]!.command.includes("conexiones-tool-hook.mjs"));
+  const allowPath = hook.hooks[0]!.command.match(/"([^"]+conexiones-allow\.json)"/)![1]!;
+  const file = JSON.parse(readFileSync(allowPath, "utf8")) as { servers: Record<string, string[]> };
+  assert.ok(file.servers.github!.includes("get_pull_request"));
+  assert.ok(!file.servers.github!.includes("create_issue"), "writes stay off");
+  run.child.exit(0);
+  await runner.waitForAllRuns();
+  await store.fix((uow) => uow.delete("agentConnections", { agentId: id }));
 });

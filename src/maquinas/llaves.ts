@@ -160,6 +160,12 @@ export async function ponerLlave(db: Db, slug: string, name: unknown, value: unk
     // A tracked env file would put the value in the next commit. Outside a git checkout (no repo), nothing is tracked.
     const git = await (mdeps().exec ?? shellExec)(`git ls-files -- '${file}'`, { cwd: d, timeoutMs: 15_000, env: checkoutEnv() });
     if (git.code === 0 && git.stdout.trim()) throw new MaquinaError("ENV_FILE_TRACKED", W.tracked(file));
+    // PLA-I76-3: untracked is not enough: a file git does not ignore goes out with the next `git add -A`. Inside a
+    // checkout the file must be ignored (check-ignore exits 0); 1 means git would pick it up.
+    if (git.code === 0) {
+      const ignored = await (mdeps().exec ?? shellExec)(`git check-ignore -q -- '${file}'`, { cwd: d, timeoutMs: 15_000, env: checkoutEnv() });
+      if (ignored.code === 1) throw new MaquinaError("ENV_FILE_TRACKED", W.notIgnored(file));
+    }
     const text = existsSync(full) ? readFileSync(full, "utf8") : "";
     const next = withEnvValue(text, name, value);
     if (parseEnv(next).get(name) !== value) throw new MaquinaError("VALUE_NOT_WRITABLE", W.unreadable);
@@ -191,6 +197,7 @@ const LLAVE_WORDS = defineWords({
     noDir: "No encuentro la copia de prueba ni el repositorio en esta máquina.",
     badFile: "Ese archivo no es de valores locales.",
     tracked: (f: string) => `${f} está en git: el valor se subiría con el próximo commit. Sácalo de git primero.`,
+    notIgnored: (f: string) => `git no ignora ${f}: el valor se subiría con el próximo commit. Agrégalo a .gitignore primero.`,
     unreadable: "Ese valor no se puede guardar tal cual; ponlo a mano en el archivo.",
     writeFailed: (f: string) => `No pude escribir ${f}.`,
   },
@@ -202,6 +209,7 @@ const LLAVE_WORDS = defineWords({
     noDir: "Neither the test copy nor the repository is on this machine.",
     badFile: "That file is not for local values.",
     tracked: (f: string) => `${f} is in git: the value would go out with the next commit. Take it out of git first.`,
+    notIgnored: (f: string) => `git does not ignore ${f}: the value would go out with the next commit. Add it to .gitignore first.`,
     unreadable: "That value cannot be saved as it is; put it in the file by hand.",
     writeFailed: (f: string) => `Could not write ${f}.`,
   },

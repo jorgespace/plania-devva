@@ -20,6 +20,7 @@ pnpm dev     # API on 3738 (tsx watch) + Vite on http://localhost:5173 with hot 
 pnpm build   # typecheck server and UI, then build the SPA into dist/ui
 pnpm start   # serve API, MCP and the built SPA on http://localhost:3737
 pnpm test    # MCP, API, live-event, hooks, seed and backup tests; needs a running devva engine
+pnpm test:critical  # only the files in test/critical.txt: the tests a broken change is most likely to trip
 ```
 
 Port 3737 avoids the 3000 that product repos use. The server only listens on 127.0.0.1.

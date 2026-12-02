@@ -42,7 +42,7 @@ export const FOOTPRINT_INBOX_AFTER_MS = 24 * 3600_000;
 export const MACHINE_INBOX_PROJECT = "machine";
 
 export type InboxGroup = "decisiones" | "pasos" | "limpieza";
-export type InboxKind = "question" | "human_action" | "release" | "footprint" | "lease" | "assign";
+export type InboxKind = "question" | "human_action" | "release" | "footprint" | "lease" | "assign" | "delivery" | "start_failed";
 export const GROUP_OF: Record<InboxKind, InboxGroup> = {
   question: "decisiones",
   human_action: "pasos",
@@ -50,6 +50,9 @@ export const GROUP_OF: Record<InboxKind, InboxGroup> = {
   footprint: "limpieza",
   lease: "limpieza",
   assign: "limpieza",
+  // PLA-I82-22: get_inbox only (src/mcp/inbox-turns.ts).
+  delivery: "pasos",
+  start_failed: "pasos",
 };
 
 // A past lease stays in limpieza for a day, or until someone claims the ticket again.

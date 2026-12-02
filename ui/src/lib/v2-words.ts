@@ -39,7 +39,10 @@ export const V2_WORDS = defineWords({
     started: (n: number) => `Empezó · ${n1(n, "paso", "pasos")} en marcha`,
     youChange: "Lo cambias · el pedido volvió a la caja",
     canceled: "Cancelado",
+    // PLA-197.
+    dismissed: "Descartado · nadie fue avisado",
     changesAsked: "Cambios pedidos · vuelve al equipo",
+    conflictBack: "Se está poniendo al día: choca con lo último que aceptaste. Taller la junta con eso y te llega otra vez.",
     kindPointer: { question: "↑ Responder en Te toca", proposal: "↑ Decidir en Te toca", step: "↑ Un paso tuyo en Te toca", release: "↑ Listo para publicar en Te toca" } as ByKey,
     decidePointer: "↑ Decidir en Te toca",
     // paceText, calendarBar, rumboText
@@ -166,7 +169,9 @@ export const V2_WORDS = defineWords({
     started: (n: number) => `Started · ${n1(n, "step", "steps")} under way`,
     youChange: "You change it · the request went back to the box",
     canceled: "Canceled",
+    dismissed: "Dismissed · nobody was told",
     changesAsked: "Changes asked for · back to the team",
+    conflictBack: "Being brought up to date: it clashes with the last thing you accepted. Taller merges it with that and it reaches you again.",
     kindPointer: { question: "↑ Answer in Your turn", proposal: "↑ Decide in Your turn", step: "↑ A step of yours in Your turn", release: "↑ Ready to publish in Your turn" },
     decidePointer: "↑ Decide in Your turn",
     due: (date: string) => ` · due ${date}`,

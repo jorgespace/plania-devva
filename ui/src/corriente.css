@@ -402,6 +402,9 @@ button.cor-row { width: 100%; text-align: left; background: transparent; border-
 .cor-pend-auto > p { flex-basis: 100%; font-size: 13px; color: var(--cor-muted); }
 .cor-hold { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(255, 122, 122, 0.4); color: var(--cor-red); font-size: 13px; }
 .cor-hold.wait { border-color: var(--cor-line-strong); color: var(--cor-body); }
+/* PLA-I82-30: a photo that did not come out leads the delivery, its retake beside it. */
+.cor-photo-fail { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(255, 122, 122, 0.4); font-size: 13px; }
+.cor-photo-fail .cor-state { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .cor-opts { display: flex; flex-wrap: wrap; gap: 8px; }
 .cor-opts .cor-opt { white-space: normal; text-align: left; max-width: 100%; }
 .cor-opts .cor-opt small { font-family: var(--cor-mono); font-size: 10.5px !important; color: var(--cor-violet-3); margin-left: 6px; }
@@ -428,6 +431,17 @@ button.cor-row { width: 100%; text-align: left; background: transparent; border-
 .cor-entrega-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .cor-entrega-side { flex: 0 0 320px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; padding-right: 2px; }
 .cor-entrega-side .cor-pend-auto { padding-top: 0; border-top: 0; gap: 0 22px; }
+/* PLA-I82-16 (guided test 4): at 390-430 px the 320 px side column left the main one a few pixels: «Te toca» broke one
+   word per line and a decision's card (Te toca, Entrega) had no room to show. Below 900 px the side goes under. */
+@media (max-width: 899px) {
+  .cor-tetoca, .cor-entrega { flex-direction: column; gap: 24px; overflow-y: auto; }
+  .cor-tetoca { padding: 16px 16px 24px; }
+  .cor-tetoca-side, .cor-entrega-side { flex: none; width: 100%; overflow-y: visible; }
+  .cor-tetoca h1 { font-size: 28px; overflow-wrap: anywhere; }
+  .cor-pend { min-width: 0; padding: 16px; }
+  .cor-pend-title { overflow-wrap: anywhere; }
+  .cor-pend-shots { flex: 1 1 100%; min-width: 0; }
+}
 .cor-entrega-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .cor-entrega-head h2 { font-size: 22px; font-weight: 500; letter-spacing: -0.02em; }
 .cor-entrega-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
@@ -593,17 +607,6 @@ button.cor-row { width: 100%; text-align: left; background: transparent; border-
 .cor-bbar-text b { font-weight: 500; }
 .cor-pbody:has(.cor-board) { padding-top: 0; }
 
-.cor-paso { display: flex; gap: 40px; }
-.cor-paso-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-.cor-paso-main section ul { border-top: 1px solid var(--cor-line); margin-top: 8px; }
-.cor-paso-main .cor-row { gap: 18px; padding: 0; font-size: 14px; }
-.cor-paso-main .cor-row .cor-state { width: 76px; flex: none; }
-.cor-paso-two { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
-.cor-initcard { flex: 0 0 340px; align-self: flex-start; display: flex; flex-direction: column; gap: 8px; padding: 18px 20px; }
-.cor-initcard ul { display: flex; flex-direction: column; border-top: 1px solid var(--cor-line); }
-.cor-initcard .cor-row { gap: 12px; padding: 0 8px; font-size: 13.5px; }
-.cor-initcard .cor-row[aria-current="true"] { box-shadow: inset 2px 0 0 var(--cor-violet-2); background: rgba(139, 92, 246, 0.06); }
-
 .cor-equipo { display: flex; gap: 32px; }
 .cor-equipo-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .cor-litcard { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px; }
@@ -752,6 +755,41 @@ a.cor-ficha-paso:hover { background: rgba(255, 255, 255, 0.03); }
 .cor-ficha-nota textarea { resize: none; min-height: 72px; padding-top: 10px; }
 .cor-ficha-nota .cor-acts { justify-content: flex-end; }
 .cor-ficha-nota .cor-images { border: 0; padding: 0; }
+
+/* PLA-209: a step in the ficha's frame. The rail: the six stations it goes through, the water up to where it is. */
+.cor-pf-rail { position: relative; height: 84px; flex: none; margin: 4px 20px 0; }
+.cor-pf-bed, .cor-pf-water { position: absolute; top: 22px; height: 6px; margin-top: -3px; border-radius: 3px; }
+.cor-pf-bed { background: rgba(255, 255, 255, 0.055); }
+.cor-pf-water { background: linear-gradient(90deg, rgba(139, 92, 246, 0.5), rgba(167, 139, 250, 0.85)); box-shadow: 0 0 20px rgba(139, 92, 246, 0.35); }
+.cor-pf-rail .cor-pf-mk { top: 22px; }
+.cor-pf-stations { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.cor-pf-st { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 38px 6px 0; min-width: 0; text-align: center; }
+.cor-pf-dot { position: absolute; top: 22px; left: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: #3a3a44; box-shadow: 0 0 0 3px var(--cor-surface); }
+.cor-pf-st.done .cor-pf-dot { background: #fff; }
+.cor-pf-st.here .cor-pf-dot { visibility: hidden; }
+.cor-pf-st[data-station="hecho"].done .cor-pf-dot { background: var(--cor-green); box-shadow: 0 0 0 3px var(--cor-surface), 0 0 14px 2px rgba(110, 231, 160, 0.45); }
+.cor-pf-st b { font-size: 13.5px; font-weight: 500; color: var(--cor-text); white-space: nowrap; }
+.cor-pf-st.todo b { color: #8a8a96; }
+.cor-ficha-who.bad { color: var(--cor-red); }
+.cor-pf-tabs { display: flex; gap: 2px; margin: 2px 20px 0; flex: none; overflow-x: auto; }
+.cor-pf-tab { position: relative; z-index: 1; margin-bottom: -1px; min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 10px 10px 0 0; background: transparent; color: var(--cor-body); font: inherit; font-size: 13.5px; white-space: nowrap; }
+.cor-pf-tab:hover { background: rgba(255, 255, 255, 0.03); }
+.cor-pf-tab[aria-selected="true"] { border-color: rgba(167, 139, 250, 0.5); background: var(--cor-raised); color: var(--cor-text); }
+.cor-pf-count { font-family: var(--cor-mono); font-size: 11px; letter-spacing: 0.04em; color: var(--cor-muted); }
+.cor-pf-panel { flex: 1 1 auto; min-height: 150px; }
+.cor-pf-rows li { align-items: flex-start; padding: 8px 6px; }
+.cor-pf-rows li .cor-state { margin-top: 1px; }
+.cor-pf-rows li:has(> .cor-pf-link) { padding: 0; }
+.cor-pf-wrap { white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
+.cor-pf-day { flex: 0 0 64px; padding-top: 2px; }
+.cor-pf-rows li > .cor-cap:last-child:not(:first-child) { flex: none; padding-top: 2px; }
+.cor-pf-link { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 6px; color: inherit; text-decoration: none; }
+.cor-pf-link:hover { background: rgba(255, 255, 255, 0.03); }
+.cor-pf-link .cor-state { flex: 0 0 96px; }
+.cor-pf-parent { display: inline-flex; align-items: center; min-height: 44px; margin: -12px 0; color: var(--cor-text); text-decoration: underline dotted rgba(255, 255, 255, 0.35); text-underline-offset: 3px; }
+.cor-pf-parent:hover { text-decoration-style: solid; }
+.cor-pf-panel .cor-trabajo { border: 0; padding: 0; }
+.cor-ficha-ahora.done .cor-ficha-gl { border-color: var(--cor-green); }
 
 .cor-ficha-ahora { display: flex; align-items: center; gap: 12px; min-height: 62px; margin-top: 10px; padding: 8px 14px 8px 22px; border-top: 1px solid var(--cor-line); border-radius: 0 0 13px 13px; flex: none; }
 .cor-ficha-ahora.you { border-top-color: rgba(255, 180, 84, 0.4); background: linear-gradient(180deg, rgba(255, 180, 84, 0.08), rgba(255, 180, 84, 0.02)); }
@@ -907,7 +945,10 @@ a.cor-prrow:hover { background: rgba(255, 255, 255, 0.03); }
 .cor-hoja-two > label { min-width: 0; }
 .cor-hoja-two > label > .cor-input { min-width: 0; width: 100%; }
 @media (max-width: 639px) { .cor-hoja-two { flex-direction: column; } }
-/* NEWPROJ-3: «¿Dónde está su código?» in the sheet Nuevo proyecto. */
+/* NEWPROJ-3: «¿Dónde está su código?» in the sheet Agregar un proyecto (once Nuevo proyecto). */
+.cor-hoja-carpeta { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.cor-hoja-carpeta > .cor-input { flex: 1; min-width: 0; }
+@media (max-width: 639px) { .cor-hoja-carpeta { flex-direction: column; align-items: stretch; } }
 .cor-hoja-codigo { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .cor-hoja-codigo legend { padding: 0; margin-bottom: 6px; }
 .cor-hoja-one { display: flex; flex-direction: column; gap: 6px; }
@@ -927,6 +968,22 @@ a.cor-prrow:hover { background: rgba(255, 255, 255, 0.03); }
 .cor-listo-dot.bad { background: var(--cor-red); opacity: 1; }
 .cor-listo-aviso { font-size: 13.5px; color: var(--cor-amber); }
 .cor-listo-mas > summary { cursor: pointer; margin-bottom: 8px; }
+/* A missing item's way to Ajustes sits under its sentence, at the left, not centred on a row of its own. */
+.cor-listo-body > .cor-btn.link { align-self: flex-start; min-height: 32px; margin-top: 2px; }
+/* The added project's sheet in three sections (components/listo.tsx ListoSecciones). */
+.cor-listo-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.cor-listo-tabs .cor-opt { min-height: 36px; }
+.cor-listo-resumen { display: flex; flex-direction: column; gap: 12px; }
+.cor-listo-veredicto { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--cor-line); }
+.cor-listo-veredicto > .cor-btn.link { min-height: 32px; margin-bottom: 6px; }
+.cor-listo-compacta .cor-listo-item { padding: 6px 0; }
+.cor-listo-compacta .cor-listo-dot { margin-top: 5px; }
+.cor-listo-secciones .cor-listo-body { flex: 1; }
+.cor-listo-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.cor-listo-head > .cor-btn.link { flex: none; min-height: 28px; font-size: 13px; }
+/* The sheet's actions stay at its foot while a long section scrolls (the sheet is the scroller). */
+.cor-hoja:has(.cor-listo-secciones) > .cor-acts { position: sticky; bottom: -20px; margin: 0 -22px -20px; padding: 12px 22px 16px; background: var(--cor-raised); border-top: 1px solid var(--cor-line); }
+.cor-hoja.abajo:has(.cor-listo-secciones) > .cor-acts { bottom: -12px; margin: 0 -16px -12px; padding: 10px 16px 12px; }
 .cor-hoja-what { padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
 .cor-hoja-list .cor-row { gap: 14px; font-size: 13.5px; }
 .cor-hoja-list .cor-key { width: 90px; flex: none; }
@@ -970,6 +1027,9 @@ a.cor-prrow:hover { background: rgba(255, 255, 255, 0.03); }
 .cor-cosa-espera { font-size: 13px; line-height: 1.35; color: var(--cor-body); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* PLA-I3-3: a Te toca row shares its column with the lever's button, so its sentence may take a third line. */
 .cor-cosa.you .cor-cosa-espera { -webkit-line-clamp: 3; }
+/* PLA-190: someone works one of its steps while it waits on him: a violet line with a live dot under the sentence. */
+.cor-cosa-trabaja { display: flex; align-items: baseline; gap: 7px; font-size: 12.5px; line-height: 1.35; color: var(--cor-violet-3); min-width: 0; }
+.cor-cosa-trabaja::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; transform: translateY(-1px); }
 /* PLA-I3-3: a title takes two lines instead of an ellipsis; the token line sits under it. */
 .cor-cosa-t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; overflow-wrap: anywhere; }
 .cor-tokens { display: inline-flex; align-items: center; gap: 6px; font-family: var(--cor-mono); font-size: 10.5px; color: var(--cor-muted); }
@@ -1033,14 +1093,8 @@ a.cor-prrow:hover { background: rgba(255, 255, 255, 0.03); }
 .cor-cosa-nm.row { justify-content: flex-start; }
 .cor-cosa[data-grupo="fila"] { min-height: 48px; }
 .cor-todo-err .cor-empty { flex-direction: row; justify-content: flex-start; gap: 16px; text-align: left; }
-/* PLA-I64-3: the sentence and the pulse. */
+/* PLA-I64-3: the pulse (PLA-I77-5: the sentence beside it is gone). */
 .cor-cabeza { display: flex; align-items: flex-start; justify-content: space-between; gap: 32px; padding: 16px 0 12px; }
-.cor-frase { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.cor-frase-h { display: flex; flex-direction: column; font-size: 28px; line-height: 1.15; font-weight: 600; letter-spacing: -0.02em; }
-/* PLA-I3-2: the sentence at the page's title size. */
-.cor-frase-h.cor-h1 { font-size: clamp(34px, 3.7vw, 52px); line-height: 1.06; font-weight: 500; letter-spacing: -0.035em; text-wrap: balance; }
-.cor-frase-h .amber { color: var(--cor-amber); }
-.cor-frase-falta { font-size: 14px; color: var(--cor-body); max-width: 860px; }
 .cor-pulso { flex: none; margin: 0; display: flex; align-items: flex-end; gap: 18px; min-width: 200px; }
 .cor-pulso-n { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; padding-bottom: 18px; }
 .cor-pulso-n .cor-label { max-width: 110px; text-align: right; line-height: 1.35; }
@@ -1051,17 +1105,12 @@ a.cor-prrow:hover { background: rgba(255, 255, 255, 0.03); }
 .cor-pulso-bars i.hoy { background: var(--cor-violet-4); box-shadow: 0 0 12px 2px rgba(139, 92, 246, 0.7); }
 .cor-pulso-ends { display: flex; justify-content: space-between; width: 100%; font-family: var(--cor-mono); font-size: 10.5px; color: var(--cor-muted); }
 @media (max-width: 900px) { .cor-cabeza { flex-direction: column; } .cor-pulso-n { align-items: flex-start; } .cor-pulso-n .cor-label { text-align: left; } }
-/* PLA-I3-2: the meta line above the sentence; Reanudar under it while paused. */
-.cor-pmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-width: 0; font-size: 13.5px; color: var(--cor-body); }
-.cor-pmeta .cor-btn.link { min-height: 32px; }
-.cor-reanudar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 6px; }
 /* PLA-I64-4: the lever on a row. */
 .cor-palanca { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 260px; }
 .cor-palanca-btns { display: flex; align-items: center; gap: 8px; }
 .cor-palanca .cor-state.bad { font-size: 12.5px; text-align: right; }
 .cor-palanca .cor-ajuste { width: 260px; }
 /* PLA-I64-5: the empty project, Pedir at the foot of the list, Pausar or Reanudar in the bar. */
-.cor-frase-h .sub { color: var(--cor-muted); }
 .cor-cosa.ghost { min-height: 96px; margin: 10px -12px 6px; padding: 0 12px; border: 1px dashed rgba(255, 255, 255, 0.18); border-radius: 14px; }
 .cor-cosa.ghost:hover { background: none; }
 .cor-vacio-plan { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 14px 0; border-top: 1px solid var(--cor-line); }
@@ -2930,7 +2979,126 @@ button.cq-bar:hover { background: rgba(255, 255, 255, 0.03); }
 .rv-note { margin-top: 4px !important; color: var(--cq-faint, #5b5b66); }
 .rv-detail pre { margin: 6px 0 0; max-height: 160px; overflow: auto; font-size: 11.5px; line-height: 1.45; background: var(--cq-deep, #08080b); border-radius: 10px; padding: 8px 10px; white-space: pre-wrap; word-break: break-word; }
 .cor-build-warn { display: block; margin-top: 4px; color: var(--cor-amber); font-size: 12.5px; }
+/* PLA-I82-12: what «Constrúyelo» carries: size, migration, the decisions taken for him. */
+.cor-build-facts { display: block; margin-top: 4px; color: var(--cor-body); font-size: 12.5px; }
+.cor-build-assumed { display: grid; gap: 2px; margin-top: 6px; font-size: 12.5px; color: var(--cor-body); }
+.cor-build-assumed-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.cor-build-assumed-row > .cor-ellipsis { min-width: 0; }
 
+
+/* PLA-195: a migration held at Publicar, in words: a «te toca» card that wraps inside the sheet (no horizontal scroll). */
+.cor-migra { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; min-width: 0; text-align: left; }
+.cor-migra-head { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 600; color: var(--cor-amber); }
+.cor-migra .cor-text { margin: 0; }
+.cor-migra-file-block { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cor-migra-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; line-height: 1.45; color: var(--cor-text); overflow-wrap: anywhere; }
+.cor-migra-list.quiet { color: var(--cor-muted); font-size: 13px; }
+.cor-migra-also { margin: 2px 0 0; font-size: 12.5px; color: var(--cor-muted); }
+.cor-migra-tech > summary { cursor: pointer; font-size: 12.5px; color: var(--cor-muted); width: fit-content; }
+.cor-migra-tech[open] > summary { margin-bottom: 6px; }
+.cor-migra-file { margin: 0 0 4px; font-family: var(--cor-mono); font-size: 11px; color: var(--cor-muted); overflow-wrap: anywhere; }
+.cor-migra-sql { margin: 0; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.3); font-family: var(--cor-mono); font-size: 11px; line-height: 1.5; color: var(--cor-body); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cor-migra-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.cor-migra-fail { font-size: 12.5px; color: var(--cor-red); }
+.cor-migra-note { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--cor-muted); }
+.cor-migra-acts > .cor-btn { max-width: 100%; height: auto; min-height: 44px; white-space: normal; text-align: center; }
+
+/* PLA-I80-1: El mando, the one action menu (components/corriente/mando.tsx). It opens in a portal on <body>, so it
+   carries .cor-portal's tokens; 44px targets for every control in it. While open it sits above the toasts (sonner's
+   999999999): a toast from the last action must not cover the menu's foot. */
+.cor-mando { z-index: 1000000000; width: 360px; max-width: calc(100vw - 24px); max-height: min(640px, var(--radix-popover-content-available-height, calc(100svh - 24px))); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; background: var(--cor-raised); border: 1px solid var(--cor-line-strong); border-radius: 16px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65); font-family: var(--cor-sans); font-size: 14px; color: var(--cor-text); }
+.cor-mando:focus-visible { outline: 2px solid var(--cor-violet); outline-offset: 2px; }
+.cor-mando-head { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px 14px; border-bottom: 1px solid var(--cor-line); }
+.cor-mando-title { font-size: 15px; font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cor-mando-pad { padding: 16px 18px; margin: 0; }
+.cor-mando-body { display: flex; flex-direction: column; gap: 4px; padding: 10px 8px; }
+.cor-mando-sec { display: flex; flex-direction: column; gap: 8px; padding: 4px 10px 10px; }
+.cor-mando-now { color: var(--cor-body); letter-spacing: 0; text-transform: none; }
+.cor-mando-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.cor-mando-chip { min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.14); background: none; color: var(--cor-body); font: 500 13px var(--cor-sans); cursor: pointer; }
+.cor-mando-chip.mono { font-family: var(--cor-mono); min-width: 52px; }
+.cor-mando-chip:not([aria-disabled="true"]):not(:disabled):hover { border-color: rgba(255, 255, 255, 0.3); color: var(--cor-text); }
+.cor-mando-chip[aria-pressed="true"] { background: rgba(139, 92, 246, 0.22); border-color: var(--cor-violet); color: var(--cor-text); }
+.cor-mando-chip[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.cor-mando-chip:focus-visible, .cor-mando-item:focus-visible, .cor-mando-dots:focus-visible, .cor-mando-input:focus-visible { outline: 2px solid var(--cor-violet); outline-offset: 2px; }
+.cor-mando-why { display: block; font-size: 12px; line-height: 1.4; color: var(--cor-muted); font-weight: 400; }
+.cor-mando-list { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--cor-line); padding-top: 6px; }
+.cor-mando-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--cor-text); font: 500 14px var(--cor-sans); text-align: left; cursor: pointer; }
+.cor-mando-item:not([aria-disabled="true"]):hover { background: rgba(255, 255, 255, 0.06); }
+.cor-mando-item[aria-disabled="true"] { cursor: not-allowed; color: var(--cor-muted); }
+.cor-mando-item.danger { color: #ff9a9a; }
+.cor-mando-item-t { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.cor-mando-item kbd { margin-left: auto; font: 500 11px var(--cor-mono); color: var(--cor-muted); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 5px; padding: 1px 6px; }
+.cor-mando-item.danger kbd { color: #ff9a9a; border-color: rgba(255, 122, 122, 0.4); }
+.cor-mando-form { gap: 12px; padding: 16px 18px; }
+.cor-mando-sub { font-size: 15px; font-weight: 600; }
+.cor-mando-line { margin: 0; font-size: 13px; line-height: 1.5; color: var(--cor-body); }
+.cor-mando-hint { font-size: 12px; color: var(--cor-muted); }
+.cor-mando-input { height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 10px; border: 1px solid var(--cor-line-strong); background: var(--cor-surface); color: var(--cor-text); font: 400 14px var(--cor-sans); }
+.cor-mando-input::placeholder { color: var(--cor-muted); }
+.cor-mando-foot { display: flex; gap: 8px; justify-content: flex-end; }
+.cor-mando-foot .cor-btn.danger { background: var(--cor-red); border-color: var(--cor-red); color: #1a0707; font-weight: 600; }
+.cor-mando-foot .cor-btn.danger:not(:disabled):hover { background: #ff9090; }
+/* The triggers: a 36px «⋯» on a row or a step, «Acciones» in the ficha's head. */
+.cor-mando-dots { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 9px; border: 1px solid var(--cor-line-strong); background: transparent; color: var(--cor-body); cursor: pointer; }
+.cor-mando-dots:hover, .cor-mando-dots[data-state="open"] { border-color: rgba(139, 92, 246, 0.55); background: rgba(139, 92, 246, 0.12); color: var(--cor-violet-4); }
+.cor-mando-label { border-color: var(--cor-line-strong); color: var(--cor-text); }
+.cor-mando-label[data-state="open"] { border-color: var(--cor-violet); background: rgba(139, 92, 246, 0.2); }
+.cor-ficha-pasos li.con-mando { display: flex; align-items: center; gap: 6px; }
+.cor-ficha-pasos li.con-mando > .cor-ficha-paso { flex: 1 1 auto; }
+/* PLA-I80-1: a row's lever and its «⋯» stay together on the right; the words beside them take what is left. */
+.cor-cosa-acts { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
+.cor-cosa-acts > .cor-palanca { flex-shrink: 1; }
+
+/* PLA-I80-2: several at once. A checkbox at each row's left edge (the list makes room for it, the head too, so the
+   columns stay in line), and the bar that sticks to the foot of the list while anything is chosen. */
+.cor-todo-list.elegir .cor-cosa-head, .cor-todo-list.elegir .cor-cosa { padding-left: 36px; }
+.cor-elegir { position: absolute; left: 6px; top: 50%; width: 24px; height: 24px; margin: -12px 0 0; appearance: none; border-radius: 6px; border: 1.5px solid rgba(255, 255, 255, 0.28); background: transparent; cursor: pointer; }
+.cor-elegir::after { content: ""; position: absolute; inset: 0; margin: auto; width: 6px; height: 11px; border: solid var(--cor-bg); border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg); opacity: 0; }
+.cor-elegir:checked { background: var(--cor-violet); border-color: var(--cor-violet); }
+.cor-elegir:checked::after { opacity: 1; }
+.cor-elegir:hover { border-color: rgba(255, 255, 255, 0.5); }
+.cor-elegir:focus-visible { outline: 2px solid var(--cor-violet); outline-offset: 2px; }
+.cor-cosa.elegida { background: rgba(139, 92, 246, 0.1); }
+.cor-barra-wrap { position: sticky; bottom: 8px; z-index: 30; display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 16px; pointer-events: none; }
+.cor-barra-wrap > * { pointer-events: auto; }
+.cor-barra { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 18px; background: var(--cor-raised); border: 1px solid var(--cor-line-strong); border-radius: 14px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); }
+.cor-barra-n { font-size: 14px; font-weight: 600; margin-right: 6px; white-space: nowrap; }
+.cor-barra .cor-btn.danger.on { background: rgba(255, 122, 122, 0.12); }
+.cor-barra-panel, .cor-barra-fallo { width: min(560px, 100%); box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; background: var(--cor-raised); border: 1px solid var(--cor-line-strong); border-radius: 16px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65); }
+.cor-barra-lista, .cor-barra-fallo ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--cor-body); max-height: 160px; overflow-y: auto; }
+.cor-barra-lista li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cor-barra-t { color: var(--cor-text); }
+.cor-barra-fallo { border-color: rgba(255, 122, 122, 0.45); }
+.cor-barra-fallo b { font-size: 14px; }
+.cor-barra-fallo .cor-btn { align-self: flex-end; }
+.cor-barra-prio { width: auto; padding: 10px; }
+/* On a phone the list is cards: choosing several stays a desktop thing (the menu on each card still works). */
+@media (max-width: 639px) {
+  .cor-todo-list.elegir .cor-cosa-head, .cor-todo-list.elegir .cor-cosa { padding-left: 0; }
+  .cor-elegir, .cor-barra-wrap { display: none; }
+}
+
+/* PLA-I80-3: the old list's row and sheet show the status and El mando's «⋯» side by side. */
+.cor-mando-host { display: inline-flex; align-items: center; gap: 8px; color: inherit; }
+
+/* PLA-I80-3: the editing forms in El mando: a summary area, a date, a select, what a step waits for. */
+.cor-mando-input { color-scheme: dark; }
+.cor-mando-input.area { height: auto; min-height: 76px; padding: 10px 12px; line-height: 1.45; resize: vertical; }
+select.cor-mando-input { min-width: 0; flex: 1 1 auto; }
+.cor-mando-row { display: flex; gap: 8px; align-items: center; }
+.cor-mando-waits { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.cor-mando-waits .cor-key { white-space: nowrap; }
+.cor-mando-waits li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 4px 0 10px; border: 1px solid var(--cor-line-strong); border-radius: 10px; font-size: 13px; }
+.cor-mando-wait-t { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--cor-body); }
+.cor-mando-x { width: 36px; height: 36px; border: 0; border-radius: 8px; background: none; color: var(--cor-muted); font-size: 18px; cursor: pointer; }
+.cor-mando-x:hover { color: var(--cor-text); background: rgba(255, 255, 255, 0.06); }
+.cor-mando-x:focus-visible { outline: 2px solid var(--cor-violet); outline-offset: 2px; }
+
+/* PLA-215: the owner waives an open Done when item from the step card. */
+.cor-pf-eximir { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.cor-pf-eximir-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; width: 100%; padding-top: 4px; }
+.cor-pf-eximir-form input { flex: 1 1 200px; min-width: 0; font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--cor-line, rgba(255,255,255,.18)); background: transparent; color: inherit; }
 
 /* ---- PLA-I3-7 «La página del proyecto en el teléfono». Everything that changes the layout lives in the 639 px rule
    below; above it these pieces are not drawn (the steps control, the Pedir chip, the send arrow, the pulse's line). */
@@ -2997,8 +3165,6 @@ button.cq-bar:hover { background: rgba(255, 255, 255, 0.03); }
   .cor-todo-scroll { flex: 1 0 auto; overflow: visible; }
   /* The head: the sentence at 34 px; the pulse as one small line. */
   .cor-cabeza { gap: 10px; padding: 14px 0 12px; }
-  .cor-frase-h.cor-h1 { font-size: 34px; line-height: 1.08; overflow-wrap: anywhere; }
-  .cor-pmeta .cor-btn.link { min-height: 44px; }
   .cor-pulso { min-width: 0; }
   .cor-pulso-n, .cor-pulso-chart { display: none; }
   .cor-pulso-line { display: block; }

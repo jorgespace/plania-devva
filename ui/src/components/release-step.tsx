@@ -3,6 +3,7 @@
 // and the command the owner runs. The row goes away on its own once the poller sees `into` contain `from`.
 // 2.13: in merge mode the command gives way to "Lanzar": a confirm sheet repeats the plan and the
 // server merges a PR from → into with a merge commit (gh pr merge --merge) as the owner.
+import { refreshAfter } from "@/lib/refresco";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
@@ -17,6 +18,7 @@ import { waitText } from "@/lib/inbox";
 import type { InboxItem, ReleasePlan, ShipBlock } from "@/lib/types";
 import { getLanguage, words, type Language } from "@/lib/i18n";
 import { RELEASE } from "@/lib/release-words";
+import { HOJAS_WORDS } from "@/lib/hojas-words";
 
 type ReleaseWords = (typeof RELEASE)["es"];
 
@@ -46,6 +48,7 @@ function shipError(e: unknown, w: ReleaseWords): string {
 
 function ShipButton({ item, plan }: { item: InboxItem; plan: ReleasePlan }) {
   const [open, setOpen] = useState(false);
+  const [alertsSeen, setAlertsSeen] = useState(false);
   const queryClient = useQueryClient();
   const w = words(RELEASE);
   const ship = useMutation({
@@ -54,10 +57,8 @@ function ShipButton({ item, plan }: { item: InboxItem; plan: ReleasePlan }) {
       toast(w.merged(plan.from.branch, plan.into.branch, out.merge_sha.slice(0, 7)));
       setOpen(false);
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ["inbox"] });
-      void queryClient.invalidateQueries({ queryKey: ["projects"] });
-    },
+    // PLA-I82-20: the same reads as Publicar on La corriente.
+    onSettled: () => void refreshAfter(queryClient, "publicar", item.project),
   });
   const reason = plan.ship.reason;
   return (
@@ -103,6 +104,19 @@ function ShipButton({ item, plan }: { item: InboxItem; plan: ReleasePlan }) {
                 {w.migrationsLine(plan.migrations.length, plan.migrations.join(", "), plan.into.branch, plan.env)}
               </p>
             )}
+            {plan.alerts && (
+              <div className="grid gap-2 rounded-lg border border-amber-500/40 px-3 py-2" data-publish-alerts={plan.alerts.critical + plan.alerts.high}>
+                <p>
+                  {words(HOJAS_WORDS).alertsWarn(plan.alerts.critical, plan.alerts.high)}{" "}
+                  <a className="underline" href={plan.alerts.url} target="_blank" rel="noreferrer">
+                    {words(HOJAS_WORDS).alertsSee}
+                  </a>
+                </p>
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={alertsSeen} onChange={(e) => setAlertsSeen(e.target.checked)} /> {words(HOJAS_WORDS).alertsOk}
+                </label>
+              </div>
+            )}
             {ship.isError && (
               <p role="alert" className="rounded-lg border border-destructive/40 px-3 py-2 text-destructive">
                 {shipError(ship.error, w)}
@@ -113,7 +127,7 @@ function ShipButton({ item, plan }: { item: InboxItem; plan: ReleasePlan }) {
             <Button variant="outline" className="h-11 sm:h-9" onClick={() => setOpen(false)} disabled={ship.isPending}>
               {w.cancel}
             </Button>
-            <Button className="h-11 sm:h-9" onClick={() => ship.mutate()} disabled={ship.isPending}>
+            <Button className="h-11 sm:h-9" onClick={() => ship.mutate()} disabled={ship.isPending || (!!plan.alerts && !alertsSeen)}>
               {ship.isPending ? w.releasing : w.releaseN(plan.tickets.length)}
             </Button>
           </SheetFooter>

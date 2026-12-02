@@ -98,14 +98,15 @@ export async function autoVerdict(db: Db, p: Project, d: Decision, deps: { git?:
 }
 
 // What the floor shows under the switch: whether it is on, and why the oldest waiting delivery was not accepted.
-export type AutoAccept = { on: boolean; hold: string | null; invisible?: boolean };
+// PLA-I82-13: modulo, one review per module: the card says steps go to the test copy on their photos.
+export type AutoAccept = { on: boolean; hold: string | null; invisible?: boolean; modulo?: boolean };
 export async function autoAcceptOf(db: Db, p: Project, decisions: Decision[]): Promise<AutoAccept> {
   const on = !!p.settings.auto_accept;
   const invisible = !!p.settings.auto_accept_invisible;
   const modulo = velocidadOf(p.settings).revision === "por_modulo";
   if (!on && !invisible && !modulo) return { on, hold: null };
   const d = decisions.filter((x) => x.project === p.slug && x.kind === "pr" && pending(x)).sort((a, b) => a.at.localeCompare(b.at))[0];
-  return { on, hold: d ? await autoVerdict(db, p, d) : null, ...(invisible ? { invisible } : {}) };
+  return { on, hold: d ? await autoVerdict(db, p, d) : null, ...(invisible ? { invisible } : {}), ...(modulo ? { modulo } : {}) };
 }
 
 // One pass over the projects with the switch on. Called from the heartbeat tick; never throws for one delivery.

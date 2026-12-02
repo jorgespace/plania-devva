@@ -289,7 +289,10 @@ test("I2-2 #3: after first start a request on a new project starts a run, with n
   assert.ok(spawned.length >= 1, `a run started: ${JSON.stringify(runs)}`);
   assert.ok(!runs.some((r) => /missing env PLANIA_RUNNER_TOKEN/.test(r.summary ?? "")), JSON.stringify(runs));
   const stored = (await store.get("installState", { id: 1 }))!.runnerToken as string;
-  assert.equal(spawned[0]!.env.PLANIA_RUNNER_TOKEN, stored, "the run got the token first start stored");
+  // PLA-I76-1: the stored runner token lets runs start; each run gets its own token, not that one.
+  assert.ok(stored, "first start stored a runner token");
+  assert.match(spawned[0]!.env.PLANIA_RUNNER_TOKEN ?? "", /^pla_/);
+  assert.notEqual(spawned[0]!.env.PLANIA_RUNNER_TOKEN, stored, "the run got its own token");
   // That token opens the MCP like a token issued on /tokens.
   const mcp = await app.request("/mcp", {
     method: "POST",

@@ -311,7 +311,10 @@ export const MARCA_WORDS = defineWords({
       count: (n: number) => (n === 1 ? "1 cambio · un pedido para Taller" : `${n} cambios · un pedido para Taller`),
       cancel: "Cancelar",
       send: "Pedírselo a Taller",
-      sent: (key: string) => `Taller tiene el pedido «Los íconos de la marca» (${key}). Las filas se ponen verdes cuando llega a la rama de inicio.`,
+      // PLA-I82-15: the button while the request is on its way.
+      sending: "Enviando a Taller…",
+      // PLA-I82-8: no ticket key in the owner's words.
+      sent: (_key: string) => `Taller tiene el pedido «Los íconos de la marca». Las filas se ponen verdes cuando llega a la rama de inicio.`,
       loading: "Armando los archivos…",
     },
     extras: {
@@ -456,7 +459,7 @@ export const MARCA_WORDS = defineWords({
       reset: (s: string) => `${s} vuelve a usar el original.`,
       sheet: (s: string) => `Solo ${s}`,
       preview: "así se verá",
-      waits: (s: string, key: string) => `${s} ya tiene su propio ícono. Taller sigue con ${key}: cuando lo aceptes, ponlo en el repo.`,
+      waits: (s: string, _key: string) => `${s} ya tiene su propio ícono. Taller sigue con el pedido de los íconos: cuando lo aceptes, ponlo en el repo.`,
     },
     up: {
       title: (name: string) => `Subir un logo para ${name}`,
@@ -700,7 +703,8 @@ export const MARCA_WORDS = defineWords({
       count: (n: number) => `${n} changes · one request for Taller`,
       cancel: "Cancel",
       send: "Ask Taller",
-      sent: (key: string) => `Taller has the request «The brand's icons» (${key}). The rows turn green when it lands on the start branch.`,
+      sending: "Sending to Taller…",
+      sent: (_key: string) => `Taller has the request «The brand's icons». The rows turn green when it lands on the start branch.`,
       loading: "Making the files…",
     },
     extras: {
@@ -845,7 +849,7 @@ export const MARCA_WORDS = defineWords({
       reset: (s: string) => `${s} uses the original again.`,
       sheet: (s: string) => `${s} only`,
       preview: "how it will look",
-      waits: (s: string, key: string) => `${s} has its own icon. Taller is still on ${key}: once you accept it, put this in the repo.`,
+      waits: (s: string, _key: string) => `${s} has its own icon. Taller is still on the icons request: once you accept it, put this in the repo.`,
     },
     up: {
       title: (name: string) => `Upload a logo for ${name}`,

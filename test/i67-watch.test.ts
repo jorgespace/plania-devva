@@ -260,7 +260,7 @@ test("PLA-I67-5: merging a lesson into a skill writes a new skill version and re
   assert.match(own.skill, /^muestra-siempre-el-estado-vacio/);
 });
 
-test("PLA-I67-5: no run carries more always-on text than the budget, and above it the page proposes consolidating", async () => {
+test("PLA-I67-5: lessons keep a floor past the always-on budget (PLA-I82-26), and above the budget the page proposes consolidating", async () => {
   const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
   const role = `# Prompt: Taller\n${Array.from({ length: 1250 }, (_, i) => `palabra${i}`).join(" ")}`;
   await store.fix((uow) => uow.update("docs", { title: "Prompt: Taller" }, { markdown: role }));
@@ -273,9 +273,13 @@ test("PLA-I67-5: no run carries more always-on text than the budget, and above i
   const kitWords = run.prompt.split("\n").filter((l) => l.startsWith("- plania:")).reduce((n, l) => n + 2 + words(l.replace(/^- plania:\S+ \([^)]*\): /, "")), 0);
   const lessonWords = run.prompt.split("\n").filter((l) => l.startsWith("- Regla")).reduce((n, l) => n + words(l), 0);
   const carried = run.knowledge.filter((k) => k.kind === "lesson").length;
-  assert.ok(carried > 0 && carried < 10, `carried ${carried} of 10`);
-  assert.ok(words(run.seen.rolePrompt!) + kitWords + lessonWords <= watch.ALWAYS_ON_WORDS + 40, "role, manner, skills and lessons stay within the budget");
-  assert.ok(r.budget.used <= r.budget.budget);
+  // PLA-I82-26: the role and manner nearly fill the budget, yet every approved lesson still reaches the run: lessons
+  // keep LESSON_FLOOR_WORDS of room, and only that much past the cap.
+  assert.equal(carried, 10, `carried ${carried} of 10`);
+  assert.ok(lessonWords <= watch.LESSON_FLOOR_WORDS, "lessons stay within their floor");
+  assert.ok(words(run.seen.rolePrompt!) + kitWords + lessonWords <= watch.ALWAYS_ON_WORDS + watch.LESSON_FLOOR_WORDS + 40, "past the budget by the lessons' floor at most");
+  assert.ok(r.budget.used <= r.budget.budget + watch.LESSON_FLOOR_WORDS, "the page counts the lessons' floor too");
+  assert.ok(r.budget.room_for_lessons >= watch.LESSON_FLOOR_WORDS);
 });
 
 test("PLA-I67-5: a lesson unused for 90 days appears as a retirement proposal, and «mantener» starts the clock again", async () => {

@@ -5,6 +5,7 @@
 // folder, and Artist answers with deliver_marks. Plania cleans every SVG, renders it and runs the three pixel tests
 // (src/brand/pixels.ts) before the owner sees it; a mark that fails a test is shown with the reason, not hidden.
 // Using a mark makes it the original (source artist, the owner's choice). No paid service: a normal Artist run.
+import { runActor } from "../runner/run-actor.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -182,7 +183,7 @@ export function marksPrompt(input: { agent: string; project: { slug: string; tit
       : ["Draw 6 marks that are different ideas (a letterform, a geometric shape, a symbol of what the project does), each an app icon: a square SVG with viewBox 0 0 100 100, its own background filling the whole square (a <rect> or a gradient) and the drawing on it."]),
     "Rules: at most 6 shapes, no <text>, no images, no scripts, no external references, two or three colours, strokes 8 or more units wide (they must survive at 16 px), the drawing inside a circle of radius 38 around the centre (Android crops the rest), strong contrast between drawing and background.",
     `Name each mark in two or three words and give its idea in one sentence, both in ${ownerLanguage()}.`,
-    `Finish with exactly one call: deliver_marks {project: "${input.project.slug}", id: "${input.request.id}", marks: [{name, idea, svg}]} with actor session_id ${input.sessionId}. Then stop.`,
+    `Finish with exactly one call: deliver_marks {project: "${input.project.slug}", id: "${input.request.id}", marks: [{name, idea, svg}]} with ${runActor(input.sessionId)}. Then stop.`,
   ]
     .filter(Boolean)
     .join("\n");

@@ -29,9 +29,11 @@ test("NEWPROJ-5: cancel drops a pending run", async () => {
 });
 
 test("NEWPROJ-5: the live stream refreshes the company query on a change", () => {
+  // PLA-I82-21: through lib/refresco.ts, once per window with the rest, and the effect's cleanup drops a pending one.
   const src = readFileSync(new URL("../ui/src/lib/live.tsx", import.meta.url), "utf8");
-  assert.match(src, /coalesce\(\(\) => void queryClient\.invalidateQueries\(\{ queryKey: \["company"\] \}\)/);
   const handler = src.slice(src.indexOf('addEventListener("change"'), src.indexOf("source.onerror"));
-  assert.match(handler, /refreshCompany\(\);/, "the change handler asks for it");
-  assert.match(src, /refreshCompany\.cancel\(\);/, "and the effect's cleanup drops a pending one");
+  assert.match(handler, /refresh\.add\(liveKeys\(event\)\);/, "the change handler asks for it");
+  assert.match(src, /refresh\.cancel\(\);/);
+  const refresco = readFileSync(new URL("../ui/src/lib/refresco.ts", import.meta.url), "utf8");
+  assert.match(refresco, /\["company"\]/);
 });

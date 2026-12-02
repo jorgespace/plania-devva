@@ -42,6 +42,7 @@
 //   PLA-I67-3: …/team/:agent/lessons[/:id[/decide]]: lessons, the teach bar's rule, the owner's verdicts
 //        (src/api/company-oficio-lessons.ts); a proposal also shows in Te toca as kind leccion (id l-<uuid>)
 //   PUT  /api/company/motores  {project, seats?, company?}  PLA-I59-2: the Motores console's save (src/api/company-motores.ts)
+import { entregarPr } from "./entrega-rota.js";
 import { pedirArreglo } from "./deploy-fix.js";
 import { caminoRoutes } from "./company-camino.js";
 import { Hono, type Context } from "hono";
@@ -53,6 +54,10 @@ import { logoBytes, logosRead, refreshLogos } from "../brand/logos.js";
 import { marcaFile, marcaRead } from "../brand/marca.js";
 import { ToolError } from "../mcp/errors.js";
 import { NEW_PROJECT_GOAL_MAX, NEW_PROJECT_NAME_MAX, createProjectFromTemplate } from "../runner/new-project.js";
+import { defaultOpenProjectDeps, defaultPickFolderDeps, openExistingProject, pickFolder, type OpenProjectDeps, type PickFolderDeps } from "../runner/open-project.js";
+import { agregarWords } from "../../ui/src/lib/nuevo-proyecto.js";
+import { fromLoopback } from "../auth/first-start.js";
+import { installLanguage } from "../language.js";
 import { deleteProject } from "../runner/delete-project.js";
 import { defaultRepoCheckDeps, type RepoCheckDeps } from "../runner/repo-check.js";
 import { projectReadiness, type ReadinessDeps } from "../runner/readiness.js";
@@ -68,6 +73,7 @@ import { ideaDecisionRoutes, ideaDespertar, ideaDetail, ideaRespuesta, ideaVisto
 import { frameBytes } from "../pedidos/frames.js";
 import { promptDoc } from "./company-extra.js";
 import { fichaRead, hechoRead, projectDocRead, pulsoRead } from "./company-ficha.js";
+import { panelRead } from "./company-panel.js";
 import { addTeamMember, companyRead, projectRead, serverTiming, type ReadProfile } from "./company-org.js";
 import { setMotores } from "./company-motores.js";
 import { checkMotor } from "../mcp/team.js";
@@ -80,6 +86,7 @@ import { readerOf } from "../store/port.js";
 import { MAX_PACKS, listPacks, packRef, rolePacks, setRolePacks } from "../runner/packs.js";
 import { oficioRead } from "./company-oficio.js";
 import { oficioSkillRoutes } from "./company-oficio-skills.js";
+import { conexionesRoutes } from "./company-conexiones.js";
 import { oficioTrialRoutes } from "./company-oficio-trials.js";
 import { oficioLessonRoutes } from "./company-oficio-lessons.js";
 import { equipoRoutes } from "./company-equipo.js";
@@ -189,6 +196,15 @@ companyRoutes.get("/projects/:slug/pulso", async (c) => {
   try {
     const days = Number(c.req.query("days") ?? 14);
     return c.json(await withDb((db) => pulsoRead(db, c.req.param("slug"), { days: Number.isFinite(days) ? days : 14 })));
+  } catch (e) {
+    return fail(c, e);
+  }
+});
+
+// PLA-I81-4: what the Panel adds to the company read: how long a run of each seat usually takes.
+companyRoutes.get("/projects/:slug/panel", async (c) => {
+  try {
+    return c.json(await withDb((db) => panelRead(db, c.req.param("slug"))));
   } catch (e) {
     return fail(c, e);
   }
@@ -350,7 +366,7 @@ companyRoutes.get("/projects/:slug/hecho", async (c) => {
 // PLA-I35-1 (src/api/company-decisions.ts): act on one Te toca row.
 const DecisionBody = z
   .object({
-    action: z.enum(["elegir", "responder", "hecho", "aplazar", "aceptar", "fusionar", "cambios", "empezar", "cambiar", "cancelar", "despues", "aplicar", "verificar", "aprobar", "once", "rechazar"]), // PLA-I67-3: a lesson
+    action: z.enum(["elegir", "responder", "hecho", "aplazar", "aceptar", "fusionar", "cambios", "empezar", "cambiar", "cancelar", "despues", "aplicar", "verificar", "aprobar", "once", "rechazar", "descartar"]), // PLA-I67-3: a lesson
     option: z.union([z.number().int().min(1).max(20), z.array(z.number().int().min(1).max(20)).min(1).max(5)]).optional(),
     text: z.string().trim().min(1).max(2000).optional(),
     // PLA-I52-6, Devolver a Taller from El Probador: the pins the owner put on the pictures.
@@ -656,6 +672,8 @@ const send = (c: Context, out: object) => {
   return c.json(out);
 };
 companyRoutes.post("/runs/:id/stop", async (c) => send(c, await withDb((db) => stopOneRun(db, c.req.param("id")))));
+// PLA-201: «Entregar así», for a step whose PR is green but whose delivery was refused (src/api/entrega-rota.ts).
+companyRoutes.post("/projects/:slug/tasks/:key/entregar", async (c) => send(c, await withDb((db) => entregarPr(db, c.req.param("slug"), c.req.param("key")))));
 companyRoutes.post("/runs/:id/resume", async (c) => send(c, await withDb((db) => resumeRun(db, c.req.param("id")))));
 companyRoutes.post("/projects/:slug/tasks/:key/note", async (c) => {
   const input = await body(c, z.object({ text: z.string().trim().min(2).max(1000) }).strict());
@@ -685,6 +703,7 @@ companyRoutes.post("/projects/:slug/pedidos/:key/descartar", async (c) => {
 companyRoutes.route("/", ideaDecisionRoutes);
 // PLA-I67-2: the owner's skills and «tu manera» (src/api/company-oficio-skills.ts).
 companyRoutes.route("/", oficioSkillRoutes);
+companyRoutes.route("/", conexionesRoutes);
 // PLA-I67-6: «Traer de un enlace» and «Probar».
 companyRoutes.route("/", oficioTrialRoutes);
 // PLA-I67-3: an agent's lessons (src/api/company-oficio-lessons.ts).
@@ -770,7 +789,47 @@ export const setNewProjectRepoCheck = (d: RepoCheckDeps | null): void => {
   newProjectRepoCheck = d ?? defaultRepoCheckDeps;
 };
 
+// «Agregar un proyecto» with code (src/runner/open-project.ts): a folder here, a GitHub repository cloned with gh, or
+// any repository cloned over SSH. The goal is optional there; crear_rama makes the working branch when it is missing.
+const OpenName = z.string().min(1).max(NEW_PROJECT_NAME_MAX);
+const OpenGoal = z.string().max(NEW_PROJECT_GOAL_MAX).optional();
+const OpenProjectBody = z.discriminatedUnion("origen", [
+  z.object({ origen: z.literal("local"), name: OpenName, goal: OpenGoal, repo_path: z.string().max(500), crear_rama: z.boolean().optional() }).strict(),
+  z.object({ origen: z.literal("nube"), name: OpenName, goal: OpenGoal, repo: z.string().max(300), crear_rama: z.boolean().optional() }).strict(),
+  z.object({ origen: z.literal("ssh"), name: OpenName, goal: OpenGoal, repo: z.string().max(300), crear_rama: z.boolean().optional() }).strict(),
+]);
+
+// The open path's git, gh and filesystem; tests swap them (setOpenProjectDeps).
+let openProjectDeps: OpenProjectDeps = defaultOpenProjectDeps;
+export const setOpenProjectDeps = (d: OpenProjectDeps | null): void => {
+  openProjectDeps = d ?? defaultOpenProjectDeps;
+};
+// The folder window; tests swap it (setPickFolderDeps).
+let pickDeps: PickFolderDeps = defaultPickFolderDeps;
+export const setPickFolderDeps = (d: PickFolderDeps | null): void => {
+  pickDeps = d ?? defaultPickFolderDeps;
+};
+
+const peerAddress = (c: Context): string | undefined => (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket?.remoteAddress;
+
+// The window opens on the machine the server runs on, so only a browser on that same machine may ask (never the phone).
+companyRoutes.post("/carpeta", async (c) => {
+  if (!fromLoopback(peerAddress(c), c.req.raw)) return c.json({ available: false, path: null });
+  return c.json(await pickFolder(agregarWords(installLanguage()).ventanaTitulo, pickDeps));
+});
+
 companyRoutes.post("/projects", async (c) => {
+  const raw = await c.req.raw.clone().json().catch(() => undefined);
+  if (raw && typeof raw === "object" && "origen" in raw) {
+    const open = await body(c, OpenProjectBody);
+    if (open instanceof Response) return open;
+    const out = await withDb((db) => openExistingProject(db, open, openProjectDeps));
+    if ("error" in out) {
+      const { status, ...rest } = out;
+      return c.json(rest, status);
+    }
+    return c.json(out, 201);
+  }
   const input = await body(c, NewProjectBody);
   if (input instanceof Response) return input;
   const out = await withDb((db) => createProjectFromTemplate(db, input, { repoCheck: newProjectRepoCheck, releaseFromScreen: true }));

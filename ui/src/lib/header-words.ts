@@ -4,7 +4,8 @@ import { defineWords } from "./i18n.js";
 export const HEADER_WORDS = defineWords({
   es: {
     company: "Compañía",
-    corriente: "Corriente",
+    // PLA-I81-1: «Panel» is each project's entry now; the view of every project is «Proyectos».
+    corriente: "Proyectos",
     tetoca: "Te toca",
     asistente: "Asistente",
     plomeria: "Plomería",
@@ -17,7 +18,7 @@ export const HEADER_WORDS = defineWords({
   },
   en: {
     company: "Company",
-    corriente: "Corriente",
+    corriente: "Projects",
     tetoca: "Your turn",
     asistente: "Asistente",
     plomeria: "Plomería",

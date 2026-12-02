@@ -92,6 +92,9 @@ export async function retireOrg(db: Db): Promise<{ removed: string[] }> {
       await uow.delete("heartbeatRuns", { agentId: row.id });
       await uow.delete("agentRuns", { agentId: row.id });
       await uow.delete("agentSessions", { agentId: row.id });
+      // PLA-I75: its connections and connection requests cascade with it.
+      await uow.delete("agentConnections", { agentId: row.id });
+      await uow.delete("connectionRequests", { agentId: row.id });
       await uow.delete("agents", { id: row.id });
     });
     removed.push(r.slug);

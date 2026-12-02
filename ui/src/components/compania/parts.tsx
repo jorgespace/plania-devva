@@ -264,7 +264,7 @@ export const StopBody = ({
           <span className="text-muted-foreground">
             {affected.length === 0
               ? w.nothingRuns
-              : affected.map((r) => `${w.runIn(roleWord(r.role), projectTitle(r.project))}${r.ticket ? ` (${r.ticket})` : ""}`).join(" · ") + w.finishStep}
+              : affected.map((r) => w.runIn(roleWord(r.role), projectTitle(r.project))).join(" · ") + w.finishStep}
           </span>
         </li>
         <li className="grid gap-0.5">

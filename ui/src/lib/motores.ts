@@ -17,12 +17,27 @@ export const MOTORES_LIB_WORDS = defineWords({
     effort: { low: "Bajo", medium: "Medio", high: "Alto", xhigh: "Muy alto", max: "Máximo" } as Record<EffortId, string>,
     cli: "Modelo del CLI",
     preset: { rapido: "Rápido", equilibrado: "Equilibrado", fondo: "A fondo", compania: "Como la compañía" } as Record<PresetId, string>,
+    // PLA-I82-18 (guided test 4): each preset says the motors it puts on every seat.
+    presetNote: {
+      rapido: "Haiku · Sonnet en Taller y Artist",
+      equilibrado: "Sonnet · Opus en Taller y Artist",
+      fondo: "Opus muy alto en todos",
+      compania: "cada puesto sigue a la compañía",
+    } as Record<PresetId, string>,
+    presetsLine: (parts: string[]) => `Cambian todos los puestos de este proyecto: ${parts.join(" · ")}.`,
   },
   en: {
     note: { haiku: "Fast and light", sonnet: "Balanced", opus: "The most used today", fable: "Try it on one seat" },
     effort: { low: "Low", medium: "Medium", high: "High", xhigh: "Very high", max: "Max" },
     cli: "The CLI's model",
     preset: { rapido: "Fast", equilibrado: "Balanced", fondo: "Thorough", compania: "Same as the company" },
+    presetNote: {
+      rapido: "Haiku · Sonnet on Taller and Artist",
+      equilibrado: "Sonnet · Opus on Taller and Artist",
+      fondo: "Opus very high on all",
+      compania: "every seat follows the company",
+    },
+    presetsLine: (parts: string[]) => `They change every seat of this project: ${parts.join(" · ")}.`,
   },
 });
 
@@ -132,18 +147,22 @@ export function saveOf(project: string, saved: Draft, draft: Draft): MotoresSave
 
 // ---- presets
 
-const PRESET_NOTE: Partial<Record<PresetId, string>> = { rapido: "Sonnet", fondo: "Opus" };
-export const presetsOf = (language: Language = getLanguage()): { id: PresetId; label: string; note?: string }[] =>
+// PLA-I82-18: every preset says its motors (presetNote), and the line under them says they change every seat.
+export const presetsOf = (language: Language = getLanguage()): { id: PresetId; label: string; note: string }[] =>
   (["rapido", "equilibrado", "fondo", "compania"] as const).map((id) => ({
     id,
     label: words(MOTORES_LIB_WORDS, language).preset[id],
-    ...(PRESET_NOTE[id] ? { note: PRESET_NOTE[id] } : {}),
+    note: words(MOTORES_LIB_WORDS, language).presetNote[id],
   }));
+export const presetsLine = (language: Language = getLanguage()): string =>
+  words(MOTORES_LIB_WORDS, language).presetsLine(presetsOf(language).map((p) => `${p.label}: ${p.note}`));
 /** The Spanish presets, kept for their readers; the screen reads presetsOf(). */
-export const PRESETS: { id: PresetId; label: string; note?: string }[] = presetsOf("es");
+export const PRESETS: { id: PresetId; label: string; note: string }[] = presetsOf("es");
 type Pair = [ModelId, EffortId];
 const PRESET_PAIRS: Record<Exclude<PresetId, "compania">, { seat: (role: string) => Pair; ask: Pair }> = {
-  rapido: { seat: (r) => (r === "taller" || r === "artist" ? ["sonnet", "high"] : ["sonnet", "medium"]), ask: ["sonnet", "low"] },
+  // PLA-I82-18 (guided test 4): «Rápido» put Sonnet on every seat and moved Preguntar from Haiku to Sonnet, dearer.
+  // It is the cheapest preset now: Haiku everywhere but the seats that write code or draw, which stay on Sonnet.
+  rapido: { seat: (r) => (r === "taller" || r === "artist" ? ["sonnet", "medium"] : ["haiku", "medium"]), ask: ["haiku", "low"] },
   equilibrado: { seat: (r) => (r === "taller" || r === "artist" ? ["opus", "high"] : ["sonnet", "high"]), ask: ["sonnet", "medium"] },
   fondo: { seat: () => ["opus", "xhigh"], ask: ["opus", "high"] },
 };

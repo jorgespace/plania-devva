@@ -5,10 +5,10 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { MotoresSave, OrgProject } from "@/lib/api";
-import { MAX, countsOf, pendingCounts, previewAdmission, seatCap, withCounts, type Counts } from "@/lib/a-la-vez";
+import { MAX, countsOf, machineLine, pendingCounts, previewAdmission, seatCap, withCounts, type Counts } from "@/lib/a-la-vez";
 import { seatName, thousands } from "@/lib/corriente";
 import { words } from "@/lib/i18n";
-import { EFFORTS, MODELS, applyPreset, effortWord, presetsOf, clearStrip, draftOf, isOwn, motorLine, pendingOf, planReadLine, saveOf, setEffort, setModel, shownOf, type Draft, type Strip } from "@/lib/motores";
+import { EFFORTS, MODELS, applyPreset, effortWord, presetsLine, presetsOf, clearStrip, draftOf, isOwn, motorLine, pendingOf, planReadLine, saveOf, setEffort, setModel, shownOf, type Draft, type Strip } from "@/lib/motores";
 import { MOTORES } from "@/lib/motores-words";
 import { byRole } from "@/lib/org";
 import { Btn, Label, Opt } from "./parts";
@@ -183,6 +183,9 @@ export const Motores = ({ p, def, signIn, onSave, planTo, acts, now = Date.now()
               {w.title}
             </h2>
             <span className="cor-text">{w.lead}</span>
+            <span className="cor-cap" data-motores-paso style={{ display: "block" }}>
+              {w.stepEffort}
+            </span>
             {signIn && (
               <span className="cor-cap" data-motores-sign-in style={{ display: "block" }}>
                 {signIn}
@@ -192,10 +195,13 @@ export const Motores = ({ p, def, signIn, onSave, planTo, acts, now = Date.now()
           <span className="cor-acts" style={{ marginTop: 0 }} role="group" aria-label={w.setAll}>
             <Label>{w.setAll}</Label>
             {presetsOf().map((x) => (
-              <Btn key={x.id} kind={x.id === "compania" ? "quiet" : "secondary"} onClick={() => set(applyPreset(draft, x.id))} data-control={`motor-preajuste-${x.id}`}>
+              <Btn key={x.id} kind={x.id === "compania" ? "quiet" : "secondary"} title={x.note} onClick={() => set(applyPreset(draft, x.id))} data-control={`motor-preajuste-${x.id}`}>
                 {x.label}
               </Btn>
             ))}
+            <span className="cor-cap" data-motores-preajustes style={{ flexBasis: "100%" }}>
+              {presetsLine()}
+            </span>
           </span>
         </div>
         <div className="cor-mhead" aria-hidden>
@@ -222,6 +228,9 @@ export const Motores = ({ p, def, signIn, onSave, planTo, acts, now = Date.now()
             </div>
             {companyOpen && (
               <div className="cor-mrow-edit">
+                <p className="cor-cap" data-motores-compania-todos style={{ flexBasis: "100%" }}>
+                  {w.companyAll}
+                </p>
                 <div>
                   <Label as="p">{w.model}</Label>
                   <span className="cor-seg" role="radiogroup" aria-label={w.companyModel}>
@@ -297,6 +306,12 @@ export const Motores = ({ p, def, signIn, onSave, planTo, acts, now = Date.now()
                 <span>
                   {w.agentsIn(p.title)}
                   <span className="cor-cap">{w.workingNow(r.live.work)}</span>
+                  {/* PLA-I82-1: what the machine holds now, next to the project's number. */}
+                  {machineLine(r) && (
+                    <span className="cor-cap" data-machine-room>
+                      {machineLine(r)}
+                    </span>
+                  )}
                 </span>
                 <Stepper value={counts.floor.max_concurrent} max={MAX.floor} onChange={(v) => setCounts({ ...counts, floor: { ...counts.floor, max_concurrent: v } })} label={w.agentsIn(p.title)} />
               </li>

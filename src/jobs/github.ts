@@ -4,7 +4,7 @@ import { oneLine, readTokenFile } from "./gh-token.js";
 import { ghLoginOn } from "../install-state.js";
 import { commandPath } from "./machine/run.js";
 import type { Project, Task } from "../db/schema.js";
-import { storeOf, readerOf } from "../store/port.js";
+import { storeOf, readerOf, uowOf } from "../store/port.js";
 import type { UnitOfWork, Where } from "../store/types.js";
 import { DRIFT_STATUSES } from "../mcp/audit.js";
 import { touchBranch } from "../mcp/branches.js";
@@ -14,10 +14,12 @@ import { compareKey, migrationFiles, releaseCompareOf, releasePlan, type Release
 import { recordRelease } from "../mcp/releases.js";
 import { SYSTEM_ACTOR, writeTx, type Ctx } from "../mcp/tx.js";
 import { setEnv } from "../mcp/env.js";
-import { probeLive, productionUrlOf, readDeployTruth, writeDeployTruth } from "./deploy-truth.js";
+import { vercelTargetOf } from "./deploy-host.js";
+import { mayReleaseByBranch, probeLive, productionUrlOf, readDeployTruth, releaseBranchOf, releasesByBranch, writeDeployTruth } from "./deploy-truth.js";
 import { setTask, setTaskLinks } from "../mcp/writes.js";
 import type { Job } from "./index.js";
 import { defineWords, say } from "../words.js";
+import { ST } from "../state/status.js";
 
 // The GitHub poller (R-21, R-12, R-09, R-17). Outbound only: the server is not reachable, so it
 // asks GitHub every minute, with ETags, for the repo named in projects.settings.github:
@@ -27,7 +29,8 @@ import { defineWords, say } from "../words.js";
 //     only once merged_at is set (an open PR's is a test merge); the release target env containing
 //     the merge commit moves Merged to Released;
 //   check runs on open linked PRs → ci results with the run url; a red check on an In review
-//     ticket sends it back to Ready with a note (pr.ci_failed);
+//     ticket sends it back to Ready with a note (pr.ci_failed); a cancelled check never ran to a
+//     verdict, so the PR stays pending and the ticket only gets a note (PLA-205);
 //   branches → heads (stale_for_head), merges and deletions in the registry.
 // Every write is idempotent through request_id, so a tick may repeat without harm.
 // The token comes from the env var named in settings.github.token_env (default GITHUB_TOKEN); that
@@ -221,22 +224,36 @@ async function trailerKey(deps: GithubDeps, token: string, repo: string, pr: Pr)
 // is green, pending while any runs, and none when the head has no check run and no status at all (a repo with no
 // CI): that is not "tests running", so it never holds Aprobar. Only a change of state is written; success and
 // failure also add a ci result, and a failure on an In review ticket sends it back to Ready.
+// PLA-205: a cancelled check run reached no verdict (GitHub found no runner for the job and no step ran, someone
+// stopped it, or a newer run replaced it), so it is neither red nor green: the head stays pending until a re-run
+// passes or fails, and notRun names the check. A real failure beside it is still red and is the one named.
 export type CiState = "pending" | "success" | "failure" | "none";
+const RED_CONCLUSIONS = ["failure", "timed_out", "action_required"];
 export function ciStateOf(runs: CheckRuns["check_runs"], statuses: NonNullable<CombinedStatus["statuses"]>): {
   state: CiState;
   failed: { name: string; why: string; url: string | null } | null;
+  notRun: { name: string; url: string | null } | null;
   url: string | null;
   count: number;
 } {
   const count = runs.length + statuses.length;
-  if (count === 0) return { state: "none", failed: null, url: null, count };
-  const run = runs.find((r) => r.status === "completed" && ["failure", "timed_out", "cancelled", "action_required"].includes(r.conclusion ?? ""));
+  if (count === 0) return { state: "none", failed: null, notRun: null, url: null, count };
+  const run = runs.find((r) => r.status === "completed" && RED_CONCLUSIONS.includes(r.conclusion ?? ""));
   const status = statuses.find((x) => x.state === "failure" || x.state === "error");
   const failed = run ? { name: run.name, why: run.conclusion ?? "failure", url: run.html_url } : status ? { name: status.context, why: status.state, url: status.target_url } : null;
+  const cancelled = failed ? undefined : runs.find((r) => r.status === "completed" && r.conclusion === "cancelled");
+  const notRun = cancelled ? { name: cancelled.name, url: cancelled.html_url } : null;
   const green =
     runs.every((r) => r.status === "completed" && ["success", "neutral", "skipped"].includes(r.conclusion ?? "")) && statuses.every((x) => x.state === "success");
-  const url = failed?.url ?? runs[0]?.html_url ?? statuses[0]?.target_url ?? null;
-  return { state: failed ? "failure" : green ? "success" : "pending", failed, url, count };
+  const url = failed?.url ?? notRun?.url ?? runs[0]?.html_url ?? statuses[0]?.target_url ?? null;
+  return { state: failed ? "failure" : green ? "success" : "pending", failed, notRun, url, count };
+}
+
+/** PLA-187: the step's last move was the red-check bounce (pr.ci_failed, then In review → Ready). */
+export async function bouncedByCi(db: Db, taskId: string): Promise<boolean> {
+  const last = await readerOf(db).find("events", { taskId, type: ["task.status", "pr.ci_failed"] }, { orderBy: [{ column: "id", desc: true }], limit: 2 });
+  const [move, cause] = last;
+  return move?.type === "task.status" && move.payload.from === ST.inReview && move.payload.to === ST.ready && cause?.type === "pr.ci_failed";
 }
 
 async function pollCi(
@@ -255,9 +272,18 @@ async function pollCi(
   const combined = await gh(deps, token, `/repos/${repo}/commits/${pr.sha}/status?per_page=100`);
   const list = (runs.data as CheckRuns).check_runs ?? [];
   const statuses = combined.status === 200 && Array.isArray((combined.data as CombinedStatus).statuses) ? (combined.data as CombinedStatus).statuses! : [];
-  const { state: ciState, failed, url, count } = ciStateOf(list, statuses);
+  const { state: ciState, failed, notRun, url, count } = ciStateOf(list, statuses);
   const where = { projectId: p.id, repo, number: pr.number };
   const row = await readerOf(db).get("pullRequests", where);
+  // PLA-205: a check that did not run moves nothing, and the PR may already read pending (the job was queued), so
+  // the step's log is where it is said: one note per head and check, replayed by its request id on later ticks.
+  if (notRun) {
+    await setTask(
+      db,
+      { project: p.slug, key: task.key, note: `CI did not run on PR #${pr.number} (${notRun.name}: cancelled). Nothing failed: the check needs a re-run` },
+      systemCtx(`gh:${repo}#${pr.number}:ci_not_run:${pr.sha}:${notRun.name}`, "jobs.github"),
+    );
+  }
   if (row?.ciState === ciState && !first) return;
   await write(db, p.id, (uow) => uow.update("pullRequests", where, { ciState, ciUrl: url }));
   if (ciState !== "success" && ciState !== "failure") return;
@@ -276,6 +302,16 @@ async function pollCi(
     systemCtx(`gh:${repo}#${pr.number}:ci:${pr.sha}:${ciState}`, "jobs.github"),
   );
   summary.ci!++;
+  // PLA-187: a step a red check sent back from review returns to it once that PR is green again (a flaky job re-run,
+  // or a fix pushed with nobody claiming the step). Only when its last move was that bounce: a step someone sent back
+  // for other reasons, or claimed since, stays where it is.
+  if (ciState === "success" && task.status === ST.ready && (await bouncedByCi(db, task.id))) {
+    await setTask(
+      db,
+      { project: p.slug, key: task.key, status: ST.inReview, note: `CI green again on PR #${pr.number}; back in review` },
+      systemCtx(`gh:${repo}#${pr.number}:ci_green:${pr.sha}:${task.version}`, "jobs.github"),
+    );
+  }
   if (ciState === "failure" && task.status === "In review") {
     await writeTx(db, p, systemCtx(`gh:${repo}#${pr.number}:ci_failed:${pr.sha}`, "jobs.github"), async (_tx, emit) => {
       await emit("pr.ci_failed", task, { pr: pr.url, sha: pr.sha, url: failed!.url, check: failed!.name });
@@ -303,7 +339,9 @@ export async function pollGithubProject(db: Db, p: Project, deps: GithubDeps): P
     const pulls = await gh(deps, token, `/repos/${cfg.repo}/pulls?state=all&sort=updated&direction=desc&per_page=50`, cursor.pulls_etag as string | undefined);
     const seen = new Set<number>();
     if (pulls.status === 200) {
-      cursor.pulls_etag = pulls.etag;
+      // PLA-192: the list's new ETag is kept only once every PR in it was stored. Saved before, a pass that threw
+      // partway (the catch saves the cursor) made the next reads answer 304, and the PRs after the failure (a merge
+      // among them) were never seen until some PR changed the list again.
       for (const pr of pulls.data as Pr[]) {
         const prKey = { projectId: p.id, repo: cfg.repo, number: pr.number };
         const current = await readerOf(db).get("pullRequests", prKey);
@@ -401,17 +439,21 @@ export async function pollGithubProject(db: Db, p: Project, deps: GithubDeps): P
           seen.add(pr.number);
         }
       }
+      cursor.pulls_etag = pulls.etag;
     }
 
     // PLA-14: a GitHub check finishing does not touch the PR's updated_at, and the list may answer 304, so an open
     // linked PR still stored as pending (or never checked) is asked again here. A head with no CI at all becomes none.
     const waiting = (await readerOf(db).find("pullRequests", { projectId: p.id, repo: cfg.repo, state: "open" })).filter(
-      (pr) => pr.taskId !== null && (pr.ciState === null || pr.ciState === "pending"),
+      (pr) => pr.taskId !== null && (pr.ciState === null || pr.ciState === "pending" || pr.ciState === "failure"),
     );
     for (const row of waiting) {
       if (seen.has(row.number) || !row.headSha || !row.headBranch) continue;
       const task = await readerOf(db).get("tasks", { id: row.taskId! });
       if (!task) continue;
+      // PLA-187: a re-run that turns a red check green touches neither the PR nor its head, so a red PR is asked
+      // again too, but only while its step waits on that bounce (two calls a tick per such PR, none otherwise).
+      if (row.ciState === "failure" && !(task.status === ST.ready && (await bouncedByCi(db, task.id)))) continue;
       await pollCi(db, p, deps, token, { number: row.number, url: row.url, sha: row.headSha, ref: row.headBranch }, task, false, summary);
     }
 
@@ -449,9 +491,11 @@ export async function pollGithubProject(db: Db, p: Project, deps: GithubDeps): P
     if (release) summary.release_shipped = await pollRelease(db, p, deps, token, cfg.repo, cursor);
 
     // PLA-07: a ticket can reach In review after its PR was already read as merged. The loop above
-    // skips that PR (same updated_at, or a 304), so move those tickets from the stored rows.
+    // skips that PR (same updated_at, or a 304), so move those tickets from the stored rows. PLA-187: also a Ready or
+    // Backlog ticket whose PR merged after its last move, and the In review phases of an initiative whose PR merged.
     summary.merged! += await mergeLateReviews(db, p, cfg.repo);
-    // PLA-03: a merged PR whose ticket has not reached In review is said once, never moved.
+    // PLA-03: a merged PR whose ticket has not reached In review (and that mergeLateReviews did not move, PLA-187) is
+    // said once, never moved.
     summary.drift = await flagStatusDrift(db, p, cfg.repo);
 
     // PLA-I74-8: with the host set and no host token, the host's own commit statuses on the release branch say
@@ -534,12 +578,40 @@ async function withMergedPr(db: Db, p: Project, repo: string, where: Where<"task
 
 // In review tickets whose PR is already stored as merged (linked to the ticket, or the same pr_url)
 // move to Merged as the system, with the note the live path writes. No GitHub call.
+// PLA-187: two more shapes follow the merge here, so shipped work stops counting as queued:
+// - a Ready or Backlog ticket whose PR merged after its last status change (a red check sent it back from review, or
+//   it never went through finish). A PR merged before that change is old work the step was reopened from: it stays a
+//   drift (flagStatusDrift) and the owner decides;
+// - an In review phase with no PR of its own under an initiative whose PR merged (one PR per initiative).
 export async function mergeLateReviews(db: Db, p: Project, repo: string): Promise<number> {
-  const rows = await withMergedPr(db, p, repo, { status: "In review" });
+  const store = readerOf(db);
+  const merged = await store.find("pullRequests", { projectId: p.id, repo, state: "merged" });
+  const prsOf = (t: Task) => merged.filter((pr) => pr.taskId === t.id || (t.prUrl !== null && pr.url === t.prUrl));
+  const candidates = await store.find("tasks", { projectId: p.id, status: [ST.inReview, ST.ready, ST.backlog, ST.inProgress, ST.needsOwner] }, { orderBy: [{ column: "key" }] });
+  // The moves away from Merged, Released or Done of the steps being worked, read once (the old «not exists» subquery).
+  const working = candidates.filter((t) => t.kind === "ticket" && (t.status === ST.inProgress || t.status === ST.needsOwner)).map((t) => t.id);
+  const shipped: string[] = [ST.merged, ST.released, ST.done];
+  const reopened = working.length ? (await store.find("events", { taskId: working, type: "task.status" })).filter((e) => shipped.includes(String(e.payload.from))) : [];
+  const own = candidates.flatMap((t) =>
+    prsOf(t)
+      .filter((pr) => {
+        if (t.status === ST.inReview) return true;
+        if (t.kind !== "ticket") return false;
+        if (t.status === ST.ready || t.status === ST.backlog) return !!pr.mergedAt && pr.mergedAt.getTime() > (t.statusChangedAt ?? t.createdAt).getTime();
+        // In progress or Needs owner: not reopened after the merge.
+        return !reopened.some((e) => e.taskId === t.id && (!pr.mergedAt || e.createdAt.getTime() > pr.mergedAt.getTime()));
+      })
+      .map((pr) => ({ t, pr })),
+  );
+  const initiatives = new Map((await store.find("tasks", { projectId: p.id, kind: "initiative" })).map((i) => [i.id, i]));
+  const phases = candidates
+    .filter((t) => t.kind === "ticket" && t.status === ST.inReview && t.prUrl === null && t.parentId !== null && initiatives.has(t.parentId))
+    .flatMap((t) => prsOf(initiatives.get(t.parentId!)!).map((pr) => ({ t, pr })));
   const seen = new Set<string>();
-  for (const { t, pr } of rows) {
+  for (const { t, pr } of [...own, ...phases]) {
     if (seen.has(t.id)) continue;
     seen.add(t.id);
+    if (t.status === ST.inProgress || t.status === ST.needsOwner) await yieldToMerge(db, p, t, pr.number);
     await setTask(
       db,
       { project: p.slug, key: t.key, status: "Merged", note: `PR #${pr.number} merged into ${pr.baseBranch ?? "?"} (${pr.mergeSha?.slice(0, 7) ?? "?"})` },
@@ -549,6 +621,90 @@ export async function mergeLateReviews(db: Db, p: Project, repo: string): Promis
   return seen.size;
 }
 
+// PLA-198: a step still being worked (In progress, its finish refused) or waiting on the owner when its PR merged on
+// GitHub: the merge wins. The live run on it is stopped, and its open questions close as answered by the merge, so the
+// owner is not asked what to do with work already shipped. The move to Merged (mergeLateReviews) ends the lease.
+// A step reopened after that merge (a task.status away from Merged, Released or Done) is old work: it stays a drift.
+export const MERGE_ANSWER = "PR merged on GitHub";
+async function yieldToMerge(db: Db, p: Project, t: Task, prNumber: number): Promise<void> {
+  const live = await readerOf(db).find("agentRuns", { projectId: p.id, taskKey: t.key, status: ["starting", "running"] });
+  if (live.length) {
+    // Loaded here: the runner's modules import the jobs.
+    const { stopRun } = await import("../runner/runner.js");
+    const reason = `PR #${prNumber} merged on GitHub`;
+    for (const r of live) {
+      // A run this process supervises gets its signal; one another process supervises reads stop_requested.
+      if (!stopRun(r.id, reason)) await write(db, p.id, (uow) => uow.update("agentRuns", { id: r.id, status: ["starting", "running"] }, { stopRequested: reason }));
+    }
+  }
+  await writeTx(db, p, systemCtx(`gh:pr#${prNumber}:merge-wins:${t.key}:${t.version}`, "jobs.github"), async (tx, emit) => {
+    const uow = uowOf(tx);
+    const open = await uow.update("questions", { taskId: t.id, answeredAt: null }, { answer: MERGE_ANSWER, answeredBy: { ...SYSTEM_ACTOR, machine: "poller" }, answeredAt: uow.now });
+    for (const q of open) await emit("question.answered", { id: t.id, key: t.key }, { question_id: q.id, answer: MERGE_ANSWER, by_merge: true });
+    await emit("pr.merge_wins", { id: t.id, key: t.key }, { number: prNumber, from: t.status, stopped_runs: live.map((r) => r.id), closed_questions: open.length });
+  });
+}
+
+// PLA-207: before the fix, a merged step of a project that releases by branch waited for a deploy that never comes;
+// after an hour the watchdog asked the owner to «connect the service that publishes» and the ask moved the step from
+// Merged to Needs owner, where the release rule never looks, so even a published step stayed there. On such a project
+// every card the system raised on a Merged step was that wrong one: it is withdrawn (closed as answered by the
+// system) and the step goes back to Merged, for releaseMerged to release on this same pass. A step that has any other
+// open question (a person's, or the system's on another status) is left for the owner.
+export const WITHDRAWN_DEPLOY_CARD = "Withdrawn: this project publishes by branch, with no deploy service to wait for";
+export async function withdrawDeployCards(db: Db, p: Project): Promise<number> {
+  const store = readerOf(db);
+  const waiting = await store.find("tasks", { projectId: p.id, kind: "ticket", status: ST.needsOwner }, { orderBy: [{ column: "key" }] });
+  const asked = waiting.length ? await store.find("questions", { taskId: waiting.map((t) => t.id), answeredAt: null }) : [];
+  // At least one open question, and every open one is the system's, asked while the step was Merged.
+  const stuck = waiting.filter((t) => {
+    const mine = asked.filter((q) => q.taskId === t.id);
+    return mine.length > 0 && mine.every((q) => q.askedBy.session_id === SYSTEM_ACTOR.session_id && q.statusBefore === ST.merged);
+  });
+  for (const t of stuck) {
+    await writeTx(db, p, systemCtx(`deploy-card-withdrawn:${t.key}:${t.version}`, "jobs.release"), async (tx, emit) => {
+      const uow = uowOf(tx);
+      const open = await uow.update("questions", { taskId: t.id, answeredAt: null }, { answer: WITHDRAWN_DEPLOY_CARD, answeredBy: { ...SYSTEM_ACTOR, machine: "poller" }, answeredAt: uow.now });
+      for (const q of open) await emit("question.answered", { id: t.id, key: t.key }, { question_id: q.id, answer: WITHDRAWN_DEPLOY_CARD, withdrawn: true });
+    });
+    await setTask(
+      db,
+      { project: p.slug, key: t.key, status: ST.merged, note: "Back to Merged: the no-deploy card was wrong for a project that publishes by branch (PLA-207)." },
+      systemCtx(`deploy-card-merged:${t.key}:${t.version}`, "jobs.release"),
+    );
+  }
+  return stuck.length;
+}
+
+// PLA-198: the one GitHub read the watchdog makes before it wakes anyone on a step: is the step's PR merged already?
+// The poller may be up to a minute behind the owner's merge, and a wake in that minute started a run on shipped work.
+// A merged PR is stored and followed here (mergeLateReviews); true when the step is Merged after it.
+export async function followMergeNow(db: Db, p: Project, key: string, deps: GithubDeps): Promise<boolean> {
+  const repo = p.settings.github?.repo;
+  if (!repo) return false;
+  const t = await findTask(db, p.id, key);
+  if (!t || t.kind !== "ticket") return false;
+  const [row] = (await readerOf(db).find("pullRequests", { projectId: p.id, repo }, { orderBy: [{ column: "updatedAt", desc: true }] })).filter(
+    (pr) => pr.taskId === t.id || pr.url === (t.prUrl ?? "") || (!!t.branch && pr.headBranch === t.branch),
+  );
+  const number = row?.number ?? Number(/\/pull\/(\d+)/.exec(t.prUrl ?? "")?.[1] ?? NaN);
+  if (!Number.isFinite(number)) return false;
+  const { token } = await githubToken(deps, p.settings.github!);
+  if (!token) return false;
+  const one = await gh(deps, token, `/repos/${repo}/pulls/${number}`);
+  const pr = one.status === 200 ? (one.data as Pr) : null;
+  if (!pr?.merged_at) return false;
+  const mergedAt = new Date(pr.merged_at);
+  await write(db, p.id, async (uow) => {
+    const at = { projectId: p.id, repo, number };
+    const had = await uow.get("pullRequests", at);
+    if (had) await uow.update("pullRequests", at, { state: "merged", taskId: had.taskId ?? t.id, mergedAt, mergeSha: pr.merge_commit_sha, headSha: pr.head.sha, updatedAt: uow.now });
+    else await uow.insert("pullRequests", { ...at, url: pr.html_url, title: pr.title, taskId: t.id, state: "merged", headSha: pr.head.sha, headBranch: pr.head.ref, baseBranch: pr.base.ref, mergedAt, mergeSha: pr.merge_commit_sha });
+  });
+  await mergeLateReviews(db, p, repo);
+  const after = await findTask(db, p.id, key);
+  return after?.status === ST.merged;
+}
 
 // PLA-03: one pr.status_drift event per (PR, ticket) when a merged PR's ticket (linked, or the same
 // pr_url) is still before In review. The request id makes a later tick replay instead of writing again.
@@ -566,41 +722,52 @@ export async function flagStatusDrift(db: Db, p: Project, repo: string): Promise
   return seen.size;
 }
 
-// PLA-I56-1: what "released" means for a project. env: the release target env runs the merge commit (a
-// deploy the pollers see). branch: the release branch contains it, for a project with no deploy (local
-// apps, libraries). settings.release_on says it; unset, a project with a deploy integration (Vercel) or
-// with a commit recorded for its release env is env, any other is branch.
-export const releaseBranchOf = (p: Pick<Project, "settings">): string => p.settings.release?.into ?? "main";
-export const mayReleaseByBranch = (p: Pick<Project, "settings">): boolean => p.settings.release_on === "branch" || (p.settings.release_on === undefined && !p.settings.vercel);
+// PLA-207: releaseBranchOf, mayReleaseByBranch and releasesByBranch moved to deploy-truth.ts (the turn reads them too).
+export { mayReleaseByBranch, releaseBranchOf };
 
 // PLA-I74-8: the commit statuses a host posts to GitHub (Vercel, Netlify, Render…), read when the host is set but
 // Plania has no token for it. The release branch's head is the production commit: a red status is a failed
 // production build (its description is the excerpt; GitHub carries no log), a green one counts once the production
 // URL answers, and then the head becomes the release target's commit so Merged tickets move to Released.
+// PLA-170: read for every project with a repo, with no setting: a project that publishes through a host it never
+// configured in Plania still gets its failed build as a red card. It stands aside only while the Vercel poller reads
+// that project's host fine (or has not run yet): with no key, or a key the host refuses, it reads the statuses.
 export const HOST_CONTEXT = /vercel|netlify|render|railway|cloudflare|deploy|fly\.io|heroku/i;
+// A host posts its status within minutes of a push. A head with no host status for this long is a project with no
+// host (a library, a local app): its statuses are not asked again until the head moves. In memory: a restart asks once.
+export const HOST_QUIET_MS = 30 * 60_000;
+const noHostSince = new Map<string, { sha: string; at: number }>();
 export async function pollHostStatuses(db: Db, p: Project, deps: GithubDeps, token: string, repo: string): Promise<number> {
-  const host = p.settings.vercel;
-  if (!host?.project_id || (deps.env ?? process.env)[host.token_env ?? "VERCEL_TOKEN"]) return 0;
-  // Only once the Vercel poller has said it has no token (its job runs every minute): while it reads the host itself,
-  // or before it has run, there is nothing to fall back from. Its env may differ from this poller's.
-  const vercelPoll = await readerOf(db).get("pollState", { projectId: p.id, source: "vercel" });
-  if (!vercelPoll?.error?.startsWith("no token")) return 0;
+  if (await vercelTargetOf(db, p)) {
+    const vercelPoll = await readerOf(db).get("pollState", { projectId: p.id, source: "vercel" });
+    if (!vercelPoll?.error) return 0;
+  }
   const branch = releaseBranchOf(p);
   const head = await gh(deps, token, `/repos/${repo}/branches/${encodeURIComponent(branch)}`);
   const sha = head.status === 200 ? (head.data as Branch).commit?.sha?.toLowerCase() : undefined;
   if (!sha) return 0;
+  // A settled answer for this very commit is not asked again (no status call per minute for a quiet branch).
+  const settled = await readDeployTruth(db, p.id);
+  if (settled?.provider === "github" && settled.sha === sha && settled.state === "live") return 0;
+  const nowMs = (deps.now ?? new Date()).getTime();
+  const quiet = noHostSince.get(p.id);
+  if (quiet?.sha === sha && nowMs - quiet.at > HOST_QUIET_MS) return 0;
   const combined = await gh(deps, token, `/repos/${repo}/commits/${sha}/status?per_page=100`);
   type HostStatus = { context: string; state: string; target_url: string | null; description?: string | null; created_at?: string; updated_at?: string };
   const list = combined.status === 200 && Array.isArray((combined.data as CombinedStatus).statuses) ? ((combined.data as CombinedStatus).statuses as HostStatus[]) : [];
   const hosts = list.filter((x) => HOST_CONTEXT.test(x.context) && !/preview/i.test(x.context));
-  if (!hosts.length) return 0;
+  if (!hosts.length) {
+    if (quiet?.sha !== sha) noHostSince.set(p.id, { sha, at: nowMs });
+    return 0;
+  }
+  noHostSince.delete(p.id);
   const failed = hosts.find((x) => x.state === "failure" || x.state === "error");
   const green = hosts.every((x) => x.state === "success");
   const main = failed ?? hosts.find((x) => x.state !== "success") ?? hosts[0]!;
   const id = `${main.context}@${sha}`;
   const before = await readDeployTruth(db, p.id);
-  // A settled answer for this very commit is not asked again.
-  if (before?.deployment_id === id && (before.state === "live" || before.state === "error")) return 0;
+  // A settled answer for this very commit is not written again (a failed one keeps the fix step it got).
+  if (before?.deployment_id === id && (before.state === "live" || (before.state === "error" && !!failed))) return 0;
   const now = deps.now ?? new Date();
   const base = { provider: "github" as const, deployment_id: id, sha, url: main.target_url, created_at: main.updated_at ?? main.created_at ?? now.toISOString() };
   if (failed) {
@@ -631,7 +798,11 @@ export async function releaseMerged(db: Db, p: Project, contains?: (mergeSha: st
   const env = p.settings.release_target ?? "prod";
   const store = readerOf(db);
   const state = await store.get("envStates", { projectId: p.id, env });
-  const byBranch = p.settings.release_on === "branch" || (mayReleaseByBranch(p) && !state?.commit);
+  // PLA-170: once a host has said anything about production (deploy truth), the branch alone no longer counts: a red
+  // build on the release branch must not read as «En producción».
+  const byBranch = await releasesByBranch(db, p);
+  // PLA-207: steps a wrong «no deploy» card pulled into Needs owner go back to Merged first, so this pass releases them.
+  if (byBranch) await withdrawDeployCards(db, p);
   let target: { label: string; commit: string };
   if (byBranch) {
     const name = releaseBranchOf(p);

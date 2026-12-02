@@ -3,7 +3,7 @@ import { streamSSE } from "hono/streaming";
 import { bus } from "../events.js";
 import type { Auth } from "../auth/bearer.js";
 import { withDb } from "../db/client.js";
-import { inbox } from "../mcp/inbox.js";
+import { inboxWithTurns } from "../mcp/inbox-turns.js";
 import { ToolError, findProject, listEvents } from "../mcp/queries.js";
 import { getDigest, getRunning, listProjects, readerOf } from "../mcp/watch.js";
 
@@ -34,7 +34,7 @@ bot.get("/running", async (c) => c.json(await withDb((db) => getRunning(db))));
 
 bot.get("/inbox", async (c) => {
   const slug = c.req.query("project") || "all";
-  return c.json(await withDb(async (db) => inbox(db, slug === "all" ? "all" : await findProject(db, slug))));
+  return c.json(await withDb(async (db) => inboxWithTurns(db, slug === "all" ? "all" : await findProject(db, slug))));
 });
 
 bot.get("/events", async (c) => {

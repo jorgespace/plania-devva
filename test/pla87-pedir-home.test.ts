@@ -44,6 +44,16 @@ test("PLA-87 #1: Inicio opens on the city; its Pedir field and the first-deliver
   assert.ok(city > 0 && hoy > city, "the city comes first, what changed and waits after it");
 });
 
+// ADR 0008: Inicio's field became the Pedir palette (⌘K, from every screen); the same rules hold for it.
+test("PLA-87 #1: the Pedir palette uses the ask route, its modes and ASK_MAX, never the 200-character ticket route", async () => {
+  const src = await readFile(new URL("../ui/src/components/paleta/paleta.tsx", import.meta.url), "utf8");
+  assert.match(src, /api\.askProject\(/);
+  assert.doesNotMatch(src, /createTask\(/);
+  assert.match(src, /maxLength=\{ASK_MAX\}/);
+  assert.doesNotMatch(src, /maxLength=\{200\}/);
+  assert.match(src, /MODES\.map/);
+});
+
 test("PLA-87 #2: a 501-character request sent as Darle forma arrives whole, as an idea", async () => {
   const text = `Agenda en línea: ${"la novia elige sucursal, día y hora. ".repeat(14)}`.slice(0, 500) + "x";
   assert.equal(text.length, 501);

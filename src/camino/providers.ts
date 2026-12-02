@@ -5,17 +5,32 @@ import type { ProviderId } from "./types.js";
 
 export type HttpFetch = (
   url: string,
-  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
+  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal; redirect?: "manual" | "follow" },
 ) => Promise<{ status: number; headers: { get(name: string): string | null }; json(): Promise<unknown> }>;
 
 export type KeyTest = { ok: boolean; status: number | null; message: string; account: string | null; scopes: string[] | null; expires_at: string | null };
 
-type Probe = { url: string; method?: string; body?: string; headers: (key: string) => Record<string, string>; account: (body: any) => string | null };
+type Probe = {
+  url: string;
+  method?: string;
+  body?: string;
+  headers: (key: string) => Record<string, string>;
+  account: (body: any) => string | null;
+  // PLA-189: asked when the first call refuses the key; the key passes when this one answers.
+  fallback?: Omit<Probe, "fallback">;
+};
 
 const bearer = (key: string) => ({ Authorization: `Bearer ${key}` });
 const PROBES: Partial<Record<ProviderId, Probe>> = {
   github: { url: "https://api.github.com/user", headers: (k) => ({ ...bearer(k), Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }), account: (b) => b?.login ?? null },
-  vercel: { url: "https://api.vercel.com/v2/user", headers: bearer, account: (b) => b?.user?.username ?? b?.user?.email ?? null },
+  // PLA-189: a token scoped to a team answers 404 «User not found» on the user endpoint, yet it can list the team's
+  // projects, which is all Plania reads (the picker and the deploy poller make the same call).
+  vercel: {
+    url: "https://api.vercel.com/v2/user",
+    headers: bearer,
+    account: (b) => b?.user?.username ?? b?.user?.email ?? null,
+    fallback: { url: "https://api.vercel.com/v9/projects?limit=1", headers: bearer, account: () => null },
+  },
   netlify: { url: "https://api.netlify.com/api/v1/user", headers: bearer, account: (b) => b?.full_name ?? b?.slug ?? null },
   render: { url: "https://api.render.com/v1/owners?limit=1", headers: (k) => ({ ...bearer(k), Accept: "application/json" }), account: (b) => (Array.isArray(b) ? (b[0]?.owner?.name ?? null) : null) },
   railway: {
@@ -47,6 +62,14 @@ function reason(body: unknown): string {
 export async function testKey(provider: ProviderId, key: string, fetch: HttpFetch, timeoutMs = 10_000): Promise<KeyTest> {
   const probe = PROBES[provider];
   if (!probe) return { ok: false, status: null, message: "no_probe", account: null, scopes: null, expires_at: null };
+  const first = await probeOnce(provider, probe, key, fetch, timeoutMs);
+  // A refusal (not a network failure) may be the scope of the key, not the key: ask the call Plania really makes.
+  if (first.ok || first.status === null || !probe.fallback) return first;
+  const second = await probeOnce(provider, probe.fallback, key, fetch, timeoutMs);
+  return second.ok ? second : first;
+}
+
+async function probeOnce(provider: ProviderId, probe: Omit<Probe, "fallback">, key: string, fetch: HttpFetch, timeoutMs: number): Promise<KeyTest> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {

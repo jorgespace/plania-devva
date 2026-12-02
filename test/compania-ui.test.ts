@@ -148,7 +148,7 @@ test("5h plan guard: amber banner, Ver gasto, Mover guardia for Jorge only", () 
 test("5i stop sheet names what closes, what stops starting and what is kept; no typing", () => {
   const live = [run("r1", "taller", "mianovia", "running", "2026-11-08T14:45:28Z")];
   const out = html(h(parts.StopBody!, { scope: { kind: "company" }, runs: live, projectTitle: (s: string) => s, onConfirm: noop, onCancel: noop }));
-  for (const t of ["Se cierra", "Taller en mianovia (MIA-I3-4)", "Deja de arrancar", "Se queda", "No se borra nada", "Detener la compañía", "Seguir en marcha"]) assert.ok(out.includes(t), t);
+  for (const t of ["Se detiene ahora", "Taller en mianovia", "sin terminar su paso", "Deja de arrancar", "Se queda", "No se borra nada", "Detener la compañía", "Seguir en marcha"]) assert.ok(out.includes(t), t);
   assert.equal(out.includes("<input"), false);
   const proj = html(h(parts.StopBody!, { scope: { kind: "project", slug: "mianovia", title: "Mianovia" }, runs: live, projectTitle: (s: string) => s, onConfirm: noop, onCancel: noop }));
   assert.ok(proj.includes("Pausar Mianovia"));

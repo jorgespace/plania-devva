@@ -177,6 +177,7 @@ export const DENY_GROUPS: readonly DenyGroup[] = [
       bash("gh pr comment*", "change-pr", "gh pr comment 12 --body x"),
       bash("gh pr review*", "change-pr", "gh pr review 12 --approve"),
       bash("gh pr close*", "change-pr", "gh pr close 12"),
+      tool("mcp__plania__open_pr", "change-pr"),
       tool("mcp__plania__start", "take-ticket"),
       tool("mcp__plania__claim", "take-ticket"),
       tool("mcp__plania__finish", "take-ticket"),

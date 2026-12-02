@@ -3,7 +3,7 @@
 // are one 56 px bar: back to Corriente; the project's mark and name as a switcher whose menu holds every project with
 // its mini stream (a tick per stage: lit when work waits there, white where an agent works, amber where something
 // waits on the owner); the doors Todo, Equipo, Máquinas, Ajustes with their small counts; the project's
-// state («En marcha» with Pausar, or «En pausa» alone). PLA-I3-6: no Pedir here; the bar at the foot is the only one.
+// state («En marcha» with Pausar, or «En pausa» with Reanudar, PLA-I77-6). PLA-I3-6: no Pedir here; the bar at the foot is the only one.
 // Reanudar lives under the sentence (todo.tsx) and Borrar in Ajustes. Words: @/lib/barra.
 // PLA-I3-7: on a phone (corriente.css) back, the switcher and the state share the first row and the doors scroll
 // sideways on a row of their own.
@@ -39,9 +39,9 @@ const CaminoCount = ({ slug }: { slug: string }) => {
   );
 };
 
-/** PLA-129: the project's name is a link to its home (Todo), not a switcher; the strip above switches projects (on a
+/** PLA-129: the project's name is a link to its home (PLA-I81-1: the Panel), not a switcher; the strip above switches projects (on a
  *  phone, back to Corriente). The logo beside it opens Marca (PLA-I66-2). */
-export const ProjectName = ({ slug, title, todoTo, logoTo }: { slug: string; title: string; todoTo: string; logoTo?: string }) => (
+export const ProjectName = ({ slug, title, homeTo, logoTo }: { slug: string; title: string; homeTo: string; logoTo?: string }) => (
   <div className="cor-switch">
     <h1 className="cor-switch-h">
       {logoTo && (
@@ -49,7 +49,7 @@ export const ProjectName = ({ slug, title, todoTo, logoTo }: { slug: string; tit
           <Logo slug={slug} title={title} size="md" />
         </Link>
       )}
-      <Link to={todoTo} className="cor-switch-btn" data-control="abrir-todo">
+      <Link to={homeTo} className="cor-switch-btn" data-control="abrir-panel">
         {!logoTo && <Logo slug={slug} title={title} size="md" />}
         <span className="cor-ellipsis">{title}</span>
       </Link>
@@ -92,7 +92,8 @@ export const Strip = ({ slug, lanes, href, back }: { slug: string; lanes: Lane[]
   </nav>
 );
 
-export const BAR_DOORS =["todo", ...DOORS] as const;
+// PLA-I81-1: Panel first (the entry), then the list.
+export const BAR_DOORS = ["panel", "todo", ...DOORS] as const;
 
 /** PLA-I3-2: the project view's one bar. */
 export const ProjectBar = ({
@@ -107,6 +108,7 @@ export const ProjectBar = ({
   open,
   paused,
   pauseHref,
+  resumeHref,
 }: {
   slug: string;
   title: string;
@@ -125,6 +127,8 @@ export const ProjectBar = ({
   paused: boolean;
   /** Pausar's sheet (shown only while running). */
   pauseHref: string;
+  /** PLA-I77-6: Reanudar's sheet, given only while the project itself is paused (a stopped company resumes from its banner). */
+  resumeHref?: string;
 }) => {
   const w = words(STRIP);
   const on = (t: Tab) => tab === t || (t === "equipo" && tab === "motores") || (t === "todo" && tab === "hecho");
@@ -140,7 +144,7 @@ export const ProjectBar = ({
         {/* PLA-I3-7: a phone shows the chevron alone; the word stays the link's name. */}
         <span className="cor-strip-back-t">{w.corriente}</span>
       </Link>
-      <ProjectName slug={slug} title={title} todoTo={href("todo")} logoTo={href("marca")} />
+      <ProjectName slug={slug} title={title} homeTo={href("panel")} logoTo={href("marca")} />
       <nav className="cor-doors" aria-label={w.doorsOf(title)}>
         {BAR_DOORS.map((t) => (
           <Link key={t} to={href(t)} className="cor-door" aria-current={on(t) ? "page" : undefined} data-door={t} data-tab={t}>
@@ -160,6 +164,11 @@ export const ProjectBar = ({
         {state.pausar && (
           <Link className="cor-btn secondary small" to={pauseHref} data-control="pausar">
             {state.pausar}
+          </Link>
+        )}
+        {state.reanudar && resumeHref && (
+          <Link className="cor-btn secondary small" to={resumeHref} data-control="reanudar">
+            {state.reanudar}
           </Link>
         )}
       </div>

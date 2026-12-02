@@ -305,6 +305,8 @@ describe("status drift (PLA-03)", () => {
       p = await findProject(db, "micasa");
       const ready = await createTask(db, { project: "micasa", title: "Drift", scope: "s", checks: ["c"], status: "Ready" }, ctx);
       const taskId = (await findTask(db, p.id, ready.key))!.id;
+      // PLA-187: the PR merged before the ticket's last move (it was reopened from that work), so nothing moves it.
+      await store.fix((uow) => uow.update("tasks", { id: taskId }, { statusChangedAt: uow.now }));
       await store.fix((uow) =>
         uow.insert("pullRequests", {
           projectId: p.id,
@@ -316,7 +318,7 @@ describe("status drift (PLA-03)", () => {
           state: "merged",
           headBranch: "jl/drift",
           baseBranch: "sandbox",
-          mergedAt: uow.now,
+          mergedAt: new Date(uow.now.getTime() - 3_600_000),
           mergeSha: "eeeeeee555555555555555555555555555555555",
           ghUpdatedAt: uow.now,
         }),

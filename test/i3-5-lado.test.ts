@@ -56,8 +56,9 @@ test("I3-5 #1: a link with the step in the address opens the list with that pane
   assert.deepEqual(at, { view: "corriente", slug: "filmia", tab: "todo", ver: null, paso: "FIL-2" });
   assert.equal(lib.searchOf(at), "?proyecto=filmia&paso=FIL-2");
   // The list itself: no paso at all (the older addresses read the same as before).
-  assert.equal(lib.linkTo(lib.pasoAt("filmia", null)), "/ceo?proyecto=filmia");
-  assert.deepEqual(lib.atOf("?proyecto=filmia"), { view: "corriente", slug: "filmia", tab: "todo", ver: null });
+  // PLA-I81-1: the list says its name; with no t the address is the Panel.
+  assert.equal(lib.linkTo(lib.pasoAt("filmia", null)), "/ceo?proyecto=filmia&t=todo");
+  assert.deepEqual(lib.atOf("?proyecto=filmia&t=todo"), { view: "corriente", slug: "filmia", tab: "todo", ver: null });
   // Only on the list: a door or an opened view wins and the panel is not there.
   assert.equal(lib.atOf("?proyecto=filmia&t=equipo&paso=FIL-2").paso, undefined);
   assert.equal(lib.atOf("?proyecto=filmia&ver=paso:FIL-2&paso=FIL-3").paso, undefined);

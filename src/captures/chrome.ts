@@ -13,7 +13,8 @@ export type Nav = { status: number | null; url: string };
 // What the pipeline needs from a browser tab. Tests pass a fake one.
 export interface BrowserPage {
   setViewport(v: Viewport): Promise<void>;
-  goto(url: string): Promise<Nav>;
+  // PLA-I82-2: timeoutMs waits longer than the usual 30 s (a retake on a slow copy).
+  goto(url: string, timeoutMs?: number): Promise<Nav>;
   evaluate<T>(expression: string): Promise<T>;
   screenshot(fullPage: boolean): Promise<Buffer>;
   // PLA-I52-5: the session the page holds (El Probador's live copy signs the owner in with it). Optional for fakes.
@@ -25,7 +26,7 @@ export interface Browser {
 }
 export type LaunchBrowser = () => Promise<Browser>;
 
-const NAV_TIMEOUT_MS = 30_000;
+export const NAV_TIMEOUT_MS = 30_000;
 // A cold headless Chrome on the machine takes 2 to 10 s to open its DevTools port when idle (PLA-I46-16 measured it),
 // and more next to the test suite or a second Chrome. 15 s failed under that load; this is only an upper bound.
 const LAUNCH_TIMEOUT_MS = 45_000;
@@ -156,7 +157,7 @@ class CdpPage implements BrowserPage {
     await this.cdp.send("Emulation.setTouchEmulationEnabled", { enabled: v.mobile, maxTouchPoints: v.mobile ? 5 : 1 });
   }
 
-  async goto(url: string): Promise<Nav> {
+  async goto(url: string, timeoutMs: number = NAV_TIMEOUT_MS): Promise<Nav> {
     let status: number | null = null;
     const offResponse = this.cdp.on("Network.responseReceived", (p: { type: string; response: { status: number } }) => {
       if (p.type === "Document") status = p.response.status;
@@ -167,7 +168,7 @@ class CdpPage implements BrowserPage {
     try {
       const r = await this.cdp.send<{ errorText?: string }>("Page.navigate", { url });
       if (r.errorText) throw new Error(`could not open ${url}: ${r.errorText}`);
-      await withTimeout(loaded, NAV_TIMEOUT_MS, `opening ${url}`);
+      await withTimeout(loaded, timeoutMs, `opening ${url}`);
       await sleep(SETTLE_MS);
       const at = await this.evaluate<string>("location.href");
       return { status, url: at };
@@ -194,6 +195,9 @@ class CdpPage implements BrowserPage {
   async screenshot(fullPage: boolean): Promise<Buffer> {
     const params: Record<string, unknown> = { format: "png" };
     if (fullPage && this.viewport) {
+      // PLA-I82-4: the clip is the whole document from its top; a view scrolled to a part (which also made lazy parts
+      // render) is taken from the top again so the picture lines up with its pair.
+      await this.evaluate("window.scrollTo(0, 0)").catch(() => undefined);
       const m = await this.cdp.send<{ cssContentSize: { width: number; height: number } }>("Page.getLayoutMetrics");
       const height = Math.min(Math.ceil(m.cssContentSize.height), 8000);
       params.clip = { x: 0, y: 0, width: this.viewport.width, height, scale: 1 };

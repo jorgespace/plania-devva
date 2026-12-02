@@ -232,7 +232,10 @@ describe("discovery", () => {
     assert.ok(d.mac.folder?.matches);
     assert.deepEqual(d.mac.env_example, ["DATABASE_URL", "AUTH_SECRET", "TMDB_KEY"]);
     assert.deepEqual(d.mac.migrations, { dir: "drizzle", count: 2, tool: "drizzle" });
-    assert.deepEqual(d.mac.postgres, { ok: true, databases: ["zigzag_dev", "zigzag_test"], own: null });
+    const { servers: _s1, own_at: _o1, ...pg1 } = d.mac.postgres!;
+    assert.deepEqual(pg1, { ok: true, databases: ["zigzag_dev", "zigzag_test"], own: null });
+    // PLA-I79-6: the same databases, by server and port.
+    assert.deepEqual(_s1?.[0]?.databases.map((x) => x.name).sort(), ["zigzag_dev", "zigzag_test"]);
     const read = (await (await req("GET", "/projects/zigzag/camino")).json()) as Json;
     assert.ok(read.checked_at);
     assert.equal(read.config.branches.published, "main");
@@ -252,7 +255,8 @@ describe("discovery", () => {
     caminoDeps.listDatabases = async () => ["plania_test_1", "zigzag_dev", "zigzag_dev_entrega"];
     try {
       const d = await discover(db, await findProject(db, "zigzag"));
-      assert.deepEqual(d.mac.postgres, { ok: true, databases: ["zigzag_app", "zigzag_dev"], own: "zigzag_app" });
+      const { servers: _s2, own_at: _o2, ...pg2 } = d.mac.postgres!;
+      assert.deepEqual(pg2, { ok: true, databases: ["zigzag_app", "zigzag_dev"], own: "zigzag_app" });
       assert.ok(!JSON.stringify(d).includes("secreto"), "names only, never a value");
     } finally {
       caminoDeps.listDatabases = was;
@@ -345,7 +349,8 @@ describe("findings", () => {
   });
 
   test("PLA-132: who migrates production is fixed in its environment, and a saved environment that says it clears the finding", () => {
-    const env = { id: "prod", name: "Producción", kind: "produccion", record: "prod", runs: { kind: "branch", branch: "main" }, url: null, server: { provider: null, project: null, note: null }, database: { provider: null, name: null, data: "real", roles_split: false, migrate_when: "mano", lock: false, sql_review: false, approve_destructive: true, backup: "ninguna" }, vars: [], health: { url: null, pages: [] }, publisher: "owner", freeze: false };
+    // PLA-I79-10: a production with a server (one with none and no deploy record is «Aún no publicada»).
+    const env = { id: "prod", name: "Producción", kind: "produccion", record: "prod", runs: { kind: "branch", branch: "main" }, url: null, server: { provider: "vercel", project: null, note: null }, database: { provider: null, name: null, data: "real", roles_split: false, migrate_when: "mano", lock: false, sql_review: false, approve_destructive: true, backup: "ninguna" }, vars: [], health: { url: null, pages: [] }, publisher: "owner", freeze: false };
     const derived = cam.findings(base({ config: { envs: [env] } }), NOW, "es");
     // PLA-158 (F-25): its database has no service: that one field is named, and the fix lands on it.
     const unset = derived.find((f) => f.id === "prod-unset")!;
@@ -389,8 +394,9 @@ describe("findings", () => {
 
   test("environments: a record behind its branch, migrations that do not add up, fake data counted as fine", () => {
     const env = { id: "prod", name: "Producción", kind: "produccion", record: "prod", runs: { kind: "branch", branch: "main" }, url: null, server: { provider: "vercel", project: null, note: null }, database: { provider: null, data: "real" }, vars: [], health: { url: null, pages: [] }, publisher: "owner", freeze: false };
-    const copy = { ...env, id: "copia", name: "Copia de prueba", kind: "permanente", record: null, database: { provider: "local_postgres", data: "falsos" } };
-    const F = cam.findings(base({ config: { envs: [env, copy] }, plania: { envs: [{ env: "prod", commit: "1fb7188", branch: "main", migrations_applied: 73, migrations: 70, deployed_at: null }] } }), NOW, "es");
+    const copy = { ...env, id: "copia", name: "Copia de prueba", kind: "permanente", record: null, database: { provider: "local_postgres", data: "falsos" }, assumed: [] };
+    const F = cam.findings(base({ config: { envs: [env, copy] }, plania: { envs: [{ env: "prod", commit: "1fb7188", branch: "main", migrations_applied: 70, migrations_last: 73, migrations: 70, migration_names: Array.from({ length: 70 }, (_, i) => `${String(i).padStart(4, "0")}_x`), deployed_at: null }] } }), NOW, "es");
+    // PLA-I79-4: the record says it reached 0073 while its 70 names end at 0069: that does not add up.
     assert.equal(F.find((f) => f.id === "env-behind:prod")!.detail, "El registro dice 1fb7188; main ya está en aaaaaaa.");
     assert.equal(F.find((f) => f.id === "env-count:prod")!.title, "Producción: las migraciones no cuadran");
     assert.equal(F.find((f) => f.id === "fake:copia")!.sev, "ok");

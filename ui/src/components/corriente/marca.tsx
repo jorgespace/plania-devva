@@ -838,8 +838,9 @@ function Sheet({ p, w, onClose, onSent, surface }: { p: { slug: string; title: s
           <button type="button" className="cor-btn secondary" onClick={onClose}>
             {w.sheet.cancel}
           </button>
-          <button type="button" className="cor-btn primary" disabled={!pl || n === 0 || busy} onClick={() => void send()} data-control="marca-pedir">
-            {w.sheet.send}
+          <button type="button" className="cor-btn primary" disabled={!pl || n === 0 || busy} aria-busy={busy} onClick={() => void send()} data-control="marca-pedir">
+            {/* PLA-I82-15 (guided test 4): a pending state at once; the request takes seconds. */}
+            {busy ? w.sheet.sending : w.sheet.send}
           </button>
         </footer>
       </div>

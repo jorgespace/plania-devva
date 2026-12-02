@@ -9,6 +9,7 @@
 /* PLA-I62: La corriente, scoped under .cor. */
 @import "./corriente.css";
 @import "./camino.css";
+@import "./panel.css";
 @import "./equipo.css";
 @plugin "@tailwindcss/typography";
 
@@ -341,6 +342,24 @@
     }
   }
 
+  /* PLA-I77-3: Inicio's towers are bigger than the Oficina's; the sky holds no fixed empty band above them. */
+  .city-inicio {
+    --win-h: 26px;
+    --win-w: 40px;
+    --win-gap: 10px;
+    --bld-pad: 13px;
+    --tower-w: 176px;
+  }
+  @media (width < 48rem) {
+    .city-inicio {
+      --win-h: 18px;
+      --win-w: 22px;
+      --win-gap: 7px;
+      --bld-pad: 9px;
+      --tower-w: 116px;
+    }
+  }
+
   .city-star {
     position: absolute;
     width: 2px;
@@ -387,7 +406,9 @@
     .city-tower:hover .city-bld { transform: translateY(-3px); }
   }
 
-  .city-win { display: block; height: var(--win-h); border-radius: 3px; }
+  /* A window that changes state (a ticket closes, work starts) eases into its new colour and glow instead of snapping:
+     the city's one message while it sits open all day. Colour only, nothing moves, so it stays with reduced motion. */
+  .city-win { display: block; height: var(--win-h); border-radius: 3px; transition: background-color 300ms ease, box-shadow 300ms ease, border-color 300ms ease; }
   .city-win[data-tone="lit"] { background: var(--lit); box-shadow: 0 0 8px rgb(255 217 138 / 0.55); }
   .city-win[data-tone="now"] { background: var(--status-now); box-shadow: 0 0 10px color-mix(in oklab, var(--status-now) 70%, transparent); animation: city-flicker 1.6s ease-in-out infinite; }
   .city-win[data-tone="review"] { background: var(--status-review); box-shadow: 0 0 8px color-mix(in oklab, var(--status-review) 50%, transparent); }

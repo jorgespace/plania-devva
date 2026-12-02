@@ -12,8 +12,8 @@ import { statfs } from "node:fs/promises";
 import { freemem, hostname, platform, totalmem } from "node:os";
 import type { ProjectRunnerSettings } from "../db/schema.js";
 import type { Q } from "../mcp/tx.js";
-import { uowOf } from "../store/port.js";
-import { gt, lt, ne } from "../store/types.js";
+import { readerOf, uowOf } from "../store/port.js";
+import { gt, lt, ne, notNull } from "../store/types.js";
 import { writeVia } from "./limits.js";
 import { defineWords, say } from "../words.js";
 
@@ -142,7 +142,109 @@ export const workerCapacity = (env: NodeJS.ProcessEnv = process.env): number => 
   return Math.max(1, Math.floor((totalmem() / 1048576 - 3072) / 400));
 };
 
-export type MachineFacts = { freeMb: number; freeDiskGb: number };
+// runMb (PLA-I82-1 follow-up): what one live run on this worker uses now, its process tree's resident memory,
+// averaged over the live runs; absent when nothing is live or it could not be read (RUN_MB stands in).
+export type MachineFacts = { freeMb: number; freeDiskGb: number; runMb?: number };
+
+// PLA-I82-1 (guided test 4): an 8 GB Mac ran builds one at a time for hours under the memory floor while Motores said
+// «8 a la vez». What this machine holds now, from the same rule admission uses (runner.ts admit): with a run live,
+// one more starts only if, after it takes a run's share, the floor (min_free_mb) is still free, and free disk is over
+// its floor. The share is measured from the live runs' process trees (runFootprintMb); RUN_MB stands in when nothing
+// is live (the same figure workerCapacity uses).
+export const RUN_MB = 400;
+export type MachineRoom = {
+  /** How many runs at once this machine holds now (live ones included), never above its capacity. */
+  holds: number;
+  live: number;
+  capacity: number;
+  free_mb: number;
+  min_free_mb: number;
+  /** What one run takes here: measured from the live runs, else RUN_MB. */
+  run_mb: number;
+  free_disk_gb: number;
+  min_free_disk_gb: number;
+  /** What is short now, if anything. */
+  short: "memory" | "disk" | null;
+};
+/** What one more run is expected to take: the measured share of the live ones, else RUN_MB. */
+export const runShareMb = (f: MachineFacts): number => (f.runMb && f.runMb > 0 ? f.runMb : RUN_MB);
+/** PLA-I82-1 follow-up: whether one more run fits: after it takes its share, the floor is still free. */
+export const memoryRoom = (f: MachineFacts, minFreeMb: number, startedNow = 0): boolean => f.freeMb - runShareMb(f) * (startedNow + 1) >= minFreeMb;
+
+export function machineRoom(f: MachineFacts, live: number, capacity: number, minFreeMb: number, minFreeDiskGb: number): MachineRoom {
+  const share = runShareMb(f);
+  const fits = Number.isFinite(f.freeMb) ? Math.max(0, Math.floor((f.freeMb - minFreeMb) / share)) : capacity;
+  const short = f.freeDiskGb < minFreeDiskGb ? "disk" : fits === 0 ? "memory" : null;
+  // Short: what is live stays, and one may start when nothing is live (admission never holds the first run).
+  // Room: as many more as fit with their measured share while the floor stays free.
+  const extra = short ? (live === 0 ? 1 : 0) : fits;
+  return {
+    holds: Math.max(Math.min(capacity, live + extra), Math.min(live, capacity)),
+    live,
+    capacity,
+    free_mb: Math.round(f.freeMb),
+    min_free_mb: minFreeMb,
+    run_mb: Math.round(share),
+    free_disk_gb: Math.round(f.freeDiskGb),
+    min_free_disk_gb: minFreeDiskGb,
+    short,
+  };
+}
+
+// The machine's memory and disk now, or null when the reading is turned off (tests: PLANIA_MACHINE_CHECK=0).
+export async function readMachine(dir: string, env: NodeJS.ProcessEnv = process.env, pids: number[] = []): Promise<MachineFacts | null> {
+  if (env.PLANIA_MACHINE_CHECK === "0") return null;
+  const runMb = await runFootprintMb(pids);
+  return { freeMb: await availableMemoryMb(), freeDiskGb: await freeDiskGb(dir), ...(runMb ? { runMb } : {}) };
+}
+
+// ---- PLA-I82-1 follow-up (owner's call, 2026-12-01): admit by what runs really take, not a fixed guess.
+/** The process ids of the runs live on this worker (adopted ones included). */
+export async function livePidsOn(db: Q, worker: string): Promise<number[]> {
+  const rows = await readerOf(db).find("agentRuns", { status: [...LIVE], workerId: worker, pid: notNull() });
+  return rows.map((r) => r.pid!).filter((p) => p > 0);
+}
+type PsRow = { pid: number; ppid: number; rssKb: number };
+export function parsePs(text: string): PsRow[] {
+  return text
+    .split("\n")
+    .map((l) => l.trim().split(/\s+/).map(Number))
+    .filter((r) => r.length === 3 && r.every((n) => Number.isFinite(n)))
+    .map(([pid, ppid, rssKb]) => ({ pid: pid!, ppid: ppid!, rssKb: rssKb! }));
+}
+/** A process and every descendant: resident memory in MB. */
+export function treeRssMb(rows: PsRow[], root: number): number {
+  const kids = new Map<number, number[]>();
+  for (const r of rows) kids.set(r.ppid, [...(kids.get(r.ppid) ?? []), r.pid]);
+  const rss = new Map(rows.map((r) => [r.pid, r.rssKb]));
+  let kb = 0;
+  const seen = new Set<number>();
+  const stack = [root];
+  while (stack.length) {
+    const pid = stack.pop()!;
+    if (seen.has(pid) || !rss.has(pid)) continue;
+    seen.add(pid);
+    kb += rss.get(pid)!;
+    stack.push(...(kids.get(pid) ?? []));
+  }
+  return kb / 1024;
+}
+// A run's share is kept between these: a run just started reads small, and one stray tree must not stop everything.
+export const RUN_MB_MIN = 250;
+export const RUN_MB_MAX = 3000;
+const psTable = () => new Promise<string | null>((resolve) => execFile("ps", ["-A", "-o", "pid=,ppid=,rss="], { timeout: 3_000, maxBuffer: 8 * 1048576 }, (err, out) => resolve(err ? null : String(out))));
+/** The average resident memory of the live runs' process trees (claude and what it started: a dev server, tests). */
+export async function runFootprintMb(pids: number[], ps: () => Promise<string | null> = psTable): Promise<number | null> {
+  const live = pids.filter((p) => Number.isInteger(p) && p > 0);
+  if (!live.length) return null;
+  const text = await ps().catch(() => null);
+  if (!text) return null;
+  const rows = parsePs(text);
+  const sizes = live.map((p) => treeRssMb(rows, p)).filter((mb) => mb > 0);
+  if (!sizes.length) return null;
+  const avg = sizes.reduce((a, b) => a + b, 0) / sizes.length;
+  return Math.min(RUN_MB_MAX, Math.max(RUN_MB_MIN, Math.round(avg)));
+}
 
 let memCache: { at: number; mb: number } | null = null;
 // Memory the OS can hand out now. On macOS free pages alone are near zero most of the time (the rest is cache), so
@@ -157,6 +259,10 @@ export async function availableMemoryMb(): Promise<number> {
       const pages = (name: string) => Number(new RegExp(`Pages ${name}:\\s+(\\d+)`).exec(text)?.[1] ?? 0);
       mb = ((pages("free") + pages("inactive") + pages("speculative") + pages("purgeable")) * page) / 1048576;
     }
+    // PLA-I82-1 follow-up: the pages alone missed what the compressor can give back (guided test 4 read 1.2 GB free
+    // while macOS reported a third of memory free). The kernel's own free level is what memory pressure uses.
+    const level = await new Promise<number | null>((resolve) => execFile("sysctl", ["-n", "kern.memorystatus_level"], { timeout: 3_000 }, (err, out) => resolve(err ? null : Number(String(out).trim()))));
+    if (level != null && Number.isFinite(level) && level > 0 && level <= 100) mb = Math.max(mb, (totalmem() / 1048576) * (level / 100));
   }
   memCache = { at: Date.now(), mb };
   return mb;

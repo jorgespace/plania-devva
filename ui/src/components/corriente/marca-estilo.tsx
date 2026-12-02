@@ -686,7 +686,7 @@ export function Estilo({ slug, title, logo }: { slug: string; title: string; log
           </ul>
           <footer>
             <button type="button" className="cor-btn secondary small" onClick={() => setSendOpen(false)}>{w.send.cancel}</button>
-            <button type="button" className="cor-btn primary small" autoFocus disabled={sending} onClick={() => void send()} data-control="estilo-pedir">{w.send.go}</button>
+            <button type="button" className="cor-btn primary small" autoFocus disabled={sending} aria-busy={sending} onClick={() => void send()} data-control="estilo-pedir">{sending ? w.send.going : w.send.go}</button>
           </footer>
         </div>
       )}

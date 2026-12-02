@@ -71,19 +71,24 @@ export const Blk = ({ cap, hint, children, ...rest }: { cap: string; hint?: Reac
 );
 
 /** PLA-I70-47: the section's recommendation, one button. `lines` are the things it does; `done` when the project already is that way. */
-export const Recom = ({ lines, done, onUse, disabled }: { lines: string[]; done: boolean; onUse: () => void; disabled?: boolean }) => {
+/** PLA-I79-2: a line may carry its own state, so a line already done shows ✓ while another is still open. */
+export const Recom = ({ lines, done, onUse, disabled }: { lines: (string | { text: string; done: boolean })[]; done: boolean; onUse: () => void; disabled?: boolean }) => {
   const w = caminoWords().expert;
   return (
     <div className="cam-rec" data-recomendado={done ? "hecho" : "falta"}>
       <div>
         <b className="cam-cap">{w.recTitle}</b>
         <ul className="cam-verbs">
-          {lines.map((l) => (
-            <li key={l}>
-              <span className={done ? "ok-t" : "warn-t"} aria-hidden>{done ? "✓" : "○"}</span>
-              {l}
-            </li>
-          ))}
+          {lines.map((x) => {
+            const l = typeof x === "string" ? { text: x, done } : x;
+            return (
+              <li key={l.text} data-linea={l.done ? "hecha" : "falta"}>
+                <span className={l.done ? "ok-t" : "warn-t"} aria-hidden>{l.done ? "✓" : "○"}</span>
+                {l.text}
+                {l.done && !done && <span className="cam-hint"> · {w.already}</span>}
+              </li>
+            );
+          })}
         </ul>
       </div>
       <Btn kind={done ? "quiet" : "primary"} small disabled={done || disabled} onClick={onUse} data-control="usar-recomendado">
@@ -560,7 +565,7 @@ const Propuestas = ({ r, links }: { r: CaminoRead; links: CaminoLinks }) => {
 };
 
 // ---- Historial
-const Historial = ({ r }: { r: CaminoRead }) => {
+const Historial = ({ r, cambios }: { r: CaminoRead; cambios?: Cambios }) => {
   const w = caminoWords();
   const fmt = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   return (
@@ -586,7 +591,22 @@ const Historial = ({ r }: { r: CaminoRead }) => {
                   <td>{h.who === "owner" ? w.hist.whoOwner : h.who === "outside" ? w.hist.whoOutside : h.who}</td>
                   <td>{h.label}</td>
                   <td>{w.hist.dest[h.dest] ?? h.dest}</td>
-                  <td>{h.undo ?? "—"}</td>
+                  <td>
+                    {h.undo ?? "—"}
+                    {/* PLA-I78-5: a setting one button can put back (only the newest change of that setting). */}
+                    {h.revert && cambios && r.history.findIndex((x) => x.revert?.setting === h.revert!.setting) === i && (
+                      <>
+                        {" "}
+                        {cambios.staged(`sec:${h.revert.setting}`) ? (
+                          <span className="cam-chip warn">{w.hist.undoStaged}</span>
+                        ) : (
+                          <Btn kind="secondary" small onClick={() => cambios.stage({ key: `sec:${h.revert!.setting}`, change: h.revert!, dest: "github", from: h.label, to: h.revert!.label })} data-control={`deshacer-${h.revert.setting}`}>
+                            {w.hist.undoBtn}
+                          </Btn>
+                        )}
+                      </>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -639,7 +659,7 @@ export const Camino = ({ p, sec, hrefOf, prHref, ajustesHref }: { p: Pick<OrgPro
       case "propuestas":
         return <Propuestas r={r} links={links} />;
       case "hist":
-        return <Historial r={r} />;
+        return <Historial r={r} cambios={cambios} />;
       case "codigo":
         return <Codigo r={read!} cambios={cambios} />;
       case "commits":

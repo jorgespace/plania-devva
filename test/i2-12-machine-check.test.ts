@@ -65,7 +65,7 @@ test("I2-12: a machine with everything is ready, item by item, in the shared ord
   assert.equal(byId(items).get("devva")!.sentence, "El motor devva responde en 127.0.0.1:2505.");
   assert.equal(byId(items).get("pg_dump")!.sentence, "pg_dump 16.2 está instalado.");
   assert.equal(byId(items).get("claude")!.sentence, "Claude Code 2.1.302 está instalado.");
-  assert.equal(machineHeadline(items), "Esta máquina tiene todo lo que Plania necesita.");
+  assert.equal(machineHeadline(items), "El entorno está listo para continuar.");
   assert.ok(items.every((i) => i.fix === null));
 });
 

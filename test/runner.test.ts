@@ -278,7 +278,9 @@ test("I29-2 #1 / I2-13 #1 #2: the child env keeps Claude's sign-in, holds no Pla
   assert.equal(env.ANTHROPIC_API_KEY, "sk-ant-buyer-key", "the machine's key reaches the run unchanged");
   assert.equal(env.ANTHROPIC_BASE_URL, "http://127.0.0.1/never");
   for (const k of ["DATABASE_URL", "MCP_BEARER_TOKEN", "SESSION_SECRET", "GITHUB_TOKEN", "VAPID_PRIVATE_KEY", "PLANIA_PROMPTS_PROJECT"]) assert.equal(env[k], undefined, k);
-  assert.equal(env.PLANIA_RUNNER_TOKEN, "runner-token");
+  // PLA-I76-1: the run's own token, never the runner's long-lived one.
+  assert.notEqual(env.PLANIA_RUNNER_TOKEN, "runner-token");
+  assert.match(env.PLANIA_RUNNER_TOKEN ?? "", /^pla_/);
   assert.equal(command, "/fake/bin/claude");
   for (const flag of ["-p", "--verbose", "--strict-mcp-config", "--settings", "--mcp-config", "--max-turns", "--append-system-prompt-file"]) {
     assert.equal(args.includes(flag), true, flag);
@@ -616,7 +618,8 @@ test("I29-4 #3: a runner worktree is removed once its ticket is Done", async () 
   await store.fix((uow) => uow.update("tasks", { key: "RUN-DONE" }, { status: "Done" }));
   assert.equal(await runner.cleanupWorktrees(db, { ...f.deps, git }), 1);
   assert.deepEqual(removed[0]!.slice(0, 2), ["worktree", "remove"]);
-  assert.equal(removed[0]![2], worktreePathFor(wtRoot, "micasa", "RUN-DONE"));
+  // PLA-I82-31: forced, so a build's leftovers no longer keep the folder.
+  assert.equal(removed[0]!.at(-1), worktreePathFor(wtRoot, "micasa", "RUN-DONE"));
 });
 
 // ---- PLA-I29-5: deny rules and base branch
@@ -666,6 +669,27 @@ test("I29-5 #2: a ticket on branch main is 'fail: base not allowed' and nothing 
   assert.equal(f.spawned.length, 0);
   assert.deepEqual(checkBase("jl/x", "main"), { ok: false, summary: "fail: base not allowed (main)" });
   assert.deepEqual(checkBase("jl/x", null), { ok: true });
+});
+
+// PLA-213 (guided test 4): an initiative made with the old default base «main» left every step failing before it
+// started. A protected base a step only inherits is ignored; a base set on the step itself still refuses.
+test("PLA-213: a step under an initiative based on main starts from the start branch; its own main base still fails", async () => {
+  await writes.createTask(db, { project: "micasa", key: "MIC-I213", kind: "initiative", title: "Base main", scope: "s", base_branch: "main" } as never, ctx);
+  await writes.createTask(db, { project: "micasa", key: "MIC-I213-1", parent_key: "MIC-I213", phase: 1, title: "Paso", scope: "s", checks: ["c"], status: "Ready" } as never, ctx);
+  const f = fakes();
+  const res = await wake("taller", f.deps, "MIC-I213-1");
+  assert.notEqual(res.run?.summary, "fail: base not allowed", JSON.stringify(res));
+  assert.equal(f.spawned.length, 1);
+  f.spawned[0]!.child.write([resultEvent({ "claude-opus-5-5[1m]": OPUS })]);
+  f.spawned[0]!.child.exit(0);
+  await runner.waitForAllRuns();
+
+  await ready("micasa", "RUN-OWN-MAIN");
+  await store.fix((uow) => uow.update("tasks", { key: "RUN-OWN-MAIN" }, { baseBranch: "main" }));
+  const g = fakes();
+  const own = await wake("taller", g.deps, "RUN-OWN-MAIN");
+  assert.equal(own.run!.summary, "fail: base not allowed");
+  assert.equal(g.spawned.length, 0);
 });
 
 // ---- PLA-21: no token budgets (Jorge, 2026-11-12). The week's tokens are shown, never checked.

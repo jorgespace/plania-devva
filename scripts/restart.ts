@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
 import { closeStore, withDb } from "../src/db/client.js";
-import { inFlight } from "../src/ops/in-flight.js";
+import { inFlight, restartSays } from "../src/ops/in-flight.js";
 import { detectSystem, restartCommand } from "../src/packaging/service.js";
 import { lastGoodFile, readLastGood, restartWithFallback } from "../src/ops/last-good.js";
 import { isPackage, readRelease, ROOT_DIR } from "../src/release.js";
@@ -18,10 +18,12 @@ await closeStore().catch(() => undefined);
 if (found.length) {
   console.log(`En curso (${found.length}):`);
   for (const f of found) console.log(`  - ${f.text}`);
+  for (const line of restartSays(found).notes) console.log(line);
 } else console.log("Nada en curso.");
 if (values.check) process.exit(found.length ? 1 : 0);
 if (found.length && !values.force) {
-  console.log("No se reinició: un reinicio corta ese trabajo. Espera a que termine, o usa --force.");
+  // PLA-I82-17 (guided test 4): runs survive a forced restart and are adopted; the words say so.
+  console.log(restartSays(found).refused);
   process.exit(1);
 }
 // PLA-I2-19: on Windows the supervisor's restart request runs with this Node and package.

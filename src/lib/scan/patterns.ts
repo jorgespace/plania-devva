@@ -42,7 +42,7 @@ export function luhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
-const TOKENS: { re: RegExp; label: string; rule: string }[] = [
+export const TOKENS: { re: RegExp; label: string; rule: string }[] = [
   { re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b/g, label: "token de GitHub", rule: "github-pat" },
   { re: /\bgithub_pat_[A-Za-z0-9_]{40,}\b/g, label: "token de GitHub", rule: "github-fine-grained-pat" },
   { re: /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b/g, label: "clave de API (sk-)", rule: "openai-api-key" },
@@ -52,7 +52,7 @@ const TOKENS: { re: RegExp; label: string; rule: string }[] = [
   { re: /\bAIza[0-9A-Za-z_-]{35}\b/g, label: "llave de Google", rule: "google-api-key" },
 ];
 
-const PRIVATE_KEY = /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/g;
+export const PRIVATE_KEY = /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/g;
 const CREDENTIAL_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]+:[^\s@/'"]+@[^\s'"]+/gi;
 const EMAIL = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const DIGIT_RUN = /(?<![\dA-Za-z])\d(?:[ -]?\d){12,18}(?![\dA-Za-z])/g;

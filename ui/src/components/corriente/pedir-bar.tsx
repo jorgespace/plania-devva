@@ -13,6 +13,7 @@ import { Link } from "react-router";
 import type { AskResult, OrgProject } from "@/lib/api";
 import { ASK_MAX, modesOf, nextMode, pedirChipAria, pedirError, pedirHeld, pedirKeyHint, pedirMenu, pedirPast, pedirPicture, pedirPlaceholder, pedirSendLabel, slashFocuses, type AskInput, type AskMode } from "@/lib/corriente";
 import { askedLine } from "@/lib/edificio";
+import { onItsWayLine, restoreText } from "@/lib/pedir-envio";
 import { words } from "@/lib/i18n";
 import { PEDIR } from "@/lib/pedir-words";
 import { Btn, Opt } from "./parts";
@@ -207,12 +208,19 @@ export const PedirBar = ({
     if (!project || !text.trim() || sending) return;
     setSending(true);
     setError(null);
+    // PLA-I82-15 (guided test 4): clear and confirm at once; the answer replaces the line when it arrives.
+    const sentText = text.trim().slice(0, ASK_MAX);
+    const sentMode = mode;
+    setSaid({ text: onItsWayLine(sentText, sentMode === "pregunta"), to: null });
+    setText("");
+    setMode("forma");
     try {
-      const r = await onAsk(project.slug, { text: text.trim().slice(0, ASK_MAX), mode });
-      setSaid(mode === "pregunta" ? { text: w.askedPo(project.title), to: withQuestion(pedirTo(project.slug), r.consulta) } : { text: askedLine(r, project.title), to: null });
-      setText("");
-      setMode("forma");
+      const r = await onAsk(project.slug, { text: sentText, mode: sentMode });
+      setSaid(sentMode === "pregunta" ? { text: w.askedPo(project.title), to: withQuestion(pedirTo(project.slug), r.consulta) } : { text: askedLine(r, project.title), to: null });
     } catch {
+      setSaid(null);
+      setText((now) => restoreText(sentText, now));
+      setMode(sentMode);
       setError(pedirError());
     } finally {
       setSending(false);

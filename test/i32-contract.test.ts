@@ -9,6 +9,7 @@ useTestEnv();
 process.env.PLANIA_HOME_PROJECT = "zigzag";
 process.env.PLANIA_PROMPTS_PROJECT = "micasa";
 const { makeDb } = await import("../src/db/client.js");
+const { weekBounds } = await import("../src/runner/limits.js");
 const { app } = await import("../src/app.js");
 const { createSession, SESSION_COOKIE } = await import("../src/auth/session.js");
 const { seedOrg } = await import("../scripts/seed-org.js");
@@ -30,8 +31,8 @@ const STATES = ["running", "idle", "waiting_owner", "paused"];
 const LIGHTS = ["ok", "needs_owner", "failed", "blocked", "late", "quiet", "paused"];
 // PLA-I46-5: used is input + output; the four parts travel with it.
 const USAGE = ["cache_create", "cache_read", "input", "output", "used"];
-// PLA-I59-2 added consulta_motor, motor and used_week. PLA-I67-1 added skills_on (the «Oficio» door's count).
-const MEMBER = ["agent", "consulta_motor", "last", "lessons", "motor", "name", "next_start", "now", "packs", "paused_at", "produced", "puesto", "queue", "reports_to", "role", "skills_on", "state", "template", "used_week", "waiting"];
+// PLA-I59-2 added consulta_motor, motor and used_week. PLA-I67-1 added skills_on (the «Oficio» door's count). PLA-I75 added connections (the «N con.» tag).
+const MEMBER = ["agent", "connections", "consulta_motor", "last", "lessons", "motor", "name", "next_start", "now", "packs", "paused_at", "produced", "puesto", "queue", "reports_to", "role", "skills_on", "state", "template", "used_week", "waiting"];
 
 before(async () => {
   store = await resetTestStore();
@@ -56,11 +57,14 @@ before(async () => {
       await uow.insert("agentRuns", { agentId: a.id, projectId: mianovia, taskKey: "MIA-1", role: "taller", status: "running", startedAt: uow.now });
     }
   });
+  // Kept inside this week, so the run counts in the week's usage even just after Monday 00:00.
+  const weekStart = (await weekBounds(db, new Date())).startsAt.getTime();
   await store.fix(async (uow) => {
     for (const a of await uow.find("agents", { slug: "research-mianovia" })) {
       const at = uow.now.getTime();
       await uow.insert("agentRuns", {
-        agentId: a.id, projectId: mianovia, taskKey: "MIA-1", role: "research", status: "ok", startedAt: new Date(at - 3_600_000), endedAt: new Date(at - 50 * 60_000),
+        agentId: a.id, projectId: mianovia, taskKey: "MIA-1", role: "research", status: "ok",
+        startedAt: new Date(Math.max(at - 3_600_000, weekStart)), endedAt: new Date(Math.max(at - 50 * 60_000, weekStart)),
         inputTokens: 300, outputTokens: 100, cacheReadTokens: 700, cacheCreateTokens: 100, tokensTotal: 1200,
       });
     }

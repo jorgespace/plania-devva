@@ -53,6 +53,8 @@ export const ACTS_WORDS = defineWords({
     notReady: "Ya no está lista para empezar.",
     stale: "Cambió mientras la veías: vuelve a intentarlo.",
     initiativeClosed: "Iniciativa cerrada: ya está en Hecho.",
+    // PLA-201
+    entregado: "Entregado: ya puedes verlo y aprobarlo.",
     childrenOpen: "Todavía no se puede cerrar: le quedan pasos abiertos.",
   },
   en: {
@@ -106,6 +108,7 @@ export const ACTS_WORDS = defineWords({
     notReady: "It is no longer ready to start.",
     stale: "It changed while you were looking: try again.",
     initiativeClosed: "Initiative closed: it is in Done now.",
+    entregado: "Delivered: you can look at it and approve it now.",
     childrenOpen: "It can't be closed yet: it still has open steps.",
   },
 });

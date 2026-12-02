@@ -44,9 +44,11 @@ import { zonasOf, type Zona } from "./zonas.js";
 import { failReason, startFailureOf } from "../runner/start-failures.js";
 import { SIGNED_OUT } from "../runner/signed-out.js";
 import { defineWords, say } from "../words.js";
+import { ST } from "../state/status.js";
 import { isRunSession, sessionsOf } from "../runner/run-session.js";
 import { projectTurns } from "../state/turn-facts.js";
 import type { TurnOrNobody } from "../state/turn.js";
+import { entregasRotas, type EntregaRota } from "./entrega-rota.js";
 
 export const ETAPAS = ["despues", "lista", "en_espera", "pospuesto", "bloqueado", "construyendo", "devuelto", "sin_dueno", "en_qa", "en_revision", "te_toca", "integrado", "publicado", "hecho"] as const;
 export type EtapaId = (typeof ETAPAS)[number];
@@ -84,7 +86,8 @@ export type EtapaFacts = {
     applies: boolean;
     lane: { status: string; returned: boolean; attempt: number; commit: string | null; createdAt: Date; startedAt: Date | null; endedAt: Date | null } | null;
   };
-  pr: { state: string; ci: string | null; head: string | null } | null;
+  // PLA-187: mergedAt, when the PR merged (optional: older callers and tests leave it out).
+  pr: { state: string; ci: string | null; head: string | null; mergedAt?: Date | null } | null;
   // Titles of the unfinished tickets it waits on (blocker not In review or later).
   waitsOn: string[];
   // The text of an open typed blocker (human action, env, flag, time, metric), null when none holds it.
@@ -97,6 +100,8 @@ export type EtapaFacts = {
   photos?: boolean;
   // PLA-158 (F-27): what that pass waits on (probador.waiting), so the board line says it instead of only «toma las fotos».
   photosWaiting?: string | null;
+  // PLA-I82-7: how many loose steps wait on this one in Backlog, never moved (they follow once it lands).
+  leadsChain?: number;
 };
 
 // PLA-I2-10: each stage's reason in the install's language; the Spanish is unchanged.
@@ -119,6 +124,8 @@ export const ETAPA_WORDS = defineWords({
     returned: "La devolvieron: espera que la arreglen.",
     postponed: "Pospuesto a propósito.",
     backlog: "Está en Backlog: nadie la pasó a Lista.",
+    // PLA-I82-7: a loose step others wait on: starting it starts the chain.
+    backlogChain: (n: number) => `Está en Backlog: pásala a Lista y ${n === 1 ? "el paso que espera a esta sigue solo" : `los ${n} pasos que esperan a esta siguen solos`}.`,
     humanAction: "Espera una acción tuya.",
     until: (at: string) => `Espera hasta ${at}`,
     env: (env: string, cond: string, value: string) => `Espera a ${env}: ${cond} ${value}`,
@@ -144,6 +151,7 @@ export const ETAPA_WORDS = defineWords({
     returned: "It was sent back: waits to be fixed.",
     postponed: "Postponed on purpose.",
     backlog: "It is in Backlog: nobody moved it to Ready.",
+    backlogChain: (n: number) => `It is in Backlog: move it to Ready and ${n === 1 ? "the step waiting on it follows by itself" : `the ${n} steps waiting on it follow by themselves`}.`,
     humanAction: "Waits for an action of yours.",
     until: (at: string) => `Waits until ${at}`,
     env: (env: string, cond: string, value: string) => `Waits for ${env}: ${cond} ${value}`,
@@ -161,6 +169,10 @@ const ciOf = (pr: EtapaFacts["pr"]): Ci | null => {
   const c = pr.ci;
   return c === "pending" || c === "success" || c === "failure" || c === "none" ? c : "none";
 };
+
+/** PLA-187: the step's PR merged after the step's last status change. */
+export const mergedSinceMove = (f: Pick<EtapaFacts, "pr" | "statusChangedAt">): boolean =>
+  f.pr?.state === "merged" && !!f.pr.mergedAt && (!f.statusChangedAt || f.pr.mergedAt.getTime() > f.statusChangedAt.getTime());
 
 // Pure: the stage of one ticket. Won't do has none (null).
 export function etapaOf(f: EtapaFacts, now: Date): Etapa | null {
@@ -220,6 +232,10 @@ export function etapaOf(f: EtapaFacts, now: Date): Etapa | null {
     return make("devuelto", { holder: worker?.holder ?? f.owner, live: !!worker, since: worker?.since ?? sentAt, reason: worker ? null : ew().returned });
   }
   if (worker) return make("construyendo", { holder: worker.holder, live: true, since: worker.since });
+  // PLA-187: a Ready or Backlog step whose PR merged after its last move is shipped work the poller is about to move
+  // (jobs/github.ts mergeLateReviews, the same rule): it reads as merged, not as queued. A merge from before that move
+  // is old work the step was reopened from, so the step still counts.
+  if ((f.status === ST.ready || f.status === ST.backlog) && mergedSinceMove(f)) return make("integrado", { since: iso(f.pr!.mergedAt) ?? at });
   if (f.status === "Ready") {
     if (f.postponed) return make("pospuesto", { reason: ew().postponed });
     if (f.held) return make("bloqueado", { reason: f.held });
@@ -230,7 +246,7 @@ export function etapaOf(f: EtapaFacts, now: Date): Etapa | null {
   if (f.status === "Backlog") {
     // A postponed step that waits on another says so: that is what is next, not the postponing.
     if (f.postponed) return make("pospuesto", { reason: f.waitsOn.length > 0 ? ew().waitsFor(quoted(f.waitsOn[0]!)) : ew().postponed });
-    return make("despues", { reason: f.waitsOn.length > 0 ? ew().waitsFor(quoted(f.waitsOn[0]!)) : ew().backlog });
+    return make("despues", { reason: f.waitsOn.length > 0 ? ew().waitsFor(quoted(f.waitsOn[0]!)) : f.leadsChain ? ew().backlogChain(f.leadsChain) : ew().backlog });
   }
   // An unknown status reads as not started.
   return make("despues");
@@ -252,7 +268,8 @@ export type Tokens = { used: number; cache_read: number; cache_write: number; ru
 export const NO_TOKENS: Tokens = Object.freeze({ used: 0, cache_read: 0, cache_write: 0, runs: 0 }) as Tokens;
 export const addTokens = (a: Tokens, b: Tokens): Tokens => ({ used: a.used + b.used, cache_read: a.cache_read + b.cache_read, cache_write: a.cache_write + b.cache_write, runs: a.runs + b.runs });
 // PLA-I74-5: turn, whose turn the step is (src/state/turn.ts); the board's working/queued/waiting text reads it.
-export type ProjectTicket = { key: string; title: string; status: string; phase: number | null; parent_key: string | null; etapa: Etapa; zonas: Zona[]; arranque: Arranque | null; tokens: Tokens; turn?: TurnOrNobody };
+// PLA-201: entrega_rota when the step's PR is open and green but its delivery was refused (src/api/entrega-rota.ts).
+export type ProjectTicket = { key: string; title: string; status: string; phase: number | null; parent_key: string | null; etapa: Etapa; zonas: Zona[]; arranque: Arranque | null; tokens: Tokens; turn?: TurnOrNobody; entrega_rota?: EntregaRota };
 // A completed initiative (Done), for the board's folded line: no tickets.
 export type DoneInitiative = { key: string; title: string; done_at: string | null };
 // PLA-I56-1: done counts landed tickets (Merged, Released, Done); closed only Done. can_close: every ticket is Done,
@@ -435,6 +452,16 @@ export async function projectEtapas(db: Db, p: Project, now = new Date()): Promi
       return b && holds ? [{ taskId: l.taskId, b }] : [];
     })
     .sort((x, y) => nullsLast(x.b.phase, y.b.phase) || textOrder(x.b.key, y.b.key));
+  // PLA-I82-7: loose steps waiting in Backlog (never moved) on each ticket: they follow it by themselves.
+  const chainBy = new Map<string, number>();
+  const chainLinks = await r.find("taskBlockers", { blockerId: ids });
+  if (chainLinks.length) {
+    const waiting = new Map((await r.find("tasks", { id: [...new Set(chainLinks.map((l) => l.taskId))] })).map((w) => [w.id, w]));
+    for (const l of chainLinks) {
+      const w = waiting.get(l.taskId);
+      if (w && w.parentId === null && w.kind === "ticket" && w.status === ST.backlog && w.statusChangedAt === null) chainBy.set(l.blockerId, (chainBy.get(l.blockerId) ?? 0) + 1);
+    }
+  }
   // The open typed blockers, oldest first: gating, and their condition does not hold.
   const holds = await typedHoldsIn(r, p.id, now);
   const typed: Row<"blockers">[] = [];
@@ -465,6 +492,7 @@ export async function projectEtapas(db: Db, p: Project, now = new Date()): Promi
   for (const w of waits) waitBy.set(w.taskId, [...(waitBy.get(w.taskId) ?? []), w.b.title]);
   const heldBy = new Map<string, string>();
   for (const b of typed) if (!heldBy.has(b.taskId)) heldBy.set(b.taskId, heldText(b.type, b.spec ?? {}));
+  const rotas = await entregasRotas(db, p.id, tickets);
 
   const byTicket = new Map<string, ProjectTicket>();
   for (const t of tickets) {
@@ -488,7 +516,7 @@ export async function projectEtapas(db: Db, p: Project, now = new Date()): Promi
         applies: qaOn && qaTicket(t),
         lane: lane ? { status: lane.status, returned: lane.returned, attempt: lane.attempt, commit: lane.commit ?? null, createdAt: lane.createdAt, startedAt: lane.startedAt, endedAt: lane.endedAt } : null,
       },
-      pr: pr ? { state: pr.state, ci: pr.ciState ?? null, head: pr.headSha ?? null } : null,
+      pr: pr ? { state: pr.state, ci: pr.ciState ?? null, head: pr.headSha ?? null, mergedAt: pr.mergedAt ?? null } : null,
       waitsOn: waitBy.get(t.id) ?? [],
       held: heldBy.get(t.id) ?? null,
       blockedNote: t.blockedNote ?? null,
@@ -500,9 +528,11 @@ export async function projectEtapas(db: Db, p: Project, now = new Date()): Promi
       delivery: d ? { returned: action === "cambios", open: !action, at: d.at } : null,
       photos: !!pr && probadorGate(p, t, pr.headSha ?? null).pending,
       photosWaiting: t.probador?.state === "tomando" ? (t.probador.waiting ?? null) : null,
+      leadsChain: t.parentId ? 0 : (chainBy.get(t.id) ?? 0),
     };
     const etapa = etapaOf(facts, now);
-    if (etapa) byTicket.set(t.key, { key: t.key, title: t.title, status: t.status, phase: t.phase ?? null, parent_key: parent?.key ?? null, etapa, zonas: zonasOf(t.areas), arranque: arranqueBy.get(t.key) ?? null, tokens: tokensBy.get(t.id) ?? NO_TOKENS });
+    const rota = rotas.get(t.id);
+    if (etapa) byTicket.set(t.key, { key: t.key, title: t.title, status: t.status, phase: t.phase ?? null, parent_key: parent?.key ?? null, etapa, zonas: zonasOf(t.areas), arranque: arranqueBy.get(t.key) ?? null, tokens: tokensBy.get(t.id) ?? NO_TOKENS, ...(rota ? { entrega_rota: rota } : {}) });
   }
 
   // PLA-I74-5: whose turn each step is.

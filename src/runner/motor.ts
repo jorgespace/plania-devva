@@ -69,3 +69,17 @@ export function resolveMotor(i: MotorInput): Motor {
   ]);
   return { model, effort, source: { model: ms, effort: es } };
 }
+
+// PLA-I82-34 (guided test 4): two Haiku builds ended «error_max_turns (81)» on larger steps and only the retry finished
+// them. Haiku takes more, smaller turns than the other models, and a large step needs more of them: a Haiku build, or a
+// step the plan marks large (high effort or more, or many files), gets half again the company's turns; both, twice.
+// A question run keeps its own cap of 40.
+export const LARGE_STEP_FILES = 8;
+export const isHaiku = (model: string | null | undefined): boolean => !!model && /^(haiku|claude-haiku)/.test(model.toLowerCase());
+export const isLargeStep = (step: { effort?: string | null; files?: readonly string[] | null } | null | undefined): boolean =>
+  !!step && ((!!step.effort && ["high", "xhigh", "max"].includes(step.effort)) || (step.files?.length ?? 0) >= LARGE_STEP_FILES);
+export function turnsFor(input: { base: number; consulta?: boolean; model?: string | null; large?: boolean }): number {
+  if (input.consulta) return Math.min(input.base, 40);
+  const n = Number(isHaiku(input.model)) + Number(!!input.large);
+  return n === 0 ? input.base : n === 1 ? Math.ceil(input.base * 1.5) : input.base * 2;
+}

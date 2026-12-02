@@ -31,13 +31,13 @@ import type { ReleasePlan } from "../mcp/release-plan.js";
 import { migrateMode } from "../mcp/release-ship.js";
 import { setCheck } from "../mcp/checks.js";
 import { headFor, resultShape } from "../mcp/evidence.js";
-import { answer } from "../mcp/questions.js";
+import { DISMISSED_ANSWER, answer } from "../mcp/questions.js";
 import { webCtx } from "../mcp/tx.js";
 import { setTask } from "../mcp/writes.js";
 import { COMPANY, loadSettings, roleOf } from "../runner/limits.js";
 import { agentOfActor, enqueueWake, eventWakesEnabled, serviceAgent } from "../runner/events.js";
 import { OWNER_AUTHOR, actionsFor, postMessage, resolveThread, type MessageAction, type ThreadRef } from "../runner/threads.js";
-import { storeOf, readerOf } from "../store/port.js";
+import { storeOf, readerOf, uowOf } from "../store/port.js";
 import { ceoAgentId } from "./company-plan.js";
 import { threadAction } from "./thread-actions.js";
 import { ownerPosts } from "./threads.js";
@@ -45,6 +45,7 @@ import { applyFileStep, fileStepOf, stepOf, type FileStep } from "./file-step.js
 import { requestVerify, verifyingOf, whoWord, type Verifying } from "./verify.js";
 import { qaGate } from "../runner/qa.js";
 import { probadorGate, releaseReel, type ReelItem } from "../captures/probador.js";
+import { moduleReels } from "./module-review.js";
 import { cleanMarcas, marcasText } from "../captures/preguntas.js";
 import { ownerEs } from "../owner.js";
 import { ownerName } from "../owner.js";
@@ -100,7 +101,7 @@ export const DECISION_WORDS = defineWords({
     notMoved: "Plania no dejó moverlo.",
     answered: "La pregunta ya tiene respuesta.",
     oneOption: "Una sola opción.",
-    questionHere: "Aquí: Elegir o Responder.",
+    questionHere: "Aquí: Elegir, Responder o Descartar.",
     answerRefused: "Plania no aceptó la respuesta.",
     stepHere: "Aquí: Hecho.",
     stepGone: "Ese paso ya no está.",
@@ -160,7 +161,7 @@ export const DECISION_WORDS = defineWords({
     notMoved: "Plania did not allow moving it.",
     answered: "The question already has an answer.",
     oneOption: "Only one option.",
-    questionHere: "Here: Pick or Answer.",
+    questionHere: "Here: Pick, Answer or Dismiss.",
     answerRefused: "Plania did not accept the answer.",
     stepHere: "Here: Done.",
     stepGone: "That step is no longer here.",
@@ -182,7 +183,7 @@ const KEEP_ACTED = 24 * HOUR;
 const RANK: Record<DecisionKind, number> = { plan: 0, proposal: 1, question: 2, pr: 3, deliverable: 4, leccion: 5, step: 6, action: 7, release: 8 };
 
 export type DecisionKind = "proposal" | "plan" | "action" | "question" | "deliverable" | "pr" | "step" | "release" | "leccion";
-export type DecisionAction = "elegir" | "responder" | "hecho" | "aplazar" | "aceptar" | "fusionar" | "cambios" | "empezar" | "cambiar" | "cancelar" | "despues" | "aplicar" | "verificar" | "aprobar" | "once" | "rechazar";
+export type DecisionAction = "elegir" | "responder" | "hecho" | "aplazar" | "aceptar" | "fusionar" | "cambios" | "empezar" | "cambiar" | "cancelar" | "despues" | "aplicar" | "verificar" | "aprobar" | "once" | "rechazar" | "descartar";
 // PLA-I36-7: a structured option also says what it changes and what it costs (cost as words).
 export type DecisionOption = { n: number; label: string; recommended: boolean; effect?: string; cost?: string };
 // PLA-I36-8: a PO's plan for an order.
@@ -246,6 +247,10 @@ export type DecisionRelease = {
   prod_migrations?: "deploy" | "owner" | "none" | null;
   // PLA-158 (F-25): while nobody said, the production environment to open and the field it lacks (null: only when).
   prod_fix?: { env: string; name: string; missing: "provider" | null };
+  // PLA-I78-6: open critical/high security alerts: Publicar warns and asks, it does not block.
+  alerts?: { critical: number; high: number; url: string };
+  // PLA-I82-29: the project releases by branch: nothing deploys, Publicar updates `into`.
+  by_branch?: boolean;
 };
 export type Decision = {
   id: string;
@@ -278,6 +283,8 @@ export type Decision = {
   verify: Verifying | null;
   // PLA-I52-7: the kind of change a delivery is (from its diff at finish), so the card shapes its proof.
   cambio?: "se_ve" | "se_comporta" | "no_se_ve" | null;
+  // PLA-I82-13: a module review question (src/api/module-review.ts) carries every step's photos.
+  reel?: ReelItem[];
 };
 
 // ---- parsing a PO's proposal
@@ -391,13 +398,25 @@ export async function passOnHead(db: Db, t: Task | null, head: string | null, br
   return false;
 }
 
+/** PLA-I82-14 (guided test 4): the result a delivery card shows, from the ticket's results newest first. The newest
+ * decides, except that a pass which counted nothing (0 pass, 0 fail: a check with no test run) does not hide the
+ * newest pass that did count: the card read «Pruebas: 0 pasan · 0 fallan» although Taller had recorded a passing run.
+ * A newest result that failed, or is not a pass, is always the one shown. */
+export function evidenceRow<R extends { verdict: string; counts: { pass?: number; fail?: number } | null }>(rows: R[]): R | null {
+  const latest = rows[0];
+  if (!latest) return null;
+  const counted = (r: R) => (r.counts?.pass ?? 0) + (r.counts?.fail ?? 0) > 0;
+  if (latest.verdict !== "pass" || counted(latest)) return latest;
+  return rows.find((r) => r.verdict === "pass" && counted(r)) ?? latest;
+}
+
 // PLA-I36-10: what a finished piece of work shows before Aceptar: its checks and CI, the latest result (pass and
 // fail counts), how many files the PR changes, the project's preview, and why accepting is held (null: it is not).
 async function workEvidence(db: Db, p: Project | null, t: Task | null, prUrl: string | null) {
   const checks = await evidenceOf(db, t, prUrl);
   let evidence: DecisionEvidence | null = null;
   if (t) {
-    const [r] = await readerOf(db).find("results", { taskId: t.id }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 });
+    const r = evidenceRow(await readerOf(db).find("results", { taskId: t.id }, { orderBy: [{ column: "createdAt", desc: true }], limit: 20 }));
     if (r) evidence = { verdict: r.verdict, kind: r.kind, cite: cut(clean(r.cite), 200), pass: r.counts?.pass ?? null, fail: r.counts?.fail ?? null, at: r.createdAt.toISOString() };
   }
   const url = prUrl ?? t?.prUrl ?? null;
@@ -484,7 +503,7 @@ async function proposalRows(db: Db, since: Date, slugById: Map<string, Project>)
         title: data.title,
         kind: plan ? "plan" : "proposal",
         options: plan ? null : optionsOf(data),
-        actions: m.actionState ? [] : plan ? (isLegPlan(data) ? ["empezar", "cambiar", "despues"] : ["empezar", "cambiar", "cancelar"]) : ["elegir", "responder"],
+        actions: m.actionState ? [] : plan ? (isLegPlan(data) ? ["empezar", "cambiar", "despues"] : ["empezar", "cambiar", "cancelar"]) : ["elegir", "responder", "descartar"],
         state: stateOf(m.actionState),
         at: m.at.toISOString(),
         ref: null,
@@ -524,7 +543,7 @@ async function proposalRows(db: Db, since: Date, slugById: Map<string, Project>)
       title: parsed.title,
       kind: "proposal",
       options: parsed.options,
-      actions: m.actionState ? [] : ["elegir", "responder"],
+      actions: m.actionState ? [] : ["elegir", "responder", "descartar"],
       state: stateOf(m.actionState),
       at: m.at.toISOString(),
       ref: null,
@@ -649,23 +668,27 @@ async function questionRows(db: Db, since: Date, slugById: Map<string, Project>,
   const keyOf = new Map((await r.find("tasks", { id: [...new Set(open.map((q) => q.taskId))] })).map((t) => [t.id, t.key]));
   const rows = open.filter((q) => keyOf.has(q.taskId)).map((q) => ({ q, key: keyOf.get(q.taskId)! }));
   const out: Decision[] = [];
+  const reels = await moduleReels(db, rows.filter((r) => r.q.humanOnly && !r.q.answeredAt).map((r) => r.q.id)).catch(() => new Map<string, ReelItem[]>());
   for (const { q, key } of rows) {
     const p = slugById.get(q.projectId);
     if (!p) continue;
     if (!q.answeredAt && (companyPaused || p.runsPaused) && !q.humanOnly) continue;
+    const reel = reels.get(q.id);
     out.push({
       id: `q-${q.id}`,
       project: p.slug,
       title: firstLine(q.question, 200),
       kind: "question",
       options: q.options.length ? q.options.map((label, i) => ({ n: i + 1, label, recommended: false })) : null,
-      actions: q.answeredAt ? [] : q.options.length ? ["elegir", "responder"] : ["responder"],
-      state: q.answeredAt ? { action: "responder", at: q.answeredAt.toISOString(), result: { answer: q.answer } } : null,
+      actions: q.answeredAt ? [] : q.options.length ? ["elegir", "responder", "descartar"] : ["responder", "descartar"],
+      // PLA-197: a dismissed question reads as dismissed, never as an answer.
+      state: !q.answeredAt ? null : q.answer === DISMISSED_ANSWER ? { action: "descartar", at: q.answeredAt.toISOString(), result: {} } : { action: "responder", at: q.answeredAt.toISOString(), result: { answer: q.answer } },
       at: q.askedAt.toISOString(),
       ref: key,
       detail: q.humanOnly ? say(DECISION_WORDS).onlyYou : null,
       ...NO_EVIDENCE,
       asker: asAsker(await agentOfActor(db, q.askedBy as Actor)),
+      ...(reel ? { reel } : {}),
     });
   }
   return out;
@@ -726,7 +749,9 @@ async function pasoRows(db: Db, all: Project[], inbox: Map<string, InboxItem[]>,
             tickets: plan.tickets.map((t) => ({ key: t.key, title: t.title })),
             open_checks: plan.open_checks,
             ...releaseMigrations(p, plan),
+            ...(plan.by_branch ? { by_branch: true } : {}),
             before: plan.before.length,
+            ...(plan.alerts ? { alerts: plan.alerts } : {}),
             ...(await releaseReel(db, p.id, p.slug, plan.tickets).then((reel) => (reel.length ? { reel } : {}))),
           },
         });
@@ -804,6 +829,21 @@ async function actOnMessage(db: Db, id: string, msgId: string, input: DecisionIn
   if (m.proposal?.kind === "plan" && isLegPlan(m.proposal)) return actOnLegPlan(db, id, m, input);
   if (m.proposal?.kind === "plan" && (m.proposal.needs_approval || ["empezar", "cambiar", "cancelar"].includes(input.action))) return actOnPlan(db, id, m, input);
   const proposal = m.proposal?.kind === "choice" ? { title: m.proposal.title, options: optionsOf(m.proposal), note: null } : m.authorRole === "product-owner" ? parseProposal(m.body) : null;
+
+  // PLA-197: Descartar closes the proposal quietly. Nothing is posted as the owner, no ticket is made and no run
+  // wakes; the PO reads action_state descartar in the thread, and the next idle-ideas wake waits (DISMISS_QUIET_MS).
+  if (proposal && input.action === "descartar") {
+    if (!ref.project) return refuse("INVALID_ACTION", say(DECISION_WORDS).actionNotHere, 400);
+    const state = { action: "descartar", at: new Date().toISOString(), result: {} };
+    const done = await writeTx(db, ref.project, { ...webCtx, tool: "screen.decision_dismiss" }, async (tx, emit) => {
+      const claimed = await uowOf(tx).update("threadMessages", { id: m.id, actionState: null }, { actionState: state as unknown as ActionState });
+      if (claimed.length === 0) return false;
+      await emit("proposal.dismissed", null, { message_id: m.id, title: proposal.title, author: m.authorAgent });
+      return true;
+    });
+    if (!done) return refuse("ALREADY_ACTED", say(DECISION_WORDS).alreadyActed);
+    return after(db, id, state);
+  }
 
   if (proposal && (input.action === "elegir" || input.action === "responder")) {
     let body: string;
@@ -1023,6 +1063,17 @@ async function actOnQuestion(db: Db, id: string, qid: string, input: DecisionInp
   const q = await readerOf(db).get("questions", { id: qid });
   if (!q) return refuse("DECISION_NOT_FOUND", say(DECISION_WORDS).decisionGone, 404);
   if (q.answeredAt) return refuse("ALREADY_ACTED", say(DECISION_WORDS).answered, 409, { answer: q.answer });
+  const p = await readerOf(db).get("projects", { id: q.projectId });
+  // PLA-197: Descartar closes the question as dismissed: no answer, nobody wakes, its ticket parks in Backlog.
+  if (input.action === "descartar") {
+    try {
+      await answer(db, { project: p!.slug, question_id: q.id, answer: DISMISSED_ANSWER, dismissed: true }, { ...webCtx, tool: "screen.decision_dismiss" });
+    } catch (e) {
+      if (e instanceof ToolError) return refuse(e.code, say(DECISION_WORDS).answerRefused, 409, e.detail);
+      throw e;
+    }
+    return after(db, id, { action: "descartar", at: new Date().toISOString(), result: {} });
+  }
   let text: string;
   if (input.action === "elegir") {
     const picked = chosen(
@@ -1036,7 +1087,6 @@ async function actOnQuestion(db: Db, id: string, qid: string, input: DecisionInp
     text = input.text?.trim() ?? "";
     if (!text) return refuse("TEXT_REQUIRED", say(DECISION_WORDS).writeAnswer);
   } else return refuse("INVALID_ACTION", say(DECISION_WORDS).questionHere, 400);
-  const p = await readerOf(db).get("projects", { id: q.projectId });
   try {
     await answer(db, { project: p!.slug, question_id: q.id, answer: text }, { ...webCtx, tool: "screen.decision_answer" });
   } catch (e) {

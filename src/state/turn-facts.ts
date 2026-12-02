@@ -3,11 +3,14 @@
 // questions, blockers, and the board's stage of each ticket (projectEtapas, passed in).
 import type { Db } from "../db/client.js";
 import type { Actor, Agent, Project } from "../db/schema.js";
+import { carries } from "../api/deploy-fix.js";
+import { readDeployTruth, releasesByBranch } from "../jobs/deploy-truth.js";
 import { typedBlockerOpen } from "../mcp/blockers.js";
 import { loadSettings, roleOf } from "../runner/limits.js";
 import { isRunSession, sessionsOf } from "../runner/run-session.js";
-import { serviceAgent } from "../runner/events.js";
+import { agentOfActor, serviceAgent } from "../runner/events.js";
 import { readerOf } from "../store/port.js";
+import { notNull } from "../store/types.js";
 import { ST, SETTLED, isIn } from "./status.js";
 import { turnOf, type TurnInput, type TurnOrNobody } from "./turn.js";
 import { workableRule } from "./workable.js";
@@ -20,7 +23,7 @@ export type BoardRow = { etapa: { etapa: string; qa: string | null; ci: string |
 
 export type ItemTurn = { key: string; id: string; title: string; status: string; statusChangedAt: Date | null; turn: TurnOrNobody; worker: Agent | null };
 
-export async function projectTurns(db: Db, p: Pick<Project, "id" | "slug" | "runsPaused">, board: Map<string, BoardRow>, now = new Date()): Promise<ItemTurn[]> {
+export async function projectTurns(db: Db, p: Pick<Project, "id" | "slug" | "runsPaused" | "settings">, board: Map<string, BoardRow>, now = new Date()): Promise<ItemTurn[]> {
   const r = readerOf(db);
   const open = (await r.find("tasks", { projectId: p.id, kind: "ticket" })).filter((t) => t.status !== ST.done && t.status !== ST.wontDo);
   if (open.length === 0) return [];
@@ -61,6 +64,68 @@ export async function projectTurns(db: Db, p: Pick<Project, "id" | "slug" | "run
   const taller = await serviceAgent(db, "taller", p);
   const po = await serviceAgent(db, "product-owner", p);
   const paused = p.runsPaused || (await loadSettings(db)).companyPaused;
+  // PLA-170: the failed production build each Merged step's merge rides on, and the title of its fix step.
+  const failedOf = new Map<string, { fix: string | null }>();
+  const merged = rows.filter((t) => t.status === ST.merged);
+  const truth = merged.length ? await readDeployTruth(db, p.id) : null;
+  // PLA-207: how a merged step of this project gets released (TurnInput.release).
+  const release: TurnInput["release"] = !merged.length || !(await releasesByBranch(db, p)) ? "deploy" : p.settings.release?.from ? "publish" : "branch";
+  if (truth?.state === "error") {
+    const prs = (await r.find("pullRequests", { taskId: merged.map((x) => x.id), mergedAt: notNull() })).map((x) => ({ taskId: x.taskId, sha: x.mergeSha, at: x.mergedAt }));
+    const fix = truth.fix_key ? await r.get("tasks", { projectId: p.id, key: truth.fix_key }) : undefined;
+    for (const m of merged) {
+      const mine = prs.filter((x) => x.taskId === m.id && x.sha && x.at).map((x) => ({ sha: x.sha!.toLowerCase(), at: x.at! }));
+      if (carries(truth, mine)) failedOf.set(m.id, { fix: truth.fix_key ? (fix?.title ?? truth.fix_key) : null });
+    }
+  }
+
+  // PLA-188: Ready steps a run handed back: the move that made the current Ready (a status write, a claim release, or the
+  // lease reaper's) was written by a runner run's session, and that run's agent is the one that works the step (a PO
+  // making a step Ready for Taller is not a hand-back). What it said: its newest warn/fail result on the step, written
+  // by that same session. A run still live on it wins in turnOf; a later move (the owner's, a heal's) is not a hand-back.
+  const handedBack = new Map<string, { agent: string; text: string | null }>();
+  const ready = rows.filter((t) => t.status === ST.ready);
+  if (ready.length) {
+    const readyIds = ready.map((t) => t.id);
+    const readySet = new Set(readyIds);
+    const sessionOf = (actor: unknown): string | null => {
+      const v = (actor as { session_id?: unknown } | null)?.session_id;
+      return typeof v === "string" ? v : null;
+    };
+    // The newest Ready move of each step (the store has no "distinct on": newest first, first per step wins).
+    const readyMoves = (await r.find("events", { taskId: readyIds, type: ["task.status", "claim.released", "claim.expired"] }))
+      .filter((e) => e.payload?.to === ST.ready)
+      .sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime() || y.id - x.id);
+    const newestMove = new Map<string, { task_id: string; session: string | null; at: Date }>();
+    for (const e of readyMoves) if (e.taskId && !newestMove.has(e.taskId)) newestMove.set(e.taskId, { task_id: e.taskId, session: sessionOf(e.actor), at: e.createdAt });
+    const moves = [...newestMove.values()].filter((m) => {
+      // The move that made the current Ready (a reaper's or a heal's is the system's, never a run's).
+      const changed = ready.find((t) => t.id === String(m.task_id))?.statusChangedAt;
+      return isRunSession(m.session) && !!changed && new Date(m.at).getTime() >= changed.getTime() - 5_000;
+    });
+    if (moves.length) {
+      const movedBy = new Set(moves.map((m) => m.session!));
+      // Each step's and session's newest warn/fail result.
+      const said: { task_id: string; session: string; cite: string }[] = [];
+      const seen = new Set<string>();
+      for (const x of (await r.find("results", { taskId: readyIds, verdict: ["warn", "fail"] })).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())) {
+        const session = sessionOf(x.actor);
+        if (!session || !movedBy.has(session) || !readySet.has(x.taskId)) continue;
+        const k = `${x.taskId} ${session}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        said.push({ task_id: x.taskId, session, cite: x.cite });
+      }
+      const keyOf = new Map(ready.map((r) => [r.id, r.key]));
+      for (const m of moves) {
+        const agent = await agentOfActor(db, { agent: "", session_id: m.session! } as Actor);
+        const key = keyOf.get(String(m.task_id));
+        if (!agent || !key) continue;
+        const text = said.find((x) => String(x.task_id) === String(m.task_id) && x.session === m.session)?.cite.trim() || null;
+        handedBack.set(key, { agent: agent.slug, text });
+      }
+    }
+  }
 
   const live = new Map<string, (typeof runs)[number]>();
   const queued = new Map<string, (typeof runs)[number]>();
@@ -105,6 +170,9 @@ export async function projectTurns(db: Db, p: Pick<Project, "id" | "slug" | "run
       ci: b?.etapa.ci ?? null,
       worker: worker?.slug ?? null,
       workerBusy: !!worker && busy.has(worker.id),
+      deployFailed: failedOf.get(t.id) ?? null,
+      handedBack: worker && handedBack.get(t.key)?.agent === worker.slug ? handedBack.get(t.key)! : null,
+      release,
     };
     const turn = turnOf(input, now);
     return turn ? [{ key: t.key, id: t.id, title: t.title, status: t.status, statusChangedAt: input.statusChangedAt, turn, worker }] : [];

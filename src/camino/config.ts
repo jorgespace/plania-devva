@@ -5,7 +5,7 @@ import type { ProjectSettings } from "../db/schema.js";
 import { startBranchOf } from "../runner/start-branch.js";
 import { prodEnvOf } from "./prod.js";
 import { caminoSay } from "./words.js";
-import type { BranchRule, CaminoConfig, CaminoEnv, CommitSettings, DepsSettings, MergeSettings, PublishModel } from "./types.js";
+import type { BranchRule, CaminoConfig, CaminoEnv, CommitSettings, DepsSettings, EnvField, MergeSettings, PublishModel } from "./types.js";
 
 export const DEFAULT_RULE: BranchRule = { on: false, pr: true, nodel: true, agents: false };
 export const DEFAULT_MERGE: MergeSettings = { squash: true, promo_merge: true, delete_on_merge: false, suggest_update: false };
@@ -39,6 +39,10 @@ export type EffectiveConfig = {
   deps: DepsSettings;
   envs: CaminoEnv[];
   connections: NonNullable<CaminoConfig["connections"]>;
+  accepted: NonNullable<CaminoConfig["accepted"]>;
+  meanings: NonNullable<CaminoConfig["meanings"]>;
+  risks: NonNullable<CaminoConfig["risks"]>;
+  kept_flows: string[];
   /** Where each top value came from: camino (the owner set it here), settings (an older setting), github, default. */
   source: Record<"model" | "branches" | "merge" | "envs" | "commits", "camino" | "settings" | "github" | "default">;
 };
@@ -69,8 +73,10 @@ export function derivedEnvs(s: ProjectSettings): CaminoEnv[] {
         runs: { kind: "branch", branch: s.release?.from ?? start },
         server: { provider: "mac_service", project: null, note: null },
         database: s.capture.database
-          ? { provider: "local_postgres", name: null, data: "falsos", roles_split: false, migrate_when: "llegar", lock: false, sql_review: false, approve_destructive: false, backup: "dump" }
+          ? { provider: "local_postgres", name: null, data: "sin_confirmar", migrate_when: "llegar", sql_review: false, approve_destructive: false, backup: "dump" }
           : null,
+        // PLA-I79-1: the server and the branch come from the project's settings; the rest is Plania's guess.
+        assumed: ["when", "backup", "sql", "approve", "freeze"],
       }),
     );
   }
@@ -88,11 +94,45 @@ export function derivedEnvs(s: ProjectSettings): CaminoEnv[] {
         database:
           pm === "none"
             ? null
-            : { provider: null, name: null, data: "real", roles_split: false, migrate_when: pm === "deploy" ? "build" : "mano", lock: false, sql_review: false, approve_destructive: true, backup: "ninguna" },
+            : { provider: null, name: null, data: "sin_confirmar", migrate_when: pm === "deploy" ? "build" : "mano", sql_review: false, approve_destructive: true, backup: "ninguna" },
+        // PLA-I79-1: who migrates is the owner's when the release step says it (prod_migrations); otherwise a guess.
+        assumed: [...(pm ? [] : (["when"] as EnvField[])), "backup", "sql", "approve", "freeze", "health", "pages"],
       }),
     );
   }
   return out;
+}
+
+/** PLA-I79-1: an environment saved before I79 has no assumed list, and its data, backup and migration moment may still
+ * be the guess derivedEnvs or newEnv made then («Falsos (semilla)», «dump», «llegar», «paso»…), saved unchanged with
+ * the rest. Those read as supuesto; a «falsos» nobody chose reads sin_confirmar. Booleans are left as chosen: a toggle
+ * cannot tell a default from a choice. */
+export function legacyAssumed(e: CaminoEnv): CaminoEnv {
+  if (e.assumed) return e;
+  const db = e.database;
+  if (!db) return { ...e, assumed: [] };
+  const prod = e.kind === "produccion";
+  const guessed = {
+    data: prod ? ["real"] : ["falsos"],
+    backup: prod ? ["ninguna", "proveedor"] : ["dump", "ninguna"],
+    when: prod ? ["paso"] : ["llegar"],
+  };
+  const assumed: EnvField[] = [];
+  if (guessed.data.includes(db.data)) assumed.push("data");
+  if (guessed.backup.includes(db.backup)) assumed.push("backup");
+  if (guessed.when.includes(db.migrate_when)) assumed.push("when");
+  const data = assumed.includes("data") && db.data === "falsos" ? "sin_confirmar" : db.data;
+  return { ...e, database: { ...db, data }, assumed };
+}
+
+/** PLA-I79-2: «Paso propio, antes del tráfico» does not exist on the hosts Plania works with: a saved «paso» meant the
+ * deploy migrates (prodMigrationsFromEnv), which is the build. It reads as «build». */
+/** PLA-I79-3: «Candado» and «Tres usuarios» are gone (nothing read them); «Al arrancar la app» was never a choice. */
+export function normalizeEnv(e: CaminoEnv): CaminoEnv {
+  if (!e.database) return e;
+  const { lock: _lock, roles_split: _roles, ...db } = e.database;
+  const w = db.migrate_when;
+  return { ...e, database: { ...db, migrate_when: w === "paso" ? "build" : w === "nunca" ? "mano" : w } };
 }
 
 /** PLA-132: environments saved before the production address was edited only here: the production one with no
@@ -120,8 +160,12 @@ export function effectiveConfig(s: ProjectSettings, stored: CaminoConfig, github
     required_checks: stored.required_checks ?? {},
     commits: { ...DEFAULT_COMMITS, ...(stored.commits ?? {}) },
     deps: { ...DEFAULT_DEPS, ...(stored.deps ?? {}) },
-    envs: stored.envs ? withOlderAddress(stored.envs, s) : derivedEnvs(s),
+    envs: stored.envs ? withOlderAddress(stored.envs.map(legacyAssumed).map(normalizeEnv), s) : derivedEnvs(s),
     connections: stored.connections ?? {},
+    accepted: stored.accepted ?? {},
+    meanings: stored.meanings ?? {},
+    risks: stored.risks ?? {},
+    kept_flows: stored.kept_flows ?? [],
     source: {
       model: stored.model ? "camino" : release ? "settings" : "default",
       branches: stored.branches ? "camino" : release ? "settings" : github ? "github" : "default",

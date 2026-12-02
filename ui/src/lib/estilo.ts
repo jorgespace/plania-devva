@@ -376,7 +376,8 @@ export const ESTILO_WORDS = defineWords({
       files: (n: number) => `en ${n} archivos`,
       same: "Igual que el repo",
       sendNone: "Llevar al repo",
-      way: (k: string) => `En camino · ${k}`,
+      // PLA-I82-8 (guided test 4): no ticket key in the owner's words; the key stays a parameter for its callers.
+      way: (_k: string) => "En camino a Taller",
       saving: "Guardando…",
       saved: "Guardado en Plania",
     },
@@ -402,7 +403,9 @@ export const ESTILO_WORDS = defineWords({
       old: (n: number) => (n === 1 ? "1 archivo con colores viejos escritos a mano" : `${n} archivos con colores viejos escritos a mano`),
       cancel: "Cancelar",
       go: "Pedírselo a Taller",
-      sent: (k: string) => `Pedido a Taller (${k}).`,
+      // PLA-I82-15: the button while the request is on its way.
+      going: "Enviando a Taller…",
+      sent: (_k: string) => "Taller tiene el pedido del estilo.",
     },
     expert: {
       label: "Modo experto",
@@ -570,7 +573,7 @@ export const ESTILO_WORDS = defineWords({
       files: (n: number) => `in ${n} files`,
       same: "Same as the repo",
       sendNone: "Bring to the repo",
-      way: (k: string) => `On its way · ${k}`,
+      way: (_k: string) => "On its way to Taller",
       saving: "Saving…",
       saved: "Saved in Plania",
     },
@@ -595,7 +598,8 @@ export const ESTILO_WORDS = defineWords({
       old: (n: number) => (n === 1 ? "1 file with old colours written by hand" : `${n} files with old colours written by hand`),
       cancel: "Cancel",
       go: "Ask Taller",
-      sent: (k: string) => `Asked Taller (${k}).`,
+      going: "Sending to Taller…",
+      sent: (_k: string) => "Taller has the style request.",
     },
     expert: {
       label: "Expert mode",

@@ -3,6 +3,7 @@ import type { Actor, Task } from "../db/schema.js";
 import { readerOf, uowOf } from "../store/port.js";
 import type { Reader, Row } from "../store/types.js";
 import { ToolError } from "./errors.js";
+import { LANDED, ST } from "../state/status.js";
 import { isGating } from "./owner-lines.js";
 import { SYSTEM_ACTOR, iso, type Emit, type Q } from "./tx.js";
 import { neutralAssignee } from "../owner.js";
@@ -343,35 +344,98 @@ export async function promoteUnblocked(tx: Q, emit: Emit, projectId: string): Pr
 // PLA-I73-2 (stacked steps): with settings.velocidad.apilar on (the default), one blocker that is In review with a
 // branch counts too. The step then starts on top of that branch (src/runner/stack.ts), so Taller builds while the
 // previous step waits for its photos and the owner; it is accepted only after the one under it (stackHold).
-const CHAIN_LANDED = ["Merged", "Released", "Done"];
+const CHAIN_LANDED: readonly string[] = LANDED;
 // apilar is on unless the project's settings say false (a missing project or setting is the default, on).
 const apilarOn = (p: { settings: { velocidad?: { apilar?: unknown } } } | undefined) => String(p?.settings?.velocidad?.apilar ?? "true") !== "false";
-// tasks: the candidates (any projects). Returns each one that should move, with the keys it waited on in key order.
+
+// PLA-214 (guided test 4): an initiative is building once it is Active or Shipping, or, still in Planning, once the
+// owner said «Constrúyelo» to the idea it came from (PLA-164's rule): a PO that never moved it to Active left every
+// step after the first in Backlog. Returns the ids of the initiatives among parents that are building.
+async function buildingInitiatives(r: Reader, parents: Task[]): Promise<Set<string>> {
+  const out = new Set(parents.filter((i) => i.status === ST.active || i.status === ST.shipping).map((i) => i.id));
+  const planning = parents.filter((i) => i.status === ST.planning);
+  if (!planning.length) return out;
+  const ideas = (await r.find("tasks", { kind: "idea", projectId: [...new Set(planning.map((i) => i.projectId))] })).filter((x) => x.promotedTo !== null);
+  for (const i of planning) {
+    const mine = ideas.filter((x) => x.projectId === i.projectId && x.promotedTo === i.key);
+    if (mine.length && (await r.find("events", { taskId: mine.map((x) => x.id), type: "pedido.construir" }, { limit: 1 })).length) out.add(i.id);
+  }
+  return out;
+}
+
+// PLA-I82-7 (guided test 4): a chain of loose steps (no initiative) waited in Backlog step by step until the owner
+// pressed «Pasar a Lista» on each. The owner starting the first step starts the chain: a loose step filed in Backlog
+// that never moved goes Ready once every step it waits on has landed and one of them was started by the owner (moved
+// to Ready from the screen: WEB_ACTOR's session, spelled here because tx.js loads after this module) or went Ready by
+// this same rule. A loose step nobody started keeps its chain in Backlog.
+async function chainStarted(r: Reader, blocker: Task): Promise<boolean> {
+  const moves = await r.find("events", { taskId: blocker.id, type: "task.status" });
+  return moves.some((e) => {
+    const payload = (e.payload ?? {}) as Record<string, unknown>;
+    return payload.to === ST.ready && ((e.actor as Actor | null)?.session_id === "web" || "unblocked_by" in payload);
+  });
+}
+
+// tasks: the candidates (any projects). Returns each one that should move, with the keys it waited on in key order
+// (PLA-214: a step chained by phase names the steps before it, by phase then key).
 async function chainedReady(r: Reader, candidates: Task[], now: Date): Promise<{ task: Task; waited: string[] }[]> {
-  const steps = candidates.filter((t) => t.kind === "ticket" && t.status === "Backlog" && t.statusChangedAt === null && t.parentId !== null);
+  const steps = candidates.filter((t) => t.kind === "ticket" && t.status === ST.backlog && t.statusChangedAt === null);
   if (!steps.length) return [];
-  const parents = new Map((await r.find("tasks", { id: [...new Set(steps.map((t) => t.parentId!))] })).map((i) => [i.id, i]));
-  const building = steps.filter((t) => ["Active", "Shipping"].includes(parents.get(t.parentId!)?.status ?? ""));
-  if (!building.length) return [];
-  const links = await r.find("taskBlockers", { taskId: building.map((t) => t.id) });
+  const parentIds = [...new Set(steps.filter((t) => t.parentId !== null).map((t) => t.parentId!))];
+  const building = await buildingInitiatives(r, parentIds.length ? await r.find("tasks", { id: parentIds }) : []);
+  const isBuilding = (t: Task) => t.parentId !== null && building.has(t.parentId);
+  const loose = (t: Task) => t.parentId === null;
+  const considered = steps.filter((t) => isBuilding(t) || loose(t));
+  if (!considered.length) return [];
+  const links = await r.find("taskBlockers", { taskId: considered.map((t) => t.id) });
   const blockerTask = new Map((links.length ? await r.find("tasks", { id: [...new Set(links.map((l) => l.blockerId))] }, { orderBy: [{ column: "key" }] }) : []).map((b) => [b.id, b]));
-  const projectRows = new Map((await r.find("projects", { id: [...new Set(building.map((t) => t.projectId))] })).map((p) => [p.id, p]));
+  const projectRows = new Map((await r.find("projects", { id: [...new Set(considered.map((t) => t.projectId))] })).map((p) => [p.id, p]));
+  // PLA-214: the tickets of each building initiative that has a step waiting on nothing, by phase then key.
+  const phased = considered.filter((t) => isBuilding(t) && t.phase !== null && !links.some((l) => l.taskId === t.id));
+  const phaseParents = [...new Set(phased.map((t) => t.parentId!))];
+  const siblings = phaseParents.length ? await r.find("tasks", { parentId: phaseParents, kind: "ticket" }, { orderBy: [{ column: "phase" }, { column: "key" }] }) : [];
   const out: { task: Task; waited: string[] }[] = [];
   const unsatisfied = new Map<string, Set<string>>();
-  for (const t of building) {
-    const on = links.filter((l) => l.taskId === t.id).map((l) => blockerTask.get(l.blockerId));
-    if (!on.length || on.some((b) => !b)) continue;
-    // At most one blocker that has not landed, and that one In review with a branch while apilar is on.
-    const pending = on.filter((b) => !CHAIN_LANDED.includes(b!.status));
-    if (pending.length > 1) continue;
-    if (pending.some((b) => !(b!.status === "In review" && b!.branch !== null && apilarOn(projectRows.get(t.projectId))))) continue;
+  const freeOfBlockers = async (t: Task) => {
     if (!unsatisfied.has(t.projectId)) {
-      unsatisfied.set(t.projectId, await blockedTaskIds(r, t.projectId, building.filter((x) => x.projectId === t.projectId).map((x) => x.id), now));
+      unsatisfied.set(t.projectId, await blockedTaskIds(r, t.projectId, considered.filter((x) => x.projectId === t.projectId).map((x) => x.id), now));
     }
-    if (unsatisfied.get(t.projectId)!.has(t.id)) continue;
+    return !unsatisfied.get(t.projectId)!.has(t.id);
+  };
+  for (const t of considered) {
+    const on = links.filter((l) => l.taskId === t.id).map((l) => blockerTask.get(l.blockerId));
+    if (on.some((b) => !b)) continue;
     // blockerTask is in key order, so the keys come out sorted.
     const mine = new Set(on.map((b) => b!.id));
-    out.push({ task: t, waited: [...blockerTask.values()].filter((b) => mine.has(b.id)).map((b) => b.key) });
+    const waitedKeys = () => [...blockerTask.values()].filter((b) => mine.has(b.id)).map((b) => b.key);
+    if (isBuilding(t) && on.length) {
+      // At most one blocker that has not landed, and that one In review with a branch while apilar is on.
+      const pending = on.filter((b) => !CHAIN_LANDED.includes(b!.status));
+      if (pending.length > 1) continue;
+      if (pending.some((b) => !(b!.status === ST.inReview && b!.branch !== null && apilarOn(projectRows.get(t.projectId))))) continue;
+      if (!(await freeOfBlockers(t))) continue;
+      out.push({ task: t, waited: waitedKeys() });
+    } else if (isBuilding(t) && t.phase !== null && !on.length) {
+      // PLA-214: a plan step filed with no «waits for» at all (the PO skipped the plan's depends_on) waits on the steps
+      // before it by phase: it goes Ready once every lower-phase step of its initiative has landed.
+      const before = siblings.filter((s) => s.parentId === t.parentId && s.phase !== null && s.phase < t.phase!);
+      if (!before.length) continue;
+      if (before.some((s) => !CHAIN_LANDED.includes(s.status) && s.status !== ST.wontDo)) continue;
+      if (!(await freeOfBlockers(t))) continue;
+      out.push({ task: t, waited: before.map((s) => s.key) });
+    } else if (loose(t) && on.length) {
+      if (on.some((b) => !CHAIN_LANDED.includes(b!.status))) continue;
+      let started = false;
+      for (const b of on) {
+        if (b!.parentId === null && (await chainStarted(r, b!))) {
+          started = true;
+          break;
+        }
+      }
+      if (!started) continue;
+      if (!(await freeOfBlockers(t))) continue;
+      out.push({ task: t, waited: waitedKeys() });
+    }
   }
   return out;
 }

@@ -28,7 +28,9 @@ take it back.
 2. Check whether the pull request already exists: `gh pr view`. Phases of one initiative share its
    branch and its pull request. If it exists, update the body (`gh pr edit --body-file`); do not open a
    second one.
-3. Otherwise `gh pr create --base <base> --title … --body-file …`.
+3. Otherwise open it with the `open_pr` tool: `open_pr {key, title, body}`. Plania opens it from the server, from your
+   ticket's branch to the start branch, adds "Plania: <KEY>" and records the URL. Use `gh pr create` only if open_pr
+   fails (OPEN_PR_FAILED); an OPEN_PR_REFUSED reason says what to fix (push first, not ahead, not your ticket).
 4. Write the body with the four sections below. The template is in [template.md](template.md).
 5. Pass the URL to `finish`.
 
@@ -78,6 +80,12 @@ The views run in order on that one database: every view on desktop, then every v
 view would find the data changed (PLA-107: a «ficha» view that pressed «Mover» moved the sample
 appointment, and four of six photos found nobody). To show a state after a save, such as a moved
 appointment and its history, seed that state in `datos` and open it with `path` or `follow`.
+
+Every view is photographed as a whole page, so a change low on a long page shows. When the change is
+in one part of the page, name it in `scroll` (a plain CSS selector, such as `#pagos`) instead of a
+`#anchor` in `path` (PLA-I82-4: a block below the first screen read «igual» and the owner accepted
+blind). A view that opens a record from a list uses `follow`; its photo may land anywhere under its
+path, so leave `url` out unless it must be one exact page (PLA-I82-3).
 
 In a step of an initiative, the rows of its earlier accepted steps are loaded after yours, statement
 by statement, skipping what yours already made (PLA-97). Seed only what this step needs.

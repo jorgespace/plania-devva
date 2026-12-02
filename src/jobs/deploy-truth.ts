@@ -46,18 +46,54 @@ async function truthIn(r: Reader, projectId: string): Promise<DeployTruth | null
   return t && typeof t.state === "string" ? t : null;
 }
 
-/** Store the newest production deploy. A fix step already asked for the same deploy is kept. */
+// PLA-I56-1: what "released" means for a project. env: the release target env runs the merge commit (a
+// deploy the pollers see). branch: the release branch contains it, for a project with no deploy (local
+// apps, libraries). settings.release_on says it; unset, a project with a deploy integration (Vercel) or
+// with a commit recorded for its release env is env, any other is branch.
+export const releaseBranchOf = (p: Pick<Project, "settings">): string => p.settings.release?.into ?? "main";
+export const mayReleaseByBranch = (p: Pick<Project, "settings">): boolean => p.settings.release_on === "branch" || (p.settings.release_on === undefined && !p.settings.vercel);
+
+/** PLA-207: the project releases by branch now: release_on says so, or it may and neither a deploy for its release env
+ * nor any host answer was ever seen (PLA-170: once a host spoke, the branch alone no longer counts). The release rule
+ * (jobs/github.ts releaseMerged) and a merged step's turn (state/turn-facts.ts) read this one answer. */
+export async function releasesByBranch(db: Db, p: Pick<Project, "id" | "settings">): Promise<boolean> {
+  if (p.settings.release_on === "branch") return true;
+  if (!mayReleaseByBranch(p)) return false;
+  const env = p.settings.release_target ?? "prod";
+  const state = await readerOf(db).get("envStates", { projectId: p.id, env });
+  return !state?.commit && !(await readDeployTruth(db, p.id));
+}
+
+/** PLA-189: two readings of one failed release. The GitHub status and Vercel's own API name the same deploy with
+ * different ids, so a failure on the same commit read by the other reader is the same release. */
+export function sameFailedRelease(a: Pick<DeployTruth, "deployment_id" | "state" | "sha">, b: Pick<DeployTruth, "deployment_id" | "state" | "sha">): boolean {
+  if (a.deployment_id === b.deployment_id) return true;
+  if (a.state !== "error" || b.state !== "error" || !a.sha || !b.sha) return false;
+  const x = a.sha.toLowerCase();
+  const y = b.sha.toLowerCase();
+  return Math.min(x.length, y.length) >= 7 && (x.startsWith(y) || y.startsWith(x));
+}
+
+/** Store the newest production deploy. A fix step already asked for the same deploy is kept (PLA-189: also when the
+ * other reader names it), and an open fix step gets a build log that arrived after it was made. */
 export async function writeDeployTruth(db: Db, projectId: string, next: Omit<DeployTruth, "fix_key" | "seen_at"> & { seen_at?: string }, now = new Date()): Promise<DeployTruth> {
   // The row is read and written in one write, so a fix key set meanwhile is not lost.
-  return storeOf(db).write(projectId, {}, async (uow) => {
+  const { t, before } = await storeOf(db).write(projectId, {}, async (uow) => {
     const before = await truthIn(uow, projectId);
-    const t: DeployTruth = { ...next, seen_at: next.seen_at ?? now.toISOString(), fix_key: before?.deployment_id === next.deployment_id ? (before.fix_key ?? null) : null };
+    const kept = before?.fix_key && sameFailedRelease(before, { ...next }) ? before.fix_key : null;
+    const t: DeployTruth = { ...next, seen_at: next.seen_at ?? now.toISOString(), fix_key: kept };
     const at = { projectId, source: DEPLOY_SOURCE };
     const patch = { cursor: { prod: t }, polledAt: uow.now, error: t.state === "error" ? "production deploy failed" : null };
     if (await uow.get("pollState", at)) await uow.update("pollState", at, patch);
     else await uow.insert("pollState", { ...at, ...patch });
-    return t;
+    return { t, before };
   });
+  if (t.fix_key && t.log && t.log !== before?.log) {
+    // Loaded on use: deploy-fix imports this file. After the write: it writes the step itself.
+    const { refreshFixLog } = await import("../api/deploy-fix.js");
+    await refreshFixLog(db, projectId, t).catch((e) => console.error(`[jobs] deploy fix log: ${e instanceof Error ? e.message : String(e)}`));
+  }
+  return t;
 }
 
 /** «Pedir arreglo» made a Taller step for this failed deploy. */

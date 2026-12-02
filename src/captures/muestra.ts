@@ -24,7 +24,10 @@ const vista = z
     session: z.boolean().optional(), // behind the test user's login
     follow: z.string().min(1).max(200).optional(), // as in settings.capture.pages: go to the first matching href
     acciones: z.array(accion).max(6).optional(),
-    // PLA-I74-10: the path the photo must be on (default: path; with a follow path, anything under it). A photo taken
+    // PLA-I82-4 (guided test 4): a CSS selector of the part the change is in, scrolled into view before the photo. The
+    // photo is the whole page anyway; a #anchor in path works the same way (it is not navigated to, it is scrolled to).
+    scroll: z.string().min(1).max(200).optional(),
+    // PLA-I74-10: the path the photo must be on (default: path; with a follow, anything under it: PLA-I82-3). A photo taken
     // on another URL is marked wrong and holds «Aceptar» back.
     url: z.string().regex(LANDING, LANDING_HINT).max(300).optional(),
   })
@@ -152,6 +155,10 @@ export function muestraSelectorIssue(m: Muestra): { field: string; value: string
     if (v.follow && !v.follow.startsWith("/")) {
       const why = selectorProblem(v.follow, "selector");
       if (why) return { field: `muestra.vistas.${i}.follow`, value: v.follow, hint: `${why}: follow takes a path that starts with / (the link's href prefix) or a plain CSS selector` };
+    }
+    if (v.scroll) {
+      const why = selectorProblem(v.scroll, "selector");
+      if (why) return { field: `muestra.vistas.${i}.scroll`, value: v.scroll, hint: `${why}: scroll takes a plain CSS selector` };
     }
     for (const [j, a] of (v.acciones ?? []).entries()) {
       const [what, value, mode] = "click" in a ? (["click", a.click, "text"] as const) : (["fill", a.fill, "selector"] as const);

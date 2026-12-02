@@ -17,7 +17,7 @@ import { GITHUB_REPO } from "../runner/repo-check.js";
 import { originOf, repoOfRemote } from "./mac.js";
 import { addHistory, caminoDeps, caminoRow, githubFor, saveCaminoConfig, type CaminoDeps } from "./store.js";
 import type { GhApi } from "./github.js";
-import type { BranchRule, CaminoConfig, CaminoEnv } from "./types.js";
+import { RISK_REASONS, type BranchRule, type CaminoConfig, type CaminoEnv } from "./types.js";
 import { prodEnvOf, prodMigrationsFromEnv } from "./prod.js";
 import { caminoSay } from "./words.js";
 
@@ -76,11 +76,18 @@ export const ChangeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("delete_ruleset"), label, id: z.number().int().positive(), name: z.string().min(1).max(200) }).strict(),
   // GitHub (PLA-I68-5): turn a workflow on or off; the screen shows what a rule loses first.
   z.object({ kind: z.literal("workflow_state"), label, id: z.number().int().positive(), name: z.string().min(1).max(200), enable: z.boolean() }).strict(),
+  // GitHub (PLA-I78-5): the repo's own security settings, a direct setting (not a PR). Owner only: the screen's session.
+  z.object({ kind: z.literal("security"), label, setting: z.enum(["alerts", "fixes"]), enable: z.boolean() }).strict(),
   // PR (PLA-I68-4/5): one of the project's own workflow or config files under .github/, changed only by a PR opened
   // with the owner's token on a new branch from base (so a new workflow runs on its own PR). content null deletes it.
   z.object({ kind: z.literal("file_pr"), label, path: z.string().regex(GITHUB_FILE), content: z.string().max(200_000).nullable(), base: z.string().regex(BRANCH), title: z.string().min(1).max(200), body: z.string().max(5000) }).strict(),
 ]);
 export type Change = z.infer<typeof ChangeSchema>;
+const EXTRA = {
+  meanings: z.record(z.string().min(1).max(400), z.object({ text: z.string().min(1).max(240), by: z.enum(["owner", "agent"]) }).strict()),
+  risks: z.record(z.string().min(1).max(400), z.object({ reason: z.enum(RISK_REASONS), note: z.string().max(300), fp: z.string().max(2000), at: z.string().max(40).optional(), by: z.literal("owner").optional() }).strict()),
+  kept_flows: z.array(z.string().regex(GITHUB_FILE)).max(50),
+};
 export type ChangeKind = Change["kind"];
 
 // PLA-133: kinds that only write the project's settings.
@@ -158,6 +165,21 @@ async function mirrorProduction(db: Db, p: Project, envs: CaminoEnv[]) {
   if (Object.keys(patch).length) await settingsPatch(db, p, patch);
 }
 
+export const ACCEPT_DAYS = 90;
+export function stampAccepted(before: NonNullable<CaminoConfig["accepted"]>, next: unknown, now: Date): NonNullable<CaminoConfig["accepted"]> {
+  if (!next || typeof next !== "object" || Array.isArray(next)) throw new ToolError("CAMINO_CHANGE_INVALID", { field: "accepted" });
+  const out: NonNullable<CaminoConfig["accepted"]> = {};
+  for (const [id, raw] of Object.entries(next as Record<string, unknown>)) {
+    if (!/^[a-z-]+:[a-z0-9-]{1,40}$/.test(id)) throw new ToolError("CAMINO_CHANGE_INVALID", { field: "accepted", id });
+    const v = raw as { reason?: unknown; fp?: unknown };
+    const reason = typeof v?.reason === "string" ? v.reason.trim() : "";
+    if (!reason || reason.length > 300 || typeof v.fp !== "string" || v.fp.length > 400) throw new ToolError("CAMINO_CHANGE_INVALID", { field: "accepted", id, hint: "a reason (1-300 characters)" });
+    const old = before[id];
+    out[id] = old && old.reason === reason && old.fp === v.fp ? old : { reason, fp: v.fp, by: "owner", at: now.toISOString(), until: new Date(now.getTime() + ACCEPT_DAYS * 86_400_000).toISOString() };
+  }
+  return out;
+}
+
 type Ctx = { db: Db; p: Project; deps: CaminoDeps; api: GhApi | null; rulesAvailable: boolean };
 
 const needGithub = (x: Ctx): { api: GhApi; repo: string } => {
@@ -167,15 +189,30 @@ const needGithub = (x: Ctx): { api: GhApi; repo: string } => {
 };
 
 /** Applies one change. Returns its undo sentence (for Historial) and an optional note for the screen. */
-async function applyOne(x: Ctx, c: Change): Promise<{ undo: string | null; note?: string; pr?: { number: number; url: string } }> {
+async function applyOne(x: Ctx, c: Change): Promise<{ undo: string | null; note?: string; pr?: { number: number; url: string }; revert?: Change }> {
   const w = caminoSay();
   const { db, p } = x;
   switch (c.kind) {
     case "config": {
-      const allowed = new Set(["commits", "deps", "envs", "required_checks", "rules", "merge"]);
+      const allowed = new Set(["commits", "deps", "envs", "required_checks", "rules", "merge", "meanings", "risks", "kept_flows", "accepted"]);
       const bad = Object.keys(c.patch).find((k) => !allowed.has(k));
       if (bad) throw new ToolError("CAMINO_CHANGE_INVALID", { field: bad });
-      await patchConfig(db, p, (cfg) => ({ ...cfg, ...(c.patch as CaminoConfig) }));
+      // PLA-I78-8/10: meanings, accepted risks and kept workflows have a fixed shape; a risk's date is the server's.
+      for (const k of ["meanings", "risks", "kept_flows"] as const) {
+        if (k in c.patch && !EXTRA[k].safeParse(c.patch[k]).success) throw new ToolError("CAMINO_CHANGE_INVALID", { field: k });
+      }
+      // PLA-I79-3: an accepted environment warning is the owner's (this route takes only the owner's cookie); the
+      // server stamps when it was accepted and when it ends (90 days), and keeps entries it already holds as they were.
+      const accepted = (c.patch as CaminoConfig).accepted !== undefined ? stampAccepted((await caminoRow(db, p.id)).config.accepted ?? {}, (c.patch as CaminoConfig).accepted, x.deps.now()) : undefined;
+      const nowIso = x.deps.now().toISOString();
+      await patchConfig(db, p, (cfg) => {
+        const patch = { ...(c.patch as CaminoConfig), ...(accepted !== undefined ? { accepted } : {}) };
+        if (patch.risks) {
+          const was = cfg.risks ?? {};
+          patch.risks = Object.fromEntries(Object.entries(patch.risks).map(([id, r]) => [id, { ...r, by: "owner" as const, at: was[id] && was[id]!.fp === r.fp && was[id]!.reason === r.reason ? was[id]!.at : nowIso }]));
+        }
+        return { ...cfg, ...patch };
+      });
       if (Array.isArray(c.patch.envs)) await mirrorProduction(db, p, c.patch.envs as CaminoEnv[]);
       return { undo: w.undoConfig };
     }
@@ -325,6 +362,17 @@ async function applyOne(x: Ctx, c: Change): Promise<{ undo: string | null; note?
       await ghCall(api, "PUT", `/repos/${enc(repo)}/actions/workflows/${c.id}/${c.enable ? "enable" : "disable"}`, c.enable ? "enable" : "disable");
       return { undo: c.enable ? w.undoWfOn(c.name) : w.undoWfOff(c.name) };
     }
+    case "security": {
+      const { api, repo } = needGithub(x);
+      const R = `/repos/${enc(repo)}`;
+      // GitHub only turns security updates on while alerts are on: say so instead of a bare 422.
+      if (c.setting === "fixes" && c.enable) {
+        const a = await api.call("GET", `${R}/vulnerability-alerts`).catch(() => null);
+        if (a && a.status !== 204) throw new ToolError("CAMINO_CHANGE_INVALID", { field: "setting", reason: "alerts_off" });
+      }
+      await ghCall(api, c.enable ? "PUT" : "DELETE", `${R}/${c.setting === "alerts" ? "vulnerability-alerts" : "automated-security-fixes"}`, `security_${c.setting}`);
+      return { undo: w.undoSecurity(c.setting, c.enable), revert: { kind: "security" as const, label: w.securityLabel(c.setting, !c.enable), setting: c.setting, enable: !c.enable } };
+    }
     case "delete_ruleset": {
       const { api, repo } = needGithub(x);
       await ghCall(api, "DELETE", `/repos/${enc(repo)}/rulesets/${c.id}`, "delete_ruleset");
@@ -349,7 +397,7 @@ export async function applyChanges(db: Db, slug: string, input: { version: numbe
     const fresh = await findProject(db, slug);
     try {
       const out = await applyOne({ db, p: fresh, deps, api, rulesAvailable }, it.c);
-      await addHistory(db, p.id, { who: "owner", label: it.c.label, dest: it.dest, undo: out.undo, detail: { kind: it.c.kind, ...(out.pr ? { pr: out.pr } : {}) } });
+      await addHistory(db, p.id, { who: "owner", label: it.c.label, dest: it.dest, undo: out.undo, detail: { kind: it.c.kind, ...(out.pr ? { pr: out.pr } : {}), ...(out.revert ? { revert: out.revert } : {}) } });
       results.push({ index: it.index, kind: it.c.kind, dest: it.dest, ok: true, ...(out.note ? { note: out.note } : {}), ...(out.pr ? { pr: out.pr } : {}) });
     } catch (e) {
       const err = e instanceof ToolError ? { error: e.code, detail: e.detail } : { error: "CAMINO_GITHUB_REFUSED", detail: { message: e instanceof Error ? e.message.slice(0, 200) : "" } };

@@ -23,20 +23,54 @@ export function prodMigrationsFromEnv(env: CaminoEnv | null): ProdMigrationsOf {
 export const frozen = (env: CaminoEnv | null, now: Date): boolean => !!env?.freeze && now.getDay() === 5 && now.getHours() >= 18;
 
 // ---- the SQL a release carries
-const DESTROYS = [
-  /\bdrop\s+(table|schema|database|view|materialized\s+view|type|index)\b[^;]*/gi,
-  /\balter\s+table\b[^;]*\bdrop\s+(column|constraint)\b[^;]*/gi,
-  /\btruncate\b[^;]*/gi,
-  /\bdelete\s+from\b(?![^;]*\bwhere\b)[^;]*/gi,
-  /\balter\s+table\b[^;]*\balter\s+(column\s+)?\S+\s+(set\s+data\s+)?type\b[^;]*/gi,
-  /\balter\s+table\b[^;]*\brename\b[^;]*/gi,
+// PLA-195: two kinds. LOSES holds a release for the owner's approval: rows or columns go, or what reads them by name
+// or type breaks. RESHAPES loses no data (an index, a view, a type, a rule): shown beside a hold, never a reason for one.
+const LOSES = [
+  /^drop\s+(table|schema|database)\b/i,
+  /^alter\s+table\b.*\bdrop\s+(column\s+)?(?!(constraint|default|not|identity|expression)\b)(if\s+exists\s+)?["\w.]+\s*(,|cascade|restrict|$)/i,
+  /^truncate\b/i,
+  /^delete\s+from\b(?!.*\bwhere\b)/i,
+  /^alter\s+table\b.*\balter\s+(column\s+)?\S+\s+(set\s+data\s+)?type\b/i,
+  /^alter\s+table\b.*\brename\b/i,
 ];
-/** The statements of a migration that destroy or reshape existing data, as written. */
-export function destructive(sql: string): string[] {
-  const clean = sql.replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
-  const out: string[] = [];
-  for (const re of DESTROYS) for (const m of clean.matchAll(re)) out.push(m[0]!.replace(/\s+/g, " ").trim().slice(0, 160));
-  return [...new Set(out)];
+const RESHAPES = [/^drop\s+(view|materialized\s+view|type|index)\b/i, /^alter\s+table\b.*\bdrop\s+constraint\b/i];
+
+const bare = (name: string) => name.replace(/"/g, "").split(".").pop()!.toLowerCase();
+
+/** PLA-195: the constraints a file drops and adds back under the same name (a rule replaced, e.g. a CHECK that
+ * allows one more value): `table.constraint`. */
+function replacedRules(statements: string[]): Set<string> {
+  const added = new Set<string>();
+  for (const s of statements) {
+    const t = /^alter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?(\S+)/i.exec(s);
+    if (t) for (const m of s.matchAll(/\badd\s+constraint\s+(\S+)/gi)) added.add(`${bare(t[1]!)}.${bare(m[1]!)}`);
+  }
+  return added;
 }
+
+export type SqlChange = { sql: string; loses: boolean };
+
+/** The statements of a migration that destroy or reshape existing data, as written; `loses` marks the ones the owner
+ * approves before production gets them. A constraint dropped and added back in the same file is neither. */
+export function sqlChanges(sql: string): SqlChange[] {
+  const clean = sql.replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  const statements = clean.split(";").map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const replaced = replacedRules(statements);
+  const out: SqlChange[] = [];
+  for (const s of statements) {
+    const loses = LOSES.some((re) => re.test(s));
+    if (!loses && !RESHAPES.some((re) => re.test(s))) continue;
+    if (!loses) {
+      const t = /^alter\s+table\s+(?:only\s+)?(?:if\s+exists\s+)?(\S+)/i.exec(s);
+      const dropped = [...s.matchAll(/\bdrop\s+constraint\s+(?:if\s+exists\s+)?(\S+?)(?:,|\s|$)/gi)].map((m) => bare(m[1]!));
+      if (t && dropped.length && dropped.every((c) => replaced.has(`${bare(t[1]!)}.${c}`))) continue;
+    }
+    out.push({ sql: s.slice(0, 240), loses });
+  }
+  return out.filter((c, i) => out.findIndex((x) => x.sql === c.sql) === i);
+}
+
+/** The statements that hold a release for the owner's approval. */
+export const destructive = (sql: string): string[] => sqlChanges(sql).filter((c) => c.loses).map((c) => c.sql);
 export const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 

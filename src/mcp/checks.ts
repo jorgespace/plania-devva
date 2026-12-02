@@ -4,7 +4,7 @@ import { roleOf } from "../runner/limits.js";
 import { runPrefixOf } from "../runner/run-session.js";
 import { readerOf, uowOf } from "../store/port.js";
 import { LEGACY_APPROVAL_HINT } from "./delegate.js";
-import { ToolError, findProject, liveOwner, requireTask, writeReply } from "./queries.js";
+import { ToolError, findProject, heldBy, requireTask, writeReply } from "./queries.js";
 import { iso, writeTx, type Ctx, type Emit, type Q } from "./tx.js";
 
 // "Done when" as data. Each check has a stable n; set_check ticks one without touching the rest,
@@ -52,8 +52,8 @@ export async function assertChecksClosed(tx: Q, t: Pick<Task, "id">): Promise<vo
   if (open.length) throw new ToolError("CHECKS_OPEN", { open: open.map((c) => c.n), checks: open, hint: "set_check done (or add_result check_ns), or waive_check with a reason" });
 }
 
-function checkOwner(t: Task, ctx: Ctx): void {
-  const owner = liveOwner(t);
+async function checkOwner(tx: Q, t: Task, ctx: Ctx): Promise<void> {
+  const owner = await heldBy(tx, t);
   if (owner && owner.session_id !== ctx.actor.session_id && !ctx.human) {
     throw new ToolError("NOT_OWNER", { owner, lease_until: iso(t.leaseUntil) });
   }
@@ -115,7 +115,7 @@ export async function setCheckInTx(
   validateEvidence?: (tx: Q, t: Task, id: string) => Promise<{ source: string }>,
 ) {
   const t = await requireTask(tx, p.id, input.key);
-  checkOwner(t, ctx);
+  await checkOwner(tx, t, ctx);
   const evidence = input.evidence_id && validateEvidence ? await validateEvidence(tx, t, input.evidence_id) : undefined;
   const uow = uowOf(tx);
   // A missing n names no check (the port would read a missing value as "any").
@@ -166,7 +166,7 @@ export async function mayWaiveVisual(tx: Q, ctx: Ctx): Promise<boolean> {
 export async function waiveCheckInTx(tx: Q, emit: Emit, p: Project, input: WaiveCheckInput, ctx: Ctx) {
   if (!input.reason.trim()) throw new ToolError("INVALID_APPROVAL", { field: "reason", hint: "say why the check is waived" });
   const t = await requireTask(tx, p.id, input.key);
-  checkOwner(t, ctx);
+  await checkOwner(tx, t, ctx);
   const uow = uowOf(tx);
   const before = input.n == null ? undefined : await uow.get("checks", { taskId: t.id, n: input.n });
   if (!before) throw new ToolError("CHECK_NOT_FOUND", { n: input.n });

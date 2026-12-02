@@ -9,7 +9,8 @@
 //   seats    per seat: its own «a la vez» (null: del piso), what it runs now and how many of its runs wait
 import type { Db } from "../db/client.js";
 import type { AgentRun, Project } from "../db/schema.js";
-import { agentCapOf, planWeight, projectLimits, workerCapacity } from "../runner/admission.js";
+import { agentCapOf, livePidsOn, machineRoom, planWeight, projectLimits, readMachine, workerCapacity, workerId, type MachineFacts, type MachineRoom } from "../runner/admission.js";
+import { worktreeRoot } from "../runner/worktree.js";
 import { lastReading, loadSettings, planView } from "../runner/limits.js";
 import { resolveMotor } from "../runner/motor.js";
 import { readerOf } from "../store/port.js";
@@ -31,16 +32,25 @@ export type RunnerQueued = {
 export type RunnerSeat = { agent: string; max_parallel: number | null; cap: number; live: RunnerLive[]; queued: number };
 export type RunnerView = {
   limits: { max_concurrent: number; consulta_slots: number; max_per_agent: number; serialize_areas: boolean };
-  live: { work: number; consulta: number };
+  // PLA-I82-19: total is every live run of the project (team or company seat, adopted after a restart included).
+  live: { work: number; consulta: number; total: number };
   ceiling: { max: number; live: number; live_other_projects: number; reserved: number; capacity: number };
   plan: { pct: number | null; read_at: string | null; guard: number; state: string; override: boolean; est_pct: number; live_weight: number };
   queue: RunnerQueued[];
   seats: RunnerSeat[];
+  // PLA-I82-1: how many runs this machine holds now and its floors (null: not read, e.g. in tests).
+  machine: MachineRoom | null;
 };
 
 const kindOf = (lane: string, taskKind: string | null, key: string | null): RunnerLive["kind"] => (lane === "consulta" ? "pregunta" : !key ? "general" : taskKind === "idea" ? "idea" : "ticket");
 
-export async function runnerView(db: Db, p: Pick<Project, "id" | "settings">, now = new Date()): Promise<RunnerView> {
+export async function runnerView(
+  db: Db,
+  p: Pick<Project, "id" | "settings">,
+  now = new Date(),
+  opts: { machine?: () => Promise<MachineFacts | null>; env?: NodeJS.ProcessEnv } = {},
+): Promise<RunnerView> {
+  const env = opts.env ?? process.env;
   const settings = await loadSettings(db);
   const limits = projectLimits(p.settings?.runner);
   const r = readerOf(db);
@@ -89,10 +99,15 @@ export async function runnerView(db: Db, p: Pick<Project, "id" | "settings">, no
       })),
     queued: rows.filter((x) => x.run.agentId === a.id && x.run.status === "queued" && x.run.lane === "work").length,
   }));
+  // PLA-I82-1 follow-up: a run's share is measured from this worker's live runs, as admission does.
+  const facts = await (opts.machine ?? (async () => readMachine(worktreeRoot(env), env, await livePidsOn(db, workerId(env)))))().catch(() => null);
+  const capacity = workerCapacity(env);
+  const minFreeMb = env.PLANIA_MIN_FREE_MB !== undefined ? Number(env.PLANIA_MIN_FREE_MB) : settings.minFreeMb;
   return {
     limits: { max_concurrent: limits.maxConcurrent, consulta_slots: limits.consultaSlots, max_per_agent: limits.maxPerAgent, serialize_areas: limits.serializeAreas },
-    live: { work: liveRows.filter((x) => x.run.lane === "work" && x.agentProject).length, consulta: liveRows.filter((x) => x.run.lane === "consulta").length },
-    ceiling: { max: settings.maxConcurrent, live: all.n, live_other_projects: all.n - all.here, reserved, capacity: workerCapacity() },
+    live: { work: liveRows.filter((x) => x.run.lane === "work" && x.agentProject).length, consulta: liveRows.filter((x) => x.run.lane === "consulta").length, total: liveRows.length },
+    ceiling: { max: settings.maxConcurrent, live: all.n, live_other_projects: all.n - all.here, reserved, capacity },
+    machine: facts ? machineRoom(facts, all.n, capacity, minFreeMb, settings.minFreeDiskGb) : null,
     plan: { pct: view.five_hour_pct, read_at: view.read_at, guard: view.guard_pct, state: view.state, override: view.override, est_pct: settings.estPctPerRun, live_weight: Math.round(liveWeight * 100) / 100 },
     queue: rows
       .filter((x) => x.run.status === "queued")

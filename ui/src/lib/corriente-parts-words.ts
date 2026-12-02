@@ -24,7 +24,7 @@ export const PARTS = defineWords({
 
 export const PALANCA = defineWords({
   es: {
-    decision: { plan: "Ver el plan", question: "Responder", proposal: "Elegir", step: "Hacerlo" } as Record<string, string>,
+    decision: { plan: "Ver el plan", question: "Responder", proposal: "Elegir", step: "Hacerlo", leccion: "Revisar la lección" } as Record<string, string>,
     see: "Ver",
     seeDeliveries: "Ver las entregas",
     beforeAfter: "Ver antes y después",
@@ -40,13 +40,16 @@ export const PALANCA = defineWords({
     publish: "Publicar",
     stop: "Detener",
     stopping: "Deteniendo…",
+    // PLA-201: a green PR whose delivery was refused becomes a delivery.
+    entregar: "Entregar así",
+    entregando: "Entregando…",
     first: "Hacer primero",
     toReady: "Pasar a Lista",
     postpone: "Aplazar",
     moving: "Pasando…",
   },
   en: {
-    decision: { plan: "See the plan", question: "Answer", proposal: "Choose", step: "Do it" } as Record<string, string>,
+    decision: { plan: "See the plan", question: "Answer", proposal: "Choose", step: "Do it", leccion: "Review the lesson" } as Record<string, string>,
     see: "See",
     seeDeliveries: "See the deliveries",
     beforeAfter: "See before and after",
@@ -62,6 +65,8 @@ export const PALANCA = defineWords({
     publish: "Publish",
     stop: "Stop",
     stopping: "Stopping…",
+    entregar: "Deliver as it is",
+    entregando: "Delivering…",
     first: "Do first",
     toReady: "Move to Ready",
     postpone: "Postpone",
@@ -71,8 +76,8 @@ export const PALANCA = defineWords({
 
 export const STRIP = defineWords({
   es: {
-    nav: "La corriente, en tira",
-    corriente: "Corriente",
+    nav: "Los proyectos, en tira",
+    corriente: "Proyectos",
     waitsOnYou: ", te espera",
     pedir: "Pedir",
     empty: "VACÍO",
@@ -86,8 +91,8 @@ export const STRIP = defineWords({
     remove: "Borrar",
   },
   en: {
-    nav: "La corriente, as a strip",
-    corriente: "Corriente",
+    nav: "Projects, as a strip",
+    corriente: "Projects",
     waitsOnYou: ", waiting on you",
     pedir: "Request",
     empty: "EMPTY",

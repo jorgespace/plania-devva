@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { coalesce } from "./coalesce";
+import { createRefresher, liveKeys } from "./refresco";
 import type { LiveEvent } from "./types";
 
 // One EventSource per tab. Each change invalidates the affected queries, and rows changed
@@ -10,7 +10,6 @@ import type { LiveEvent } from "./types";
 
 const HIGHLIGHT_MS = 2500;
 const LOCAL_ECHO_MS = 3000;
-const COMPANY_REFRESH_MS = 800;
 
 type LiveState = {
   connected: boolean;
@@ -45,30 +44,19 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // NEWPROJ-5: La corriente reads the company query, which only polled (every 20 s), so a step that could not
     // start kept saying it was about to. A change now refreshes it, once per burst of changes.
-    const refreshCompany = coalesce(() => void queryClient.invalidateQueries({ queryKey: ["company"] }), COMPANY_REFRESH_MS);
+    // PLA-I82-21 (guided test 4): every query a change touches is gathered and refreshed once per second, and a
+    // refresh never cancels a read already on its way (a slow «Todo» under a burst of changes never finished).
+    const refresh = createRefresher((queryKey) => void queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }));
     function open() {
       const source = new EventSource("/api/events");
       source.addEventListener("ready", () => {
         setConnected(true);
         // Catch up on anything missed while disconnected.
-        void queryClient.invalidateQueries();
+        void queryClient.invalidateQueries(undefined, { cancelRefetch: false });
       });
       source.addEventListener("change", (msg) => {
         const event = JSON.parse((msg as MessageEvent).data) as LiveEvent;
-        void queryClient.invalidateQueries({ queryKey: ["projects"] });
-        void queryClient.invalidateQueries({ queryKey: ["goals"] });
-        void queryClient.invalidateQueries({ queryKey: ["project", event.project] });
-        void queryClient.invalidateQueries({ queryKey: ["inbox"] });
-        refreshCompany();
-        // 2.12: Inicio's Hoy strip reads the digest since this device's cursor.
-        void queryClient.invalidateQueries({ queryKey: ["digest"] });
-        // The machine job and register/release_footprint tell every screen the inventory changed.
-        if (event.type === "footprint") void queryClient.invalidateQueries({ queryKey: ["machine"] });
-        // PLA-I66-1: a project logo may have changed (a new version found in its repo).
-        if (event.type === "project") {
-          void queryClient.invalidateQueries({ queryKey: ["logos"] });
-          void queryClient.invalidateQueries({ queryKey: ["marca", event.project] });
-        }
+        refresh.add(liveKeys(event));
         if (!event.key) return;
         const id = `${event.project}/${event.key}`;
         if (Date.now() - (local.current.get(id) ?? 0) < LOCAL_ECHO_MS) return; // our own write
@@ -95,7 +83,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", reopen);
       window.removeEventListener("pageshow", reopen);
       window.removeEventListener("online", reopen);
-      refreshCompany.cancel();
+      refresh.cancel();
       source.close();
     };
   }, [queryClient]);

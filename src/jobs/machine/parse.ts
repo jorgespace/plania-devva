@@ -1,5 +1,6 @@
 // Pure parsers over the output of the commands the machine job runs. No I/O here, so every one is
 // tested against recorded output (test/fixtures/machine).
+import { knownSecrets, scrubText } from "../../lib/scan/delivery.js";
 
 export type Listener = { pid: number; command: string; ports: number[] };
 export type Proc = { pid: number; ppid: number; startedAt: Date | null; command: string };
@@ -158,8 +159,10 @@ export function parseDu(out: string): number | null {
 }
 
 // Connection strings in a command line carry passwords (mcp-server-postgres postgresql://u:pw@host/db).
+// PLA-I76-4: and flags do (cloudflared --token, ngrok --authtoken, --api-key=…): those, token shapes and Plania's own
+// secret values are hidden too, before the line is stored or shown.
 export function redact(command: string): string {
-  return command.replace(/(\w+:\/\/[^\s:@/]*):[^\s@/]+@/g, "$1:***@").slice(0, 400);
+  return scrubText(command.replace(/(\w+:\/\/[^\s:@/]*):[^\s@/]+@/g, "$1:***@"), knownSecrets(process.env)).slice(0, 400);
 }
 
 export type ProcKind = "playwright" | "headless_browser" | "ngrok" | "cloudflared";

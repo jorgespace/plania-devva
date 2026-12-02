@@ -46,7 +46,8 @@ test("I59-3: changing a part makes it own; ↺ clears both; nothing changed mean
 test("I59-3: presets set every strip; «Como la compañía» clears them; the default saves as company", () => {
   const saved = lib.draftOf(TEAM, DEF);
   const fast = lib.applyPreset(saved, "rapido");
-  assert.ok(fast.strips.every((s: any) => s.model === "sonnet" && s.ownModel && s.ownEffort));
+  // PLA-I82-18: «Rápido» is the cheapest: Haiku but Sonnet on Taller and Artist.
+  assert.ok(fast.strips.every((s: any) => s.ownModel && s.ownEffort && s.model === (!s.sub && (s.role === "taller" || s.role === "artist") ? "sonnet" : "haiku")));
   assert.equal(fast.strips.find((s: any) => s.key === "po-mia#preguntar").effort, "low");
   const deep = lib.applyPreset(saved, "fondo");
   assert.ok(deep.strips.filter((s: any) => !s.sub).every((s: any) => s.model === "opus" && s.effort === "xhigh"));

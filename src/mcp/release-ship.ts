@@ -1,6 +1,6 @@
 import type { Db } from "../db/client.js";
 import { readerOf } from "../store/port.js";
-import { destructive, sha256 } from "../camino/prod.js";
+import { prodEnvOf, sha256, sqlChanges } from "../camino/prod.js";
 import { runSquawk, type SqlReview } from "../camino/squawk.js";
 import { mergeRules, missingChecks, type Rollup } from "../camino/guard.js";
 import { runInGroup } from "../jobs/gh-process.js";
@@ -10,6 +10,10 @@ import { ghLoginOn } from "../install-state.js";
 import { ToolError, findProject } from "./queries.js";
 import { releasePlan, type ReleasePlan } from "./release-plan.js";
 import { writeTx, type Ctx } from "./tx.js";
+import { dumpBeforeRelease, dumpFolder, dumpBeforeShip, type DumpOut } from "../camino/backup.js";
+import { effectiveConfig } from "../camino/config.js";
+import { caminoDeps, serversFor } from "../camino/store.js";
+import type { CaminoEnv } from "../camino/types.js";
 
 // 2.13 (item 2, phase two): the owner ships the release from the screen. In settings.release.mode "merge"
 // the server opens (or reuses) a PR from → into titled "Release: <keys>", merges it with
@@ -102,9 +106,18 @@ export function migrateMode(p: { settings: { capture?: { database?: unknown } } 
 }
 
 // Test seam: the background migration.
-export const shipDeps: { migrar?: (db: Db, p: Awaited<ReturnType<typeof findProject>>, into: string, migrations: string[]) => Promise<unknown>; sqlReview?: SqlReview } = {};
+export const shipDeps: {
+  migrar?: (db: Db, p: Awaited<ReturnType<typeof findProject>>, into: string, migrations: string[]) => Promise<unknown>;
+  sqlReview?: SqlReview;
+  /** PLA-I79-9: the dump of production taken before a release with migrations (tests fake it). */
+  backup?: (p: Awaited<ReturnType<typeof findProject>>, env: CaminoEnv) => Promise<DumpOut>;
+} = {};
 
-export async function shipRelease(db: Db, slug: string, ctx: Ctx) {
+/** PLA-I79-9: a release that adds no migration takes no copy. */
+export const addsMigrations = (plan: Pick<ReleasePlan, "migrations" | "migration_files">): boolean => plan.migrations.length > 0 || plan.migration_files.length > 0;
+
+/** opts.skip_backup: the owner chose to publish after Plania could not take its copy (the sheet asked). */
+export async function shipRelease(db: Db, slug: string, ctx: Ctx, opts: { skip_backup?: boolean } = {}) {
   if (!ctx.human) throw new ToolError("HUMAN_ONLY", { hint: "only the owner ships a release, from the screen" });
   const p = await findProject(db, slug);
   const plan = await releasePlan(db, p);
@@ -118,7 +131,7 @@ export async function shipRelease(db: Db, slug: string, ctx: Ctx) {
     const cam = await readerOf(db).get("camino", { projectId: p.id });
     const approvals = cam?.config.approvals ?? {};
     const review: { path: string; issues: { rule: string; level: string; message: string }[] }[] = [];
-    const approve: { path: string; sha256: string; statements: string[] }[] = [];
+    const approve: { path: string; sha256: string; statements: string[]; also: string[] }[] = [];
     for (const file of plan.migration_files.slice(0, 20)) {
       const body = JSON.parse(await gh("read", ["api", `repos/${repo}/contents/${file}?ref=${plan.from.head_sha ?? plan.from.branch}`])) as { content?: string };
       const sql = Buffer.from(body.content ?? "", "base64").toString("utf8");
@@ -127,11 +140,28 @@ export async function shipRelease(db: Db, slug: string, ctx: Ctx) {
         const errors = out.issues.filter((x) => x.level.toLowerCase() === "error");
         if (errors.length) review.push({ path: file, issues: errors });
       }
-      const bad = destructive(sql);
-      if (plan.prod_env.approve_destructive && bad.length && approvals[file] !== sha256(sql)) approve.push({ path: file, sha256: sha256(sql), statements: bad });
+      // PLA-195: only statements that lose data hold the release; the rest of what the file reshapes rides along as `also`.
+      const changes = sqlChanges(sql);
+      const bad = changes.filter((c) => c.loses).map((c) => c.sql);
+      if (plan.prod_env.approve_destructive && bad.length && approvals[file] !== sha256(sql))
+        approve.push({ path: file, sha256: sha256(sql), statements: bad, also: changes.filter((c) => !c.loses).map((c) => c.sql) });
     }
     if (review.length) throw new ToolError("CAMINO_SQL_REVIEW", { files: review });
-    if (approve.length) throw new ToolError("CAMINO_NEEDS_APPROVAL", { files: approve });
+    if (approve.length) throw new ToolError("CAMINO_NEEDS_APPROVAL", { files: approve, backup: plan.prod_env.backup ?? null });
+  }
+
+  // PLA-I79-9: a release that adds migrations copies production onto this Mac first (pg_dump, free), when the
+  // environment wants that copy. A copy that fails stops here and the sheet asks the owner before merging.
+  let backup: { path: string; bytes: number } | null = null;
+  if (addsMigrations(plan)) {
+    const row = await readerOf(db).get("camino", { projectId: p.id });
+    const env = prodEnvOf({ envs: effectiveConfig(p.settings, row?.config ?? {}, null).envs }, p.settings.release ?? null);
+    // PLA-I82-29 (guided test 4): not for a project that releases by branch, unless its environment asked for it.
+    if (env && dumpBeforeShip(env, plan.by_branch) && !opts.skip_backup) {
+      const out = await (shipDeps.backup ?? ((pp, e) => dumpBeforeRelease(pp, e, { servers: serversFor(pp), fetch: caminoDeps.fetch, now: new Date() })))(p, env);
+      if (!out.ok) throw new ToolError("RELEASE_BACKUP_FAILED", { reason: out.reason, ...(out.detail ? { output: out.detail } : {}), folder: dumpFolder(p.slug) });
+      backup = { path: out.path, bytes: out.bytes };
+    }
   }
 
   // An open PR from → into is reused (its title and body brought up to date); otherwise one is opened.
@@ -171,6 +201,7 @@ export async function shipRelease(db: Db, slug: string, ctx: Ctx) {
     merge_sha: mergeSha,
     tickets: plan.tickets.map((t) => t.key),
     migrations: plan.migrations,
+    backup,
   };
   // PLA-82 (F-32): a release that adds migrations migrates the app's own local database after a backup, in the
   // background (src/captures/publicado.ts); the sheet already said so.
@@ -183,5 +214,5 @@ export async function shipRelease(db: Db, slug: string, ctx: Ctx) {
       .then(({ migrarBaseDeLaApp }) => (shipDeps.migrar ?? migrarBaseDeLaApp)(db, p, plan.into.branch, [...plan.migrations, ...plan.migration_files]))
       .catch((e) => console.log(`[release] ${p.slug}: migration not run: ${e instanceof Error ? e.message : String(e)}`));
   }
-  return { merged: true, ...record, migration_files: plan.migration_files, migrate, prod_migrations: plan.prod_migrations };
+  return { merged: true, ...record, migration_files: plan.migration_files, migrate, prod_migrations: plan.prod_migrations, by_branch: plan.by_branch };
 }

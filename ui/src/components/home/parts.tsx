@@ -3,6 +3,7 @@ import { ArrowRightIcon, CalendarIcon, CheckIcon, CpuIcon, MessageCircleQuestion
 import { Link } from "react-router";
 import { ProjectMark } from "@/components/plania-mark";
 import { Glyph, Kicker, accentInk, projectAccent, rise, TONE_TEXT, toneVar } from "@/components/plan/visuals";
+import { avisosMaquina } from "@/lib/avisos-maquina";
 import { dayText, type DateLine } from "@/lib/due";
 import type { LiveServer, Tile } from "@/lib/home";
 import type { StationTone } from "@/lib/lanes";
@@ -25,7 +26,9 @@ function fmtKb(kb: number) {
 export function LaMac({ machine, servers, names, nowMs }: { machine: Machine; servers: LiveServer[]; names: (slug: string) => string; nowMs: number }) {
   const w = words(HOME_PARTS);
   const t = machine.totals;
-  const warn = t.orphan + t.stale + machine.findings.length;
+  // Each problem once: a finding that repeats an orphan or stale row the totals already count is not counted twice.
+  const avisos = avisosMaquina(machine);
+  const warn = avisos.total;
   const seen = machine.items.reduce((m, it) => (it.last_seen_at && it.last_seen_at > m ? it.last_seen_at : m), "");
   return (
     <section id="la-mac" aria-label={w.machine} className="grid content-start gap-3.5 rounded-[22px] border bg-card px-5 py-5">
@@ -63,9 +66,9 @@ export function LaMac({ machine, servers, names, nowMs }: { machine: Machine; se
       {warn > 0 && (
         <div className="grid gap-1 rounded-xl border border-status-now/40 px-3 py-2.5" style={tint("now", 8)}>
           <span className="text-[11px] font-bold tracking-[0.12em] text-ink-now uppercase">
-            {[machine.findings.length > 0 && w.findings(machine.findings.length), t.orphan > 0 && w.orphan(t.orphan), t.stale > 0 && w.stale(t.stale)].filter(Boolean).join(" · ")}
+            {[avisos.hallazgos > 0 && w.findings(avisos.hallazgos), avisos.orphan > 0 && w.orphan(avisos.orphan), avisos.stale > 0 && w.stale(avisos.stale)].filter(Boolean).join(" · ")}
           </span>
-          {machine.findings[0] && <span className="text-xs leading-snug wrap-anywhere text-foreground/80">{machine.findings[0].detail}</span>}
+          {avisos.primero && <span className="text-xs leading-snug wrap-anywhere text-foreground/80">{avisos.primero.detail}</span>}
         </div>
       )}
       <Link to="/machine" className="inline-flex min-h-8 w-fit items-center gap-1.5 text-[13px] font-semibold text-ink-done hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">

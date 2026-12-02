@@ -20,7 +20,8 @@ const html = (el: React.ReactElement, at = "/corriente") => renderToStaticMarkup
 const css = readFileSync(new URL("../ui/src/corriente.css", import.meta.url), "utf8");
 
 test("I62-1: the address round-trips views, projects, tabs and what a tab has open", () => {
-  assert.deepEqual(lib.atOf(""), { view: "corriente", slug: null, tab: "todo", ver: null });
+  // PLA-I81-1: with no t the door is the Panel (a project's entry).
+  assert.deepEqual(lib.atOf(""), { view: "corriente", slug: null, tab: "panel", ver: null });
   assert.equal(lib.atOf("?v=tetoca").view, "tetoca");
   assert.equal(lib.atOf("?v=nada").view, "corriente");
   // PLA-I64-7: an old tab's address lands on its new place (the list, or Archivo).
@@ -68,7 +69,8 @@ test("I62-1: the pieces: 44px buttons, one primary, Pedir secondary, the three l
   for (const c of ["cor-dot", "cor-agent", "cor-you", "cor-flowline", "cor-logo"]) assert.match(out, new RegExp(`class="([^"]* )?${c}[ "]`), c);
   assert.equal((out.match(/cor-btn primary/g) ?? []).length, 1);
   const head = html(h(header.Head, { view: "corriente", waiting: 2, asistenteUnread: 1, now: Date.parse("2026-11-17T21:06:00Z"), timeZone: "America/Mexico_City", pedirTo: "/ceo", tocaTo: "/corriente?v=tetoca" }));
-  assert.match(head, /aria-current="page"[^>]*>Corriente</);
+  // PLA-I81-1: the view of every project is «Proyectos»; «Panel» is each project's entry.
+  assert.match(head, /aria-current="page"[^>]*>Proyectos</);
   assert.match(head, /2 te esperan/);
   assert.match(head, /class="cor-btn secondary" data-pedir="true" href="\/ceo"[^>]*>Pedir</);
   assert.match(head, /href="\/machine"[^>]*>Plomería</);
@@ -193,8 +195,10 @@ const ahoraLinks = { entrega: (d: { id: string }) => `/e/${d.id}`, tetoca: () =>
 
 test("I62-3, I64-7, I3-2: Esc steps out one level at a time; one bar: the switcher keeps the door, the doors, not the tabs", () => {
   assert.deepEqual(page.escFrom(lib.atOf("?proyecto=filmia&t=tablero&ver=paso:FIL-1")), { slug: "filmia", tab: "todo" });
-  // PLA-135: Archivo is gone; its address lands on the list, and a door steps back to it.
-  assert.deepEqual(page.escFrom(lib.atOf("?proyecto=filmia&t=archivo")), { view: "corriente" });
+  // PLA-135: Archivo is gone; its address lands on the list. PLA-I81-1: the list is a door now: it steps back to the
+  // Panel, and the Panel to the stream.
+  assert.deepEqual(page.escFrom(lib.atOf("?proyecto=filmia&t=archivo")), { slug: "filmia" });
+  assert.deepEqual(page.escFrom(lib.atOf("?proyecto=filmia&t=todo")), { slug: "filmia" });
   assert.deepEqual(page.escFrom(lib.atOf("?proyecto=filmia&t=ajustes")), { slug: "filmia" });
   assert.deepEqual(page.escFrom(lib.atOf("?proyecto=filmia&t=motores")), { slug: "filmia", tab: "equipo" });
   assert.deepEqual(page.escFrom(lib.atOf("?proyecto=filmia")), { view: "corriente" });
@@ -211,9 +215,9 @@ test("I62-3, I64-7, I3-2: Esc steps out one level at a time; one bar: the switch
   assert.ok(!out.includes("data-pedir") && !/>Pedir</.test(out), "no Pedir in the bar");
   assert.equal((out.match(/class="cor-topbar"/g) ?? []).length, 1, "one bar");
   const bar = html(h(strip.ProjectBar, { ...base, tab: "motores", team: "4 LIBRES", paused: false }));
-  // PLA-129: the project's name is a link to its Todo, not a menu.
+  // PLA-129: the project's name is a link to its home (PLA-I81-1: the Panel), not a menu.
   assert.ok(!bar.includes("data-switcher") && !bar.includes("aria-haspopup"), "no project menu");
-  assert.match(bar, /<a class="cor-switch-btn" data-control="abrir-todo" href="\/t\/todo"[^>]*><span class="cor-ellipsis">Filmia<\/span><\/a>/);
+  assert.match(bar, /<a class="cor-switch-btn" data-control="abrir-panel" href="\/t\/panel"[^>]*><span class="cor-ellipsis">Filmia<\/span><\/a>/);
   // PLA-I3-2: the strip on top is back: one chip per project, the open one marked, each a link to the same door.
   assert.match(bar, /data-strip/);
   assert.match(bar, /data-chip="micasa"/);
@@ -224,10 +228,12 @@ test("I62-3, I64-7, I3-2: Esc steps out one level at a time; one bar: the switch
   for (const t of ["Ahora", "Pedidos", "Tablero", "Ideas", "Diseño", "PRs", "Docs", "Archivo", "Motores", "Borrar"]) assert.ok(!bar.includes(`>${t}<`), `no ${t} in the bar`);
   assert.match(bar, /aria-current="page"[^>]*>Equipo/, "Motores opens from Equipo");
   assert.match(bar, /data-estado="marcha"[^>]*>.*En marcha/);
-  // Paused, the bar shows the state only: no Reanudar, no Pausar.
+  // Paused, the bar shows the state and (PLA-I77-6) Reanudar when it is given; never Pausar.
   const paused = html(h(strip.ProjectBar, { ...base, tab: "todo", paused: true }));
   assert.match(paused, /data-estado="pausa"[^>]*>.*En pausa/);
-  assert.ok(!/Reanudar/.test(paused) && !paused.includes('data-control="pausar"'));
+  assert.ok(!/Reanudar/.test(paused) && !paused.includes('data-control="pausar"'), "no resumeHref (company stopped): no Reanudar");
+  const own = html(h(strip.ProjectBar, { ...base, tab: "todo", paused: true, resumeHref: "/reanudar" }));
+  assert.match(own, /<a class="cor-btn secondary small" data-control="reanudar" href="\/reanudar"[^>]*>Reanudar<\/a>/);
   assert.match(paused, /aria-current="page"[^>]*>Todo/, "Todo is the current door by default");
 });
 
@@ -387,7 +393,7 @@ test("I62-9: each old building address opens its screen in La corriente", async 
     ["?piso=filmia&f=idea:FIL-IDEA2", "?proyecto=filmia&ver=idea%3AFIL-IDEA2"],
     ["?piso=filmia&f=maq:tabla:cortos", "?proyecto=filmia&t=maquinas&ver=tabla%3Acortos"],
     ["?m=filmia:taller-filmia", "?proyecto=filmia&t=equipo&ver=miembro%3Ataller-filmia"],
-    ["?plan=filmia", "?proyecto=filmia"],
+    ["?plan=filmia", "?proyecto=filmia&t=todo"],
     ["?add=filmia", "?proyecto=filmia&t=equipo&ver=sumar"],
     [`?piso=filmia&doc=${D}`, `?proyecto=filmia&doc=${D}`],
   ];

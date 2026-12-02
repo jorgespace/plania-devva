@@ -136,3 +136,24 @@ export function claudeSignInLine(base: NodeJS.ProcessEnv): string {
   const w = say(SIGN_IN_WORDS);
   return w.line(w.how[claudeSignIn(base)]);
 }
+
+// PLA-I82-25 (guided test 4): a build had no TEST_DATABASE_URL (a fresh worktree has no .env.local and an agent may not
+// read the main checkout's), so the agent asked the owner three times. A Taller build gets the project's test
+// variables from the app's env as Plania keeps it (Llaves; never a value in git): every name with TEST as a word
+// (TEST_DATABASE_URL, DATABASE_URL_TEST) and the names the project lists in settings.runner.test_env. A name the
+// worktree's own env files set, or one of Plania's own, is left out.
+export const TEST_ENV_NAME = /(^|_)TEST(_|$)/;
+export function testEnvNames(settings: { runner?: { test_env?: unknown } } | null | undefined): string[] {
+  const raw = settings?.runner?.test_env;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((n): n is string => typeof n === "string" && ENV_NAME.test(n) && !isPlaniaOwn(n));
+}
+export function testEnvOf(app: Map<string, string>, settings: { runner?: { test_env?: unknown } } | null | undefined, ownNames: ReadonlySet<string> = new Set()): Record<string, string> {
+  const named = new Set(testEnvNames(settings));
+  const out: Record<string, string> = {};
+  for (const [k, v] of app) {
+    if (!v || ownNames.has(k) || isPlaniaOwn(k) || !ENV_NAME.test(k)) continue;
+    if (named.has(k) || TEST_ENV_NAME.test(k)) out[k] = v;
+  }
+  return out;
+}

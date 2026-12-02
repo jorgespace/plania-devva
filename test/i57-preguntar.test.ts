@@ -171,9 +171,13 @@ test("I57-1 #2 (PLA-66): the question's run is read-only, works in a fresh copy 
   // PLA-I2-13 #1 #2: a Preguntar run gets the same allow-list: no Plania secret, Claude's key unchanged.
   for (const k of ["DATABASE_URL", "MCP_BEARER_TOKEN", "SESSION_SECRET", "GITHUB_TOKEN", "VAPID_PRIVATE_KEY"]) assert.equal(child.env[k], undefined, k);
   assert.equal(child.env.ANTHROPIC_API_KEY, "sk-ant-buyer");
-  assert.equal(child.env.PLANIA_RUNNER_TOKEN, "runner-token");
+  // PLA-I76-1: its own token, revoked when it ends.
+  assert.match(child.env.PLANIA_RUNNER_TOKEN ?? "", /^pla_/);
+  const runToken = child.env.PLANIA_RUNNER_TOKEN!;
   child.finish([{ type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: path.join(copy, "src/app/page.tsx") } }, { type: "tool_use", name: "Grep", input: { pattern: "telefono" } }] } }]);
   await runner.waitForAllRuns();
+  const { findToken } = await import("../src/auth/tokens.js");
+  assert.equal(await findToken(db, runToken), null, "the run's token stops working when the run ends");
   assert.equal(await store.count("agentSessions"), 0, "the PO's session is left alone");
   const [c] = await list();
   assert.equal(c!.state, "sin_respuesta", "the run ended without answer_consulta");

@@ -1,0 +1,29 @@
+# PLA-210: the tests CI requires on every pull request (pnpm test:critical). One path per line; # starts a comment.
+# A file earns its place by guarding something that breaks every project at once. Keep the whole list near a minute
+# on a runner; everything else runs in `pnpm test` on the owner's machine and in full.yml before a release.
+
+# The MCP contract agents talk to: every tool, writeTx and its events, the error codes, the README tables.
+test/mcp.test.ts
+test/errors.test.ts
+test/readme.test.ts
+test/batch.test.ts
+test/keys.test.ts
+
+# The status machine: who may move a ticket where, and the one answer to "can this be worked on".
+test/lifecycle.test.ts
+test/status-guard.test.ts
+test/state-workable.test.ts
+
+# The screen's JSON API and login, agent tokens, inbound hooks.
+test/api.test.ts
+test/tokens.test.ts
+test/hooks.test.ts
+
+# The runner: limits, kill switches, deny rules; no secret reaches a run.
+test/runner.test.ts
+test/i2-7-limits.test.ts
+test/i76-secretos.test.ts
+test/scan-detectors.test.ts
+
+# Install, the migration record and the start-up check.
+test/install.test.ts

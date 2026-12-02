@@ -17,6 +17,7 @@
 // three past misses of QA on the project (the owner disagreed with it), and, with settings.qa.browser and a
 // settings.capture, how to start the test copy and walk through the change in a browser.
 // AUDIT-10: a delivery QA sends back queues one retro (src/runner/retro.ts) when settings.qa.retro is true.
+import { knownSecrets, scrubText } from "../lib/scan/delivery.js";
 import { spawn } from "node:child_process";
 import { killTree, shellCommand } from "../lib/proc-tree.js";
 import { existsSync, readFileSync } from "node:fs";
@@ -28,6 +29,7 @@ import type { Db } from "../db/client.js";
 import type { Actor, Agent, PoCheck, Project, QaAxis, QaCapture, QaLane, QaMark, QaReview, QaVerifyItem, Task } from "../db/schema.js";
 import { linksTicket } from "../captures/preguntas.js";
 import { runCapture, checkoutEnv, shellExec, type CaptureDeps, type CaptureInput, type CaptureSummary, type Exec } from "../captures/run.js";
+import { makeCopyDatabase, PRUEBA_WORDS, syncEnvFile, type CopyDb } from "../captures/prueba.js";
 import { imageUrl } from "../captures/store.js";
 import { workPatternOf } from "../camino/store.js";
 import { addResult, type AddResultInput } from "../mcp/evidence.js";
@@ -162,7 +164,7 @@ const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 const SHA = /^[0-9a-f]{7,40}$/;
 
 export type StartedApp = { ok: boolean; error: string | null; stop: () => Promise<void> };
-export type StartApp = (input: { cwd: string; command: string; url: string; port: number; timeoutMs: number }) => Promise<StartedApp>;
+export type StartApp = (input: { cwd: string; command: string; url: string; port: number; timeoutMs: number; env?: Record<string, string> }) => Promise<StartedApp>;
 
 export type QaDeps = {
   exec?: Exec;
@@ -172,6 +174,8 @@ export type QaDeps = {
   startApp?: StartApp;
   capture?: (db: Db, input: CaptureInput, deps?: CaptureDeps) => Promise<CaptureSummary>;
   captureDeps?: CaptureDeps;
+  // PLA-191: the photo pass's throwaway database (El Probador's own copy maker by default).
+  copyDatabase?: typeof makeCopyDatabase;
   freePort?: () => Promise<number>;
   readLog?: (path: string) => string | null;
   runner?: RunnerDeps;
@@ -299,10 +303,10 @@ export function parseCounts(out: string): { pass: number | null; fail: number | 
   return { pass: p ? Number(p[1]) : 0, fail: f ? Number(f[1]) : 0 };
 }
 
+// PLA-I76-4: QA notes reach the ticket, the screen and every agent that reads it: scrubbed before they are kept.
 const tailOf = (out: string, lines = 15) =>
   cut(
-    out
-      .replace(ANSI, "")
+    scrubText(out.replace(ANSI, ""), knownSecrets(process.env))
       .split("\n")
       .map((l) => l.trimEnd())
       .filter(Boolean)
@@ -452,9 +456,9 @@ export function freePort(): Promise<number> {
 }
 
 /** Starts the test copy in the checkout (its own process group), waits until url answers below 500. */
-export const startApp: StartApp = async ({ cwd, command, url, port, timeoutMs }) => {
+export const startApp: StartApp = async ({ cwd, command, url, port, timeoutMs, env: extra }) => {
   // PLA-I2-19 (audit B5): cmd.exe and taskkill /T on Windows (src/lib/proc-tree.ts); sh and the group elsewhere.
-  const env = checkoutEnv({ PORT: String(port) });
+  const env = checkoutEnv({ PORT: String(port), ...(extra ?? {}) });
   const sh = shellCommand(command, process.platform, env);
   const child = spawn(sh.file, sh.args, { ...sh.options, cwd, env, detached: true, stdio: "ignore" });
   let exited = false;
@@ -647,15 +651,26 @@ async function runChecks(db: Db, lane: QaLane, p: Project, t: Task, deps: QaDeps
     const port = await (deps.freePort ?? freePort)();
     const base = `http://localhost:${port}`;
     let app: StartedApp | null = null;
+    let copy: Extract<CopyDb, { ok: true }> | null = null;
     try {
-      app = await (deps.startApp ?? startApp)({ cwd, command: cs.start_command.replaceAll("{port}", String(port)), url: base + (cs.ready_path ?? "/"), port, timeoutMs: (await measuredWaits(db, p.slug)).qa_start_ms });
-      const sum = await (deps.capture ?? runCapture)(db, { project: p.slug, checkout: cwd, base_url: base, commit: head, branch: made.branch, task_key: t.key, actor: qaActor("qa") }, deps.captureDeps);
+      // PLA-191: the app and the test-user command need a database. Like El Probador, the photos run on a throwaway
+      // copy of the app's own (never the app's), migrated to this branch, dropped when the photos end.
+      if (cs.database) {
+        const envFile = syncEnvFile(repo, cwd, p.settings.maquinas);
+        const got = await (deps.copyDatabase ?? makeCopyDatabase)(db, { slug: p.slug, wt: cwd, envFile, cfg: cs.database, suffix: "_qa", purpose: say(PRUEBA_WORDS).dbQa(p.slug) });
+        if (!got.ok) throw new Error(got.error);
+        copy = got;
+      }
+      const dbEnv = copy?.env ?? {};
+      app = await (deps.startApp ?? startApp)({ cwd, command: cs.start_command.replaceAll("{port}", String(port)), url: base + (cs.ready_path ?? "/"), port, timeoutMs: (await measuredWaits(db, p.slug)).qa_start_ms, env: dbEnv });
+      const sum = await (deps.capture ?? runCapture)(db, { project: p.slug, checkout: cwd, base_url: base, commit: head, branch: made.branch, task_key: t.key, actor: qaActor("qa"), env: dbEnv }, deps.captureDeps);
       const firstError = sum.stills.find((x) => x.error)?.error ?? null;
       capture = { run_id: sum.run_id, ok: sum.ok, failed: sum.failed, still_ids: sum.stills.filter((x) => x.status === "ok").map((x) => x.id), error: app.ok ? firstError : (app.error ?? firstError) };
     } catch (e) {
       capture = { run_id: null, ok: 0, failed: 0, still_ids: [], error: cut(e instanceof Error ? e.message : String(e), 300) };
     } finally {
       await app?.stop().catch(() => undefined);
+      await copy?.drop().catch(() => undefined);
     }
   }
 
@@ -926,8 +941,9 @@ export async function qaMisses(db: Db, projectId: string, limit = MISSES_MAX): P
   for (const { state } of acted) {
     if (out.length >= Math.min(limit, MISSES_MAX)) break;
     const result = (state?.result ?? {}) as { ticket?: unknown; text?: unknown; by?: unknown };
-    // QA's own return and an automatic accept are not the owner's word.
-    if (!state || typeof result.ticket !== "string" || result.by === "qa" || result.by === "auto") continue;
+    // QA's own return and an automatic accept are not the owner's word; nor is Plania's return of a conflicting PR
+    // (PLA-I82-27).
+    if (!state || typeof result.ticket !== "string" || result.by === "qa" || result.by === "auto" || result.by === "plania") continue;
     const at = Date.parse(state.at);
     // The pass the owner had in front of him: the ticket's last one that had ended by then.
     const lane = lanes.find((l) => l.taskKey === result.ticket && !!l.endedAt && l.endedAt.getTime() <= at);

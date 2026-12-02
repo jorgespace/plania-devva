@@ -5,7 +5,9 @@
 import { defineWords, getLanguage, words, type Language } from "./i18n.js";
 import type { Badge, CaminoRead, ProviderId } from "./camino-types.js";
 import { COMMITS_PAGE_WORDS } from "./camino-commits-words.js";
-import { envFocus } from "./camino-entornos.js";
+import { acceptableId, acceptedNow, acceptFp, detectedWhen, entornosWords, envFocus, missingFromRecord, notLiveYet, recordDisagrees, varsTable } from "./camino-entornos.js";
+import { pruebasWords } from "./camino-pruebas-words.js";
+import { openWarnings } from "./camino-flujos.js";
 
 export type Sev = "bad" | "warn" | "info" | "ok";
 type Pair = readonly [string, string];
@@ -71,6 +73,7 @@ export const CAMINO_WORDS = defineWords({
       title: "Modo experto",
       hint: "Tablas, interruptores y edición paso a paso",
       recTitle: "Recomendado para este proyecto",
+      already: "ya está así",
       use: "Usar lo recomendado",
       done: "Ya está así",
       codigo: { rule: (b: string) => `Proteger ${b}: solo entra por propuesta y no se puede borrar`, merge: "Cada propuesta entra como un solo commit y su rama se borra al fusionar" },
@@ -117,9 +120,14 @@ export const CAMINO_WORDS = defineWords({
       noWorkflows: ["No hay pruebas en GitHub", "Nada revisa una propuesta antes de fusionarla. Plania puede proponer un flujo con tus scripts."] as Pair,
       ghostCheck: (r: string, state: string) => [`La regla «${r}» exige una prueba que nadie produce`, `Está ${state}. Si se enciende, ninguna propuesta se podrá fusionar.`] as Pair,
       nothingRequired: (b: string) => [`Nada exige pruebas en verde para entrar a ${b}`, "Hoy una propuesta en rojo se puede fusionar."] as Pair,
+      // PLA-I78-4/6: GitHub's security, read on its own.
+      alertsOff: ["Alertas de seguridad apagadas", "GitHub no avisa cuando un paquete que usas tiene un fallo conocido. En un repo público son gratis."] as Pair,
+      secUnread: (why: string) => ["No se pudo leer la seguridad del repo", why] as Pair,
+      openAlerts: (n: number, critical: number, high: number) => [`${n} ${n === 1 ? "alerta de seguridad abierta" : "alertas de seguridad abiertas"}`, `${critical} ${critical === 1 ? "crítica" : "críticas"}, ${high} ${high === 1 ? "alta" : "altas"}. Publicar avisa mientras haya críticas o altas.`] as Pair,
+      wfWarnings: (n: number) => [`${n} ${n === 1 ? "aviso" : "avisos"} en los flujos de pruebas`, "Cada uno tiene su arreglo, o se puede aceptar el riesgo con un motivo."] as Pair,
       envBehind: (e: string, commit: string, head: string, b: string) => [`${e}: el registro no coincide con ${b}`, `El registro dice ${commit}; ${b} ya está en ${head}.`] as Pair,
-      envCount: (e: string, applied: number, list: number) => [`${e}: las migraciones no cuadran`, `El registro dice ${applied} aplicadas, pero su lista tiene ${list}.`] as Pair,
-      envMissing: (e: string, n: number) => [`${e}: ${n === 1 ? "falta 1 migración" : `faltan ${n} migraciones`}`, `El código tiene más migraciones de las que el registro dice aplicadas.`] as Pair,
+      envCount: (e: string, last: number, listLast: number, names: number) => [`${e}: las migraciones no cuadran`, `El registro dice que llegó hasta la ${String(last).padStart(4, "0")}, pero su lista (${names}) termina en la ${String(listLast).padStart(4, "0")}.`] as Pair,
+      envMissing: (e: string, n: number, first: string) => [`${e}: ${n === 1 ? "falta 1 migración" : `faltan ${n} migraciones`}`, `Están en el código de su rama y no en el registro: ${first}${n > 3 ? "…" : ""}.`] as Pair,
       prodUnset: ["Nadie dijo quién migra la base de producción", "Una publicación con migraciones espera hasta que lo digas."] as Pair,
       prodNoDb: (e: string) => [`Elige la base de datos de ${e}`, "Es el dato que falta para saber quién migra. Una publicación con migraciones espera hasta entonces."] as Pair,
       noteStale: ["La nota del proyecto está vieja", "Algo cambió después de escribirla. Los agentes la leen al empezar."] as Pair,
@@ -129,8 +137,11 @@ export const CAMINO_WORDS = defineWords({
       keyFailed: (s: string) => [`La llave de ${s} no pasó la última prueba`, "El servicio la rechazó. Cámbiala en Conexiones y llaves."] as Pair,
       keyExpired: (s: string) => [`La llave de ${s} venció`, "Plania ya no puede usarla."] as Pair,
       keyExpiring: (s: string, d: number) => [`La llave de ${s} vence en ${d} ${d === 1 ? "día" : "días"}`, "Cámbiala antes de que venza."] as Pair,
-      byHand: (e: string) => [`${e} se migra a mano`, "Recomendado: un paso propio después de construir la versión y antes de que reciba visitas, con copia y candado."] as Pair,
-      buildNoLock: (e: string) => [`${e} migra al construir la versión, sin candado`, "Dos construcciones a la vez migrarían a la vez, y si la construcción falla después de migrar queda la base nueva con código viejo."] as Pair,
+      whenDiffers: (e: string, saved: string, seen: string, file: string) => [`${e} dice «${saved}», pero el código migra «${seen}»`, `Lo vi en ${file}. Publicar lee lo que dice aquí: corrígelo para que diga lo que pasa.`] as Pair,
+      byHand: (e: string) => [`${e} se migra a mano`, "Alguien tiene que acordarse en cada publicación. Si es a propósito, acéptalo con una razón."] as Pair,
+      buildNoLock: (e: string) => [`${e} migra al construir la versión, sin candado`, "Dos construcciones a la vez migrarían a la vez, y si la construcción falla después de migrar queda la base nueva con código viejo. Si solo una rama construye aquí, acéptalo con una razón."] as Pair,
+      accepted: (title: string) => `Aceptado: ${title}`,
+      startMigrates: (e: string, file: string, line: string) => [`${e} migra al arrancar la app`, `${file}: ${line}. Cada reinicio o copia de la app migraría a la vez; mejor en la construcción o a mano.`] as Pair,
       noSqlReview: (e: string) => [`${e}: nadie revisa el SQL antes de migrar`, "squawk avisa si una migración borra datos o bloquea tablas. Es gratis."] as Pair,
       noHealth: (e: string) => [`${e} no tiene cómo comprobar que abre`, "Sin una dirección de salud ni páginas que abrir, nada avisa si una publicación rompe la app."] as Pair,
       missingVars: (e: string, n: number, list: string) => [`${e}: ${n === 1 ? "falta 1 variable" : `faltan ${n} variables`}`, list] as Pair,
@@ -144,6 +155,7 @@ export const CAMINO_WORDS = defineWords({
       connChange: "Cambiar la llave",
       recheck: "Volver a leer",
       ci: "Abrir Pruebas",
+      deps: "Abrir Actualizaciones",
       env: "Abrir el entorno",
       commits: "Elegir",
       who: "Decir quién migra",
@@ -235,6 +247,8 @@ export const CAMINO_WORDS = defineWords({
       what: "Qué",
       where: "Dónde",
       undo: "Cómo se deshace",
+      undoBtn: "Deshacer",
+      undoStaged: "En el cambio: revisa y aplica",
       none: "Todavía no hay cambios.",
       table: "Tabla de cambios",
       whoOwner: "Tú",
@@ -297,6 +311,7 @@ export const CAMINO_WORDS = defineWords({
       title: "Expert mode",
       hint: "Tables, switches and step-by-step editing",
       recTitle: "Recommended for this project",
+      already: "already so",
       use: "Use the recommended",
       done: "Already like this",
       codigo: { rule: (b: string) => `Protect ${b}: only through a PR and it cannot be deleted`, merge: "Each PR enters as a single commit and its branch is deleted on merge" },
@@ -343,9 +358,13 @@ export const CAMINO_WORDS = defineWords({
       noWorkflows: ["No tests on GitHub", "Nothing checks a PR before it merges. Plania can propose a workflow with your scripts."] as Pair,
       ghostCheck: (r: string, state: string) => [`The rule «${r}» requires a check nobody produces`, `It is ${state}. If it is turned on, no PR can merge.`] as Pair,
       nothingRequired: (b: string) => [`Nothing requires green tests to enter ${b}`, "Today a red PR can be merged."] as Pair,
+      alertsOff: ["Security alerts are off", "GitHub does not warn when a package you use has a known flaw. On a public repo they are free."] as Pair,
+      secUnread: (why: string) => ["The repo's security could not be read", why] as Pair,
+      openAlerts: (n: number, critical: number, high: number) => [`${n} open security ${n === 1 ? "alert" : "alerts"}`, `${critical} critical, ${high} high. Publishing warns while there are critical or high ones.`] as Pair,
+      wfWarnings: (n: number) => [`${n} ${n === 1 ? "warning" : "warnings"} in the test workflows`, "Each has its fix, or the risk can be accepted with a reason."] as Pair,
       envBehind: (e: string, commit: string, head: string, b: string) => [`${e}: the record does not match ${b}`, `The record says ${commit}; ${b} is already at ${head}.`] as Pair,
-      envCount: (e: string, applied: number, list: number) => [`${e}: the migrations do not add up`, `The record says ${applied} applied, but its list has ${list}.`] as Pair,
-      envMissing: (e: string, n: number) => [`${e}: ${n} ${n === 1 ? "migration" : "migrations"} missing`, "The code has more migrations than the record says were applied."] as Pair,
+      envCount: (e: string, last: number, listLast: number, names: number) => [`${e}: the migrations do not add up`, `The record says it reached ${String(last).padStart(4, "0")}, but its list (${names}) ends at ${String(listLast).padStart(4, "0")}.`] as Pair,
+      envMissing: (e: string, n: number, first: string) => [`${e}: ${n} ${n === 1 ? "migration" : "migrations"} missing`, `In its branch's code and not in the record: ${first}${n > 3 ? "…" : ""}.`] as Pair,
       prodUnset: ["Nobody said who migrates the production database", "A release with migrations waits until you say."] as Pair,
       prodNoDb: (e: string) => [`Pick ${e}'s database`, "It is the one thing missing to know who migrates. A release with migrations waits until then."] as Pair,
       noteStale: ["The project's note is stale", "Something changed after it was written. Agents read it when they start."] as Pair,
@@ -355,8 +374,11 @@ export const CAMINO_WORDS = defineWords({
       keyFailed: (s: string) => [`The ${s} key failed its last test`, "The service refused it. Change it in Connections and keys."] as Pair,
       keyExpired: (s: string) => [`The ${s} key expired`, "Plania can no longer use it."] as Pair,
       keyExpiring: (s: string, d: number) => [`The ${s} key expires in ${d} ${d === 1 ? "day" : "days"}`, "Change it before it expires."] as Pair,
-      byHand: (e: string) => [`${e} is migrated by hand`, "Recommended: its own step after the build and before traffic, with a backup and a lock."] as Pair,
-      buildNoLock: (e: string) => [`${e} migrates inside the build with no lock`, "Two builds at once would migrate at once, and a build that fails after migrating leaves a new schema with old code."] as Pair,
+      whenDiffers: (e: string, saved: string, seen: string, file: string) => [`${e} says «${saved}», but the code migrates «${seen}»`, `Seen in ${file}. Release reads what this says: fix it so it says what happens.`] as Pair,
+      byHand: (e: string) => [`${e} is migrated by hand`, "Someone has to remember on every release. If it is on purpose, accept it with a reason."] as Pair,
+      buildNoLock: (e: string) => [`${e} migrates inside the build with no lock`, "Two builds at once would migrate at once, and a build that fails after migrating leaves a new schema with old code. If only one branch builds here, accept it with a reason."] as Pair,
+      accepted: (title: string) => `Accepted: ${title}`,
+      startMigrates: (e: string, file: string, line: string) => [`${e} migrates when the app starts`, `${file}: ${line}. Every restart or copy of the app would migrate at once; better in the build or by hand.`] as Pair,
       noSqlReview: (e: string) => [`${e}: nobody reviews the SQL before migrating`, "squawk warns when a migration deletes data or locks tables. It is free."] as Pair,
       noHealth: (e: string) => [`${e} has no way to check it opens`, "With no health address and no pages to open, nothing warns when a release breaks the app."] as Pair,
       missingVars: (e: string, n: number, list: string) => [`${e}: ${n} ${n === 1 ? "variable" : "variables"} missing`, list] as Pair,
@@ -370,6 +392,7 @@ export const CAMINO_WORDS = defineWords({
       connChange: "Change the key",
       recheck: "Read again",
       ci: "Open Tests",
+      deps: "Open Updates",
       env: "Open the environment",
       commits: "Pick",
       who: "Say who migrates",
@@ -459,6 +482,8 @@ export const CAMINO_WORDS = defineWords({
       what: "What",
       where: "Where",
       undo: "How to undo",
+      undoBtn: "Undo",
+      undoStaged: "In the change: review and apply",
       none: "No changes yet.",
       table: "Changes table",
       whoOwner: "You",
@@ -658,6 +683,20 @@ export function findings(r: CaminoRead, now: Date, language: Language = getLangu
     }
     const requiredByRule = g.rules.list.some((rs) => rs.enforcement === "active" && rs.required_checks.length && ruleCovers(rs.branches, pub, g.repo.default_branch));
     if (g.workflows.length && !requiredByRule && !(c.required_checks[pub]?.length)) add(`nothing-required:${pub}`, "warn", "ci", w.f.nothingRequired(pub), { label: w.fix.ci, go: "ci" });
+    // PLA-I78-10: workflow warnings count here until fixed or accepted; an unused or kept workflow's do not.
+    const wfw = openWarnings(r, now);
+    if (wfw.length) add("wf-warnings", "warn", "ci", w.f.wfWarnings(wfw.length), { label: w.fix.ci, go: "ci" });
+    // PLA-I78-4/6: alerts off where they are free, the permission that is missing, open alerts by severity.
+    const sec = g.security;
+    if (sec) {
+      const unread = [sec.alerts, sec.fixes].find((x) => x.state === "unknown");
+      const why = unread ? pruebasWords(language).deps.reason[unread.reason ?? "error"] : "";
+      if (unread) add("sec-unread", "warn", "conn", w.f.secUnread(why), { label: w.fix.deps, go: "ci", focus: "ci-deps" });
+      else if (sec.alerts.state === "off" && !g.repo.private) add("alerts-off", "warn", "ci", w.f.alertsOff, { label: w.fix.deps, go: "ci", focus: "ci-deps" });
+      const o = sec.open;
+      const n = o ? o.critical + o.high + o.medium + o.low : 0;
+      if (o && n) add("open-alerts", o.critical + o.high ? "warn" : "info", "ci", w.f.openAlerts(n, o.critical, o.high), { label: w.fix.deps, go: "ci", focus: "ci-deps" });
+    }
 
     // commits
     const ai = g.commits.filter((x) => /^co-authored-by:.*\b(claude|anthropic|copilot|chatgpt|openai|gpt|cursor|codex|gemini|devin)\b/im.test(x.message)).length;
@@ -677,26 +716,49 @@ export function findings(r: CaminoRead, now: Date, language: Language = getLangu
 
   // environments: Plania's record against GitHub and the code
   for (const e of c.envs) {
+    // PLA-I79-10: a production with no server is not published anywhere: nothing about it can be wrong yet.
+    if (notLiveYet(e, r.plania.envs)) continue;
     const rec = e.record ? r.plania.envs.find((x) => x.env === e.record) : null;
     const sec: SectionId = `env:${e.id}`;
     if (rec && g && e.runs.kind === "branch") {
       const head = g.branches.find((b) => b.name === (e.runs as { branch: string }).branch)?.sha;
       if (rec.commit && head && !head.startsWith(rec.commit) && !rec.commit.startsWith(head)) add(`env-behind:${e.id}`, "info", sec, w.f.envBehind(e.name, short(rec.commit), short(head), (e.runs as { branch: string }).branch), { label: w.fix.env, go: sec });
     }
-    if (rec && rec.migrations > 0 && rec.migrations_applied != null && rec.migrations_applied !== rec.migrations) add(`env-count:${e.id}`, "info", sec, w.f.envCount(e.name, rec.migrations_applied, rec.migrations), { label: w.fix.env, go: sec });
-    else if (rec && rec.migrations_applied != null && d?.mac.migrations && d.mac.migrations.count > rec.migrations_applied && e.kind === "produccion") add(`env-missing:${e.id}`, "info", sec, w.f.envMissing(e.name, d.mac.migrations.count - rec.migrations_applied), { label: w.fix.env, go: sec });
-    if (e.database?.data === "falsos" && e.kind !== "produccion") add(`fake:${e.id}`, "ok", sec, [w.f.fakeData(e.name), ""]);
+    // PLA-I79-4: the record keeps the highest number reached (0000–0037 is 37) next to its list (38 names): those add up.
+    // «No cuadran» is when the list ends somewhere else; «faltan» compares the code's names on this branch with it.
+    const off = rec ? recordDisagrees(rec) : null;
+    const branchFacts = e.runs.kind === "branch" ? d?.repo?.[e.runs.branch] : null;
+    const codeNames = branchFacts?.ok ? (branchFacts.migrations?.names ?? []) : [];
+    const missing = rec && codeNames.length ? missingFromRecord(rec, codeNames) : [];
+    if (off) add(`env-count:${e.id}`, "info", sec, w.f.envCount(e.name, off.last, off.listLast, off.names), { label: w.fix.env, go: sec });
+    else if (missing.length && e.kind === "produccion") add(`env-missing:${e.id}`, "info", sec, w.f.envMissing(e.name, missing.length, missing.slice(0, 3).join(", ")), { label: w.fix.env, go: sec });
+    // PLA-I79-1: good news only when the owner said so; Plania's guess is never news.
+    if (e.database?.data === "falsos" && !e.assumed?.includes("data") && e.kind !== "produccion") add(`fake:${e.id}`, "ok", sec, [w.f.fakeData(e.name), ""]);
     // PLA-I68-6: production's database and checks.
     const fix = { label: w.fix.env, go: sec } as Fix;
     if (e.kind === "produccion" && e.database?.provider) {
-      if (e.database.migrate_when === "mano") add(`by-hand:${e.id}`, "warn", sec, w.f.byHand(e.name), fix);
-      if (e.database.migrate_when === "build" && !e.database.lock) add(`build-lock:${e.id}`, "warn", sec, w.f.buildNoLock(e.name), fix);
+      // PLA-I79-2: the saved moment against what the branch's code does, naming the file.
+      const seen = detectedWhen(e, r);
+      if (seen?.file && seen.value !== e.database.migrate_when) add(`when-differs:${e.id}`, "warn", sec, w.f.whenDiffers(e.name, entornosWords(language).whenOpts[e.database.migrate_when].name, entornosWords(language).whenOpts[seen.value].name, seen.file), { ...fix, focus: envFocus(e.id, "cuando") });
+      // PLA-I79-3: a deliberate choice the owner accepted with a reason shows that reason instead of a warning, until
+      // its 90 days end or what it accepted stops being true.
+      const deliberate = (kind: "build-lock" | "by-hand", pair: readonly [string, string]) => {
+        const id = acceptableId(kind, e.id);
+        const a = acceptedNow(c.accepted, id, acceptFp(kind, e, c.envs, seen?.value ?? null), now);
+        if (a) add(id, "info", sec, [w.f.accepted(pair[0]), entornosWords(language).accept.line(a.reason, a.until.slice(0, 10))], fix);
+        else add(id, "warn", sec, pair, fix);
+      };
+      if (e.database.migrate_when === "mano") deliberate("by-hand", w.f.byHand(e.name));
+      if (e.database.migrate_when === "build") deliberate("build-lock", w.f.buildNoLock(e.name));
       if (!e.database.sql_review) add(`sql:${e.id}`, "info", sec, w.f.noSqlReview(e.name), fix);
     }
+    // PLA-I79-3: «Al arrancar la app» is never a choice; when the code does it, that is a warning.
+    const facts = e.runs.kind === "branch" ? d?.repo?.[e.runs.branch] : null;
+    if (facts?.ok && facts.migrate_in.start && e.database) add(`start-migrates:${e.id}`, "warn", sec, w.f.startMigrates(e.name, facts.migrate_in.start.file, facts.migrate_in.start.line), fix);
     if (e.kind === "produccion" && e.runs.kind !== "none" && e.server.provider && e.server.provider !== "mac_service" && !e.health.url && !e.health.pages.length) add(`health:${e.id}`, "warn", sec, w.f.noHealth(e.name), fix);
-    const example = d?.mac.env_example ?? [];
-    if (e.kind === "produccion" && example.length && e.vars.length) {
-      const miss = example.filter((n) => !e.vars.includes(n));
+    // PLA-I79-8: the names the code needs (not test-only, platform or optional) against the ones ticked as set.
+    if (e.kind === "produccion" && e.vars.length) {
+      const miss = varsTable(e, r, e.vars).filter((x) => x.kind === "needed" && x.present === false).map((x) => x.name);
       if (miss.length) add(`vars:${e.id}`, "info", sec, w.f.missingVars(e.name, miss.length, miss.join(", ")), fix);
     }
   }
@@ -708,7 +770,7 @@ export function findings(r: CaminoRead, now: Date, language: Language = getLangu
     const fromEnv = prodEnv && c.source.envs === "camino" ? (!prodEnv.database ? "none" : prodEnv.database.provider ? prodEnv.database.migrate_when : null) : null;
     // PLA-158 (F-25): when the environment has a database but no service, that is the one field missing: say it, and land on it.
     const noDb = !!prodEnv?.database && !prodEnv.database.provider;
-    if (!fromEnv && !rel.prod_migrations)
+    if (!fromEnv && !rel.prod_migrations && !(prodEnv && notLiveYet(prodEnv, r.plania.envs)))
       add("prod-unset", "info", "resumen", noDb ? w.f.prodNoDb(prodEnv!.name) : w.f.prodUnset, prodEnv ? { label: noDb ? w.fix.pickDb : w.fix.who, go: `env:${prodEnv.id}`, focus: envFocus(prodEnv.id, noDb ? "base" : "cuando") } : undefined);
   }
 
@@ -773,8 +835,9 @@ export function sections(r: CaminoRead, F: Finding[], language: Language = getLa
   const envs: Section[] = r.config.envs.map((e) => ({
     id: `env:${e.id}` as SectionId,
     name: e.name,
-    sub: `${runsText(e.runs, language)} · ${e.server.provider ? serviceName(e.server.provider, language) : w.sub.noServer}`,
-    dot: dot(`env:${e.id}`),
+    // PLA-I79-10: a production with no server says so instead of a branch it does not run yet.
+    sub: notLiveYet(e, r.plania.envs) ? entornosWords(language).notLive : `${runsText(e.runs, language)} · ${e.server.provider ? serviceName(e.server.provider, language) : w.sub.noServer}`,
+    dot: notLiveYet(e, r.plania.envs) ? "off" : dot(`env:${e.id}`),
   }));
   return { main, envs, hist: { id: "hist", name: w.sections.hist, sub: w.sub.hist(r.history.length), dot: "off" } };
 }

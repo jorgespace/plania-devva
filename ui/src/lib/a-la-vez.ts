@@ -36,6 +36,13 @@ export const A_LA_VEZ = defineWords({
     justStarted: "acaba de arrancar",
     forMin: (m: number) => `lleva ${m} min`,
     forHours: (h: number, m: number) => `lleva ${h} h ${m} min`,
+    // PLA-I82-1: what this machine holds now, next to the project's own number.
+    machineHolds: (holds: number, freeGb: string, floorGb: string) =>
+      `Esta máquina aguanta ahora ${holds} a la vez: tiene ${freeGb} GB de memoria libre y siempre deja ${floorGb} GB libres.`,
+    // PLA-I82-1 follow-up: with runs live, what one of them really takes.
+    machineHoldsRun: (holds: number, freeGb: string, runGb: string, floorGb: string) =>
+      `Esta máquina aguanta ahora ${holds} a la vez: tiene ${freeGb} GB de memoria libre, cada trabajo usa unos ${runGb} GB y siempre deja ${floorGb} GB libres.`,
+    machineShortDisk: (holds: number, freeGb: number, floorGb: number) => `Esta máquina aguanta ahora ${holds} a la vez: le quedan ${freeGb} GB de disco y siempre deja ${floorGb} GB libres.`,
   },
   en: {
     queueEmpty: "Queue empty",
@@ -65,6 +72,9 @@ export const A_LA_VEZ = defineWords({
     justStarted: "just started",
     forMin: (m: number) => `${m} min in`,
     forHours: (h: number, m: number) => `${h} h ${m} min in`,
+    machineHolds: (holds: number, freeGb: string, floorGb: string) => `This machine holds ${holds} at once now: it has ${freeGb} GB of free memory and always keeps ${floorGb} GB free.`,
+    machineHoldsRun: (holds: number, freeGb: string, runGb: string, floorGb: string) => `This machine holds ${holds} at once now: it has ${freeGb} GB of free memory, each job takes about ${runGb} GB, and it always keeps ${floorGb} GB free.`,
+    machineShortDisk: (holds: number, freeGb: number, floorGb: number) => `This machine holds ${holds} at once now: it has ${freeGb} GB of disk left and always keeps ${floorGb} GB free.`,
   },
 });
 export type RunnerHeld = "project_cap" | "agent_cap" | "ceiling" | "machine" | "start_rate" | "plan" | "rest" | "lock" | "areas" | "seat_paused";
@@ -82,13 +92,17 @@ export type RunnerQueued = {
   weight: number;
 };
 export type RunnerSeat = { agent: string; max_parallel: number | null; cap: number; live: RunnerLive[]; queued: number };
+// PLA-I82-1: what this machine holds now (src/runner/admission.ts machineRoom).
+export type MachineRoom = { holds: number; live: number; capacity: number; free_mb: number; min_free_mb: number; run_mb?: number; free_disk_gb: number; min_free_disk_gb: number; short: "memory" | "disk" | null };
 export type RunnerView = {
   limits: { max_concurrent: number; consulta_slots: number; max_per_agent: number; serialize_areas: boolean };
-  live: { work: number; consulta: number };
+  // PLA-I82-19: total, every live run of the project (absent on older servers).
+  live: { work: number; consulta: number; total?: number };
   ceiling: { max: number; live: number; live_other_projects: number; reserved: number; capacity: number };
   plan: { pct: number | null; read_at: string | null; guard: number; state: string; override: boolean; est_pct: number; live_weight: number };
   queue: RunnerQueued[];
   seats: RunnerSeat[];
+  machine?: MachineRoom | null;
 };
 // Structural stand-ins for api.ts's OrgMember and MotoresSave (only the fields used here).
 type OrgMember = { agent: string; role: string };
@@ -261,3 +275,21 @@ export function sinceText(since: string | null, now = Date.now(), language: Lang
   const m = Math.round((now - new Date(since).getTime()) / 60_000);
   return m < 1 ? w.justStarted : m < 60 ? w.forMin(m) : w.forHours(Math.floor(m / 60), m % 60);
 }
+
+// PLA-I82-1: «Esta máquina aguanta ahora 1 a la vez: tiene 1,2 GB de memoria libre y siempre deja 1,5 GB libres.» Null
+// when the server did not read the machine.
+const gb = (mb: number, language: Language): string => {
+  const x = (Math.round((mb / 1024) * 10) / 10).toFixed(1).replace(/\.0$/, "");
+  return language === "es" ? x.replace(".", ",") : x;
+};
+export function machineLine(r: Pick<RunnerView, "machine"> | undefined, language: Language = getLanguage()): string | null {
+  const m = r?.machine;
+  if (!m) return null;
+  const w = words(A_LA_VEZ, language);
+  if (m.short === "disk") return w.machineShortDisk(m.holds, m.free_disk_gb, m.min_free_disk_gb);
+  if (m.live > 0 && m.run_mb) return w.machineHoldsRun(m.holds, gb(m.free_mb, language), gb(m.run_mb, language), gb(m.min_free_mb, language));
+  return w.machineHolds(m.holds, gb(m.free_mb, language), gb(m.min_free_mb, language));
+}
+
+// PLA-I82-1: how many queued runs wait for the machine (memory or disk), not for the project's own limits.
+export const machineWaits = (r: Pick<RunnerView, "queue"> | undefined): number => (r?.queue ?? []).filter((q) => q.held_code === "machine").length;
