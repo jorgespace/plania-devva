@@ -97,6 +97,13 @@ read-only, the container is named `pla-i3-6-motor-<pid>` and removed when it end
 --release` runs any other cargo command the same way. Plania uses the motor only when `PLANIA_MOTOR_DIR` names its
 state directory and a motor answers there; otherwise runs go through `wrapper.mjs` as before.
 
+### The loop in shadow (PLA-I3-4)
+
+`src/runner/loop/` works out the runs that should exist from the plan's state and compares them with what the wake
+table queued. `PLANIA_LOOP=shadow` records each difference as a `loop.diff` event and starts nothing; unset or `off`
+(the default) it does nothing. [loop.md](loop.md) maps every wake rule to the state condition that replaces it, and
+describes the invariants and the seeded simulation (`test/loop-sim.test.ts`).
+
 ## The baseline: measuring Plania 1
 
 `scripts/baseline.ts` (PLA-I3-2) measures Plania 1 from a store's own records, so what Plania 2 changes is measured
