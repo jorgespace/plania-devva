@@ -88,3 +88,42 @@ in the main checkout, as the service the owner uses every day. Every Plania 2 ti
   It fails when one disappears or when an optional field becomes required. An addition fails too until
   `pnpm mcp-contract --add` writes it into the snapshot, so it shows up as a deliberate line in the diff.
   `pnpm mcp-contract` alone prints what differs and changes nothing; the script never removes an entry.
+
+## The baseline: measuring Plania 1
+
+`scripts/baseline.ts` (PLA-I3-2) measures Plania 1 from a store's own records, so what Plania 2 changes is measured
+against numbers, not claimed. It reads through the store port and never writes: it adds no commit to the store's
+log (`test/baseline.test.ts` proves it on a `t_*` fixture store). Per project and overall it reports:
+
+| Measure | What it counts |
+|---|---|
+| Accepted | Tickets that landed: status Merged, Released or Done |
+| Runs per accepted | Agent runs that started, per accepted ticket; also the runs on the accepted tickets alone |
+| Sent back | Share of deliveries (each move into In review) sent back: out of In review to Ready, In progress or Backlog, or returned by El Probador or QA |
+| Idea to first delivery | From an idea's creation to the first delivery of what it was promoted to: median, mean, and ideas still waiting |
+| Owner per accepted | The owner's approvals, answers and accepts on screen (`owner.click`), per accepted ticket; send-backs and requests are listed apart. A project with no `owner.click` events is counted from the screen's own writes and marked estimated (`*`) |
+| Tokens per accepted | Reported tokens (`token_usage`, input + output + cache) on the accepted tickets, per accepted ticket; also all reported tokens per accepted ticket |
+| Max live | The most runs live at the same moment, and when |
+
+**Running it on the real store is the owner's step; an agent never does.** From the main checkout, with the `.env`
+the service uses (it names `PLANIA_DEVVA_PREFIX` and the engine), and the service left running:
+
+```bash
+pnpm baseline                      # every project
+pnpm baseline --project plania     # one project
+pnpm baseline --out C:\baselines\plania1.json
+pnpm baseline --json > plania1.json
+```
+
+Where the output goes:
+
+- The terminal gets a short table: one row per project, then the overall row.
+- The full JSON (`generated_at`, `overall`, and `projects`, each with every measure) is written to `--out`, by
+  default `baseline-<YYYY-MM-DD>.json` in the folder you run it from. The file is git-ignored; keep it outside the
+  repo if it should outlive the checkout.
+- `--json` prints the JSON to the terminal instead and writes no file.
+- `--prefix <prefix>` reads another store than the one `.env` names. A prefix with no commits is refused as empty.
+
+The script opens its own copy of the store as the server does at start: it replays the commit log into memory, and,
+like a start, brings the store's projection up to the log when it lags. It adds no commit and changes no row. It reads
+the whole log, so on a large store it takes a few seconds; the service keeps running meanwhile.
