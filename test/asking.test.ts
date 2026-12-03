@@ -26,7 +26,7 @@ const { resolveThread } = await import("../src/runner/threads.js");
 const { emitDomainEvent } = await import("../src/store/domain-events.js");
 const { setAskingDeps } = await import("../src/asking/facts.js");
 const { sweepLevels, LEVEL_IGNORED, LEVEL_LANDED } = await import("../src/asking/land.js");
-const { levelGate } = await import("../src/asking/gate.js");
+const { landingCheck } = await import("../src/asking/landing-check.js");
 const { offersOf } = await import("../src/asking/offers.js");
 const { priceOf } = await import("../src/asking/price.js");
 const { askingRead, reelRead } = await import("../src/asking/read.js");
@@ -223,9 +223,9 @@ test("I3-15 #2: a fixed kind stored below «Siempre» past every parser is ignor
   // Written straight into the store, as no path allows: payments and the screen at on_failure.
   await setSettings({ asking: { levels: { payments: "on_failure", screen: "on_failure" } } });
   const d = await delivery("Cobro con tarjeta en la lista", { files: ["src/components/HouseList.tsx", "src/checkout/PaymentForm.tsx"] });
-  const gate = await levelGate(db, await project(), (await store.get("tasks", { key: d.key }))!);
-  assert.equal(gate.ok, false);
-  assert.deepEqual([!gate.ok && gate.hold, gate.c?.kind, gate.effective], ["level", "payments", { level: "always", stored: "on_failure", ignored: "fixed_kind" }]);
+  const check = await landingCheck(db, await project(), (await store.get("tasks", { key: d.key }))!);
+  assert.equal(check.ok, false);
+  assert.deepEqual([!check.ok && check.hold, check.c?.kind, check.effective], ["level", "payments", { level: "always", stored: "on_failure", ignored: "fixed_kind" }]);
   const out = await sweepLevels(db);
   assert.deepEqual(out.landed, []);
   assert.deepEqual(out.ignored, [d.key]);
@@ -233,7 +233,7 @@ test("I3-15 #2: a fixed kind stored below «Siempre» past every parser is ignor
   const events = await store.find("events", { taskKey: d.key, type: LEVEL_IGNORED });
   assert.equal(events.length, 1);
   assert.deepEqual(events[0]!.payload, { kind: "payments", stored: "on_failure", why: "fixed_kind" });
-  // Aceptar's own path with by "level" checks the gate again and refuses.
+  // Aceptar's own path with by "level" checks the check again and refuses.
   const res = (await threadAction(db, await resolveThread(db, "micasa"), { message_id: d.msgId, action: "fusionar" }, "level")) as Json;
   assert.equal(res.error, "LEVEL_HOLDS");
   assert.equal(res.ignored, "fixed_kind");

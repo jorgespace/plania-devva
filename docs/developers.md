@@ -110,7 +110,7 @@ image is absent; never pulled). `PLANIA_MOTOR_TEST_PREFIX` names the container `
 
 `settings.world` (owner-only, off by default) gives each change a preview, a data copy of invented people, and hidden
 scenarios that a verifier writes from the owner's approved behaviours before any worker starts.
-[world.md](world.md) covers the records, who may write what, the proof gate, the template format and how hiding is
+[world.md](world.md) covers the records, who may write what, the proof rule, the template format and how hiding is
 enforced. `test/world.test.ts` uses a fake git and shell, plus one real data copy on the local Postgres (skipped when
 none answers).
 
@@ -125,7 +125,7 @@ machine. [world.md](world.md) "Video de prueba" covers the format, who may recor
 `settings.asking` (owner-only, every kind «Siempre» by default) sets per kind of work how much reaches the owner.
 Under «Solo si falla», with the world on, Plania's heartbeat lands a proven delivery itself through Aceptar's own code
 path; no tool or agent route can. [asking.md](asking.md) covers the kinds, the levels, how they relate to the existing
-automatic accept, the offer, the proof gate, the sample and reel routes and the price of each check layer.
+automatic accept, the offer, the proof rule, the sample and reel routes and the price of each check layer.
 `test/asking.test.ts` and `test/asking-no-agent-lands.test.ts` fake gh, git and the random source.
 
 ### Tu uso es la ley: walks (PLA-I3-9)

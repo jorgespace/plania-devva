@@ -18,7 +18,7 @@ Code: `src/world/` (records, people, template, settings, admission, the world it
 
 | Key | Default | Meaning |
 |---|---|---|
-| `on` | off | Off (or unset): the project flows exactly as before. No ticket is held, no gate applies, no data step is needed. |
+| `on` | off | Off (or unset): the project flows exactly as before. No ticket is held, no rule applies, no data step is needed. |
 | `real_data` | off | Off: the data copy is filled from the template with invented people and the app's database is never opened. On: the copy is a dump of the app's local database. |
 | `people` | 12 | How many invented people (1 to 200). |
 | `seed` | the ticket's key | The seed of the invented people. The same seed always gives the same people. |
@@ -65,7 +65,7 @@ Two pieces express the order as a state condition. Neither uses the wake table.
   - A workable ticket with pending scenarios wants the verifier instead of its worker.
   - `turnOf` makes it the verifier's turn. After the verifier has run without writing, it is the owner's turn.
 
-## The proof gate
+## The proof rule
 
 - **Versions.** "Old" is the commit the change branched from: the merge base of the ticket's branch with
   `origin/<start branch>`, or with `<start branch>` when there is no remote. "New" is the head of the ticket's
@@ -79,7 +79,7 @@ Two pieces express the order as a state condition. Neither uses the wake table.
   - A ticket with approved behaviours cannot move to In review by an agent (`finish`, `set_task`, `batch`) until each
     approved behaviour has a proven scenario: `SCENARIO_NOT_PROOF`.
   - That error names each behaviour, by id and the owner's text, and says where it stands. It never names a step.
-  - The owner's own moves are not gated, as with evidence.
+  - The owner's own moves are not held, as with evidence.
 
 ## Hiding
 
@@ -224,7 +224,7 @@ unchanged.
 - No real verifier run has recorded a clip yet. The tests build frames from bytes and launch no browser. Taking the
   frames (a headless browser on the two previews) is the verifier's job, from its shell. The change's video folder is
   not removed by `close_world`; the frames it holds are copies, since the clip's frames live in the capture store.
-- A delivery is not held back for a missing clip: the proof gate above is what holds In review.
+- A delivery is not held back for a missing clip: the proof rule above is what holds In review.
 
 ## Walks: «Tu uso es la ley» (PLA-I3-9)
 

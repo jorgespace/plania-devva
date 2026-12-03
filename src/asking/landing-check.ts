@@ -27,7 +27,7 @@ import { classifyTask } from "./facts.js";
 import type { Classification } from "./kinds.js";
 import { effectiveLevel, type Effective } from "./levels.js";
 
-export const GATE_HOLDS = [
+export const LANDING_HOLDS = [
   "not_in_review",
   "not_code",
   "level",
@@ -46,14 +46,14 @@ export const GATE_HOLDS = [
   "no_pass_on_head",
   "stack",
 ] as const;
-export type GateHold = (typeof GATE_HOLDS)[number];
+export type LandingHold = (typeof LANDING_HOLDS)[number];
 
-export type Gate = { ok: true; c: Classification; effective: Effective } | { ok: false; hold: GateHold; c: Classification | null; effective: Effective | null };
+export type LandingCheck = { ok: true; c: Classification; effective: Effective } | { ok: false; hold: LandingHold; c: Classification | null; effective: Effective | null };
 
 const CODE = new Set(["code", "bug", "debt"]);
 
-export async function levelGate(db: Db, p: Project, t: Task): Promise<Gate> {
-  const no = (hold: GateHold, c: Classification | null = null, effective: Effective | null = null): Gate => ({ ok: false, hold, c, effective });
+export async function landingCheck(db: Db, p: Project, t: Task): Promise<LandingCheck> {
+  const no = (hold: LandingHold, c: Classification | null = null, effective: Effective | null = null): LandingCheck => ({ ok: false, hold, c, effective });
   if (t.status !== ST.inReview) return no("not_in_review");
   if (!CODE.has(t.workType ?? "code") || !t.prUrl) return no("not_code");
   const c = await classifyTask(db, p, t, { readSql: true });
