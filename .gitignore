@@ -19,3 +19,6 @@ replay/results/
 
 # PLA-I2-17: release packages made by pnpm release:pack.
 release/
+
+# PLA-I3-2: the baseline JSON pnpm baseline writes by default.
+baseline-*.json

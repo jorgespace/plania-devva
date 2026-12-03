@@ -49,6 +49,9 @@ export type DevvaOptions = {
   clientModule?: string;
   // How long one statement may take. Default 15 s; a LOAD of a large export needs more.
   timeoutMs?: number;
+  // PLA-I3-2: open to read only (a report on the owner's live store). Boot folds the log into memory and writes
+  // nothing: no lobe is created, the projection and its watermark are left as they are, and every write throws.
+  readOnly?: boolean;
 };
 
 const codeOf = (e: unknown) => (e as { code?: string })?.code ?? "";
@@ -291,7 +294,7 @@ export class DevvaStore implements Store {
     registerStore(store.handle, store, () => new MemoryReader(store.tables));
     store.connect = await loadClient(opts);
     store.db = await store.connect();
-    await store.declare();
+    await (opts.readOnly ? store.requireLobes() : store.declare());
     await store.recover();
     return store;
   }
@@ -321,6 +324,21 @@ export class DevvaStore implements Store {
     };
     await make(this.log, "cid");
     await make(this.ent, "pk", "scope");
+  }
+
+  // PLA-I3-2: a read-only store never creates its lobes: a prefix with none is refused.
+  private async requireLobes(): Promise<void> {
+    const have = new Set((await this.db.listLobes()).map((l) => l.name));
+    for (const lobe of [this.log, this.ent]) {
+      if (have.has(lobe)) continue;
+      this.db.close();
+      throw new Error(`store: no lobe ${lobe} (opened read-only)`);
+    }
+  }
+
+  // PLA-I3-2: every path that writes to the engine calls this first.
+  private writable(): void {
+    if (this.opts.readOnly) throw new Error("store: opened read-only");
   }
 
   private table(name: TableName): Map<string, AnyRow> {
@@ -360,6 +378,7 @@ export class DevvaStore implements Store {
   // With no watermark (a new store, or one written before there was one), with a watermark past the log,
   // or with PLANIA_DEVVA_VERIFY=1, the whole projection is compared instead.
   private async recover(): Promise<void> {
+    if (this.opts.readOnly) return this.foldLog();
     const commits = (await this.scanAll(this.log)).map((r) => decode(JSON.parse(r.getString("body") ?? "null")) as Commit).sort((a, b) => a.seq - b.seq);
     const mark = await this.readMark();
     const trusted = mark !== null && mark <= commits.length && process.env.PLANIA_DEVVA_VERIFY !== "1";
@@ -378,6 +397,16 @@ export class DevvaStore implements Store {
     this.recovered = { replayed: commits.length, repaired };
   }
 
+  // PLA-I3-2: boot of a read-only store: the log folded into memory, nothing written.
+  private async foldLog(): Promise<void> {
+    const commits = (await this.scanAll(this.log)).map((r) => decode(JSON.parse(r.getString("body") ?? "null")) as Commit).sort((a, b) => a.seq - b.seq);
+    for (const [i, c] of commits.entries()) {
+      if (c.seq !== i + 1) throw new Error(`store: commit log gap, expected ${i + 1} and found ${c.seq}`);
+      this.fold(c);
+    }
+    this.recovered = { replayed: commits.length, repaired: 0 };
+  }
+
   private async readMark(): Promise<number | null> {
     const row = await (await this.live()).find(this.ent, { pk: MARK_PK }).one();
     const n = Number(row?.getString("data"));
@@ -386,6 +415,7 @@ export class DevvaStore implements Store {
 
   // Written only after the changes up to head are in the projection, so it never runs ahead of it.
   private async writeMark(): Promise<void> {
+    this.writable();
     const db = await this.live();
     await admitted(() => db.execute(`PUT {pk: $pk, scope: $scope, tbl: $tbl, data: $data} IN "${this.ent}" ON CONFLICT UPDATE`, { pk: MARK_PK, scope: MARK_SCOPE, tbl: "", data: String(this.head) }));
   }
@@ -423,6 +453,7 @@ export class DevvaStore implements Store {
   };
 
   private async repair(): Promise<number> {
+    this.writable();
     const got = new Map((await this.scanAll(this.ent)).map((r) => [r.getString("pk") ?? "", { data: r.getString("data") ?? "", scope: r.getString("scope") ?? "" }]));
     got.delete(MARK_PK);
     const fix: Change[] = [];
@@ -448,6 +479,7 @@ export class DevvaStore implements Store {
   // Every statement here can be repeated. An upsert updates a record in place and leaves it in its bucket,
   // so a row that moved to another project is removed first and written again.
   private async apply(changes: readonly Change[], moved: ReadonlySet<string> = new Set()): Promise<void> {
+    this.writable();
     const db = await this.live();
     for (const ch of changes) {
       const pk = this.entPk(ch.table, ch.key);
@@ -471,6 +503,7 @@ export class DevvaStore implements Store {
 
   // One statement, all or nothing. False means another writer owns this commit id.
   private async commit(c: Commit): Promise<boolean> {
+    this.writable();
     const params = { cid: cid(c.seq), seq: c.seq, nonce: c.nonce, body: JSON.stringify(encode(c)) };
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
@@ -503,6 +536,7 @@ export class DevvaStore implements Store {
 
   write<T>(projectId: string, idem: Idempotency, fn: (uow: UnitOfWork) => Promise<T>): Promise<T> {
     const run = async (): Promise<T> => {
+      this.writable();
       for (let attempt = 0; attempt < 200; attempt++) {
         const uow = new DevvaUnitOfWork(this.tables, (table, col) => this.counters.get(`${table}.${col}`) ?? 0);
         if (idem.requestId) {
@@ -542,6 +576,7 @@ export class DevvaStore implements Store {
   // Applies a write set produced by another store (a copy being brought level with this one).
   replicate(c: Committed): Promise<void> {
     const run = async (): Promise<void> => {
+      this.writable();
       if (c.changes.length === 0) return;
       for (;;) {
         const commit: Commit = { seq: this.head + 1, nonce: crypto.randomUUID(), at: new Date().toISOString(), projectId: c.projectId, changes: clone([...c.changes]) };
@@ -603,6 +638,7 @@ export class DevvaStore implements Store {
   // the engine under its data directory as meta/dumps/<name>.jsonl. Returns the engine's report lines.
   // The engine refuses a name it has already used.
   async engineDump(name: string): Promise<string[]> {
+    this.writable();
     if (!/^[A-Za-z0-9_.]+$/.test(name)) throw new Error("store: a dump name is letters, digits, _ and .");
     const db = await this.live();
     // An export is proportional to the data: it gets ten minutes, not the usual statement timeout.
@@ -635,6 +671,7 @@ export class DevvaStore implements Store {
 
   // Empties this store's lobes. For tests.
   async purge(): Promise<void> {
+    this.writable();
     const db = await this.live();
     for (const lobe of [this.log, this.ent]) await db.execute(`PURGE "${lobe}"`);
     this.tables.clear();

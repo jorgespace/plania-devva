@@ -30,6 +30,7 @@
     "devva:from-postgres": "tsx --env-file=.env scripts/devva-from-postgres.ts",
     "devva:load": "tsx --env-file=.env scripts/devva-load.ts",
     "devva:owner-neutral": "tsx --env-file=.env scripts/devva-owner-neutral.ts",
+    "baseline": "tsx --env-file=.env scripts/baseline.ts",
     "scrub:run-logs": "tsx --env-file-if-exists=.env scripts/scrub-run-logs.ts",
     "capture": "tsx --env-file=.env scripts/capture.ts",
     "brief:run": "tsx --env-file=.env scripts/brief-run.ts",
