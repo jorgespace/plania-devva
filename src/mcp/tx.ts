@@ -118,7 +118,7 @@ const insideWrite = (db: Db): boolean => {
 };
 
 // PLA-I3-5: fencing. Every claim that gives a ticket to a new session bumps tasks.fence and records the value in its
-// claim.acquired event. A write by a session that held the ticket, never gave it up itself (no release, no status move
+// claim.acquired event. A write by a session that held the ticket, never gave it up itself (no release, no handoff, no status move
 // of its own since), and whose fence is older than the ticket's while another session holds a live lease, lost its
 // lease and was taken over: it is refused. A session that holds its live claim writes exactly as before; so does any
 // session that never claimed the ticket, or that let it go itself.
@@ -130,7 +130,7 @@ export async function assertFence(uow: UnitOfWork, taskId: string, sessionId: st
   const claims = await uow.find("events", { taskId, type: "claim.acquired" }, { orderBy: [{ column: "id", desc: true }] });
   const mine = claims.find((e) => e.actor?.session_id === sessionId);
   if (!mine) return;
-  const since = await uow.find("events", { taskId, type: ["claim.released", "task.status"], id: gt(mine.id) });
+  const since = await uow.find("events", { taskId, type: ["claim.released", "claim.handoff", "task.status"], id: gt(mine.id) });
   if (since.some((e) => e.actor?.session_id === sessionId)) return;
   const fence = t.fence ?? 0;
   const yours = typeof mine.payload?.fence === "number" ? mine.payload.fence : null;

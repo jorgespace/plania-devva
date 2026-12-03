@@ -396,6 +396,10 @@ test("fencing: a lapsed lease nobody took, and a ticket given up by its own sess
   await writes.claim(db(), { project: "zigzag", key: t.key, action: "release" } as never, sess("fence-d"));
   await writes.claim(db(), { project: "zigzag", key: t.key } as never, sess("fence-e"));
   await note(t.key, "fence-d", "D comenta");
+  // E hands it off itself, then F claims: E's later note is not fenced either (a handoff is giving it up).
+  await writes.handoff(db(), { project: "zigzag", key: t.key, to: "open", note: "hecho: nada; sigue: todo" }, sess("fence-e"));
+  await writes.claim(db(), { project: "zigzag", key: t.key } as never, sess("fence-f"));
+  await note(t.key, "fence-e", "E comenta");
   // The owner's screen is never fenced.
   await writes.setTask(db(), { project: "zigzag", key: t.key, note: "dueño" } as never, { actor: { agent: "owner", session_id: "web", machine: "screen" }, human: true });
 });
