@@ -55,3 +55,4 @@ The files, rules and tests that hold the decision in place.
 | [0010](0010-one-serialized-writer.md) | The store has one serialized writer, and domain events and snapshots ride on it |
 | [0011](0011-sealed-runs-are-containers-the-motor-starts.md) | Sealed runs are containers El motor starts, and only verifiers see the scenarios |
 | [0012](0012-the-loop-wakes-agents-and-writers-are-fenced.md) | The loop wakes agents from the plan's state, and a writer that lost its lease is fenced |
+| [0016](0016-asking-levels-per-kind-of-work.md) | How much reaches the owner is a level per kind of work, and only he switches it |

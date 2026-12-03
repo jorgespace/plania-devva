@@ -10,6 +10,7 @@ import { parseCaptureSettings } from "../captures/settings.js";
 import { parseQaSettings } from "../runner/qa-settings.js";
 import { parseSealedSettings } from "../runner/sealed.js";
 import { parseWorldSettings } from "../world/settings.js";
+import { parseAskingSettings } from "../asking/levels.js";
 import { parseMaquinasSettings } from "../maquinas/settings.js";
 import { parseLocalSettings } from "../runner/repo-check.js";
 import { startBranchProblem } from "../runner/start-branch.js";
@@ -86,6 +87,12 @@ function mergeSettings(current: ProjectSettings, patch: Record<string, unknown>,
     const wd = parseWorldSettings(next.world);
     if (!wd.ok) throw new ToolError("INVALID_FILTER", { field: wd.field, hint: wd.hint });
     next.world = wd.settings;
+  }
+  // PLA-I3-15: «Cuándo me pregunta» (src/asking/levels.ts). A fixed kind below always is refused here, from any caller.
+  if (next.asking !== undefined) {
+    const ak = parseAskingSettings(next.asking);
+    if (!ak.ok) throw new ToolError("INVALID_FILTER", { field: ak.field, hint: ak.hint });
+    next.asking = ak.settings;
   }
   // PLA-I48-2: the floor's Máquinas (src/maquinas/settings.ts): env file name, migrate and seed commands, migrations folder.
   if (next.maquinas !== undefined) {
@@ -445,6 +452,11 @@ const FOREIGN_KEYS: { [T in TableName]: ForeignKey<T>[] } = {
     { column: "projectId", references: "projects", onDelete: "cascade" },
     { column: "taskId", references: "tasks", onDelete: "cascade" },
     { column: "walkId", references: "walks", onDelete: "cascade" },
+  ],
+  // PLA-I3-15: the changes Plania landed under «Solo si falla» go with their project and ticket.
+  levelLandings: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
   ],
 };
 

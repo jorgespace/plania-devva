@@ -851,6 +851,9 @@ export type ProjectSettings = {
   // PLA-I3-8 (El mundo): a preview and a data copy per change, behaviours and hidden scenarios: {on, real_data, people,
   // seed, template} (src/world/settings.ts). Unset: off, every ticket flows as before; no stored row needs it.
   world?: import("../world/settings.js").WorldSettings;
+  // PLA-I3-15 («Cuándo me pregunta»): per kind of work, always | at_end | on_failure: {levels: {<kind>: level}}
+  // (src/asking/levels.ts). Owner-only. Unset: every kind is always and a delivery flows as before; no row needs it.
+  asking?: import("../asking/levels.js").AskingSettings;
 };
 
 // 2.13: mode "command" (default) shows the command the owner runs; "merge" lets him ship from the screen
@@ -2545,3 +2548,29 @@ export const scenarioClips = pgTable(
   (t) => [index("scenario_clips_task_idx").on(t.taskId, t.behaviourId)],
 );
 export type ScenarioClip = typeof scenarioClips.$inferSelect;
+
+// PLA-I3-15 («Cuándo me pregunta»): one row per change Plania's server landed by itself under «Solo si falla»
+// (src/asking/land.ts). sampled: drawn to reach the owner one by one (seenAt once he has looked); the others are listed
+// in the day's reel with their clips. The accept itself is recorded as for any merge (pr.merged, change.accepted with
+// by "level"). A store written before PLA-I3-15 has none and needs none.
+export const levelLandings = pgTable(
+  "level_landings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    taskKey: text("task_key").notNull(),
+    kind: text("kind").notNull(),
+    prUrl: text("pr_url").notNull(),
+    mergeSha: text("merge_sha"),
+    sampled: boolean("sampled").notNull().default(false),
+    seenAt: timestamp("seen_at", { withTimezone: true }),
+    landedAt: timestamp("landed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("level_landings_project_idx").on(t.projectId, t.landedAt)],
+);
+export type LevelLanding = typeof levelLandings.$inferSelect;

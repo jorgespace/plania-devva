@@ -1061,6 +1061,7 @@ Only the owner's screen sets these; `set_project` from an agent refuses them (IN
 | `velocidad` | It decides when work is accepted without the owner and how much runs at once. |
 | `sealed` | off, runs leave their container and a worker could reach the hidden scenarios |
 | `world` | with real_data on, an agent would put real personal data in a copy; off, it would drop the hidden scenarios a change must pass |
+| `asking` | a lighter level lets changes land without the owner looking at each one |
 
 Advanced settings, which can be left alone:
 
