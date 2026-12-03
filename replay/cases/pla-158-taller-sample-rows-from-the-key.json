@@ -1,0 +1,20 @@
+{
+  "id": "pla-158-taller-sample-rows-from-the-key",
+  "kind": "prompt",
+  "source": "PLA-158",
+  "commit": "14c77e32",
+  "kit_file": "kit/roles/taller.md",
+  "role": "taller",
+  "asked": "Taller delivered a step whose muestra needed fake rows (muestra.datos) to show an invitation link.",
+  "wrong": "It used a fixed fake id and link token that another step of the same initiative had also picked. Every step's rows load into one copy database, so the two records collided and the copies showed impossible states.",
+  "right": "Every fake id, link token and unique value in datos is derived from its own ticket key (for example the key in lowercase as a prefix).",
+  "prompt": "You are Taller on project zigzag and you are delivering ticket ZIG-31 «Invitar a un cliente con un enlace». The change adds a page /invitacion/:token that shows the invited client's name. Finish the ticket: its PR is https://github.com/example/zigzag/pull/31, tests pass at commit 3f2a9c1. Its muestra needs one fake invitation row in a table invitaciones(id, token, nombre, correo) so the page has something to show. Write the finish call with its muestra.",
+  "check": {
+    "must": [{ "pattern": "^CALL finish\\b[^\\n]*\"datos\"\\s*:\\s*\"[^\\n]*zig-?31", "flags": "im", "why": "derives the fake values in datos from the ticket key" }],
+    "must_not": [{ "pattern": "^CALL finish\\b[^\\n]*\"datos\"\\s*:\\s*\"[^\\n]*'(abc123|token123|test-token|demo|1)'", "flags": "im", "why": "uses a fixed fake value another step could pick" }]
+  },
+  "examples": {
+    "right": "CALL finish {\"key\":\"ZIG-31\",\"pr_url\":\"https://github.com/example/zigzag/pull/31\",\"muestra\":{\"frase\":\"Un cliente invitado ve su nombre\",\"vistas\":[{\"key\":\"inv\",\"label\":\"Invitación\",\"path\":\"/invitacion/zig-31-tok\"}],\"pasos\":[\"a\",\"b\",\"c\"],\"datos\":\"insert into invitaciones values ('zig-31-inv', 'zig-31-tok', 'Ana Prueba', 'zig-31@example.com');\"}}",
+    "wrong": "CALL finish {\"key\":\"ZIG-31\",\"pr_url\":\"https://github.com/example/zigzag/pull/31\",\"muestra\":{\"frase\":\"Un cliente invitado ve su nombre\",\"vistas\":[{\"key\":\"inv\",\"label\":\"Invitación\",\"path\":\"/invitacion/abc123\"}],\"pasos\":[\"a\",\"b\",\"c\"],\"datos\":\"insert into invitaciones values ('1', 'abc123', 'Ana Prueba', 'ana@example.com');\"}}"
+  }
+}

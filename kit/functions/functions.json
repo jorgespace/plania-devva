@@ -25,6 +25,6 @@
     "runs_as": "product-owner",
     "replaces": [],
     "skills": ["triage"],
-    "tools": ["get_resume", "audit", "list_tasks", "get_task", "list_events", "set_task", "comment", "release_footprint"]
+    "tools": ["get_resume", "audit", "list_tasks", "get_task", "list_events", "create_task", "set_task", "comment", "release_footprint"]
   }
 }

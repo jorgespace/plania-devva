@@ -11,12 +11,17 @@ export type TwinDirectory = {
   twinOf(project: Pick<Project, "id" | "slug" | "settings">, service: string): Promise<Twin | null>;
   /** One test connection against a twin. Never against the real service. */
   tryConnection(twin: Twin): Promise<{ ok: boolean; detail: string }>;
+  /** PLA-I3-19: every twin the project has, for the tender's refresh. Missing: none. */
+  twinsOf?(project: Pick<Project, "id" | "slug" | "settings">): Promise<Twin[]>;
+  /** PLA-I3-19: bring one twin up to date with its service's recorded behaviour. Missing: a test connection stands in. */
+  refresh?(twin: Twin): Promise<{ ok: boolean; detail: string }>;
 };
 
 /** Today's directory: no service has a twin. */
 export const NO_TWINS: TwinDirectory = {
   twinOf: async () => null,
   tryConnection: async () => ({ ok: false, detail: "no twin" }),
+  twinsOf: async () => [],
 };
 
 let directory: TwinDirectory = NO_TWINS;

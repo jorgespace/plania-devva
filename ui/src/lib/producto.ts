@@ -40,6 +40,9 @@ export type PartFacts = {
   last_clip_at: string | null;
   behaviours: MapBehaviourFacts[];
   changes: MapChangeFacts[];
+  // PLA-I3-19: of the part's simulated users with a walk, how many reached their goal in their latest one; null with
+  // none. A count only: it never proves a behaviour and never changes color.
+  people?: { reached: number; total: number } | null;
 };
 export type MapProjectFacts = { slug: string; title: string; parts: PartFacts[] };
 export type MapRead = { now: string; projects: MapProjectFacts[] };
@@ -90,8 +93,8 @@ export type TileView = {
   clip: string;
   open: string;
   matched: string[]; // the behaviours a search found in it, as «Dice: …»
-  // PLA-I3-19 adds the simulated users' number per part here; until then the tile has nothing in this slot.
-  people: null;
+  // PLA-I3-19: «7 de 10 personas lo logran», the simulated users' number; null when no simulated user of the part walked.
+  people: string | null;
 };
 
 export function tileView(p: PartFacts, language: Language = getLanguage(), timeZone?: string, matched: string[] = []): TileView {
@@ -108,7 +111,7 @@ export function tileView(p: PartFacts, language: Language = getLanguage(), timeZ
     clip: p.last_clip_at ? w.lastClip(day(p.last_clip_at, language, timeZone)) : w.noClip,
     open: w.open(name),
     matched: matched.map((t) => w.matched(t)),
-    people: null,
+    people: p.people && p.people.total > 0 ? w.people(p.people.reached, p.people.total) : null,
   };
 }
 

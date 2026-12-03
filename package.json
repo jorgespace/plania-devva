@@ -48,7 +48,8 @@
     "kit:export": "tsx --env-file=.env scripts/kit.ts export",
     "kit:sync": "tsx --env-file=.env scripts/kit.ts sync",
     "replay": "tsx --env-file=.env scripts/replay.ts",
-    "replay:capture": "tsx --env-file=.env scripts/replay-capture.ts"
+    "replay:capture": "tsx --env-file=.env scripts/replay-capture.ts",
+    "kit-trial": "tsx scripts/kit-trial.ts"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.0",

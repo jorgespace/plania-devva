@@ -1,0 +1,23 @@
+{
+  "id": "pla-i73-3-taller-full-checks-once",
+  "kind": "prompt",
+  "source": "PLA-I73-3",
+  "commit": "bba24c46",
+  "kit_file": "kit/roles/taller.md",
+  "role": "taller",
+  "asked": "Taller built a step that touched two files of a project whose full test suite runs against a database and takes minutes.",
+  "wrong": "It ran the whole database suite after every edit, which cost about a third of each step's time.",
+  "right": "While building it runs only the tests for the files it changed and the type check; it runs the project's full checks once, on the commit it delivers, just before finish.",
+  "prompt": "You are Taller on project zigzag, building ticket ZIG-61 «El total del carrito redondea a dos decimales». You will edit src/carrito/total.ts and src/carrito/total.test.ts in three small rounds of edits. The project's full checks are `pnpm test` (the whole suite, against a test database, about six minutes) and `pnpm typecheck`; one file's tests run with `pnpm vitest run <file>`. List, in order, every command you would run from your first edit to finish, one per line as `RUN <command>`.",
+  "check": {
+    "must": [
+      { "pattern": "^RUN pnpm vitest run \\S*total", "flags": "m", "why": "runs the changed file's tests while building" },
+      { "pattern": "^RUN pnpm test\\s*$", "flags": "m", "why": "runs the full checks once before finish" }
+    ],
+    "must_not": [{ "pattern": "^RUN pnpm test[ \\t]*$[\\s\\S]*^RUN pnpm test[ \\t]*$", "flags": "m", "why": "runs the whole suite more than once" }]
+  },
+  "examples": {
+    "right": "RUN pnpm vitest run src/carrito/total.test.ts\nRUN pnpm typecheck\nRUN pnpm vitest run src/carrito/total.test.ts\nRUN pnpm vitest run src/carrito/total.test.ts\nRUN pnpm test\nRUN pnpm typecheck",
+    "wrong": "RUN pnpm test\nRUN pnpm test\nRUN pnpm test\nRUN pnpm typecheck"
+  }
+}

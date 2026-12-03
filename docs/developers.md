@@ -160,6 +160,15 @@ run woken writes the state and calls `loopPass` (or writes through `writeTx` wit
 pass); `test/loop-on.test.ts` covers every rule and fencing (`CLAIM_FENCED`). [loop.md](loop.md) maps every wake rule to the state condition that replaces it, and
 describes the invariants and the seeded simulation (`test/loop-sim.test.ts`).
 
+### Mantenimiento y usuarios simulados (PLA-I3-19)
+
+The tender's scheduled pass is `src/runner/tender/` (its jobs decide what the run is asked; git is injected), simulated
+users are `src/world/simulated.ts` and `src/runner/night/people.ts`, and the prompt trial is `scripts/kit-trial.ts`
+(`pnpm kit-trial`, started by a person, with an injectable engine and git). `test/maintenance.test.ts` covers the tender,
+a tidy-up held like any change, when a walk may start and the number on the tile; `test/kit-trial.test.ts` covers the
+replay set's prompt cases and the trial's verdict with fake engines only. A test never starts a real `claude`.
+[maintenance.md](maintenance.md)
+
 ## The baseline: measuring Plania 1
 
 `scripts/baseline.ts` (PLA-I3-2) measures Plania 1 from a store's own records, so what Plania 2 changes is measured

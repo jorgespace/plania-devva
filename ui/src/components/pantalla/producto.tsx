@@ -132,7 +132,8 @@ export const ProductoPlace = () => {
                         {m}
                       </span>
                     ))}
-                    {/* PLA-I3-19 puts the simulated users' number here (TileView.people). */}
+                    {/* PLA-I3-19: the simulated users' number, never the tile's colour. */}
+                    {t.people && <span className="pan-line muted">{t.people}</span>}
                   </button>
                 ))}
               </div>

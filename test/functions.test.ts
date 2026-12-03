@@ -186,7 +186,9 @@ test("the kit defines the four functions: a prompt each, a short allow-list of r
   for (const t of ["open_pr", "finish", "open_world", "close_world", "add_result", ...VERIFIER_TOOLS]) assert.ok(!defs.planner!.tools.includes(t), `planner: ${t}`);
   for (const t of VERIFIER_TOOLS) assert.ok(!defs.worker!.tools.includes(t), `worker: ${t}`);
   for (const t of ["open_pr", "finish", "start", "claim", "add_result"]) assert.ok(!defs.verifier!.tools.includes(t), `verifier: ${t}`);
-  for (const t of ["open_pr", "finish", "start", "claim", "create_task", ...VERIFIER_TOOLS]) assert.ok(!defs.tender!.tools.includes(t), `tender: ${t}`);
+  // PLA-I3-19: the tender proposes documents' corrections and tidy-ups as ordinary tickets (create_task), never more.
+  for (const t of ["open_pr", "finish", "start", "claim", ...VERIFIER_TOOLS]) assert.ok(!defs.tender!.tools.includes(t), `tender: ${t}`);
+  assert.ok(defs.tender!.tools.includes("create_task"), "tender: create_task, for its proposals");
   // A function's default skills come from the kit, the same way a role's do.
   assert.deepEqual(fns.functionDefs().worker!.skills, ["tdd", "diagnosing-bugs", "verify-before-done", "pr", "handoff"]);
 });

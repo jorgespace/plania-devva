@@ -115,7 +115,10 @@ A skill is kept because runs with it end better than runs without it, on the cas
 6. **Decide.** Keep it when the failure appears without the skill and not with it. If both arms end
    the same, the skill is not earning its place in the context: do not add it.
 
-Until the replay set exists, do this by hand on a scratch copy of the project, never on the live plan.
+For a change to a role prompt or a skill, `pnpm kit-trial --change <ref>` does this on the replay set's prompt cases:
+ten runs with and ten without, proven only at 10 of 10 with and at most 4 of 10 without. It changes nothing here and
+merges nothing (docs/maintenance.md). Run it after a model upgrade, once a quarter, and before merging a change a case
+exercises. Otherwise, do this by hand on a scratch copy of the project, never on the live plan.
 
 ## Checking the files
 
