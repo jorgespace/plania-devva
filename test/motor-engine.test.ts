@@ -76,7 +76,7 @@ function spawnRecorder() {
   return { calls, spawnDetached };
 }
 
-const base = (name: string, extra: Partial<Parameters<typeof startRun>[0]> = {}) => {
+const base = (name: string) => {
   const logPath = path.join(root, "logs", `${name}.log`);
   mkdirSync(path.dirname(logPath), { recursive: true });
   return {
@@ -89,7 +89,6 @@ const base = (name: string, extra: Partial<Parameters<typeof startRun>[0]> = {})
     graceMs: 50,
     pollMs: 20,
     runId: `run-${name}`,
-    ...extra,
   };
 };
 
@@ -104,8 +103,8 @@ test("with no motor configured a run goes through the wrapper, as before", async
   const proc = await startRun({ ...base("plain"), spawnDetached: rec.spawnDetached, motorDir: null });
   assert.equal(proc.engine, "wrapper");
   assert.equal(rec.calls.length, 1);
-  assert.equal(rec.calls[0].command, process.execPath);
-  assert.equal(rec.calls[0].args[0], WRAPPER_PATH);
+  assert.equal(rec.calls[0]!.command, process.execPath);
+  assert.equal(rec.calls[0]!.args[0], WRAPPER_PATH);
   await proc.done; // no pid: follow() ends it as gone
 });
 
