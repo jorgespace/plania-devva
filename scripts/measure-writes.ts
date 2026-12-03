@@ -62,7 +62,11 @@ const version = async (project: string, key: string) => (await call("get_task", 
 
 // The plan: four projects with their teams and runs not paused, an initiative per 20 tickets, tickets that went every
 // way a real store's go (landed, in review, sent back, ready, backlog, claimed), with notes, comments and results.
-const projects = ["micasa", "workia", "filmia", "zigzag"];
+const projects = (await store.find("projects", {}))
+  .map((p) => p.slug)
+  .filter((s) => s !== "plania")
+  .sort()
+  .slice(0, 4);
 const t0 = performance.now();
 for (const slug of projects) {
   const id = await store.projectId(slug);

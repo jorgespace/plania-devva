@@ -5,6 +5,7 @@
 // the branch fields a fact carries. test/screen-words.test.ts feeds them data full of keys and branches.
 // No "@/" imports: node tests read this file directly.
 import { getLanguage, words, type Language } from "./i18n.js";
+import { FALLBACK_LOCALES } from "./locale.js";
 import { PANTALLA_WORDS, type FixedKindWord } from "./pantalla-words.js";
 import { PENSARLO_WORDS, type PensarloOption } from "./pensarlo.js";
 import { sketchTitle, whatHappensSections, type RoundRead, type WhatHappensRead } from "./borradores.js";
@@ -57,7 +58,7 @@ export type WatchFacts = { checked_at: string | null; nobody: NobodyFacts[] };
 export type StoppedFacts = { paused: boolean; since: string | null };
 
 const clock = (iso: string, language: Language, timeZone?: string) =>
-  new Intl.DateTimeFormat(language === "en" ? "en-US" : "es-MX", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(new Date(iso));
+  new Intl.DateTimeFormat(FALLBACK_LOCALES[language], { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(new Date(iso));
 
 /** «45 s», «3 min», «2 h». */
 export function spanText(ms: number, language?: Language): string {

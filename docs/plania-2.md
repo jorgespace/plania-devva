@@ -39,7 +39,7 @@ meet: a session whose lease was taken over is refused instead of writing over th
 ## Starting on a Plania 1 store
 
 `test/fixtures/plania1-store.jsonl` is a commit log written by `main`'s code (cd0b7c0f): 32 commits, 95 rows, one
-project (workia) with an idea, an initiative and tickets in Backlog, Ready, In progress (claimed, with a note and a
+project of the test seed with an idea, an initiative and tickets in Backlog, Ready, In progress (claimed, with a note and a
 comment), In review (with a result), Merged, Needs owner (an open question) and blocked, a standalone ticket, a pinned
 decision, a doc, reported tokens, two runs, the owner's display name and a machine row.
 `test/fixtures/plania1-store.state.json` holds its counts and keys.

@@ -3,6 +3,7 @@
 // English the repo keeps beside it. No page uses it yet: the screen's page is a later step.
 // Pure: no "@/" imports, because node tests import this file.
 import { defineWords, words, type Language } from "./i18n.js";
+import { FALLBACK_LOCALES } from "./locale.js";
 
 export type WorkKind = "screen" | "behaviour" | "internal" | "research" | "payments" | "deleting_data" | "sign_in" | "releases";
 export type AskLevel = "always" | "at_end" | "on_failure";
@@ -130,7 +131,7 @@ export const CUANDO_WORDS = defineWords({
 });
 
 const LAYERS: Layer[] = ["build", "scenarios", "verify", "redo"];
-const fmt = (n: number, language: Language) => new Intl.NumberFormat(language === "en" ? "en-US" : "es-MX").format(n);
+const fmt = (n: number, language: Language) => new Intl.NumberFormat(FALLBACK_LOCALES[language]).format(n);
 
 export type KindRow = {
   kind: WorkKind;

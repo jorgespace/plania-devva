@@ -62,7 +62,7 @@ By how the run is built, in `start`:
 Tested in `test/sketches.test.ts` on what the fake process was started with: its args (`--model haiku`, the strict
 MCP config, no `--allowedTools`), the MCP config file read while the run was live, its environment (no
 `PLANIA_RUNNER_TOKEN`, `DATABASE_URL`, project variable or test variable, none of their values), its deny rules
-against `open_pr`, `git push`, `cat ../micasa/.env.local`, `psql` and a migration, and no env file in its folder. An
+against `open_pr`, `git push`, `cat ../otro-proyecto/.env.local`, `psql` and a migration, and no env file in its folder. An
 ordinary run started in the same test gets all of them, for contrast.
 
 ## Keep and discard

@@ -7,6 +7,7 @@
 // Never a ticket key, branch name or file path in an output: every text passes through mapLine.
 // test/producto-words.test.ts feeds the builders data full of keys and branches. No "@/" imports.
 import { getLanguage, words, type Language } from "./i18n.js";
+import { FALLBACK_LOCALES } from "./locale.js";
 import { ownerLine } from "./pantalla.js";
 import { PRODUCTO_WORDS, type MapChangeWord, type MapColorWord, type MapReasonWord } from "./producto-words.js";
 import { appUrl, type CopiasRead } from "./cuarto.js";
@@ -78,7 +79,7 @@ export function matchPart(p: PartFacts, query: string, language?: Language): str
 // ---- words
 
 const day = (iso: string, language: Language, timeZone?: string) =>
-  new Intl.DateTimeFormat(language === "en" ? "en-US" : "es-MX", { day: "numeric", month: "short", timeZone }).format(new Date(iso)).replace(".", "");
+  new Intl.DateTimeFormat(FALLBACK_LOCALES[language], { day: "numeric", month: "short", timeZone }).format(new Date(iso)).replace(".", "");
 
 export const partName = (p: Pick<PartFacts, "kind" | "name">, language?: Language): string => (p.kind === "marca" ? W(language).marcaName : mapLine(p.name));
 
