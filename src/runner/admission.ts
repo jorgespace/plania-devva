@@ -105,7 +105,8 @@ export async function readCounters(tx: Q, now: Date, extraReserved = 0): Promise
   const byWorker = new Map<string, number>();
   let starts = 0;
   for (const r of rows) {
-    if (r.team || r.lane === "consulta") byProjectLane.set(`${r.project_id}:${r.lane}`, (byProjectLane.get(`${r.project_id}:${r.lane}`) ?? 0) + 1);
+    // PLA-I3-13: the sketch lane is counted per project like the question lane, whoever's seat runs it.
+    if (r.team || r.lane !== "work") byProjectLane.set(`${r.project_id}:${r.lane}`, (byProjectLane.get(`${r.project_id}:${r.lane}`) ?? 0) + 1);
     if (r.lane === "work") byAgent.set(r.agent_id, (byAgent.get(r.agent_id) ?? 0) + 1);
     if (r.worker_id) byWorker.set(r.worker_id, (byWorker.get(r.worker_id) ?? 0) + 1);
     if (r.started_at && r.started_at.getTime() >= now.getTime() - 60_000) starts += 1;
@@ -126,7 +127,7 @@ export async function readCounters(tx: Q, now: Date, extraReserved = 0): Promise
 export const bump = (c: Counters, run: { projectId: string; lane: string; agentId: string; team: boolean; weight: number }, worker: string, now: Date): void => {
   c.total += 1;
   if (run.lane === "work") c.work += 1;
-  if (run.team || run.lane === "consulta") c.byProjectLane.set(`${run.projectId}:${run.lane}`, (c.byProjectLane.get(`${run.projectId}:${run.lane}`) ?? 0) + 1);
+  if (run.team || run.lane !== "work") c.byProjectLane.set(`${run.projectId}:${run.lane}`, (c.byProjectLane.get(`${run.projectId}:${run.lane}`) ?? 0) + 1);
   if (run.lane === "work") c.byAgent.set(run.agentId, (c.byAgent.get(run.agentId) ?? 0) + 1);
   c.byWorker.set(worker, (c.byWorker.get(worker) ?? 0) + 1);
   c.startsLastMinute += 1;

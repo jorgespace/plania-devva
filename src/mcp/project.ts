@@ -464,6 +464,19 @@ const FOREIGN_KEYS: { [T in TableName]: ForeignKey<T>[] } = {
     { column: "projectId", references: "projects", onDelete: "cascade" },
     { column: "taskId", references: "tasks", onDelete: "cascade" },
   ],
+  // PLA-I3-13 (Tres borradores): an idea's sketch rounds, their sketches and its «Qué va a pasar» records go with it.
+  sketchRounds: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
+  sketches: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "roundId", references: "sketchRounds", onDelete: "cascade" },
+  ],
+  whatHappens: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
   // PLA-I3-16: «Pensarlo mejor»'s uses and their runs go with their project and ticket.
   deliberations: [
     { column: "projectId", references: "projects", onDelete: "cascade" },

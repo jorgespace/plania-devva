@@ -1200,7 +1200,7 @@ export const agentRuns = pgTable(
     index("agent_runs_live_project_idx").on(t.projectId, t.lane).where(sql`${t.status} in ('starting', 'running')`),
     index("agent_runs_live_worker_idx").on(t.workerId).where(sql`${t.status} in ('starting', 'running')`),
     check("agent_runs_trigger_check", sql`${t.trigger} in ('event', 'owner', 'cadence', 'consulta', 'retry', 'qa', 'brief', 'trial')`),
-    check("agent_runs_lane_check", sql`${t.lane} in ('work', 'consulta')`),
+    check("agent_runs_lane_check", sql`${t.lane} in ('work', 'consulta', 'sketch')`),
     check("agent_runs_work_key_check", sql`char_length(${t.workKey}) between 1 and 200`),
     index("agent_runs_agent_idx").on(t.agentId, t.queuedAt),
     index("agent_runs_project_idx").on(t.projectId, t.startedAt),
@@ -1244,7 +1244,8 @@ export type DomainEventRow = typeof domainEvents.$inferSelect;
 // PLA-I67-6: trial is the owner's «Probar» of a skill on a past delivery (src/runner/trial.ts).
 export const RUN_TRIGGERS = ["event", "owner", "cadence", "consulta", "retry", "qa", "brief", "trial"] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
-export type RunLane = "work" | "consulta";
+// PLA-I3-13: sketch is a «Borrador» run of a sketch round (src/sketches/), admitted on its own slots (SKETCH_SLOTS).
+export type RunLane = "work" | "consulta" | "sketch";
 
 // PLA-I60-2: one live run per lock key (a folder, a branch, a ticket).
 export const runLocks = pgTable(
@@ -2580,6 +2581,94 @@ export const levelLandings = pgTable(
   (t) => [index("level_landings_project_idx").on(t.projectId, t.landedAt)],
 );
 export type LevelLanding = typeof levelLandings.$inferSelect;
+
+// PLA-I3-13 (Tres borradores, docs/sketches.md): a sketch round is the owner's ask for up to three throwaway versions
+// of one idea with a screen. Each sketch is one run of the builder seat (lane sketch) in its own worktree and local
+// branch; it reaches no Plania tool, no key and no real data, and nothing of it can land. The owner keeps one and pins
+// what is wrong with it (pins); the others are discarded. A store written before PLA-I3-13 has none and needs none.
+export const sketchRounds = pgTable(
+  "sketch_rounds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    taskKey: text("task_key").notNull(),
+    // open | kept | discarded
+    status: text("status").notNull().default("open"),
+    count: integer("count").notNull(),
+    keptSketchId: uuid("kept_sketch_id"),
+    pins: text("pins").array().notNull().default(sql`'{}'::text[]`),
+    // The planner's (or product owner's) run queued to propose behaviours once one was kept.
+    plannerRunId: uuid("planner_run_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+  },
+  (t) => [index("sketch_rounds_task_idx").on(t.projectId, t.taskKey)],
+);
+export type SketchRound = typeof sketchRounds.$inferSelect;
+
+export const sketches = pgTable(
+  "sketches",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    roundId: uuid("round_id")
+      .notNull()
+      .references(() => sketchRounds.id, { onDelete: "cascade" }),
+    taskKey: text("task_key").notNull(),
+    n: integer("n").notNull(),
+    // a | b | c: the direction it was told to take (SKETCH_ANGLES, src/sketches/round.ts)
+    angle: text("angle").notNull(),
+    // The local branch it works on (borrador/<key>-<n>), never pushed.
+    branch: text("branch").notNull(),
+    runId: uuid("run_id"),
+    worktreePath: text("worktree_path"),
+    // queued | running | done | failed | stopped | kept | discarded
+    status: text("status").notNull().default("queued"),
+    summary: text("summary").notNull().default(""),
+    output: text("output"),
+    diff: text("diff"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+  },
+  (t) => [index("sketches_round_idx").on(t.roundId, t.n)],
+);
+export type Sketch = typeof sketches.$inferSelect;
+
+// PLA-I3-13: «Qué va a pasar», what work with no screen (and every risky kind) gets instead of a sketch: what changes,
+// the worst case and how to undo it, in plain Spanish, plus a dry run on a copy of the data (data work) and a test
+// connection against the service's twin (a service; src/sketches/twins.ts is the seam, no twin exists yet).
+export const whatHappens = pgTable(
+  "what_happens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    taskKey: text("task_key").notNull(),
+    // The kind of work (src/asking/levels.ts) and every fixed kind it counts as.
+    kind: text("kind").notNull(),
+    fixed: text("fixed").array().notNull().default(sql`'{}'::text[]`),
+    reasons: text("reasons").array().notNull().default(sql`'{}'::text[]`),
+    changes: text("changes").notNull(),
+    worstCase: text("worst_case").notNull(),
+    undo: text("undo").notNull(),
+    dryRun: jsonb("dry_run").$type<import("../sketches/dry-run.js").DryRun>(),
+    serviceCheck: jsonb("service_check").$type<import("../sketches/twins.js").ServiceCheck>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("what_happens_task_idx").on(t.projectId, t.taskKey, t.createdAt)],
+);
+export type WhatHappens = typeof whatHappens.$inferSelect;
 
 // PLA-I3-16 («Pensarlo mejor», docs/deliberate.md): one row per use of the procedure on a step that cannot be undone,
 // and one row per run it started (two or three drafts, a critic, a judge), kept for audit with exactly what each run
