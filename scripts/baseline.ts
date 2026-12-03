@@ -3,7 +3,8 @@
 //
 //   pnpm baseline [--prefix <lobe prefix>] [--project <slug>] [--out <file>] [--json]
 //
-// It reads a store through the store port only and never writes: no commit is added to the store's log. Per project and
+// It opens the store read-only (DevvaOptions.readOnly) and reads through the store port: nothing is written to the
+// engine, neither a commit nor the projection or its watermark. Per project and
 // overall it prints:
 //   accepted        tickets that landed: status Merged, Released or Done (ideas and initiatives never count)
 //   runs            agent runs that started (agent_runs with started_at), per accepted ticket; and the runs on the
@@ -337,7 +338,8 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const prefix = args.prefix || process.env.PLANIA_DEVVA_PREFIX?.trim() || "plania";
   const { DevvaStore } = await import("../src/store/devva.js");
-  const store = await DevvaStore.open({ prefix, timeoutMs: 60_000 });
+  // Read-only: boot folds the log into memory and writes nothing to the engine, not even the projection.
+  const store = await DevvaStore.open({ prefix, timeoutMs: 60_000, readOnly: true });
   try {
     if (store.commits === 0) throw new Error(`the store on prefix ${prefix} is empty: check --prefix or PLANIA_DEVVA_PREFIX`);
     const now = new Date();

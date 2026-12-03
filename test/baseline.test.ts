@@ -15,7 +15,7 @@ const { readBaseline, deliveriesOf, maxLive } = await import("../scripts/baselin
 const { WEB_ACTOR } = await import("../src/mcp/tx.js");
 const { storeOf } = await import("../src/store/port.js");
 const { makeDb } = await import("../src/db/client.js");
-const { DevvaStore } = await import("../src/store/devva.js");
+const { DevvaStore, loadClient } = await import("../src/store/devva.js");
 
 const run = promisify(execFile);
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -115,6 +115,32 @@ async function commitsOn(prefix: string): Promise<number> {
   }
 }
 
+// Every record of a store's two lobes, as text: the log (commits) and the projection with its watermark. Read
+// with the engine's client directly, so the check does not go through the code under test.
+type Client = Awaited<ReturnType<Awaited<ReturnType<typeof loadClient>>>>;
+async function rawClient(prefix: string): Promise<Client> {
+  return (await loadClient({ prefix }))();
+}
+async function lobes(prefix: string): Promise<{ log: string[]; ent: string[] }> {
+  const c = await rawClient(prefix);
+  try {
+    const all = async (lobe: string, fields: string[]) => {
+      const out: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const q = c.scan(lobe).limit(1000);
+        const page = await (cursor ? q.cursor(cursor) : q).records();
+        for (const r of page) out.push(JSON.stringify(fields.map((f) => r.getString(f) ?? r.getNumber(f) ?? null)));
+        cursor = page.hasMore ? page.cursor : undefined;
+      } while (cursor);
+      return out.sort();
+    };
+    return { log: await all(`${prefix}_log`, ["cid", "seq", "nonce", "body"]), ent: await all(`${prefix}_ent`, ["pk", "scope", "tbl", "data"]) };
+  } finally {
+    c.close();
+  }
+}
+
 const script = (args: string[]) => run(process.execPath, ["--import", "tsx", path.join("scripts", "baseline.ts"), "--prefix", s.prefix, ...args], { cwd: ROOT, env: process.env, maxBuffer: 10 * 1024 * 1024 });
 
 describe("PLA-I3-2 baseline", () => {
@@ -158,6 +184,7 @@ describe("PLA-I3-2 baseline", () => {
   it("the script reads the store as the owner runs it and writes no commit to it", async () => {
     const commitsBefore = await commitsOn(s.prefix);
     assert.ok(commitsBefore > 0);
+    const lobesBefore = await lobes(s.prefix);
     const seen: unknown[] = [];
     const off = storeOf(makeDb().db).onCommit((c) => seen.push(c));
     try {
@@ -188,10 +215,97 @@ describe("PLA-I3-2 baseline", () => {
     }
     assert.equal(seen.length, 0);
     assert.equal(await commitsOn(s.prefix), commitsBefore);
+    assert.deepEqual(await lobes(s.prefix), lobesBefore, "the log, the projection and its watermark are untouched");
   });
 
   it("refuses an unknown argument and an unknown project", async () => {
     await assert.rejects(script(["--bogus"]), /unknown argument --bogus/);
     await assert.rejects(script(["--project", "nope", "--json"]), /no project nope/);
+  });
+});
+
+// PLA-I3-2: the baseline runs on the owner's live store, whose projection may lag its log or have its watermark ahead
+// of what a reader scanned (the service committed in between). A normal open writes to the projection then; a
+// read-only open must write nothing at all.
+describe("PLA-I3-2 DevvaStore opened read-only", () => {
+  const P = () => `${s.prefix}_ro`;
+  const setMark = async (n: number) => {
+    const c = await rawClient(P());
+    try {
+      await c.execute(`PUT {pk: $pk, scope: $scope, tbl: $tbl, data: $data} IN "${P()}_ent" ON CONFLICT UPDATE`, { pk: "~mark", scope: "~meta", tbl: "", data: String(n) });
+    } finally {
+      c.close();
+    }
+  };
+
+  before(async () => {
+    const w = await DevvaStore.open({ prefix: P() });
+    await w.purge();
+    for (let i = 1; i <= 3; i++) await w.write("", {}, (uow) => uow.insert("machineState", { key: `ro${i}`, value: { n: i } }));
+    w.close();
+    // A projection record gone missing: a normal boot would write it back.
+    const c = await rawClient(P());
+    try {
+      const page = await c.scan(`${P()}_ent`).limit(1000).records();
+      const pk = [...page].map((r) => r.getString("pk") ?? "").find((k) => k.startsWith("machineState:"));
+      assert.ok(pk);
+      await c.execute(`DELETE "${P()}_ent" WHERE pk = $pk`, { pk });
+    } finally {
+      c.close();
+    }
+  });
+  after(async () => {
+    const w = await DevvaStore.open({ prefix: P() });
+    await w.purge();
+    w.close();
+  });
+
+  async function readOnlyLeavesItAlone(): Promise<void> {
+    const before = await lobes(P());
+    const ro = await DevvaStore.open({ prefix: P(), readOnly: true });
+    try {
+      assert.equal(ro.commits, 3);
+      assert.equal(await ro.read((r) => r.count("machineState")), 3, "the log is folded into memory");
+      assert.equal(ro.recovered.repaired, 0);
+      await assert.rejects(ro.write("", {}, (uow) => uow.insert("machineState", { key: "ro-new", value: {} })), /read-only/);
+      await assert.rejects(ro.replicate({ projectId: "", changes: [{ table: "machineState", op: "delete", key: { key: "ro1" } }] }), /read-only/);
+      await assert.rejects(ro.verify(), /read-only/);
+      await assert.rejects(ro.purge(), /read-only/);
+    } finally {
+      ro.close();
+    }
+    assert.deepEqual(await lobes(P()), before);
+  }
+
+  it("with the watermark behind the log, it writes nothing and refuses writes", async () => {
+    await setMark(1);
+    await readOnlyLeavesItAlone();
+  });
+
+  it("with the watermark ahead of the log, it writes nothing and refuses writes", async () => {
+    await setMark(99);
+    await readOnlyLeavesItAlone();
+  });
+
+  it("a normal open of the same lobes does write (the staging is real)", async () => {
+    const before = await lobes(P());
+    const w = await DevvaStore.open({ prefix: P() });
+    try {
+      assert.ok(w.recovered.repaired >= 1);
+    } finally {
+      w.close();
+    }
+    assert.notDeepEqual((await lobes(P())).ent, before.ent);
+  });
+
+  it("never creates lobes: a prefix with none is refused", async () => {
+    const none = `${s.prefix}_none`;
+    await assert.rejects(DevvaStore.open({ prefix: none, readOnly: true }), /no lobe/);
+    const c = await rawClient(none);
+    try {
+      assert.equal((await c.listLobes()).some((l) => l.name.startsWith(none)), false);
+    } finally {
+      c.close();
+    }
   });
 });

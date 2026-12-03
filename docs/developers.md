@@ -92,8 +92,9 @@ in the main checkout, as the service the owner uses every day. Every Plania 2 ti
 ## The baseline: measuring Plania 1
 
 `scripts/baseline.ts` (PLA-I3-2) measures Plania 1 from a store's own records, so what Plania 2 changes is measured
-against numbers, not claimed. It reads through the store port and never writes: it adds no commit to the store's
-log (`test/baseline.test.ts` proves it on a `t_*` fixture store). Per project and overall it reports:
+against numbers, not claimed. It opens the store read-only and reads through the store port: it adds no commit, and
+leaves the projection and its watermark as they are (`test/baseline.test.ts` proves it on `t_*` stores). Per project
+and overall it reports:
 
 | Measure | What it counts |
 |---|---|
@@ -122,8 +123,9 @@ Where the output goes:
   default `baseline-<YYYY-MM-DD>.json` in the folder you run it from. The file is git-ignored; keep it outside the
   repo if it should outlive the checkout.
 - `--json` prints the JSON to the terminal instead and writes no file.
-- `--prefix <prefix>` reads another store than the one `.env` names. A prefix with no commits is refused as empty.
+- `--prefix <prefix>` reads another store than the one `.env` names. A prefix with no lobes or no commits is refused.
 
-The script opens its own copy of the store as the server does at start: it replays the commit log into memory, and,
-like a start, brings the store's projection up to the log when it lags. It adds no commit and changes no row. It reads
-the whole log, so on a large store it takes a few seconds; the service keeps running meanwhile.
+The script opens the store read-only (`readOnly` in `DevvaOptions`): it replays the commit log into memory and writes
+nothing to the engine, neither a commit nor the projection or its watermark, even when the projection lags the log
+(a normal start would bring it level). It reads the whole log, so on a large store it takes a few seconds; the
+service keeps running meanwhile. A prefix with no lobes is refused, never created.
