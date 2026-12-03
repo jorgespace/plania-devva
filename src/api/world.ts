@@ -10,6 +10,8 @@ import { withDb } from "../db/client.js";
 import { ToolError } from "../mcp/errors.js";
 import { webCtx } from "../mcp/tx.js";
 import { BEHAVIOUR_TEXT_MAX, decideBehaviour, listBehaviours, proposeBehaviour } from "../world/records.js";
+import { clipFrameFile, clipsRead } from "../world/clips.js";
+import { readClipFile } from "../captures/clip.js";
 
 export const worldRoutes = new Hono();
 
@@ -48,4 +50,23 @@ worldRoutes.post("/:slug/world/:key/behaviours/:id", async (c) => {
   } catch (e) {
     return fail(c, e);
   }
+});
+
+// PLA-I3-10 (Video de prueba): the verifier's clips of a ticket, for the delivery card, and each frame's picture.
+//   GET /api/projects/:slug/world/:key/clips                      {on, clips}: per approved behaviour its latest clip
+//   GET /api/projects/:slug/world/:key/clips/:id/:n/:side.png     one frame's old or new side
+worldRoutes.get("/:slug/world/:key/clips", async (c) => {
+  try {
+    return c.json(await withDb((db) => clipsRead(db, { project: c.req.param("slug"), key: c.req.param("key") })));
+  } catch (e) {
+    return fail(c, e);
+  }
+});
+
+worldRoutes.get("/:slug/world/:key/clips/:id/:n/:side", async (c) => {
+  const side = c.req.param("side").replace(/\.png$/, "");
+  const at = await withDb((db) => clipFrameFile(db, { project: c.req.param("slug"), key: c.req.param("key"), id: c.req.param("id"), n: Number(c.req.param("n")), side }));
+  const png = at ? readClipFile(at.slug, at.file) : null;
+  if (!png) return c.json({ error: "NOT_FOUND" }, 404);
+  return c.body(new Uint8Array(png), 200, { "Content-Type": "image/png", "Cache-Control": "private, max-age=86400" });
 });

@@ -114,6 +114,13 @@ scenarios that a verifier writes from the owner's approved behaviours before any
 enforced. `test/world.test.ts` uses a fake git and shell, plus one real data copy on the local Postgres (skipped when
 none answers).
 
+### Video de prueba (PLA-I3-10)
+
+With the world on, the verifier records a clip under 30 seconds per behaviour (`record_clip`), shown on the delivery
+card: paired PNG frames (old | new) with timings, stored in the capture folder, because no video encoder is on the
+machine. [world.md](world.md) "Video de prueba" covers the format, who may record it, and how it is checked.
+`test/world-clip.test.ts` builds frames from bytes (no browser); `test/video-prueba-ui.test.ts` covers the card's block.
+
 ### The loop in shadow (PLA-I3-4)
 
 `src/runner/loop/` works out the runs that should exist from the plan's state and compares them with what the wake

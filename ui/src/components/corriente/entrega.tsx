@@ -17,6 +17,7 @@ import { useProbadorRead, useQaRead } from "./reads";
 import { useQuery } from "@tanstack/react-query";
 import { words } from "@/lib/i18n";
 import { ENTREGA_WORDS } from "@/lib/entrega-words";
+import { VideoPrueba } from "./video-prueba";
 
 const W = probadorWords();
 
@@ -507,6 +508,8 @@ export const Entrega = ({ p, d, acts, back }: { p: OrgProject; d: Decision; acts
           )}
         </section>
         <AutoSwitches p={p} acts={acts} compact />
+        {/* PLA-I3-10: the verifier's clip, old failing beside new passing (world on only). */}
+        <VideoPrueba slug={p.slug} taskKey={d.ref} />
         <section className="cor-ev" aria-label={w.evidence} data-evidencia>
           <Label as="h2">{w.evidence}</Label>
           <dl>

@@ -47,7 +47,7 @@ export async function callerOf(db: Q, input: { human?: boolean; identity?: Pick<
 }
 
 /** A verifier on this project (and on this ticket, when its run has one), or VERIFIER_ONLY. */
-function verifierFor(caller: Caller, p: Project, t: Task): Extract<Caller, { kind: "verifier" }> {
+export function verifierFor(caller: Caller, p: Project, t: Task): Extract<Caller, { kind: "verifier" }> {
   if (caller.kind !== "verifier" || caller.projectId !== p.id || (caller.taskKey !== null && caller.taskKey !== t.key)) {
     throw new ToolError("VERIFIER_ONLY", { key: t.key, hint: "hidden scenarios are written and judged by the QA lane's own run; build to the behaviours instead (list_behaviours)" });
   }
@@ -276,6 +276,8 @@ export async function worldBlock(db: Q, input: { project: Pick<Project, "id" | "
       "# Hidden scenarios (you are the verifier)",
       `This change's approved behaviours, in the owner's words. For each one with no scenario, write one before the build starts: write_scenario {project: "${input.project.slug}", key: "${t.key}", behaviour_id, steps, check}. Steps are the intent in plain lines; check is one fixed command that exits 0 when the behaviour holds. The builder never sees either.`,
       `open_world gives a preview at the old version (the commit the change branched from) and the new one (its branch head), with a data copy of invented people. Run each check on both and record each run: record_scenario_result {project, scenario_id, version: "old" | "new", commit, passed}. A scenario that passes on the old version proves nothing: write one that fails there.`,
+      // PLA-I3-10: the clip the owner watches on the delivery card.
+      `Once a behaviour is proven, record its clip for the owner: record_clip {project, key, behaviour_id, old_result_id, new_result_id, frames}. Each frame is the old preview and the new one at the same moment, PNG files you save in the change's video folder; under 30 seconds in all; only the preview with its invented people, never a step or a check.`,
       ...approved.map((b) => `- [${b.id}] «${b.text}»: ${b.status}`),
     ].join("\n");
   }

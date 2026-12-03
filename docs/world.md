@@ -143,6 +143,76 @@ Invented people (`src/world/people.ts`) are made on the machine with no network:
 - A seeded generator (mulberry32 over a SHA-256 of the seed) gives the same people in the same order on every
   machine.
 
+## Video de prueba: the verifier's clip (PLA-I3-10)
+
+Per approved behaviour, a clip under 30 seconds that the owner watches on the delivery card: the old version failing
+on the left, the new one passing on the right, the behaviour's text as caption, «Lo revisó otro agente, no el que lo
+construyó», and «Nada más cambió: N de N siguen bien». Code: `src/world/clips.ts` (rules and the owner's read),
+`src/captures/clip.ts` (format and storage), `src/mcp/clip.ts` (`record_clip`), `ui/src/lib/video-prueba.ts` (the
+card's block and words), `ui/src/components/corriente/video-prueba.tsx` (the player). Tests: `test/world-clip.test.ts`,
+`test/video-prueba-ui.test.ts`.
+
+**The stored form: paired frames, not a video file.** The machine has no video encoder (no `ffmpeg` on the path, no
+encoder package in the repo) and Plania adds no dependency, so a clip is an ordered set of frames. Each frame is two
+PNGs, the old version and the new one at the same moment, and how long it stays on screen (`ms`). The manifest is the
+`frames` column of the `scenario_clips` row: `[{ms, old: {file, width, height, bytes}, new: {…}}]`. The PNGs are stored
+like stills: in the capture folder (`PLANIA_CAPTURES_DIR`), under `<slug>/clips/`, named by their sha256. The stills'
+prune only touches PNGs at the top of `<slug>/`, so it never removes a clip's frames. The card plays the frames in
+order with their timings.
+
+**Who records it.** `record_clip {project, key, behaviour_id, old_result_id, new_result_id, frames}`, enforced by the
+server:
+
+- Only a verifier: the run token rule of `callerOf` (a live run of role qa, on the work lane, not a trial, on this
+  project and this ticket). Anyone else, an agent token or a worker run included, gets `VERIFIER_ONLY`.
+- Never the run working the change: a verifier whose run session holds the ticket's claim gets `VERIFIER_ONLY` with
+  reason `built_by_this_run`.
+- It cites the proof it shows: `old_result_id` and `new_result_id` must be results of one scenario of that behaviour,
+  the old one failing and the new one passing, each the latest of its version (the proof rule above). Otherwise
+  `CLIP_NOT_PROOF` with the reason (`result_not_found`, `different_scenarios`, `other_behaviour`, `old_not_failing`,
+  `new_not_passing`, `not_latest`).
+- The behaviour must be approved and of the ticket (`BEHAVIOUR_NOT_FOUND`, `BEHAVIOUR_NOT_APPROVED`).
+- Refused with `CLIP_INVALID` and reason `real_data` when the project's world copies the app's real data: a clip shows
+  invented people only.
+
+**The format, checked on upload** (`checkClip`, from the bytes and timings; `CLIP_INVALID` with the reason):
+
+| Rule | Reason when broken |
+|---|---|
+| 1 to 60 frames | `no_frames`, `too_many` |
+| Every frame has an old side and a new side, each a PNG file in the change's video folder | `one_sided`, `not_png` |
+| Each side at most 3 MB | `too_big` |
+| Each frame 100 to 10 000 ms, a whole number | `timing` |
+| Under 30 seconds in all (30 000 ms is refused) | `too_long` |
+| Not the same picture on both sides in every frame | `one_sided` |
+
+The verifier saves the frames, taken from the change's preview (`open_world`) with its invented people, as PNG files in
+the change's video folder, `<worktrees root>/<slug>/_mundo-<KEY>-video/`, and names them relative to it. A path outside
+that folder is not read. The caption is never sent: the card shows the behaviour's own text.
+
+**«Nada más cambió: N de N».** Counted when the owner's screen reads the clip, over the ticket's other approved
+behaviours (not the clip's own): every scenario of theirs whose latest old result failed and that has a new result
+counts in the total; it counts as fine when its latest new result passed. When fewer than all are fine, the card says
+«Ojo: solo N de M siguen bien». When there is nothing to count, the line is not shown.
+
+**Reading it.** Only the owner's screen, behind the cookie:
+
+- `GET /api/projects/:slug/world/:key/clips` gives `{on, clips}`: per approved behaviour its latest clip, with the
+  caption, frames (image links), duration, `current` (the cited results are still its proof) and `others` (the count
+  above, or null). Without the world it gives `{on: false, clips: []}`.
+- `GET /api/projects/:slug/world/:key/clips/:id/:n/:side.png` gives one frame's `old` or `new` PNG.
+
+The card shows only clips that are current. No MCP tool reads a clip. The `clip.recorded` event names the behaviour
+and the clip's id only, so a worker learns that a clip exists and nothing more. `test/world-clip.test.ts` repeats the
+hiding scan with a marker inside every frame's bytes and in the scenario's steps, check and note: every read-only tool
+with a worker run token and with an agent token, `start`, `get_context`, `list_events`, `get_digest`, the worker's
+prompt block, every event and domain event, and the `/bot/v1` and export routes. The owner's clip routes refuse a
+Bearer.
+
+Nothing changes without the world: the card asks for the clips, gets none, and shows no clip block. An existing store
+needs no data step, since `scenario_clips` starts empty. Stills, El Probador's before and after, and Pedir ajuste are
+unchanged.
+
 ## Not covered yet
 
 - The verifier is the project's QA seat, started as a work-lane run with trigger `qa` and its own reason. Its prompt
@@ -151,3 +221,7 @@ Invented people (`src/world/people.ts`) are made on the machine with no network:
   reports and checks their commits, but does not run the check itself.
 - No screen page uses the owner's routes yet. They are the routes a later page will call.
 - A worktree footprint on Windows is a warning, as with every worktree footprint there.
+- No real verifier run has recorded a clip yet. The tests build frames from bytes and launch no browser. Taking the
+  frames (a headless browser on the two previews) is the verifier's job, from its shell. The change's video folder is
+  not removed by `close_world`; the frames it holds are copies, since the clip's frames live in the capture store.
+- A delivery is not held back for a missing clip: the proof gate above is what holds In review.
