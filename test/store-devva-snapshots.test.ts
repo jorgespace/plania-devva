@@ -222,6 +222,37 @@ describe("devva store snapshots", () => {
     await shut(replayed);
   });
 
+  test("a read-only open neither takes nor reads a snapshot, and writes nothing", async () => {
+    await empty();
+    const store = await open({ snapshotEvery: 4 });
+    for (let step = 1; step <= 6; step++) await store.write("", {}, (uow) => uow.insert("machineState", { key: `ro.${step}`, value: {} }));
+    await store.idle();
+    const held = store.state();
+    await shut(store);
+    const headOf = async () => {
+      const db = await (await loadClient({ prefix }))();
+      try {
+        return (await db.find(`${prefix}_snap`, { sid: "head" }).one())?.getString("body");
+      } finally {
+        db.close();
+      }
+    };
+    const before = await headOf();
+    assert.match(before ?? "", /"seq":4/);
+    const ro = await DevvaStore.open({ prefix, readOnly: true, snapshotEvery: 1 });
+    try {
+      assert.equal(ro.recovered.fromSnapshot, null, "it folds the whole log");
+      assert.equal(ro.recovered.replayed, 6);
+      assert.deepEqual(ro.state(), held);
+      await assert.rejects(ro.snapshot(), /read-only/);
+      await assert.rejects(ro.write("", {}, (uow) => uow.insert("machineState", { key: "no", value: {} })), /read-only/);
+      await ro.idle();
+    } finally {
+      ro.close();
+    }
+    assert.equal(await headOf(), before, "the snapshot head did not move");
+  });
+
   test("snapshot slices never split a character", () => {
     const text = "a🙂b🙂🙂c" + "x".repeat(10);
     for (let size = 2; size < 8; size++) {

@@ -53,6 +53,8 @@ export type TestStore = Reader & {
   fix<T>(fn: (uow: UnitOfWork) => Promise<T>): Promise<T>;
   // The id of one of the four seeded projects (micasa, workia, filmia, zigzag), or of any project by slug.
   projectId(slug: string): Promise<string>;
+  // PLA-I3-2: the store's lobe prefix (t_*), for a test that opens the same store from a script of its own.
+  prefix: string;
   end(): Promise<void>;
 };
 
@@ -111,6 +113,7 @@ export async function resetTestStore(): Promise<TestStore> {
       if (!p) throw new Error(`no project ${slug}`);
       return p.id;
     },
+    prefix,
     end: endStore,
   };
 }
