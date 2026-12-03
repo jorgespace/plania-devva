@@ -477,6 +477,16 @@ const FOREIGN_KEYS: { [T in TableName]: ForeignKey<T>[] } = {
     { column: "projectId", references: "projects", onDelete: "cascade" },
     { column: "taskId", references: "tasks", onDelete: "cascade" },
   ],
+  // PLA-I3-16: «Pensarlo mejor»'s uses and their runs go with their project and ticket.
+  deliberations: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
+  deliberationRuns: [
+    { column: "deliberationId", references: "deliberations", onDelete: "cascade" },
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
 };
 
 type AnyKey = { column: string; references: TableName; onDelete: "cascade" | "set null" };

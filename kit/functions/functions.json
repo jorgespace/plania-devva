@@ -4,7 +4,7 @@
     "runs_as": "product-owner",
     "replaces": ["product-owner", "research", "artist", "copy", "marketing", "data"],
     "skills": ["grilling", "spec", "tickets"],
-    "tools": ["start", "get_task", "list_tasks", "create_task", "set_task", "propose_behaviour", "list_behaviours", "propose", "deliver_stage", "ask"]
+    "tools": ["start", "get_task", "list_tasks", "create_task", "set_task", "propose_behaviour", "list_behaviours", "propose", "deliver_stage", "ask", "deliberate"]
   },
   "worker": {
     "title": "Worker",

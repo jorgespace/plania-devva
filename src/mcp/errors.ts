@@ -232,6 +232,11 @@ export const ERRORS = {
   WALK_CLOSED: [409, "the walk is no longer recording (detail: state saved or discarded): events and «Así está bien» apply to a walk being recorded"],
   WALK_EMPTY: [409, "«Así está bien» on a walk with no steps: nothing was done in the preview yet"],
   WALK_STEP_INVALID: [400, "a walk step does not fit (detail: step, steps, field): step is an index from 0 within the walk; after is one step {action, role, name, text?} and never a secret field's value"],
+  // PLA-I3-16 («Pensarlo mejor», docs/deliberate.md): drafts, a critic and a judge for a step that cannot be undone.
+  DELIBERATE_BELOW_ALWAYS: [409, "deliberate: the ticket's work is not at «Siempre» (detail: kind, level); only work that always asks the owner may use it"],
+  DELIBERATE_CAP: [409, "deliberate: a cap stops this use before any run starts (detail: cap runs_per_use or uses_per_week, limit, asked or used)"],
+  DELIBERATE_FORBIDDEN: [403, "deliberate: only the owner's screen, or a planner's run on its own ticket, may start a use; a worker, a verifier, another run or an agent token is refused"],
+  DELIBERATE_OPEN: [409, "deliberate: a use is already queued or running on this ticket, or its question still waits for the owner (detail: id)"],
 } as const satisfies Record<string, readonly [400 | 403 | 404 | 409, string]>;
 
 export type ErrorCode = keyof typeof ERRORS;

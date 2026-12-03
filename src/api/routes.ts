@@ -62,6 +62,7 @@ import { worldRoutes } from "./world.js";
 import { askingRoutes } from "./asking.js";
 import { sketchRoutes } from "./sketches.js";
 import { walkRoutes } from "./walks.js";
+import { pensarloRoutes } from "./pensarlo.js";
 import { briefApi } from "./brief.js";
 import { scoreboardRoutes } from "./scoreboard.js";
 import { isOwnerAgent } from "../owner.js";
@@ -839,6 +840,8 @@ api.route("/projects", askingRoutes);
 api.route("/projects", sketchRoutes);
 // PLA-I3-9: the owner's walks through a preview, «Así está bien» (src/api/walks.ts).
 api.route("/projects", walkRoutes);
+// PLA-I3-16: «Pensarlo mejor», drafts, a critic and a judge for a step that cannot be undone (src/api/pensarlo.ts).
+api.route("/projects", pensarloRoutes);
 // PLA-I41-6: the Morning brief (spec §7.3).
 api.route("/brief", briefApi);
 // AUDIT-5: the quality scoreboard, read from what Plania already stores (src/api/scoreboard.ts).
