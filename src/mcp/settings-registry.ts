@@ -61,6 +61,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "Los comandos de la base de la app, cuando Plania no los encuentra solo.",
       identity: "En qué lugar sale el proyecto en las listas (menor primero).",
       team: "Cuántos minutos sin señal hacen que un agente cuente como atorado.",
+      sealed: "Las revisiones de QA, o todo el trabajo, corren encerradas en un contenedor con la imagen del producto; solo QA ve los escenarios ocultos.",
     },
     defecto: {
       start_branch: "la rama de prueba de siempre.",
@@ -76,6 +77,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "Plania los busca en el repositorio.",
       identity: "Por nombre, en orden alfabético.",
       team: "120 minutos.",
+      sealed: "apagado: todo corre como siempre.",
     },
   },
   en: {
@@ -105,6 +107,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "The commands for the app's database, when Plania does not find them by itself.",
       identity: "Where the project shows in lists (lowest first).",
       team: "How many minutes without a signal make an agent count as stuck.",
+      sealed: "QA's reviews, or all the work, run shut inside a container with the product's image; only QA sees the hidden scenarios.",
     },
     defecto: {
       start_branch: "the usual test branch.",
@@ -120,6 +123,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "Plania looks for them in the repository.",
       identity: "By name, in alphabetical order.",
       team: "120 minutes.",
+      sealed: "off: everything runs as always.",
     },
   },
 });
@@ -254,6 +258,16 @@ export const SETTINGS = {
     default: "idle after 120 minutes",
     get frase() { return say(SETTING_WORDS).frase.team; },
     reason: "Two hours suits runs of any length the runner starts.",
+  },
+  // PLA-I3-7: runs in a container through El motor (src/runner/sealed.ts, docs/sealed-runs.md).
+  sealed: {
+    tier: "advanced",
+    get defecto() { return say(SETTING_WORDS).defecto.sealed!; },
+    control: "ajustes.avanzado",
+    default: "off: no run goes into a container",
+    get frase() { return say(SETTING_WORDS).frase.sealed; },
+    reason: "It needs El motor, a product image and a sign-in variable on the machine; until then runs work as before.",
+    owner_only: "off, runs leave their container and a worker could reach the hidden scenarios",
   },
 } as const satisfies Record<keyof ProjectSettings, SettingDef>;
 

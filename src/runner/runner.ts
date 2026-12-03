@@ -30,7 +30,7 @@ import { isSelfProject, liveDatabaseName, liveStorePrefix, selfRunProblem, serve
 import { RESERVED_SERVERS, catalogEntry, connectionHook, type McpServerConfig } from "./conexiones.js";
 import { runConnections, runModes, sealConnections } from "./conexiones-store.js";
 import { issueRunToken, revokeRunToken, sweepRunTokens } from "../auth/run-tokens.js";
-import { deliveryHook, knownSecrets, scrubText } from "../lib/scan/delivery.js";
+import { DELIVERY_HOOK_SCRIPT, deliveryHook, knownSecrets, scrubText } from "../lib/scan/delivery.js";
 import { appEnvOf } from "../maquinas/machines.js";
 import { kitLines, skillVersion, writeKitPlugin, type KitWritten } from "./kit.js";
 import { rolePrompt } from "./prompts.js";
@@ -107,6 +107,7 @@ import {
   type Supervised,
 } from "./process.js";
 import { attachRun, motorDirOf, runIsLive, startRun } from "./engine/index.js";
+import { containerJson, containerUrl, sealedKindOf, sealedLaunch, sealedStopOf, withClaudeSandbox } from "./sealed.js";
 import { DEFAULT_START_BRANCH, startBranchOf } from "./start-branch.js";
 import { isSignedOut } from "./signed-out.js";
 import { StreamReader, parseStream, parseUsageText, totalOf, type PlanWindowReading } from "./stream.js";
@@ -1400,7 +1401,11 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
   const resumable = !qa && !consulta && !trial && session && session.cwd === cwd ? session.claudeSessionId : null;
   // AUDIT-7: a session that failed, was sent back or grew long is not resumed; the run starts clean with a handoff.
   const handoff = resumable ? await freshReason(db, run, env).catch(() => null) : null;
-  const resume = handoff ? null : resumable;
+  // PLA-I3-7: a sealed run (settings.sealed) goes into a container through El motor: the QA lane's review as a verifier,
+  // every other work-lane run as a worker when the project seals them all. Its Claude session lives in the container
+  // and goes with it, so a sealed run never resumes. Off (the default): null, and nothing below changes.
+  const sealedKind = sealedKindOf(project.settings, { role, consulta: !!consulta, trial: !!trial });
+  const resume = handoff || sealedKind ? null : resumable;
 
   const tmp = path.join(tmpDirOf(deps), run.id);
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
@@ -1448,7 +1453,8 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
   // PLA-I75 (Conexiones): the seat's own tools from the catalog, pinned, reading only unless the owner turned a write
   // tool on (a read-only run gets none). PLA-I76-1: keys never reach the run (sealConnections, below). A trial
   // carries none. A read that fails leaves the run with Plania alone, and the run's events say so.
-  const conn = trial
+  // PLA-I3-7: nor does a sealed run: the key launchers and Plania's proxy live on the machine (docs/sealed-runs.md).
+  const conn = trial || sealedKind
     ? null
     : await runConnections(db, ctx.agent, { project, env, readOnly, planiaDb: liveDatabaseName(env.DATABASE_URL), qaBrowser: !!qa?.browser }).catch((e: unknown) => {
         console.warn(`[runner] run ${run.id}: connections not read, Plania only (${e instanceof Error ? e.message : String(e)})`);
@@ -1476,11 +1482,14 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
   const self = isSelfProject(repoPathOf(project.slug, project.settings, env), deps.serverRoot ?? serverRoot());
   const laneRules = consulta ? CONSULTA_DENY_RULES : trial ? TRIAL_DENY_RULES : marksReq ? QA_DENY_RULES : role === "qa" || asks ? QA_DENY_RULES : [];
   const connDeny = conn?.deny ?? [];
-  writeFileSync(settingsPath, JSON.stringify({ ...denySettings([...(self ? [...laneRules, ...selfRules(liveStorePrefix(env), env.DEVVA_TOKEN_FILE)] : laneRules), ...connDeny]), ...(hooks ? { hooks } : {}) }), { mode: 0o600 });
+  const runSettings = { ...denySettings([...(self ? [...laneRules, ...selfRules(liveStorePrefix(env), env.DEVVA_TOKEN_FILE)] : laneRules), ...connDeny]), ...(hooks ? { hooks } : {}) };
+  // PLA-I3-7: inside the container Claude Code's own sandbox is on as well; the deny rules stay as policy.
+  writeFileSync(settingsPath, JSON.stringify(sealedKind ? withClaudeSandbox(runSettings) : runSettings), { mode: 0o600 });
   const mcpConfigPath = path.join(tmp, "mcp.json");
   // PLA-I67-6: a trial reaches no Plania server at all, so it cannot write to the delivery's ticket.
   // PLA-I76-1: keyed servers start through the key launcher (local) or Plania's proxy (remote); no value in the config.
-  const planiaMcpUrl = env.PLANIA_MCP_URL || "http://127.0.0.1:3737/mcp";
+  // PLA-I3-7: a container reaches the machine's loopback through the host's name.
+  const planiaMcpUrl = sealedKind ? containerUrl(env.PLANIA_MCP_URL || "http://127.0.0.1:3737/mcp") : env.PLANIA_MCP_URL || "http://127.0.0.1:3737/mcp";
   const sealed = conn ? sealConnections(conn.servers, conn.env, { tmp, planiaMcpUrl }) : {};
   runModes.set(run.id, readOnly);
   writeFileSync(mcpConfigPath, JSON.stringify(trial ? { mcpServers: {} } : mcpConfig(planiaMcpUrl, qa?.browser ? browserServer(env) : null, runSession(run.id), sealed)), { mode: 0o600 });
@@ -1612,9 +1621,35 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
     onStdout,
   };
   // PLA-I3-6: with PLANIA_MOTOR_DIR set and El motor answering there, the motor owns the run; otherwise the wrapper.
-  const proc = (deps.detached ?? !deps.spawn)
-    ? await startRun({ ...supervised, runId: run.id, spawnDetached: deps.spawnDetached, pollMs: deps.pollMs, motorDir: motorDirOf(env) })
-    : supervise({ ...supervised, spawn: deps.spawn ?? defaultSpawn });
+  // PLA-I3-7: a sealed run starts only on the motor, in its container; with no motor, or no sign-in for the container,
+  // it does not start at all (never unsealed).
+  let proc: Supervised;
+  if (sealedKind) {
+    const endSealed = async (why: string) => {
+      await revokeRunToken(db, run.id).catch(() => undefined);
+      rmSync(tmp, { recursive: true, force: true });
+      return fail(`fail: ${why}`);
+    };
+    const motorDir = motorDirOf(env);
+    if (!motorDir) return endSealed("sealed run needs El motor (PLANIA_MOTOR_DIR)");
+    const hooksDir = path.dirname(DELIVERY_HOOK_SCRIPT);
+    const sealed = sealedLaunch({ kind: sealedKind, slug: project.slug, settings: project.settings?.sealed, runId: run.id, cwd, runDir: tmp, hooksDir, args, env: runEnvValue });
+    if (!sealed.ok) return endSealed(sealed.why);
+    for (const file of [settingsPath, mcpConfigPath]) writeFileSync(file, containerJson(readFileSync(file, "utf8"), tmp, hooksDir), { mode: 0o600 });
+    try {
+      proc = await startRun({ ...supervised, command: sealed.launch.command, args: sealed.launch.args, env: sealed.launch.env, runId: run.id, pollMs: deps.pollMs, motorDir, container: sealed.launch.container });
+    } catch (e) {
+      return endSealed(`sealed run not started (${e instanceof Error ? e.message : String(e)})`);
+    }
+    // Names only: which container and image, never the environment.
+    await runWrite(db, run, (uow) =>
+      uow.insert("events", { projectId: project.id, taskKey: run.taskKey, type: "run.sealed", actor: { agent: "plania", session_id: "plania-runner" }, payload: { run_id: run.id, kind: sealedKind, container: sealed.launch.container.name, image: sealed.launch.container.image } }),
+    ).catch(() => undefined);
+  } else {
+    proc = (deps.detached ?? !deps.spawn)
+      ? await startRun({ ...supervised, runId: run.id, spawnDetached: deps.spawnDetached, pollMs: deps.pollMs, motorDir: motorDirOf(env) })
+      : supervise({ ...supervised, spawn: deps.spawn ?? defaultSpawn });
+  }
 
   await runWrite(db, run, (uow) =>
     uow.update(
@@ -1651,7 +1686,8 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
       await Promise.all(readings);
       return exit;
     })
-    .then((exit) => finishRun(db, { run: { ...run, startedAt }, agent: ctx.agent, project, reader, exit, stopReason: entry.stopReason, cwd }, deps))
+    // PLA-I3-7: a container stopped from outside ends as stopped, not failed.
+    .then((exit) => finishRun(db, { run: { ...run, startedAt }, agent: ctx.agent, project, reader, exit, stopReason: entry.stopReason ?? sealedStopOf(exit), cwd }, deps))
     .catch(() => undefined)
     .finally(() => {
       live.delete(run.id);
@@ -2082,7 +2118,7 @@ async function reattach(db: Db, run: AgentRun, deps: RunnerDeps, timeoutMs: numb
   const cwd = run.cwd ?? "";
   const entry: LiveRun = { runId: run.id, agentId: agent.id, projectId: project.id, role: run.role, proc, finished: Promise.resolve(), stopReason: run.stopRequested };
   entry.finished = proc.done
-    .then((exit) => finishRun(db, { run, agent, project, reader, exit, stopReason: entry.stopReason, cwd }, deps))
+    .then((exit) => finishRun(db, { run, agent, project, reader, exit, stopReason: entry.stopReason ?? sealedStopOf(exit), cwd }, deps))
     .catch(() => undefined)
     .finally(() => {
       live.delete(run.id);

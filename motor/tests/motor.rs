@@ -304,6 +304,61 @@ fn a_container_run_over_budget_leaves_no_container_and_no_value_on_its_command_l
     assert!(!trace.contains(SECRET) && !trace.contains("sk-in-args"));
 }
 
+// PLA-I3-7 check 5: a container stopped from outside the motor (docker stop) ends the run as stopped, not failed: the
+// exit file says stopped_by "container", which Plania reads as a stop. The sign-in value is written nowhere.
+#[test]
+fn a_container_stopped_from_outside_ends_as_stopped() {
+    let env = setup("outside");
+    let mut c = Client::connect(&env);
+    let mut f = start_fields(&env, "run-held", "spawn-child", vec![("FAKE_DELAY", "0.05")]);
+    f.push(("container", json::obj(vec![("image", json::s("pla-i3-7-fake:latest")), ("name", json::s("pla-i3-7-run-held")), ("workdir", json::s("/work"))])));
+    let started = c.call("start", f);
+    assert_eq!(started.get("ok"), Some(&Json::Bool(true)), "{}", started.to_string());
+    let record = env.dir.join("docker/container-pla-i3-7-run-held");
+    let until = Instant::now() + Duration::from_secs(3);
+    while !record.exists() {
+        assert!(Instant::now() < until, "the container never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    let st = std::process::Command::new(env.dir.join("fake-docker.sh")).args(["stop", "pla-i3-7-run-held"]).status().unwrap();
+    assert!(st.success());
+    let run = wait_exited(&mut c, "run-held", 10_000);
+    assert_eq!(run.str_at("stopped_by"), Some("container"), "{}", run.to_string());
+    assert_eq!(run.u64_at("code"), Some(143), "the docker client's status after a TERM");
+    let exit = json::parse(&fs::read_to_string(format!("{}.exit.json", log_of(&env, "run-held").display())).unwrap()).unwrap();
+    assert_eq!(exit.str_at("stopped_by"), Some("container"));
+    let trace = trace_of(&env, "run-held");
+    let stop = trace.iter().find(|e| e.str_at("type") == Some("stop")).unwrap();
+    assert_eq!(stop.str_at("stopped_by"), Some("container"));
+    assert!(!types(&trace).contains(&"stop_requested".to_string()), "the motor did not ask it to stop");
+    let calls = fs::read_to_string(env.dir.join("docker/calls.log")).unwrap();
+    assert!(calls.contains("rm -f pla-i3-7-run-held"), "still removed");
+    assert!(!calls.contains(SECRET));
+    let grandchild: u32 = fs::read_to_string(env.dir.join("run-held.grandchild")).unwrap().trim().parse().unwrap();
+    assert!(wait_gone(grandchild));
+    // calls.log has the arguments' text by design of the fake, so only the sign-in value is checked there (above).
+    for p in [log_of(&env, "run-held"), PathBuf::from(format!("{}.trace.jsonl", log_of(&env, "run-held").display())), PathBuf::from(format!("{}.exit.json", log_of(&env, "run-held").display()))] {
+        let text = fs::read_to_string(&p).unwrap();
+        assert!(!text.contains(SECRET), "{} holds the sign-in value", p.display());
+    }
+}
+
+// PLA-I3-7: a run outside a container that ends on a TERM from someone else is not a container stop: it keeps no
+// stopped_by, as before.
+#[test]
+fn a_plain_run_killed_from_outside_keeps_no_stop_reason() {
+    let env = setup("plainterm");
+    let mut c = Client::connect(&env);
+    let started = c.call("start", start_fields(&env, "run-plain", "spawn-child", vec![]));
+    let pid = started.get("run").unwrap().u64_at("pid").unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let st = std::process::Command::new("sh").args(["-c", &format!("kill -TERM {}", pid)]).status().unwrap();
+    assert!(st.success());
+    let run = wait_exited(&mut c, "run-plain", 10_000);
+    assert_eq!(run.get("stopped_by"), Some(&Json::Null), "{}", run.to_string());
+}
+
 #[test]
 fn messages_go_into_a_live_run_and_only_their_size_is_traced() {
     let env = setup("send");

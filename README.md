@@ -1035,6 +1035,7 @@ Only the owner's screen sets these; `set_project` from an agent refuses them (IN
 | `runner` | it raises how many runs go at once and which server variables runs get |
 | `next_first` | it overrides the step the owner picked to go first |
 | `velocidad` | It decides when work is accepted without the owner and how much runs at once. |
+| `sealed` | off, runs leave their container and a worker could reach the hidden scenarios |
 
 Advanced settings, which can be left alone:
 
@@ -1053,6 +1054,7 @@ Advanced settings, which can be left alone:
 | `maquinas` | found in the repo: the env file, the migrate and seed scripts, the migrations folder | Plania finds them in package.json and the repo; set them only when it cannot. |
 | `identity` | by slug, alphabetically | Alphabetical order works until there are enough projects to care. |
 | `team` | idle after 120 minutes | Two hours suits runs of any length the runner starts. |
+| `sealed` | off: no run goes into a container | It needs El motor, a product image and a sign-in variable on the machine; until then runs work as before. |
 <!-- settings-advanced:end -->
 - **Live:** writes from agents, CI or the screen appear within a second. A ticket that changed column glides to
   its new place and glows briefly. The header shows "En vivo" while the event stream is connected. Animations

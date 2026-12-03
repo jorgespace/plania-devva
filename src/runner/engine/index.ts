@@ -37,6 +37,9 @@ export type StartRunOptions = SuperviseOptions & {
   stdin?: boolean;
   /** Test seam. */
   client?: MotorClient;
+  /** PLA-I3-7: a sealed run's container (src/runner/sealed.ts). Only the motor runs one: with a container the run never
+   * falls back to the wrapper, and startRun throws a MotorError when no motor takes it. */
+  container?: { image: string; name: string; workdir?: string; mounts?: string[]; network?: string };
 };
 
 /** Which engine a run went to, for the log line and the tests. */
@@ -78,7 +81,9 @@ function envObject(env: NodeJS.ProcessEnv): Record<string, string> {
 /** Starts a detached run on the motor when one answers, else through the wrapper. */
 export async function startRun(opts: StartRunOptions): Promise<Supervised & { engine: Engine }> {
   const client = opts.client ?? (opts.motorDir ? new MotorClient(opts.motorDir) : null);
-  if (client && opts.logPath && (await client.available())) {
+  const sealed = !!opts.container;
+  if (sealed && !(client && opts.logPath && (await client.available()))) throw new MotorError("MOTOR_ABSENT", "a sealed run needs El motor");
+  if (client && opts.logPath && (sealed || (await client.available()))) {
     let run: MotorRun | null = null;
     try {
       run = await client.start({
@@ -91,6 +96,7 @@ export async function startRun(opts: StartRunOptions): Promise<Supervised & { en
         grace_ms: opts.graceMs,
         budget: { time_ms: opts.timeoutMs > 0 ? opts.timeoutMs : undefined, turns: opts.budget?.turns, plan_tokens: opts.budget?.planTokens },
         stdin: opts.stdin ?? false,
+        ...(opts.container ? { container: opts.container } : {}),
       });
     } catch (e) {
       // SPAWN_FAILED: the motor wrote the exit file, so following the files ends the run as the wrapper's would.
@@ -98,6 +104,7 @@ export async function startRun(opts: StartRunOptions): Promise<Supervised & { en
       // start): the wrapper takes the run.
       const code = e instanceof MotorError ? e.code : "";
       if (code === "RUN_EXISTS") run = await client.status(opts.runId).catch(() => null);
+      else if (code !== "SPAWN_FAILED" && sealed) throw e;
       else if (code !== "SPAWN_FAILED") return Object.assign(superviseDetached(opts), { engine: "wrapper" as const });
     }
     const sup = followMotor(client, { runId: opts.runId, pid: run?.pid ?? null, logPath: opts.logPath }, opts);

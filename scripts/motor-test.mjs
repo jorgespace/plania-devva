@@ -22,7 +22,8 @@ const r = spawnSync(
     "--rm",
     "--init",
     "--name",
-    `pla-i3-6-motor-${process.pid}`,
+    // PLA-I3-7: PLANIA_MOTOR_TEST_PREFIX names the container after the ticket running the tests.
+    `${process.env.PLANIA_MOTOR_TEST_PREFIX ?? "pla-i3-6-motor"}-${process.pid}`,
     "--network",
     "none",
     "-v",

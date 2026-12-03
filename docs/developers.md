@@ -97,6 +97,15 @@ read-only, the container is named `pla-i3-6-motor-<pid>` and removed when it end
 --release` runs any other cargo command the same way. Plania uses the motor only when `PLANIA_MOTOR_DIR` names its
 state directory and a motor answers there; otherwise runs go through `wrapper.mjs` as before.
 
+### Sealed runs (PLA-I3-7)
+
+`settings.sealed` puts a project's runs into containers that El motor starts: the QA lane's review first
+(`verifiers`), then every work-lane run (`all`). Off by default. [docs/sealed-runs.md](sealed-runs.md) covers the
+setting, the product image (`deploy/sealed/Dockerfile`), the sign-in variable, the scenarios volume and moving a repo
+into WSL2; [ADR 0011](adr/0011-sealed-runs-are-containers-the-motor-starts.md) the decision. `test/sealed-runs.test.ts`
+uses a fake motor, and one real container from the local `rust:1-slim-bookworm` image (skipped when Docker or that
+image is absent; never pulled). `PLANIA_MOTOR_TEST_PREFIX` names the container `pnpm motor:test` makes.
+
 ### The loop in shadow (PLA-I3-4)
 
 `src/runner/loop/` works out the runs that should exist from the plan's state and compares them with what the wake

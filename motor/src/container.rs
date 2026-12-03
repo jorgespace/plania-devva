@@ -97,6 +97,17 @@ pub fn ask(bin: &str, name: &str) {
     docker(bin, &["kill", "--signal", "INT", name]);
 }
 
+/// PLA-I3-7: the stopped_by of a run whose container was stopped from outside the motor (`docker stop`, or a TERM or
+/// INT sent to it). Plania ends such a run as stopped, not failed.
+pub const STOPPED_FROM_OUTSIDE: &str = "container";
+
+/// PLA-I3-7: true when a container run ended the way a stop from outside ends it. The docker client exits with the
+/// container's status: 128 + the signal its init passed on (143 for TERM, 130 for INT); a client killed by that signal
+/// itself counts the same. A KILL (137) is not counted: the kernel's out-of-memory killer ends a run the same way.
+pub fn stopped_from_outside(code: Option<i32>, signal: Option<&str>) -> bool {
+    matches!(code, Some(130) | Some(143)) || matches!(signal, Some("SIGINT") | Some("SIGTERM"))
+}
+
 /// Remove the container whatever its state. Safe to call twice.
 pub fn remove(bin: &str, name: &str) {
     docker(bin, &["rm", "-f", name]);

@@ -300,7 +300,12 @@ impl Motor {
             };
             *r.stdin.lock().unwrap() = None;
             let (stopped_by, turns, plan_tokens) = {
-                let i = r.info.lock().unwrap();
+                let mut i = r.info.lock().unwrap();
+                // PLA-I3-7: nobody here asked it to stop, yet the container ended as a stop ends it: it was stopped
+                // from outside (docker stop). The run reads as stopped, not failed.
+                if i.stopped_by.is_none() && r.container.is_some() && container::stopped_from_outside(exit.code, exit.signal.as_deref()) {
+                    i.stopped_by = Some(container::STOPPED_FROM_OUTSIDE.to_string());
+                }
                 (i.stopped_by.clone(), i.turns, i.plan_tokens)
             };
             r.trace(
