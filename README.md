@@ -582,6 +582,7 @@ Unknown or missing data is caution, never ready. `details.dirty` null, a live cl
 | `record_clip` | Verifier runs only (the QA lane's run, by its own token, and never the run that holds the ticket; VERIFIER_ONLY otherwise): record the short clip the owner watches on the delivery card for one approved behaviour of the ticket, on a project with the world on (WORLD_OFF otherwise). |
 | `record_walk_replay` | Verifier runs only (VERIFIER_ONLY for anyone else): record one replay of a scenario made from the owner's walk (its check starts with plania:replay-walk; WALK_NOT_FOUND otherwise), on the change's old or new version (commit must be that version's: SCENARIO_WRONG_VERSION). |
 | `repair_walk_step` | Verifier runs only (VERIFIER_ONLY for anyone else): replace one step of the owner's walk whose target moved after a redesign, with the same intent (after: {action, role, name, text?}). |
+| `deliberate` | A planner's run on its own ticket only (by its own run token; DELIBERATE_FORBIDDEN for a worker, a verifier, another run or an agent token): before a step that cannot be undone, ask Plania to think it through. |
 <!-- mcp-tools:end -->
 
 Rules every write follows:
@@ -782,6 +783,7 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `CONNECTION_TOOL_NEVER` | 403 | that tool is never allowed on a connection (merging, shipping, deleting what the agent did not make) |
 | `CONSULTA_FORBIDDEN` | 403 | answer_consulta by an agent that is not the PO the question woke (detail: consulta, agent) |
 | `DELEGATION_OFF` | 403 | delegated answers and delegated moves are off: the kill switch on the screen is off |
+| `DELIBERATE_FORBIDDEN` | 403 | deliberate: only the owner's screen, or a planner's run on its own ticket, may start a use; a worker, a verifier, another run or an agent token is refused |
 | `HUMAN_ONLY` | 403 | Won't do or reopening a closed task: the owner's call, on screen with a reason, or by an agent with a reason and delegated_by_owner {message_id, quote}. Also a human_only question: only the screen can answer it, by a click; bots are refused. answer_delegated is a different tool and only actor agent plania-bot may call it |
 | `LESSON_OWNER_ONLY` | 403 | only the owner's screen approves, edits, rejects or retires a lesson; the reflector and agents only propose (detail: lesson) |
 | `MARKS_FORBIDDEN` | 403 | deliver_marks by an agent that is not the Artist the request woke (detail: id, agent) |
@@ -840,6 +842,9 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `CONNECTION_REQUEST_DECLINED` | 409 | the owner declined this connection for this seat less than 30 days ago; the same request waits until then (detail: until) |
 | `DECISION_RETIRED` | 409 | the decision was retired: it cannot be superseded, pinned or retired again |
 | `DELEGATION_LIMIT` | 409 | delegated answers and Won't do or reopen moves are limited to 10 per hour, and one answer per question |
+| `DELIBERATE_BELOW_ALWAYS` | 409 | deliberate: the ticket's work is not at «Siempre» (detail: kind, level); only work that always asks the owner may use it |
+| `DELIBERATE_CAP` | 409 | deliberate: a cap stops this use before any run starts (detail: cap runs_per_use or uses_per_week, limit, asked or used) |
+| `DELIBERATE_OPEN` | 409 | deliberate: a use is already queued or running on this ticket, or its question still waits for the owner (detail: id) |
 | `DOC_EXISTS` | 409 | attach_doc without version for a title that exists (detail: doc_id, version): pass version to replace |
 | `EVIDENCE_REQUIRED` | 409 | In review without evidence for the work_type from the current claim (detail: accepts, since) |
 | `EVIDENCE_STALE` | 409 | In review needs a pass recorded against the branch's current head; the passes found are for older commits (detail: head, results) |

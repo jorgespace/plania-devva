@@ -135,6 +135,14 @@ path; no tool or agent route can. [asking.md](asking.md) covers the kinds, the l
 automatic accept, the offer, the proof rule, the sample and reel routes and the price of each check layer.
 `test/asking.test.ts` and `test/asking-no-agent-lands.test.ts` fake gh, git and the random source.
 
+### Pensarlo mejor (PLA-I3-16)
+
+For a ticket at «Siempre», the owner (a route) or a planner's run on its own ticket (the `deliberate` tool) starts a
+use: two or three tool-less, session-less drafts from different sides, one critic, one judge, ordered and checked in
+`src/runner/deliberate/`, with the sides and rubric in `kit/deliberate/`. The result reaches the owner as one
+human-only question of at most two options. [deliberate.md](deliberate.md) covers what each run is given, the checks,
+the caps and who may start a use. `test/deliberate.test.ts` uses fake engines.
+
 ### Tu uso es la ley: walks (PLA-I3-9)
 
 With the world on, the owner walks through a change's preview opened through Plania: a loopback proxy per walk

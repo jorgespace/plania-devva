@@ -2584,6 +2584,74 @@ export const levelLandings = pgTable(
 );
 export type LevelLanding = typeof levelLandings.$inferSelect;
 
+// PLA-I3-16 («Pensarlo mejor», docs/deliberate.md): one row per use of the procedure on a step that cannot be undone,
+// and one row per run it started (two or three drafts, a critic, a judge), kept for audit with exactly what each run
+// was given and what it answered. result holds what the owner may see: at most two options, each with its worst case,
+// and the judge's pick with one sentence of why; it reaches him as a human-only question (questionId). No route for the
+// screen returns the runs. A store written before PLA-I3-16 has none and needs none.
+export type DeliberationStatus = "queued" | "running" | "done" | "failed";
+export type DeliberationOption = { title: string; what: string; worst_case: string; can_undo: boolean; undo: string };
+export type DeliberationResult = { options: DeliberationOption[]; pick: number; why: string };
+export const deliberations = pgTable(
+  "deliberations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    taskKey: text("task_key").notNull(),
+    question: text("question").notNull(),
+    facts: jsonb("facts").$type<string[]>().notNull().default([]),
+    sides: text("sides").array().notNull().default(sql`'{}'::text[]`),
+    status: text("status").$type<DeliberationStatus>().notNull().default("queued"),
+    reason: text("reason"),
+    detail: text("detail"),
+    result: jsonb("result").$type<DeliberationResult>(),
+    questionId: uuid("question_id"),
+    runs: integer("runs").notNull().default(0),
+    // "screen" (the owner's route) or "planner" (a planner's run on its own ticket, through the deliberate tool).
+    via: text("via").notNull(),
+    requestedBy: jsonb("requested_by").$type<Actor>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+  },
+  (t) => [index("deliberations_project_idx").on(t.projectId, t.createdAt)],
+);
+export type Deliberation = typeof deliberations.$inferSelect;
+
+export const deliberationRuns = pgTable(
+  "deliberation_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    deliberationId: uuid("deliberation_id")
+      .notNull()
+      .references(() => deliberations.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    // draft | critic | judge
+    step: text("step").notNull(),
+    label: text("label").notNull(),
+    side: text("side"),
+    systemVersion: text("system_version").notNull(),
+    prompt: text("prompt").notNull(),
+    output: jsonb("output").$type<unknown>(),
+    tokens: integer("tokens"),
+    ok: boolean("ok").notNull(),
+    error: text("error"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("deliberation_runs_use_idx").on(t.deliberationId, t.seq)],
+);
+export type DeliberationRun = typeof deliberationRuns.$inferSelect;
+
 // PLA-I3-14 (El turno de noche): one approved change worked overnight against its hidden scenarios
 // (src/runner/night/, docs/night-shift.md). A mission is a ticket whose behaviours the owner approved and that has a
 // hidden scenario for each, its budget (attempts and plan used), its attempts, its state and why it ended. Each attempt
