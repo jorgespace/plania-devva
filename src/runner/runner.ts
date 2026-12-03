@@ -91,15 +91,12 @@ import {
   type RunnerRole,
 } from "./limits.js";
 import {
-  attachDetached,
   childEnv,
   defaultKill,
   defaultProbePid,
   defaultSpawn,
   exitPathOf,
-  isWrapperOf,
   supervise,
-  superviseDetached,
   type DetachedSpawn,
   type ExitInfo,
   type KillFn,
@@ -107,6 +104,7 @@ import {
   type SpawnFn,
   type Supervised,
 } from "./process.js";
+import { attachRun, motorDirOf, runIsLive, startRun } from "./engine/index.js";
 import { DEFAULT_START_BRANCH, startBranchOf } from "./start-branch.js";
 import { isSignedOut } from "./signed-out.js";
 import { StreamReader, parseStream, parseUsageText, totalOf, type PlanWindowReading } from "./stream.js";
@@ -1605,8 +1603,9 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
     kill: deps.kill ?? defaultKill,
     onStdout,
   };
+  // PLA-I3-6: with PLANIA_MOTOR_DIR set and El motor answering there, the motor owns the run; otherwise the wrapper.
   const proc = (deps.detached ?? !deps.spawn)
-    ? superviseDetached({ ...supervised, runId: run.id, spawnDetached: deps.spawnDetached, pollMs: deps.pollMs })
+    ? await startRun({ ...supervised, runId: run.id, spawnDetached: deps.spawnDetached, pollMs: deps.pollMs, motorDir: motorDirOf(env) })
     : supervise({ ...supervised, spawn: deps.spawn ?? defaultSpawn });
 
   await runWrite(db, run, (uow) =>
@@ -1982,7 +1981,8 @@ export async function sweepOrphans(db: Db, deps: RunnerDeps = {}): Promise<numbe
   const rows = await readerOf(db).find("agentRuns", { status: ["starting", "running"] });
   const kill = deps.kill ?? defaultKill;
   const probe = deps.probePid ?? defaultProbePid;
-  const probeWrapper = deps.probeWrapper ?? isWrapperOf;
+  // PLA-I3-6: a run the motor holds is live too.
+  const probeWrapper = deps.probeWrapper ?? ((pid: number, runId: string) => runIsLive(pid, runId, motorDirOf(env)));
   const settings = await loadSettings(db);
   let n = 0;
   for (const run of rows) {
@@ -2070,7 +2070,7 @@ async function reattach(db: Db, run: AgentRun, deps: RunnerDeps, timeoutMs: numb
     void recordReading(db, { ...reading, source: "stream", runId: run.id }).catch(() => undefined);
   });
   const left = Math.max(60_000, timeoutMs - (Date.now() - (run.startedAt ?? run.queuedAt).getTime()));
-  const proc = attachDetached({ pid: run.pid, logPath: run.logPath, timeoutMs: left, graceMs: deps.graceMs ?? 30_000, pollMs: deps.pollMs, onStdout: liveFlusher(db, run, reader, deps.liveFlushMs ?? 5_000), kill: deps.kill ?? defaultKill });
+  const proc = await attachRun({ runId: run.id, motorDir: motorDirOf(deps.env ?? process.env), pid: run.pid, logPath: run.logPath, timeoutMs: left, graceMs: deps.graceMs ?? 30_000, pollMs: deps.pollMs, onStdout: liveFlusher(db, run, reader, deps.liveFlushMs ?? 5_000), kill: deps.kill ?? defaultKill });
   const cwd = run.cwd ?? "";
   const entry: LiveRun = { runId: run.id, agentId: agent.id, projectId: project.id, role: run.role, proc, finished: Promise.resolve(), stopReason: run.stopRequested };
   entry.finished = proc.done
