@@ -63,6 +63,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       team: "Cuántos minutos sin señal hacen que un agente cuente como atorado.",
       sealed: "Las revisiones de QA, o todo el trabajo, corren encerradas en un contenedor con la imagen del producto; solo QA ve los escenarios ocultos.",
       world: "Cada cambio se prueba en una copia de la app con personas inventadas, y lo que apruebas con tus palabras se vuelve una prueba oculta que quien construye no puede leer. Tus datos reales solo si tú lo enciendes.",
+      asking: "Cuándo te pregunta, por tipo de trabajo: siempre, al final o solo si falla. Pagos, borrar datos, iniciar sesión y publicar siempre te preguntan.",
     },
     defecto: {
       start_branch: "la rama de prueba de siempre.",
@@ -111,6 +112,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       team: "How many minutes without a signal make an agent count as stuck.",
       sealed: "QA's reviews, or all the work, run shut inside a container with the product's image; only QA sees the hidden scenarios.",
       world: "Each change is tried on a copy of the app with invented people, and what you approve in your own words becomes a hidden test the builder cannot read. Your real data only if you turn it on.",
+      asking: "When you are asked, per kind of work: always, at the end or only if it fails. Payments, deleting data, signing in and publishing always ask you.",
     },
     defecto: {
       start_branch: "the usual test branch.",
@@ -282,6 +284,14 @@ export const SETTINGS = {
     get frase() { return say(SETTING_WORDS).frase.world; },
     reason: "Tickets work as before without it; turn it on per product once behaviours are written in your own words.",
     owner_only: "with real_data on, an agent would put real personal data in a copy; off, it would drop the hidden scenarios a change must pass",
+  },
+  // PLA-I3-15: «Cuándo me pregunta», per kind of work (src/asking/levels.ts, docs/asking.md).
+  asking: {
+    tier: "basic",
+    control: "ajustes.vista",
+    default: "every kind always: each delivery flows as before",
+    get frase() { return say(SETTING_WORDS).frase.asking; },
+    owner_only: "a lighter level lets changes land without the owner looking at each one",
   },
 } as const satisfies Record<keyof ProjectSettings, SettingDef>;
 

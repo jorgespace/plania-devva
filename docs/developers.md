@@ -120,6 +120,14 @@ With the world on, the verifier records a clip under 30 seconds per behaviour (`
 card: paired PNG frames (old | new) with timings, stored in the capture folder, because no video encoder is on the
 machine. [world.md](world.md) "Video de prueba" covers the format, who may record it, and how it is checked.
 `test/world-clip.test.ts` builds frames from bytes (no browser); `test/video-prueba-ui.test.ts` covers the card's block.
+### Cuándo me pregunta (PLA-I3-15)
+
+`settings.asking` (owner-only, every kind «Siempre» by default) sets per kind of work how much reaches the owner.
+Under «Solo si falla», with the world on, Plania's heartbeat lands a proven delivery itself through Aceptar's own code
+path; no tool or agent route can. [asking.md](asking.md) covers the kinds, the levels, how they relate to the existing
+automatic accept, the offer, the proof gate, the sample and reel routes and the price of each check layer.
+`test/asking.test.ts` and `test/asking-no-agent-lands.test.ts` fake gh, git and the random source.
+
 ### Tu uso es la ley: walks (PLA-I3-9)
 
 With the world on, the owner walks through a change's preview opened through Plania: a loopback proxy per walk

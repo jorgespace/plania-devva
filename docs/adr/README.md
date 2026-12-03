@@ -54,3 +54,4 @@ The files, rules and tests that hold the decision in place.
 | [0009](0009-el-motor-supervises-runs.md) | El motor, a Rust process of its own, supervises runs behind the spawn seam |
 | [0010](0010-one-serialized-writer.md) | The store has one serialized writer, and domain events and snapshots ride on it |
 | [0011](0011-sealed-runs-are-containers-the-motor-starts.md) | Sealed runs are containers El motor starts, and only verifiers see the scenarios |
+| [0016](0016-asking-levels-per-kind-of-work.md) | How much reaches the owner is a level per kind of work, and only he switches it |
