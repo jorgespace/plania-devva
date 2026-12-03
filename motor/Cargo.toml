@@ -1,0 +1,19 @@
+[package]
+name = "plania-motor"
+version = "0.1.0"
+edition = "2021"
+description = "El motor: Plania's run supervisor (PLA-I3-6). Standard library only."
+license = "MIT"
+publish = false
+
+# PLA-I3-6: no dependencies on purpose. The crate builds offline inside Docker's official rust image, and a supervisor
+# that holds sign-in values in memory should carry as little third-party code as possible.
+[dependencies]
+
+[[bin]]
+name = "plania-motor"
+path = "src/main.rs"
+
+[lib]
+name = "motor"
+path = "src/lib.rs"

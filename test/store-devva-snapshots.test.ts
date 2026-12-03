@@ -273,6 +273,6 @@ describe("devva store snapshots", () => {
     const text = readFileSync(adr, "utf8");
     for (const heading of ["## Context", "## Decision", "## Consequences", "## Where it shows"]) assert.ok(text.includes(heading), heading);
     assert.match(text, /^Status: Accepted$/m);
-    assert.match(readFileSync(path.join(ROOT, "docs", "adr", "README.md"), "utf8"), /\[0009\]\(0009-one-serialized-writer\.md\)/);
+    assert.match(readFileSync(path.join(ROOT, "docs", "adr", "README.md"), "utf8"), /\[0010\]\(0010-one-serialized-writer\.md\)/);
   });
 });

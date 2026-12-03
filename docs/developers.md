@@ -89,6 +89,14 @@ in the main checkout, as the service the owner uses every day. Every Plania 2 ti
   `pnpm mcp-contract --add` writes it into the snapshot, so it shows up as a deliberate line in the diff.
   `pnpm mcp-contract` alone prints what differs and changes nothing; the script never removes an entry.
 
+### El motor (PLA-I3-6)
+
+`motor/` is the Rust run supervisor ([ADR 0009](adr/0009-el-motor-supervises-runs.md)). Nothing Rust is installed on
+the machine: `pnpm motor:test` builds and tests the crate inside Docker's official `rust` image (the crate is mounted
+read-only, the container is named `pla-i3-6-motor-<pid>` and removed when it ends). `pnpm motor:test -- build
+--release` runs any other cargo command the same way. Plania uses the motor only when `PLANIA_MOTOR_DIR` names its
+state directory and a motor answers there; otherwise runs go through `wrapper.mjs` as before.
+
 ## The baseline: measuring Plania 1
 
 `scripts/baseline.ts` (PLA-I3-2) measures Plania 1 from a store's own records, so what Plania 2 changes is measured
