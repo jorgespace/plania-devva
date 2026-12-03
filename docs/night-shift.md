@@ -73,8 +73,8 @@ has a share above 0.
 - **Order: value per plan used.** Value = the ticket's priority (P0 8, P1 4, P2 2, P3 or none 1) × 1.5 when it is the
   owner's own request (origin owner): above every ticket of its priority, below the priority above, the order
   `get_next` uses. Plan used = one attempt as similar runs cost it: the median plan used (input + output tokens) of
-  the worker runs (role taller) plus the median of the verifier runs (role qa) that ended with known usage on a ticket
-  in the last 30 days in the project, else across the company, else 200 000 tokens per run. Score = value ÷ (that
+  the worker runs (role taller) plus the median of the verifier runs (role qa) of the work lane (never a sketch round's
+  runs or the owner's questions) that ended with known usage on a ticket in the last 30 days in the project, else across the company, else 200 000 tokens per run. Score = value ÷ (that
   estimate in millions of tokens); ties go to the older mission.
 - **One mission at a time**, company-wide (`NIGHT_PARALLEL`).
 - **The week's share.** Read from `planReadings` (`src/runner/limits.ts`). The plan's week is the seven days before

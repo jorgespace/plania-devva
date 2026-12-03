@@ -34,7 +34,8 @@ export type AttemptEstimate = { tokens: number; worker: number; verifier: number
 
 export async function attemptEstimate(db: Q, projectId: string, now: Date): Promise<AttemptEstimate> {
   const since = new Date(now.getTime() - SIMILAR_DAYS * 86_400_000);
-  const runs = (await readerOf(db).find("agentRuns", { status: ["ok", "fail"], role: ["taller", "qa"], queuedAt: gt(since) })).filter((r) => r.taskKey && r.endedAt && used(r) > 0);
+  // Work-lane runs only: a sketch round's runs (lane sketch, PLA-I3-13) and the owner's questions are not work.
+  const runs = (await readerOf(db).find("agentRuns", { status: ["ok", "fail"], role: ["taller", "qa"], lane: "work", queuedAt: gt(since) })).filter((r) => r.taskKey && r.endedAt && used(r) > 0);
   const pick = (role: string, scope: AgentRun[]) => median(scope.filter((r) => r.role === role).map(used));
   const mine = runs.filter((r) => r.projectId === projectId);
   for (const [scope, from] of [[mine, "project"], [runs, "company"]] as const) {

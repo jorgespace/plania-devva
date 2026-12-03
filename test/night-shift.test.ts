@@ -228,7 +228,15 @@ test("the scheduler orders by value per plan used: the owner's P1 request goes b
   assert.equal(plan.valueOf({ priority: "P1", origin: "owner" }), 6);
   assert.equal(plan.valueOf({ priority: "P2", origin: null }), 2);
   assert.ok(plan.valueOf({ priority: "P0", origin: null }) > plan.valueOf({ priority: "P1", origin: "owner" }), "a request never passes the priority above");
+  // A sketch round's run (lane sketch, PLA-I3-13) is not work: it never counts as a similar run.
+  const sketchRun = await store.fix(async (uow) => {
+    const a = (await uow.find("agents", { slug: "po-noche" }))[0]!;
+    const r = await uow.insert("agentRuns", { agentId: a.id, projectId: pid, role: "taller", status: "ok", summary: "borrador", taskKey: "NOC-1", queuedAt: new Date(), startedAt: new Date(), endedAt: new Date(), workKey: "sketch:noche-borrador", trigger: "owner", lane: "sketch", inputTokens: 9_000_000, outputTokens: 0 } as never);
+    return r.id;
+  });
   const est = await plan.attemptEstimate(db, pid, new Date());
+  // Gone again: the week's usage (check 2) is measured without it.
+  await store.fix((uow) => uow.delete("agentRuns", { id: sketchRun }));
   assert.deepEqual(est, { tokens: 2 * plan.DEFAULT_RUN_TOKENS, worker: plan.DEFAULT_RUN_TOKENS, verifier: plan.DEFAULT_RUN_TOKENS, from: "default" });
   const out = await tick();
   assert.equal(out.created, 2);
