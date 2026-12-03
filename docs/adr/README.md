@@ -51,3 +51,15 @@ The files, rules and tests that hold the decision in place.
 | [0006](0006-owner-written-knowledge-lives-in-versioned-data.md) | What the owner writes for an agent lives in versioned data, and runs are stamped with it |
 | [0007](0007-teams-are-data-and-travel-in-the-open-layout.md) | Teams are data, and a company travels as text in the open agent-companies layout |
 | [0008](0008-one-pedir-per-project-one-palette-for-the-app.md) | One Pedir bar inside a project, one Pedir palette for the app |
+| [0009](0009-el-motor-supervises-runs.md) | El motor, a Rust process of its own, supervises runs behind the spawn seam |
+| [0010](0010-one-serialized-writer.md) | The store has one serialized writer, and domain events and snapshots ride on it |
+| [0011](0011-sealed-runs-are-containers-the-motor-starts.md) | Sealed runs are containers El motor starts, and only verifiers see the scenarios |
+| [0012](0012-the-loop-wakes-agents-and-writers-are-fenced.md) | The loop wakes agents from the plan's state, and a writer that lost its lease is fenced |
+| [0013](0013-functions-are-seats-the-runner-already-knows.md) | The four functions are seats the runner already knows, and the server, not the offer, keeps the worker from judging |
+| [0014](0014-sketches-are-a-lane-of-their-own-that-touches-nothing-real.md) | Sketches are a lane of their own, and a sketch run is built to touch nothing real |
+| [0015](0015-night-missions-are-a-code-cycle-inside-a-share.md) | Night missions are a cycle in code, inside a weekly share the owner sets |
+| [0016](0016-asking-levels-per-kind-of-work.md) | How much reaches the owner is a level per kind of work, and only he switches it |
+| [0017](0017-pensarlo-mejor-is-a-procedure-in-code.md) | «Pensarlo mejor» is a procedure in code, with caps the owner does not raise |
+| [0018](0018-the-new-screen-is-a-switch-over-records-that-exist.md) | The owner's new screen is one switch, reads records that already exist, and «Parar todo» pauses the company |
+| [0019](0019-the-product-map-is-a-read-over-scenario-results.md) | The product map is a read over scenario results, and a part is an initiative |
+| [0020](0020-upkeep-proposes-and-counts-it-never-lands-or-judges.md) | Upkeep proposes and counts: the tender's fixes are ordinary tickets, simulated users never prove, a kit change is proven by a trial a person starts |

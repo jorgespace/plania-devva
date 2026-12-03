@@ -21,6 +21,8 @@
     "rekey": "tsx --env-file=.env scripts/rekey-v3.ts",
     "error-catalog": "tsx scripts/error-catalog.ts",
     "mcp-table": "tsx scripts/mcp-table.ts",
+    "mcp-contract": "tsx scripts/mcp-contract.ts",
+    "motor:test": "node scripts/motor-test.mjs",
     "hash-password": "tsx scripts/hash-password.ts",
     "vapid": "tsx scripts/vapid.ts",
     "scan:diff": "tsx scripts/scan-diff.ts",
@@ -28,6 +30,7 @@
     "devva:from-postgres": "tsx --env-file=.env scripts/devva-from-postgres.ts",
     "devva:load": "tsx --env-file=.env scripts/devva-load.ts",
     "devva:owner-neutral": "tsx --env-file=.env scripts/devva-owner-neutral.ts",
+    "baseline": "tsx --env-file=.env scripts/baseline.ts",
     "scrub:run-logs": "tsx --env-file-if-exists=.env scripts/scrub-run-logs.ts",
     "capture": "tsx --env-file=.env scripts/capture.ts",
     "brief:run": "tsx --env-file=.env scripts/brief-run.ts",
@@ -45,7 +48,8 @@
     "kit:export": "tsx --env-file=.env scripts/kit.ts export",
     "kit:sync": "tsx --env-file=.env scripts/kit.ts sync",
     "replay": "tsx --env-file=.env scripts/replay.ts",
-    "replay:capture": "tsx --env-file=.env scripts/replay-capture.ts"
+    "replay:capture": "tsx --env-file=.env scripts/replay-capture.ts",
+    "kit-trial": "tsx scripts/kit-trial.ts"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.0",

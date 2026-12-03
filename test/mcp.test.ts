@@ -156,10 +156,14 @@ after(async () => {
 
 // The full tool surface. Update with the contract.
 const TOOLS = [
-  "add_decision", "add_result", "answer", "answer_consulta", "answer_delegated", "ask", "assign", "attach_doc", "attach_frames", "audit", "batch", "check_in", "claim", "comment", "consume", "create_company_project", "create_task", "deliver_marks", "deliver_stage", "finish",
-  "get_context", "get_digest", "get_doc", "get_inbox", "get_memory", "get_next", "get_project", "get_resume", "get_running", "get_task", "handoff", "lease_resource",
-  "list_agents", "list_events", "list_goals", "list_heartbeat_runs", "list_projects", "list_routine_runs", "list_tasks", "open_pr", "propose", "propose_seat", "record_routine_run", "register_footprint", "release_footprint", "release_resource", "report_tokens", "request_connection", "reserve_sequence", "retire_decision", "search", "set_agent", "set_check", "set_env",
-  "set_goal", "set_metric", "set_project", "set_task", "start", "thread_post", "thread_read", "usage_summary", "waive_check", "wake_agent",
+  // PLA-I3-8, PLA-I3-9, PLA-I3-10: El mundo, the walks and the proof clip added nine tools.
+  // PLA-I3-19: record_simulated_result, a simulated user's walk records its result.
+  "add_decision", "add_result", "answer", "answer_consulta", "answer_delegated", "ask", "assign", "attach_doc", "attach_frames", "audit", "batch", "check_in", "claim", "close_world", "comment",
+  "consume", "create_company_project", "create_task", "deliberate", "deliver_marks", "deliver_stage", "finish", "get_context", "get_digest", "get_doc", "get_inbox", "get_memory", "get_next", "get_project",
+  "get_resume", "get_running", "get_task", "handoff", "lease_resource", "list_agents", "list_behaviours", "list_events", "list_goals", "list_heartbeat_runs", "list_projects", "list_routine_runs",
+  "list_tasks", "open_pr", "open_world", "propose", "propose_behaviour", "propose_seat", "record_clip", "record_routine_run", "record_scenario_result", "record_simulated_result", "record_walk_replay", "register_footprint",
+  "release_footprint", "release_resource", "repair_walk_step", "report_tokens", "request_connection", "reserve_sequence", "retire_decision", "search", "set_agent", "set_check", "set_env", "set_goal",
+  "set_metric", "set_project", "set_task", "start", "thread_post", "thread_read", "usage_summary", "waive_check", "wake_agent", "write_scenario",
 ];
 
 test("exposes exactly the contract tools", async () => {

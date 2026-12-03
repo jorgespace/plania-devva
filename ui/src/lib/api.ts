@@ -176,6 +176,8 @@ export const api = {
   probador: (slug: string, key: string) => request<ProbadorRead>("GET", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}`),
   // PLA-127: the images a delivery changes, before and after.
   probadorImagenes: (slug: string, key: string) => request<{ files: { path: string; estado: "nueva" | "cambio" | "borrada" }[] }>("GET", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}/imagenes`),
+  // PLA-I3-10: the verifier's clips of a delivery (Video de prueba).
+  worldClips: (slug: string, key: string) => request<import("./video-prueba").ClipsRead>("GET", `/projects/${encodeURIComponent(slug)}/world/${encodeURIComponent(key)}/clips`),
   probadorTomar: (slug: string, key: string) => request<{ ok: true }>("POST", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}/tomar`, {}),
   preguntar: (slug: string, key: string, text: string) => request<{ id: string; wake: string }>("POST", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}/preguntar`, { text }),
   vivo: (slug: string) => request<{ vivo: VivoRead }>("POST", `/projects/${encodeURIComponent(slug)}/entrega/vivo`, {}),
@@ -1053,3 +1055,31 @@ export async function uploadPedidoImages(slug: string, key: string, files: Blob[
 
 export const deletePedidoImage = (slug: string, key: string, id: string) =>
   request<{ deleted: true }>("DELETE", `${pedidoImagesPath(slug, key)}/${encodeURIComponent(id)}`);
+
+// ---- PLA-I3-17: the owner's new screen (src/api/screen.ts). Screen cookie only.
+export type ScreenQuestionCard = Extract<import("./pantalla").CardFacts, { kind: "pregunta" }>;
+export type ScreenRead = {
+  screen: import("./pantalla").Screen;
+  now: string;
+  stopped: import("./pantalla").StoppedFacts;
+  plan: import("./pantalla").PlanFacts;
+  watch: import("./pantalla").WatchFacts;
+  cards: import("./pantalla").CardFacts[];
+  elsewhere: number;
+};
+export type StopAllResult = import("./pantalla").StopResult & { lines: string[]; engine: "asked" | "absent" | "unreachable" };
+export const screenApi = {
+  setting: () => request<{ screen: import("./pantalla").Screen }>("GET", "/screen/setting"),
+  setSetting: (screen: import("./pantalla").Screen) => request<{ screen: import("./pantalla").Screen }>("PUT", "/screen/setting", { screen }),
+  read: () => request<ScreenRead>("GET", "/screen"),
+  // PLA-I3-18: the map of the product, derived from scenario results on the server (src/screen/producto.ts).
+  producto: () => request<import("./producto").MapRead>("GET", "/screen/producto"),
+  stopAll: () => request<StopAllResult>("POST", "/screen/stop", {}),
+  confirmDelete: (id: string, input: { name: string; code: string }) => request<DecisionResult>("POST", `/screen/delete/${encodeURIComponent(id)}`, input),
+  // El mundo's own routes (src/api/world.ts): approve one behaviour, retire one, or add the owner's words approved.
+  decideBehaviour: (slug: string, key: string, id: string, state: "approved" | "retired") =>
+    request<unknown>("POST", `/projects/${encodeURIComponent(slug)}/world/${encodeURIComponent(key)}/behaviours/${encodeURIComponent(id)}`, { state }),
+  addBehaviour: (slug: string, key: string, text: string) => request<unknown>("POST", `/projects/${encodeURIComponent(slug)}/world/${encodeURIComponent(key)}/behaviours`, { text }),
+  // Tres borradores' own route (src/api/sketches.ts): keep one sketch.
+  keepSketch: (slug: string, round: string, sketch: string) => request<unknown>("POST", `/projects/${encodeURIComponent(slug)}/sketches/${encodeURIComponent(round)}/keep`, { sketch, pins: [] }),
+};

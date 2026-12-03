@@ -21,6 +21,8 @@ import { readAt, riesgoOf } from "./riesgo.js";
 import { startBranchOf } from "../runner/start-branch.js";
 import { threadAction } from "./thread-actions.js";
 import { defineWords, say } from "../words.js";
+import { classifyTask } from "../asking/facts.js";
+import { readScreen } from "../screen/setting.js";
 
 // PLA-I2-10: why a delivery was not accepted by itself, in the install's language; the Spanish is unchanged.
 export const AUTO_ACCEPT_WORDS = defineWords({
@@ -37,6 +39,7 @@ export const AUTO_ACCEPT_WORDS = defineWords({
     wrongBase: "El PR no va a la rama de trabajo.",
     noPassOnHead: "Falta una prueba que pase en el último commit.",
     stackFirst: (title: string) => `Espera a que entre «${title}», que va debajo.`,
+    alwaysAsks: "Es de lo que siempre te pregunta (pagos, borrar datos, iniciar sesión o publicar): la decides tú.",
   },
   en: {
     notAPr: "Only a delivery with a PR is accepted by itself.",
@@ -51,6 +54,7 @@ export const AUTO_ACCEPT_WORDS = defineWords({
     wrongBase: "The PR does not go to the working branch.",
     noPassOnHead: "A passing test on the latest commit is missing.",
     stackFirst: (title: string) => `Waits for «${title}», which goes under it, to land.`,
+    alwaysAsks: "It is something that always asks you (payments, deleting data, sign-in or releases): you decide it.",
   },
 });
 
@@ -69,6 +73,10 @@ export async function autoVerdict(db: Db, p: Project, d: Decision, deps: { git?:
   const key = msg?.links.find((l) => l.kind === "ticket")?.ref;
   const t = key ? await r.get("tasks", { projectId: p.id, key }) : undefined;
   if (!msg || !t || t.status !== "In review") return w.notInReview;
+  // PLA-I3-17: with the new screen on, a change of one of the four fixed kinds (payments, deleting data, sign-in,
+  // releases; src/asking/kinds.ts) is never accepted by itself: it waits in «Siempre me pregunta». With the setting
+  // off this check is skipped and the automatic accept is exactly as before.
+  if ((await readScreen(db)) === "nueva" && (await classifyTask(db, p, t, { readSql: true })).fixed.length > 0) return w.alwaysAsks;
   const under = await stackHold(db, t.id);
   if (under) return w.stackFirst(under.title);
   // PLA-I52-7: with only «solo lo que no se ve» on, a delivery that changes the screen (or that finish could not

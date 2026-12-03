@@ -61,6 +61,11 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "Los comandos de la base de la app, cuando Plania no los encuentra solo.",
       identity: "En qué lugar sale el proyecto en las listas (menor primero).",
       team: "Cuántos minutos sin señal hacen que un agente cuente como atorado.",
+      sealed: "Las revisiones de QA, o todo el trabajo, corren encerradas en un contenedor con la imagen del producto; solo QA ve los escenarios ocultos.",
+      world: "Cada cambio se prueba en una copia de la app con personas inventadas, y lo que apruebas con tus palabras se vuelve una prueba oculta que quien construye no puede leer. Tus datos reales solo si tú lo enciendes.",
+      asking: "Cuándo te pregunta, por tipo de trabajo: siempre, al final o solo si falla. Pagos, borrar datos, iniciar sesión y publicar siempre te preguntan.",
+      night: "De noche, los cambios que aprobaste se trabajan solos contra sus pruebas ocultas, dentro de la parte del plan semanal que tú le das. De noche no se publica nada ni entra nada que siempre te pregunta.",
+      crew: "Quién trabaja en este proyecto: los diez puestos de siempre, o cuatro funciones (una planea, otra construye, otra comprueba sin haber visto la obra y otra mantiene el orden), cada una con pocas herramientas.",
     },
     defecto: {
       start_branch: "la rama de prueba de siempre.",
@@ -76,6 +81,10 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "Plania los busca en el repositorio.",
       identity: "Por nombre, en orden alfabético.",
       team: "120 minutos.",
+      sealed: "apagado: todo corre como siempre.",
+      world: "apagado: todo corre como siempre.",
+      night: "0 %: no hay trabajo de noche.",
+      crew: "los diez puestos: todo corre como siempre.",
     },
   },
   en: {
@@ -105,6 +114,11 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "The commands for the app's database, when Plania does not find them by itself.",
       identity: "Where the project shows in lists (lowest first).",
       team: "How many minutes without a signal make an agent count as stuck.",
+      sealed: "QA's reviews, or all the work, run shut inside a container with the product's image; only QA sees the hidden scenarios.",
+      world: "Each change is tried on a copy of the app with invented people, and what you approve in your own words becomes a hidden test the builder cannot read. Your real data only if you turn it on.",
+      asking: "When you are asked, per kind of work: always, at the end or only if it fails. Payments, deleting data, signing in and publishing always ask you.",
+      night: "At night, the changes you approved are worked on by themselves against their hidden tests, inside the share of the weekly plan you give it. At night nothing is published and nothing that always asks you goes in.",
+      crew: "Who works on this project: the usual ten seats, or four functions (one plans, one builds, one checks without having seen the build, one keeps things tidy), each with few tools.",
     },
     defecto: {
       start_branch: "the usual test branch.",
@@ -120,6 +134,10 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "Plania looks for them in the repository.",
       identity: "By name, in alphabetical order.",
       team: "120 minutes.",
+      sealed: "off: everything runs as always.",
+      world: "off: everything runs as always.",
+      night: "0%: no night work.",
+      crew: "the ten seats: everything runs as always.",
     },
   },
 });
@@ -254,6 +272,54 @@ export const SETTINGS = {
     default: "idle after 120 minutes",
     get frase() { return say(SETTING_WORDS).frase.team; },
     reason: "Two hours suits runs of any length the runner starts.",
+  },
+  // PLA-I3-7: runs in a container through El motor (src/runner/sealed.ts, docs/sealed-runs.md).
+  sealed: {
+    tier: "advanced",
+    get defecto() { return say(SETTING_WORDS).defecto.sealed!; },
+    control: "ajustes.avanzado",
+    default: "off: no run goes into a container",
+    get frase() { return say(SETTING_WORDS).frase.sealed; },
+    reason: "It needs El motor, a product image and a sign-in variable on the machine; until then runs work as before.",
+    owner_only: "off, runs leave their container and a worker could reach the hidden scenarios",
+  },
+  // PLA-I3-8: El mundo, a preview and a data copy per change and hidden scenarios (src/world/, docs/world.md).
+  world: {
+    tier: "advanced",
+    get defecto() { return say(SETTING_WORDS).defecto.world!; },
+    control: "ajustes.avanzado",
+    default: "off: no behaviour holds a ticket and no data copy is made",
+    get frase() { return say(SETTING_WORDS).frase.world; },
+    reason: "Tickets work as before without it; turn it on per product once behaviours are written in your own words.",
+    owner_only: "with real_data on, an agent would put real personal data in a copy; off, it would drop the hidden scenarios a change must pass",
+  },
+  // PLA-I3-15: «Cuándo me pregunta», per kind of work (src/asking/levels.ts, docs/asking.md).
+  asking: {
+    tier: "basic",
+    control: "ajustes.vista",
+    default: "every kind always: each delivery flows as before",
+    get frase() { return say(SETTING_WORDS).frase.asking; },
+    owner_only: "a lighter level lets changes land without the owner looking at each one",
+  },
+  // PLA-I3-14: El turno de noche (src/runner/night/, docs/night-shift.md).
+  night: {
+    tier: "advanced",
+    get defecto() { return say(SETTING_WORDS).defecto.night!; },
+    control: "ajustes.avanzado",
+    default: "share_pct 0: no night work; from_hour 23, to_hour 7, attempts 3, plan_tokens 2000000",
+    get frase() { return say(SETTING_WORDS).frase.night; },
+    reason: "Nothing runs at night until the owner gives night work a share of the weekly plan.",
+    owner_only: "it spends the plan while the owner sleeps and starts runs nobody watches",
+  },
+  // PLA-I3-12: the ten roles or the four functions (src/runner/functions.ts, docs/functions.md).
+  crew: {
+    tier: "advanced",
+    get defecto() { return say(SETTING_WORDS).defecto.crew!; },
+    control: "ajustes.avanzado",
+    default: "roles: the ten roles, every run as before",
+    get frase() { return say(SETTING_WORDS).frase.crew; },
+    reason: "Projects work as before on the ten roles; switch one product at a time once its behaviours are written.",
+    owner_only: "it decides who works on the project and which tools each run is offered",
   },
 } as const satisfies Record<keyof ProjectSettings, SettingDef>;
 

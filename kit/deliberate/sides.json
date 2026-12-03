@@ -1,0 +1,17 @@
+{
+  "default": ["safest", "simplest", "easiest_to_undo"],
+  "sides": {
+    "safest": {
+      "title": "The safest way",
+      "lens": "Look for the way that protects the owner's data, money, users and sign-in the most, even when it is slower or takes more work. Name what could still go wrong."
+    },
+    "simplest": {
+      "title": "The simplest way",
+      "lens": "Look for the way with the fewest steps and moving parts that still does the job, the one a newcomer would understand at a glance. Name what it gives up."
+    },
+    "easiest_to_undo": {
+      "title": "The way easiest to undo",
+      "lens": "Look for the way that is easiest to take back if it turns out wrong: in small steps, with a copy kept, with a way back that needs no one to rebuild anything. Name what the way back costs."
+    }
+  }
+}

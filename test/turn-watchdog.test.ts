@@ -15,6 +15,7 @@ const { findProject } = await import("../src/mcp/queries.js");
 const { projectEtapas } = await import("../src/api/etapa.js");
 const { sweepTurns, resetTurnWatchForTests } = await import("../src/jobs/turns.js");
 const { runSession } = await import("../src/runner/run-session.js");
+const { loopPass } = await import("../src/runner/loop/act.js");
 const { isWorking, tonoOf } = (await import(new URL("../ui/src/lib/cosas.ts", import.meta.url).href)) as Record<string, any>;
 
 const A = { actor: { agent: "test-agent", session_id: "s-turns" } };
@@ -44,6 +45,8 @@ async function heldByEndedRun(key: string, runStatus = "ok"): Promise<string> {
       taskKey: key,
       workKey: `task:${key}`,
       trigger: "event",
+      // PLA-I3-5: queued before it claimed the step, as a real run is (the loop reads the order).
+      queuedAt: ago(6),
       startedAt: ago(5),
       endedAt: runStatus === "running" ? null : ago(1),
     });
@@ -103,7 +106,9 @@ test("with a live run the same step is the agent's: working, and the board says 
   assert.equal(tonoOf(row, false), "vivo");
 });
 
-test("the watchdog waits two minutes, heals once (release + wake, turn.healed), then raises one owner card", async () => {
+// PLA-I3-5: the watchdog wakes nobody any more: the loop frees the hold and queues the agent (rule held-by-ended-run).
+// The watchdog still logs the gap once (turn.healed, heal "loop") and raises one owner card when it lasts.
+test("the watchdog waits two minutes, logs the gap once (turn.healed, heal loop), the loop frees and wakes, then one owner card", async () => {
   const key = await ticket("Paso atorado");
   await heldByEndedRun(key);
   const t0 = new Date();
@@ -117,14 +122,19 @@ test("the watchdog waits two minutes, heals once (release + wake, turn.healed), 
   const healed = await store.find("events", { type: "turn.healed", taskKey: key });
   assert.equal(healed.length, 1);
   assert.equal(healed[0]!.payload.reason, "held_by_ended_run");
-  assert.equal(healed[0]!.payload.heal, "release+wake");
-  assert.equal(healed[0]!.payload.released, true);
-  assert.equal(healed[0]!.payload.woke, true);
+  assert.equal(healed[0]!.payload.heal, "loop");
+  assert.equal(healed[0]!.payload.released, false);
+  assert.equal(healed[0]!.payload.woke, false);
+  assert.equal((await store.get("tasks", { key }))!.status, "In progress", "the watchdog releases nothing");
+  assert.equal(await store.count("agentRuns", { status: "queued" }), 0, "and wakes nobody");
+  // One loop pass frees the hold and queues the agent that held it.
+  const pass = await loopPass(db, new Date(t0.getTime() + 3 * MIN), { env: ON, source: "test" });
+  assert.deepEqual(pass.queued.map((q) => [q.taskKey, q.rule]), [[key, "held-by-ended-run"]]);
   const t = (await store.get("tasks", { key }))!;
   assert.deepEqual([t.status, t.owner], ["Ready", null]);
   const queued = (await store.find("agentRuns", { status: "queued" })).map((r) => ({ status: r.status, task_key: r.taskKey }));
   assert.deepEqual(queued, [{ status: "queued", task_key: key }]);
-  assert.equal((await turnOfKey(key)).turn?.turn, "agent_queued", "healed: a run is queued for it");
+  assert.equal((await turnOfKey(key)).turn?.turn, "agent_queued", "a run is queued for it");
 
   // The woken run never comes (dropped): the step is nobody's again. No second heal inside the window.
   await store.fix(async (uow) => {
@@ -140,7 +150,7 @@ test("the watchdog waits two minutes, heals once (release + wake, turn.healed), 
   const q = await store.find("questions", { taskId: t.id });
   assert.equal(q.length, 1);
   assert.equal(q[0]!.humanOnly, true);
-  assert.match(q[0]!.question, /^Nadie mueve «Paso atorado»: estaba listo y nadie lo tomó\. Plania despertó a .+ y el paso sigue quieto\./);
+  assert.match(q[0]!.question, /^Nadie mueve «Paso atorado»: estaba listo y nadie lo tomó\. Plania lo intentó y el paso sigue quieto\./);
   assert.doesNotMatch(q[0]!.question, /MIC-|[A-Z]{2,}-\d/, "no ticket key in the owner's words");
   assert.equal((await store.get("tasks", { key }))!.status, "Needs owner");
   assert.equal((await turnOfKey(key)).turn?.turn, "owner");
@@ -276,6 +286,11 @@ test("Taller setting its own step back to Ready does not queue a wake for Taller
   try {
     const moveBack = async (title: string, actor: { agent: string; session_id: string }) => {
       const key = await ticket(title);
+      // PLA-I3-5: the loop queued Taller on the new Ready ticket; that wake is not the one under test.
+      await store.fix(async (uow) => {
+        await uow.delete("agentRuns", { taskKey: key, status: "queued" });
+        await uow.delete("events", { type: "wake.queued", taskKey: key });
+      });
       const [moved] = await store.fix((uow) => uow.update("tasks", { key }, { status: "In progress", owner: actor, leaseUntil: new Date(uow.now.getTime() + 20 * MIN) }));
       const v = moved!.version;
       await setTask(db, { project: "micasa", key, status: "Ready", version: v } as never, { actor });

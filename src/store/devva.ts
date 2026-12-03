@@ -9,6 +9,14 @@
 // The log is the source of truth, and it is insert-only. <prefix>_ent is a projection of it: each commit's
 // changes are applied to it, then a watermark record says how far it has got. Boot replays the log into
 // memory and applies only the commits past the watermark; verify() compares the whole projection.
+//
+// PLA-I3-3: two additions, both optional for a store that has neither.
+//   domain events  rows of domain_events (src/store/domain-events.ts), inserted by the write itself, so a fact and
+//                  the rows it explains are one commit. write() derives the ones a row change already says.
+//   snapshots      the in-memory state as of one commit, in <prefix>_snap. Boot loads the newest one that matches
+//                  the log and replays only the commits after it; with none it replays the whole log, as before.
+//                  One is taken after a write once snapshotEvery commits have passed the last one, and at boot
+//                  when the replay was that long. docs/adr/0010-one-serialized-writer.md has why there is one writer.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -16,6 +24,7 @@ import { pathToFileURL } from "node:url";
 import type { Q } from "../mcp/tx.js";
 import type { Db } from "../db/client.js";
 import { withDefaults } from "./defaults.js";
+import { deriveDomainEvents, emitDomainEvent } from "./domain-events.js";
 import { registerStore, registerUnit } from "./handles.js";
 import { keyOf, metaOf, tableNames } from "./meta.js";
 import { Cond, RequestIdReused, type Change, type Committed, type FindOptions, type Idempotency, type NewRow, type Reader, type Row, type Store, type TableName, type UnitOfWork, type Where } from "./types.js";
@@ -49,6 +58,14 @@ export type DevvaOptions = {
   clientModule?: string;
   // How long one statement may take. Default 15 s; a LOAD of a large export needs more.
   timeoutMs?: number;
+  // PLA-I3-3: take a snapshot every this many commits (default PLANIA_DEVVA_SNAPSHOT_EVERY, else 1000; 0: never).
+  snapshotEvery?: number;
+  // PLA-I3-3: boot by replaying the whole log even when a snapshot exists (as PLANIA_DEVVA_VERIFY=1 does).
+  ignoreSnapshots?: boolean;
+  // PLA-I3-2: open to read only (a report on the owner's live store). Boot folds the log into memory and writes
+  // nothing: no lobe is created, the projection and its watermark are left as they are, and every write throws.
+  // PLA-I3-3: it neither reads nor takes a snapshot, and derives no domain event: it folds the whole log.
+  readOnly?: boolean;
 };
 
 const codeOf = (e: unknown) => (e as { code?: string })?.code ?? "";
@@ -68,6 +85,26 @@ export async function admitted<T>(fn: () => Promise<T>): Promise<T> {
 const MARK_PK = "~mark";
 const MARK_SCOPE = "~meta";
 const cid = (seq: number) => `c${String(seq).padStart(12, "0")}`;
+// PLA-I3-3: snapshot records. SNAP_HEAD points at the newest whole snapshot; its parts are s<seq>.<n>.
+const SNAP_HEAD = "head";
+const snapPart = (seq: number, n: number) => `s${String(seq).padStart(12, "0")}.${n}`;
+// Under the engine's 16 MiB frame with room to spare, as from-postgres.ts's batches.
+const SNAP_PART_CHARS = 1_000_000;
+const DEFAULT_SNAPSHOT_EVERY = 1000;
+type SnapHead = { seq: number; nonce: string; parts: number; at: string };
+type SnapBody = { seq: number; counters: [string, number][]; tables: Record<string, AnyRow[]> };
+// Slices of text that never split a surrogate pair (a lone half would not survive the trip as UTF-8).
+export function slices(text: string, size: number): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < text.length; ) {
+    let end = Math.min(i + size, text.length);
+    const code = text.charCodeAt(end - 1);
+    if (end < text.length && end - 1 > i && code >= 0xd800 && code <= 0xdbff) end -= 1;
+    out.push(text.slice(i, end));
+    i = end;
+  }
+  return out.length ? out : [""];
+}
 
 // Rows hold Dates and, in a few tables, bigints. JSON has neither, so both are tagged on the way in.
 function encode(value: unknown): unknown {
@@ -272,15 +309,26 @@ export class DevvaStore implements Store {
   private db!: DevvaClient;
   private connect!: () => Promise<DevvaClient>;
   private head = 0;
+  // PLA-I3-3: the nonce of commit head (a snapshot names it), and the commit the newest snapshot is of.
+  private headNonce = "";
+  private snapSeq = 0;
   readonly log: string;
   readonly ent: string;
-  // What boot found: commits replayed, and projection records it had to rewrite.
-  recovered = { replayed: 0, repaired: 0 };
+  readonly snap: string;
+  // What boot found: commits replayed, projection records it had to rewrite, and the commit of the snapshot it
+  // started from (null: it replayed the whole log).
+  recovered: { replayed: number; repaired: number; fromSnapshot: number | null } = { replayed: 0, repaired: 0, fromSnapshot: null };
   readonly stats = { commits: 0, conflicts: 0, indeterminate: 0 };
 
   private constructor(private readonly opts: DevvaOptions) {
     this.log = `${opts.prefix}_log`;
     this.ent = `${opts.prefix}_ent`;
+    this.snap = `${opts.prefix}_snap`;
+  }
+
+  private get snapshotEvery(): number {
+    const n = this.opts.snapshotEvery ?? Number(process.env.PLANIA_DEVVA_SNAPSHOT_EVERY?.trim() || DEFAULT_SNAPSHOT_EVERY);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
   }
 
   // What plania's code receives where it expects a database: makeDb() returns it when this store is in use.
@@ -291,17 +339,27 @@ export class DevvaStore implements Store {
     registerStore(store.handle, store, () => new MemoryReader(store.tables));
     store.connect = await loadClient(opts);
     store.db = await store.connect();
-    await store.declare();
+    await (opts.readOnly ? store.requireLobes() : store.declare());
     await store.recover();
     return store;
   }
 
   close(): void {
+    this.closed = true;
     this.db.close();
+  }
+  // PLA-I3-3: a closed store opens no new connection (a snapshot still queued when it closed would otherwise leave
+  // one open).
+  private closed = false;
+
+  // PLA-I3-3: resolves once every write queued so far, and the snapshot that may follow it, has finished.
+  async idle(): Promise<void> {
+    await this.chain.catch(() => undefined);
   }
 
   // The client never reconnects: a dead one is replaced.
   private async live(): Promise<DevvaClient> {
+    if (this.closed) throw new Error("store: closed");
     if (!this.db.isAlive) this.db = await this.connect();
     return this.db;
   }
@@ -321,6 +379,22 @@ export class DevvaStore implements Store {
     };
     await make(this.log, "cid");
     await make(this.ent, "pk", "scope");
+    await make(this.snap, "sid");
+  }
+
+  // PLA-I3-2: a read-only store never creates its lobes: a prefix with none is refused.
+  private async requireLobes(): Promise<void> {
+    const have = new Set((await this.db.listLobes()).map((l) => l.name));
+    for (const lobe of [this.log, this.ent]) {
+      if (have.has(lobe)) continue;
+      this.db.close();
+      throw new Error(`store: no lobe ${lobe} (opened read-only)`);
+    }
+  }
+
+  // PLA-I3-2: every path that writes to the engine calls this first.
+  private writable(): void {
+    if (this.opts.readOnly) throw new Error("store: opened read-only");
   }
 
   private table(name: TableName): Map<string, AnyRow> {
@@ -342,6 +416,7 @@ export class DevvaStore implements Store {
       }
     }
     this.head = c.seq;
+    this.headNonce = c.nonce;
   }
 
   private async scanAll(lobe: string): Promise<DevvaRecord[]> {
@@ -356,16 +431,20 @@ export class DevvaStore implements Store {
     return out;
   }
 
-  // Boot: replay the whole log into memory, and apply to the projection the commits it has not seen.
-  // With no watermark (a new store, or one written before there was one), with a watermark past the log,
-  // or with PLANIA_DEVVA_VERIFY=1, the whole projection is compared instead.
+  // Boot: replay the log into memory, and apply to the projection the commits it has not seen. PLA-I3-3: when a
+  // snapshot matches the log, memory starts from it and only the commits after it are read.
+  // With no watermark (a new store, or one written before there was one), with a watermark past the log or behind
+  // the snapshot, or with PLANIA_DEVVA_VERIFY=1, the whole projection is compared instead.
   private async recover(): Promise<void> {
-    const commits = (await this.scanAll(this.log)).map((r) => decode(JSON.parse(r.getString("body") ?? "null")) as Commit).sort((a, b) => a.seq - b.seq);
+    if (this.opts.readOnly) return this.foldLog();
+    const verifying = process.env.PLANIA_DEVVA_VERIFY === "1";
+    const from = verifying || this.opts.ignoreSnapshots ? null : await this.loadSnapshot();
+    const commits = from === null ? await this.wholeLog() : await this.tail(from.seq);
+    const last = commits.at(-1)?.seq ?? this.head;
     const mark = await this.readMark();
-    const trusted = mark !== null && mark <= commits.length && process.env.PLANIA_DEVVA_VERIFY !== "1";
+    const trusted = mark !== null && mark <= last && mark >= (from?.seq ?? 0) && !verifying;
     let repaired = 0;
-    for (const [i, c] of commits.entries()) {
-      if (c.seq !== i + 1) throw new Error(`store: commit log gap, expected ${i + 1} and found ${c.seq}`);
+    for (const c of commits) {
       if (trusted && c.seq > mark) {
         const moved = this.movedBy(c.changes);
         this.fold(c);
@@ -375,7 +454,119 @@ export class DevvaStore implements Store {
     }
     if (!trusted) repaired = await this.repair();
     if (mark !== this.head) await this.writeMark();
-    this.recovered = { replayed: commits.length, repaired };
+    this.recovered = { replayed: commits.length, repaired, fromSnapshot: from?.seq ?? null };
+    await this.maybeSnapshot();
+  }
+
+  // Every commit of the log, in order. A gap is refused.
+  private async wholeLog(): Promise<Commit[]> {
+    const commits = (await this.scanAll(this.log)).map((r) => decode(JSON.parse(r.getString("body") ?? "null")) as Commit).sort((a, b) => a.seq - b.seq);
+    commits.forEach((c, i) => {
+      if (c.seq !== i + 1) throw new Error(`store: commit log gap, expected ${i + 1} and found ${c.seq}`);
+    });
+    return commits;
+  }
+
+  // PLA-I3-3: the commits after seq, read one by one by their ids until the next is missing.
+  private async tail(seq: number): Promise<Commit[]> {
+    const out: Commit[] = [];
+    for (let n = seq + 1; ; n++) {
+      const row = await (await this.live()).find(this.log, { cid: cid(n) }).one();
+      if (!row) return out;
+      out.push(decode(JSON.parse(row.getString("body") ?? "null")) as Commit);
+    }
+  }
+
+  // PLA-I3-3: memory as of the newest snapshot, or null when there is none or it cannot be trusted: a part is
+  // missing, or the log's commit at its seq is not the one it was taken after (the log was purged and written
+  // again). A snapshot is never trusted over the log: any doubt replays the whole log.
+  private async loadSnapshot(): Promise<{ seq: number } | null> {
+    try {
+      const db = await this.live();
+      const head = JSON.parse((await db.find(this.snap, { sid: SNAP_HEAD }).one())?.getString("body") ?? "null") as SnapHead | null;
+      if (!head || !Number.isInteger(head.seq) || head.seq < 1 || !Number.isInteger(head.parts) || head.parts < 1) return null;
+      if ((await db.find(this.log, { cid: cid(head.seq) }).one())?.getString("nonce") !== head.nonce) return null;
+      let text = "";
+      for (let n = 0; n < head.parts; n++) {
+        const part = await db.find(this.snap, { sid: snapPart(head.seq, n) }).one();
+        if (!part) return null;
+        text += part.getString("body") ?? "";
+      }
+      const body = decode(JSON.parse(text)) as SnapBody;
+      if (body.seq !== head.seq) return null;
+      const tables: Tables = new Map();
+      for (const [name, rows] of Object.entries(body.tables)) {
+        const t = new Map<string, AnyRow>();
+        for (const row of rows) t.set(keyText(name as TableName, row), row);
+        tables.set(name as TableName, t);
+      }
+      for (const [name, t] of tables) this.tables.set(name, t);
+      for (const [k, n] of body.counters) this.counters.set(k, n);
+      this.head = head.seq;
+      this.headNonce = head.nonce;
+      this.snapSeq = head.seq;
+      return { seq: head.seq };
+    } catch (e) {
+      console.log(`[store] snapshot not used, replaying the whole log: ${(e as Error).message}`);
+      this.tables.clear();
+      this.counters.clear();
+      this.head = 0;
+      this.headNonce = "";
+      return null;
+    }
+  }
+
+  // PLA-I3-3: a snapshot once snapshotEvery commits have passed the last one. Runs inside the write queue (or at
+  // boot), so the state it writes is the state of commit head. A failure costs nothing but the next boot's time.
+  private async maybeSnapshot(): Promise<void> {
+    const every = this.snapshotEvery;
+    if (!every || this.closed || this.opts.readOnly || this.head - this.snapSeq < every) return;
+    try {
+      await this.snapshot();
+    } catch (e) {
+      console.log(`[store] snapshot of commit ${this.head} failed: ${(e as Error).message}`);
+    }
+  }
+
+  // Writes the parts, then moves the head record to them, then removes the previous snapshot's parts. A crash at
+  // any point leaves the head on a whole snapshot, or on none. Call it only from inside the write queue (a test may
+  // call it while nothing writes).
+  async snapshot(): Promise<number> {
+    this.writable();
+    const seq = this.head;
+    if (seq === 0) return 0;
+    const body: SnapBody = { seq, counters: [...this.counters], tables: {} };
+    for (const [name, t] of this.tables) if (t.size) body.tables[name] = [...t.values()];
+    const parts = slices(JSON.stringify(encode(body)), SNAP_PART_CHARS);
+    const db = await this.live();
+    const prev = JSON.parse((await db.find(this.snap, { sid: SNAP_HEAD }).one())?.getString("body") ?? "null") as SnapHead | null;
+    for (const [n, text] of parts.entries()) await admitted(() => db.execute(`PUT {sid: $sid, body: $body} IN "${this.snap}" ON CONFLICT UPDATE`, { sid: snapPart(seq, n), body: text }));
+    // For the crash test only: die with the parts written and the head not yet moved.
+    if (process.env.PLANIA_DEVVA_CRASH === "mid-snapshot") process.exit(137);
+    const head: SnapHead = { seq, nonce: this.headNonce, parts: parts.length, at: new Date().toISOString() };
+    await admitted(() => db.execute(`PUT {sid: $sid, body: $body} IN "${this.snap}" ON CONFLICT UPDATE`, { sid: SNAP_HEAD, body: JSON.stringify(head) }));
+    this.snapSeq = seq;
+    if (prev && prev.seq !== seq) for (let n = 0; n < prev.parts; n++) await admitted(() => db.execute(`DELETE "${this.snap}" WHERE sid = $sid`, { sid: snapPart(prev.seq, n) }));
+    return seq;
+  }
+
+  // PLA-I3-3: everything boot rebuilds in memory, as text: the commit it is at, the counters and every row. Two
+  // stores that hold the same state give equal values. For tests.
+  state(): { head: number; counters: [string, number][]; rows: [string, string][] } {
+    const order = <T extends [string, unknown]>(xs: T[]) => xs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const rows: [string, string][] = [];
+    for (const name of tableNames()) for (const row of this.tables.get(name)?.values() ?? []) rows.push([this.entPk(name, row), JSON.stringify(encode(row))]);
+    return { head: this.head, counters: order([...this.counters]), rows: order(rows) };
+  }
+
+  // PLA-I3-2: boot of a read-only store: the log folded into memory, nothing written.
+  private async foldLog(): Promise<void> {
+    const commits = (await this.scanAll(this.log)).map((r) => decode(JSON.parse(r.getString("body") ?? "null")) as Commit).sort((a, b) => a.seq - b.seq);
+    for (const [i, c] of commits.entries()) {
+      if (c.seq !== i + 1) throw new Error(`store: commit log gap, expected ${i + 1} and found ${c.seq}`);
+      this.fold(c);
+    }
+    this.recovered = { replayed: commits.length, repaired: 0, fromSnapshot: null };
   }
 
   private async readMark(): Promise<number | null> {
@@ -386,6 +577,7 @@ export class DevvaStore implements Store {
 
   // Written only after the changes up to head are in the projection, so it never runs ahead of it.
   private async writeMark(): Promise<void> {
+    this.writable();
     const db = await this.live();
     await admitted(() => db.execute(`PUT {pk: $pk, scope: $scope, tbl: $tbl, data: $data} IN "${this.ent}" ON CONFLICT UPDATE`, { pk: MARK_PK, scope: MARK_SCOPE, tbl: "", data: String(this.head) }));
   }
@@ -423,6 +615,7 @@ export class DevvaStore implements Store {
   };
 
   private async repair(): Promise<number> {
+    this.writable();
     const got = new Map((await this.scanAll(this.ent)).map((r) => [r.getString("pk") ?? "", { data: r.getString("data") ?? "", scope: r.getString("scope") ?? "" }]));
     got.delete(MARK_PK);
     const fix: Change[] = [];
@@ -448,6 +641,7 @@ export class DevvaStore implements Store {
   // Every statement here can be repeated. An upsert updates a record in place and leaves it in its bucket,
   // so a row that moved to another project is removed first and written again.
   private async apply(changes: readonly Change[], moved: ReadonlySet<string> = new Set()): Promise<void> {
+    this.writable();
     const db = await this.live();
     for (const ch of changes) {
       const pk = this.entPk(ch.table, ch.key);
@@ -471,6 +665,7 @@ export class DevvaStore implements Store {
 
   // One statement, all or nothing. False means another writer owns this commit id.
   private async commit(c: Commit): Promise<boolean> {
+    this.writable();
     const params = { cid: cid(c.seq), seq: c.seq, nonce: c.nonce, body: JSON.stringify(encode(c)) };
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
@@ -503,6 +698,7 @@ export class DevvaStore implements Store {
 
   write<T>(projectId: string, idem: Idempotency, fn: (uow: UnitOfWork) => Promise<T>): Promise<T> {
     const run = async (): Promise<T> => {
+      this.writable();
       for (let attempt = 0; attempt < 200; attempt++) {
         const uow = new DevvaUnitOfWork(this.tables, (table, col) => this.counters.get(`${table}.${col}`) ?? 0);
         if (idem.requestId) {
@@ -511,6 +707,8 @@ export class DevvaStore implements Store {
           if (seen) return ((seen.response as { __void?: boolean })?.__void ? undefined : seen.response) as T;
         }
         const value = await fn(uow);
+        // PLA-I3-3: the domain events this write's row changes say, inserted in the same commit.
+        for (const event of deriveDomainEvents(uow.changes, (table, key) => this.tables.get(table)?.get(keyText(table, key)))) await emitDomainEvent(uow, event);
         if (idem.requestId) {
           for (const old of await uow.find("writeRequests", { projectId })) if (old.createdAt.getTime() < uow.now.getTime() - REQUEST_TTL_MS) await uow.delete("writeRequests", { projectId, requestId: old.requestId });
           await uow.insert("writeRequests", { projectId, requestId: idem.requestId, tool: idem.tool ?? "", response: value === undefined ? { __void: true } : JSON.parse(JSON.stringify(value)) });
@@ -535,13 +733,14 @@ export class DevvaStore implements Store {
       throw new Error("store: too many commit conflicts");
     };
     const next = this.chain.then(run, run);
-    this.chain = next.catch(() => undefined);
+    this.chain = next.catch(() => undefined).then(() => this.maybeSnapshot());
     return next;
   }
 
   // Applies a write set produced by another store (a copy being brought level with this one).
   replicate(c: Committed): Promise<void> {
     const run = async (): Promise<void> => {
+      this.writable();
       if (c.changes.length === 0) return;
       for (;;) {
         const commit: Commit = { seq: this.head + 1, nonce: crypto.randomUUID(), at: new Date().toISOString(), projectId: c.projectId, changes: clone([...c.changes]) };
@@ -558,7 +757,7 @@ export class DevvaStore implements Store {
       }
     };
     const next = this.chain.then(run, run);
-    this.chain = next.catch(() => undefined);
+    this.chain = next.catch(() => undefined).then(() => this.maybeSnapshot());
     return next;
   }
 
@@ -603,6 +802,7 @@ export class DevvaStore implements Store {
   // the engine under its data directory as meta/dumps/<name>.jsonl. Returns the engine's report lines.
   // The engine refuses a name it has already used.
   async engineDump(name: string): Promise<string[]> {
+    this.writable();
     if (!/^[A-Za-z0-9_.]+$/.test(name)) throw new Error("store: a dump name is letters, digits, _ and .");
     const db = await this.live();
     // An export is proportional to the data: it gets ten minutes, not the usual statement timeout.
@@ -635,11 +835,14 @@ export class DevvaStore implements Store {
 
   // Empties this store's lobes. For tests.
   async purge(): Promise<void> {
+    this.writable();
     const db = await this.live();
-    for (const lobe of [this.log, this.ent]) await db.execute(`PURGE "${lobe}"`);
+    for (const lobe of [this.log, this.ent, this.snap]) await db.execute(`PURGE "${lobe}"`);
     this.tables.clear();
     this.counters.clear();
     this.head = 0;
+    this.headNonce = "";
+    this.snapSeq = 0;
   }
 }
 

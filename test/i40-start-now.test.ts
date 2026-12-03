@@ -82,9 +82,11 @@ const ticket = async (title: string) => ((await writes.createTask(db, { project:
 const queue = async (key: string) => {
   const [agentId, projectId] = [await aid("taller-micasa"), await pid("micasa")];
   // PLA-I60: the agent's own periodic wake (trigger cadence) is the one the rest paces.
-  const row = await store.fix((uow) =>
-    uow.insert("agentRuns", { agentId, projectId, role: "taller", status: "queued", summary: `${EVENT_SUMMARY} unblocked`, taskKey: key, workKey: `task:${key}`, trigger: "cadence" }),
-  );
+  // PLA-I3-5: the loop already queued Taller on the new Ready ticket; this run takes that one's place.
+  const row = await store.fix(async (uow) => {
+    await uow.delete("agentRuns", { agentId, workKey: `task:${key}`, status: "queued" });
+    return uow.insert("agentRuns", { agentId, projectId, role: "taller", status: "queued", summary: `${EVENT_SUMMARY} unblocked`, taskKey: key, workKey: `task:${key}`, trigger: "cadence" });
+  });
   return row.id;
 };
 const rested = (minutesAgo: number) =>
@@ -170,6 +172,8 @@ test("I40-2 #1: a queued run inside the rest starts on Que empiece ya, is logged
 
 test("I40-2 #2: refused while the company or the project is paused, for a stranger, and from a Bearer", async () => {
   await ticket("Ficha de la casa");
+  // PLA-I3-5: the loop queued Taller on the new Ready ticket; a refusal adds nothing to that.
+  const before = await runs("taller-micasa");
   const url = "/api/company/projects/micasa/team/taller-micasa/start";
   const bearer = await post(url, { Authorization: "Bearer plania_x", Cookie: jorge().Cookie!, "Content-Type": "application/json" });
   assert.equal(bearer.status, 403);
@@ -186,7 +190,7 @@ test("I40-2 #2: refused while the company or the project is paused, for a strang
   await setPaused("micasa", false);
   const stranger = await post("/api/company/projects/micasa/team/taller-workia/start");
   assert.deepEqual([stranger.status, ((await stranger.json()) as { error: string }).error], [404, "AGENT_NOT_FOUND"]);
-  assert.deepEqual(await runs("taller-micasa"), [], "no refusal left a run behind");
+  assert.deepEqual(await runs("taller-micasa"), before, "no refusal left a run behind");
 });
 
 test("I40-2 #3: with Ready work and no queued run it queues and starts one run; asked again while it works, it is busy", async () => {

@@ -130,10 +130,15 @@ const OWNER_ONLY_SAMPLE: Record<string, unknown> = {
   runner: { max_concurrent: 4 },
   next_first: "HUE-1",
   velocidad: { revision: "por_paso" },
+  sealed: { runs: "verifiers" },
+  world: { on: true, people: 5 },
+  night: { share_pct: 10 }, // PLA-I3-14
+  asking: { levels: { screen: "at_end" } }, // PLA-I3-15
+  crew: "functions", // PLA-I3-12
 };
 
 test("PLA-I2-6: every owner-only key is refused from an agent (INVALID_FILTER, nothing written) and taken from the screen", async () => {
-  assert.deepEqual([...reg.OWNER_ONLY_KEYS].sort(), ["auto_accept", "auto_accept_invisible", "next_first", "plan_approval", "preview_url", "runner", "velocidad"]);
+  assert.deepEqual([...reg.OWNER_ONLY_KEYS].sort(), ["asking", "auto_accept", "auto_accept_invisible", "crew", "next_first", "night", "plan_approval", "preview_url", "runner", "sealed", "velocidad", "world"]);
   for (const k of reg.OWNER_ONLY_KEYS) {
     assert.ok(k in OWNER_ONLY_SAMPLE, `a sample value for ${k}`);
     const value = OWNER_ONLY_SAMPLE[k];

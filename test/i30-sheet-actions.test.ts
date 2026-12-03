@@ -84,20 +84,27 @@ test("I30-6 #1 #2: a request becomes a Ready ticket the PO owns, origin jorge, a
   assert.deepEqual(await runsOf("po-micasa"), [{ status: "queued", task_key: body.key }]);
 });
 
-test("I30-6 #2: a PO-owned ticket moved to Ready wakes that PO; an unowned ops ticket created Ready wakes nobody", async () => {
-  await deleteRuns();
+// PLA-I3-5: rewritten against the loop. Runs are ended, not deleted (a deleted run is a turn never had, and the loop
+// would want it again); an unowned ops ticket created Ready gets Taller (docs/loop.md rule 15).
+const endRuns = () => store.fix((uow) => uow.update("agentRuns", { status: ["queued", "starting", "running"] }, { status: "ok", endedAt: uow.now }));
+const queuedOf = async (slug: string) => (await runsOf(slug)).filter((r) => r.status === "queued");
+
+test("I30-6 #2: a PO-owned ticket moved to Ready wakes that PO; an unowned ops ticket created Ready wakes Taller", async () => {
+  await endRuns();
   const created = (await writes.createTask(
     db,
     { project: "micasa", title: "Plan de la semana", scope: "s", checks: ["c"], owner_agent: "po-micasa", work_type: "ops" },
     A,
   )) as { key: string; version: number };
-  assert.deepEqual(await runsOf("po-micasa"), [], "Backlog wakes nobody");
+  assert.deepEqual(await queuedOf("po-micasa"), [], "Backlog wakes nobody");
   await writes.setTask(db, { project: "micasa", key: created.key, status: "Ready", version: created.version }, A);
-  assert.deepEqual(await runsOf("po-micasa"), [{ status: "queued", task_key: created.key }]);
+  assert.deepEqual(await queuedOf("po-micasa"), [{ status: "queued", task_key: created.key }]);
 
-  await deleteRuns();
-  await writes.createTask(db, { project: "micasa", title: "Suelto", scope: "s", checks: ["c"], status: "Ready", work_type: "ops" }, A);
-  assert.equal(await store.count("agentRuns"), 0, "Taller still wakes on a move only");
+  await endRuns();
+  const loose = (await writes.createTask(db, { project: "micasa", title: "Suelto", scope: "s", checks: ["c"], status: "Ready", work_type: "ops" }, A)) as { key: string };
+  assert.deepEqual(await store.count("agentRuns", { status: "queued", taskKey: loose.key }), 1, "the loop wants Taller on it");
+  await endRuns();
+  await store.fix((uow) => uow.update("tasks", { key: loose.key }, { status: "Done" }));
 });
 
 test("I30-7 #1: Despertar ahora with no PO work answers idle and records no run; with PO work it goes through the runner", async () => {

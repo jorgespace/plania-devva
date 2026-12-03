@@ -10,6 +10,106 @@ data was in Postgres: the steps that take a `pg_dump` or apply a migration with 
 Plania database in Postgres only. On the store there is nothing to apply; the rest of each note (settings, tokens, the
 protocol, restarts) still holds.
 
+## Plania 1 to Plania 2
+
+Plania 2 is the `plania2` branch (initiative PLA-I3). What it adds is in the README, "Plania 2", and in
+[plania-2.md](plania-2.md). It starts on a Plania 1 store as it is: no data step, no migration, and every MCP tool,
+input field and error code of Plania 1 keeps working (`test/mcp-contract.test.ts`). `test/plania1-store.test.ts`
+proves the start on a store written by main's code.
+
+### Back up first: there is no going back without the backup
+
+1. **Take a backup before the first start on Plania 2's code**, with the service stopped or quiet: the nightly backup
+   job's file, or a dump of the store's log (README, "Restoring a backup"). Keep it until you are sure you stay on
+   Plania 2.
+2. **Once Plania 2's code has written to a store, Plania 1's code can no longer start on it.** Plania 2 writes rows of
+   tables Plania 1 does not know into the same commit log: `domain_events` as soon as a run starts or ends or the loop
+   queues one, and the others as each part is used. Plania 1's start fails on the first commit that names a table its
+   schema does not have (tried on PLA-I3-20: a log with one `domain_events` row stops main's code at start). Going
+   back to Plania 1 therefore means restoring that backup, and losing what was written since.
+3. Start the service on Plania 2's code (`pnpm build`, then restart the service as for any update). The first start
+   replays the whole log, as before, and takes the first snapshot.
+
+### What is new on the store
+
+- **A new lobe, `<prefix>_snap`**, beside `<prefix>_log` and `<prefix>_ent`. It holds snapshots of the store's state:
+  start-up loads the newest one and replays only the commits after it. `PLANIA_DEVVA_SNAPSHOT_EVERY` sets how many
+  commits pass between two snapshots (default 1000; `0` takes none). A store with no `_snap` lobe, or an empty one,
+  starts by replaying the whole log. A snapshot never touches the log; a backup of the log is still the whole store.
+  `PLANIA_DEVVA_VERIFY=1` replays the whole log and ignores the snapshot.
+- **New tables**, empty until a part is used: `domain_events`, `behaviours`, `scenarios`, `scenario_results`, `walks`,
+  `walk_replays`, `walk_repairs`, `scenario_clips`, `level_landings`, `sketch_rounds`, `sketches`, `what_happens`,
+  `deliberations`, `deliberation_runs`, `night_missions`, `simulated_users`, `simulated_user_results`.
+- **New columns**: `tasks.fence` (default 0), `agent_runs.function`, `owner_profile.screen`. The store fills a default
+  when a row is written, never when an old row is read: a row Plania 1 wrote has no value for these, and each reader
+  takes the missing value as the default (fence 0, a run of the ten roles, the old screen). No table or column of
+  Plania 1 is removed or changed.
+
+### Everything new is off until you switch it on
+
+With nothing switched on, Plania 2 behaves as Plania 1 does, with one difference you cannot switch off: agents are
+woken by **the loop** (each pass reads the plan and queues the runs it wants) instead of the table of events
+(`PLANIA_LOOP=on` by default; `shadow` and `off` are for diagnosis, and nothing wakes agents with `off`). A write
+nudges a pass and does not wait for it.
+
+Switch the parts on in this order, one product at a time, checking each before the next:
+
+1. **La pantalla nueva** (the «…» menu, «Pantalla nueva»): Te toca, Pedir and Producto in the nav; the home stays Inicio. Any time;
+   off again puts every page back.
+2. **El motor**, only if you want sealed runs: build `motor/` (`pnpm motor:test -- build --release` builds it inside
+   Docker's `rust` image), run `plania-motor serve --state-dir <dir>` on the machine, set `PLANIA_MOTOR_DIR=<dir>` in
+   `.env`, restart. Without it runs start through the wrapper as before. The image built that way is a Linux binary;
+   the Windows build of the motor has never been compiled.
+3. **Corridas selladas** (`settings.sealed`, Ajustes › Avanzado): build the product's image from
+   `deploy/sealed/Dockerfile`, create its scenarios volume, then `verifiers` first and `all` later
+   ([sealed-runs.md](sealed-runs.md)). Needs El motor.
+4. **El mundo** (`settings.world.on`, Ajustes › Avanzado) for one product, once its behaviours are written in your
+   words ([world.md](world.md)). The preview, the data copy (invented people; `real_data` only if you want your app's
+   own data copied), hidden scenarios, proof clips and walks all hang from it, and so do the next steps.
+5. **Cuatro funciones** (`settings.crew = functions`, Ajustes › Avanzado) for that product: planner, worker, verifier
+   and tender instead of the ten roles ([functions.md](functions.md)). Switching back needs no data step.
+6. **Cuándo me pregunta** (`settings.asking`, `PUT /api/projects/:slug/asking/:kind`): a lighter level per kind of work;
+   «Solo si falla» needs the world on. Payments, deleting data, sign-in and releases stay «Siempre»
+   ([asking.md](asking.md)). There is no page for it yet: the route is the way.
+7. **Turno de noche** (`settings.night.share_pct` above 0, Ajustes › Avanzado): needs the world on and approved
+   behaviours with hidden scenarios ([night-shift.md](night-shift.md)).
+8. **Mantenimiento** (a cadence on the product's tender seat, on the four functions only) and **usuarios simulados**
+   (`/api/projects/:slug/simulated-users`, with the world on and night plan left over) ([maintenance.md](maintenance.md)).
+
+«Pensarlo mejor» and «Tres borradores» need no switch: they are started per ticket or per idea, and touch nothing
+unless started ([deliberate.md](deliberate.md), [sketches.md](sketches.md)).
+
+### What is not built
+
+- **Step 11, twins of outside services (gemelos)**, is not built: the owner dropped it.
+  Sketches and the tender's upkeep have the place where a twin would plug in (`src/sketches/twins.ts`), and both say
+  plainly that there is none.
+
+### Known limits
+
+- No test runs a real `claude`, a real browser or El motor stopping a real container: all are injected fakes. The
+  only real container is one in `test/sealed-runs.test.ts` (from the local `rust:1-slim-bookworm` image, skipped
+  without it) and the only real data copy one in `test/world.test.ts` (on the local Postgres, skipped without it).
+  No page of the new screen or of the Producto map has been checked in a browser. El motor's Windows code path
+  (`#[cfg(windows)]` in `motor/src/`) has never been compiled.
+- `test/canary.test.ts` was not run again after the loop replaced the table of events.
+- The tender's allow-list and a function's allow-list narrow Plania's own tools only (`mcp__plania__*`), not the
+  model's built-in tools. `propose_behaviour` does not cap a ticket's proposals at three on the server; the planner's
+  prompt does.
+- «Pensarlo mejor»'s uses in flight are lost on a server restart: the next use marks one failed once it is an hour
+  old. Its runs are rows of `deliberation_runs`, not `agent_runs`, so Máquina and the usage pages do not count them.
+- A night mission's delivery run, a simulated user's real walk and a real prompt trial have never run end to end.
+- Simulated users have routes but no page. A part with simulated users and no approved behaviour does not show on the
+  map. «Cuándo me pregunta», the night shift's missions, walks and starting «Pensarlo mejor» from the screen have
+  routes and words (`ui/src/lib/`) but no page either.
+- `finish` cannot scan a worktree branch's diff for secrets on this machine: it answers with the warning «secrets not
+  checked» and goes on.
+- With the screen switch off there is still one new entry in the «…» menu («Pantalla nueva») and one extra request
+  (`GET /api/screen/setting`) before the home page draws.
+- A loop pass still reads the whole plan after plan-changing writes (at most one pass per 100 ms). On a store of 640
+  tickets and 4 900 events a write that comes alone is as fast as on Plania 1, but writes that come back to back are
+  1.6 to 1.9 times slower ([plania-2.md](plania-2.md), "MCP write latency with the loop on").
+
 ## Upgrading to 2.3 (audit, context, handoff)
 
 Migration `0018` adds `audit_runs`, `releases`, `tasks.state_note` / `state_note_at` / `handoff` and `checks.derived_from`.

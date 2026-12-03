@@ -90,7 +90,10 @@ export function loadCases(dir: string, only: string[] = []): ReplayCase[] {
   const all = readdirSync(dir)
     .filter((f) => f.endsWith(".json"))
     .sort()
-    .map((f) => parseCase(JSON.parse(readFileSync(path.join(dir, f), "utf8")), f));
+    .map((f) => [f, JSON.parse(readFileSync(path.join(dir, f), "utf8"))] as const)
+    // PLA-I3-19: a prompt case ("kind": "prompt") belongs to the prompt trial (scripts/kit-trial.ts), not to this replay.
+    .filter(([, raw]) => (raw as { kind?: unknown })?.kind !== "prompt")
+    .map(([f, raw]) => parseCase(raw, f));
   const missing = only.filter((id) => !all.some((c) => c.id === id));
   if (missing.length) throw new Error(`no such case: ${missing.join(", ")}`);
   return only.length ? all.filter((c) => only.includes(c.id)) : all;

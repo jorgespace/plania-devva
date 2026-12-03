@@ -22,7 +22,8 @@ export const ADMIT_LOCK = 7_600_017;
 export const LIVE = ["starting", "running"] as const;
 
 // PLA-I71-3: seat_paused, the owner paused the seat (agents.paused_at); its runs wait until it is resumed.
-export type HeldCode = "project_cap" | "agent_cap" | "ceiling" | "machine" | "start_rate" | "plan" | "rest" | "lock" | "areas" | "seat_paused";
+// PLA-I3-8: scenarios, a worker waits until the verifier has written the hidden scenarios of the approved behaviours.
+export type HeldCode = "project_cap" | "agent_cap" | "ceiling" | "machine" | "start_rate" | "plan" | "rest" | "lock" | "areas" | "seat_paused" | "scenarios";
 
 export type Limits = { maxConcurrent: number; consultaSlots: number; maxPerAgent: number; serializeAreas: boolean };
 
@@ -104,7 +105,8 @@ export async function readCounters(tx: Q, now: Date, extraReserved = 0): Promise
   const byWorker = new Map<string, number>();
   let starts = 0;
   for (const r of rows) {
-    if (r.team || r.lane === "consulta") byProjectLane.set(`${r.project_id}:${r.lane}`, (byProjectLane.get(`${r.project_id}:${r.lane}`) ?? 0) + 1);
+    // PLA-I3-13: the sketch lane is counted per project like the question lane, whoever's seat runs it.
+    if (r.team || r.lane !== "work") byProjectLane.set(`${r.project_id}:${r.lane}`, (byProjectLane.get(`${r.project_id}:${r.lane}`) ?? 0) + 1);
     if (r.lane === "work") byAgent.set(r.agent_id, (byAgent.get(r.agent_id) ?? 0) + 1);
     if (r.worker_id) byWorker.set(r.worker_id, (byWorker.get(r.worker_id) ?? 0) + 1);
     if (r.started_at && r.started_at.getTime() >= now.getTime() - 60_000) starts += 1;
@@ -125,7 +127,7 @@ export async function readCounters(tx: Q, now: Date, extraReserved = 0): Promise
 export const bump = (c: Counters, run: { projectId: string; lane: string; agentId: string; team: boolean; weight: number }, worker: string, now: Date): void => {
   c.total += 1;
   if (run.lane === "work") c.work += 1;
-  if (run.team || run.lane === "consulta") c.byProjectLane.set(`${run.projectId}:${run.lane}`, (c.byProjectLane.get(`${run.projectId}:${run.lane}`) ?? 0) + 1);
+  if (run.team || run.lane !== "work") c.byProjectLane.set(`${run.projectId}:${run.lane}`, (c.byProjectLane.get(`${run.projectId}:${run.lane}`) ?? 0) + 1);
   if (run.lane === "work") c.byAgent.set(run.agentId, (c.byAgent.get(run.agentId) ?? 0) + 1);
   c.byWorker.set(worker, (c.byWorker.get(worker) ?? 0) + 1);
   c.startsLastMinute += 1;
@@ -292,6 +294,7 @@ export const HELD_WORDS = defineWords<HeldWords>({
     lock: "Espera a que termine el trabajo en la misma rama o ticket",
     areas: "Espera: otro trabajo toca los mismos archivos",
     seat_paused: "En pausa: lo reanudas desde su ficha en Equipo",
+    scenarios: "Espera a que QA escriba las pruebas ocultas de lo que aprobaste",
   },
   en: {
     project_cap: "Waiting for room in the project",
@@ -304,6 +307,7 @@ export const HELD_WORDS = defineWords<HeldWords>({
     lock: "Waiting for the work on the same branch or ticket to finish",
     areas: "Waiting: other work touches the same files",
     seat_paused: "Paused: resume it from its panel in Equipo",
+    scenarios: "Waiting for QA to write the hidden tests of what you approved",
   },
 });
 export const heldText = (code: HeldCode): string | null => say(HELD_WORDS)[code] ?? null;

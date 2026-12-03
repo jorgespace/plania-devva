@@ -60,6 +60,12 @@ work comes in with `git fetch upstream; git merge upstream/main`, on a branch, t
 | Scripts: dev server, install, update, restore, data steps the owner runs, generators | `scripts/` |
 | Tests, lobes of their own per test file | `test/` (`helpers.ts` sets them up) |
 | The agents' kit: role prompts, skills, context templates | `kit/` (start at `kit/README.md`) |
+| Plania 2: the loop that wakes agents, fencing | `src/runner/loop/` (`act.ts`, `model.ts`, `state.ts`), `assertFence` in `src/mcp/tx.ts` |
+| Plania 2: El motor (the Rust run supervisor) and sealed runs | `motor/`, `src/runner/engine/`, `src/runner/sealed.ts`, `deploy/sealed/Dockerfile` |
+| Plania 2: El mundo, walks, proof clips, simulated users | `src/world/`, `src/mcp/world.ts`, `src/mcp/walks.ts`, `src/mcp/clip.ts`, `src/mcp/simulated.ts` |
+| Plania 2: the four functions, the tender, night missions, Pensarlo mejor | `src/runner/functions.ts`, `src/runner/function-seats.ts`, `src/runner/tender/`, `src/runner/night/`, `src/runner/deliberate/`, `kit/functions/`, `kit/deliberate/` |
+| Plania 2: asking levels, sketches, the new screen and Producto | `src/asking/`, `src/sketches/`, `src/screen/`, `ui/src/pages/pantalla.tsx`, `ui/src/components/pantalla/` |
+| Plania 2: domain events and snapshots | `src/store/domain-events.ts`, `src/store/devva.ts` |
 | Decisions already made | `docs/adr/` |
 
 ## Rules with no exceptions
@@ -116,3 +122,5 @@ work comes in with `git fetch upstream; git merge upstream/main`, on a branch, t
 | What a product repo holds for Plania (nothing) | README "In a product repo" |
 | Plania's own words | [GLOSSARY.md](GLOSSARY.md) |
 | Why things are the way they are | [docs/adr/](docs/adr/README.md) |
+| Plania 2: what it holds, how to switch each part on, its limits | README "Plania 2", [docs/upgrading.md](docs/upgrading.md) "Plania 1 to Plania 2", [docs/plania-2.md](docs/plania-2.md) |
+| Plania 2's parts | [loop](docs/loop.md), [sealed runs](docs/sealed-runs.md), [world](docs/world.md), [functions](docs/functions.md), [sketches](docs/sketches.md), [night shift](docs/night-shift.md), [asking](docs/asking.md), [Pensarlo mejor](docs/deliberate.md), [screen](docs/screen.md), [maintenance](docs/maintenance.md) |

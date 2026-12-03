@@ -1,5 +1,4 @@
 import { retryConsultas } from "../pedidos/consultas.js";
-import { sweepStalledIdeas } from "../runner/stalled.js";
 import type { Db } from "../db/client.js";
 import { ADAPTERS, type AdapterConfig, type AdapterName, type RunTrigger } from "../db/schema.js";
 import { spawn, type SpawnDeps, type SpawnTask } from "../adapters/index.js";
@@ -7,6 +6,7 @@ import { requeueHeld, sweepFailedRuns, sweepStoppedRuns } from "../runner/failed
 import { sweepTouched } from "../runner/touched.js";
 import { COMPANY } from "../runner/limits.js";
 import { sweepAutoAccept } from "../api/auto-accept.js";
+import { sweepLevels } from "../asking/land.js";
 import { sweepModuleReviews } from "../api/module-review.js";
 import { sweepQa } from "../runner/qa.js";
 import { cleanupWorktrees, drainQueue, prewarmQueued, enforceLive, pruneRunLogs, runLogDir, slotReservation, wakeClaude, type RunnerDeps } from "../runner/runner.js";
@@ -19,6 +19,9 @@ import { storeOf, readerOf } from "../store/port.js";
 import type { NewRow } from "../store/types.js";
 import type { Job } from "./index.js";
 import { sweepProbador } from "../captures/probador.js";
+import { nightTick } from "../runner/night/index.js"; // PLA-I3-14
+import { peopleTick } from "../runner/night/people.js"; // PLA-I3-19
+import { isTenderSeat, wakeTender } from "../runner/tender/index.js"; // PLA-I3-19
 
 // PLA-I26: on each agent's cadence, pick Ready work and wake them through their adapter.
 // Stuck agents stay on sweepStuck (src/jobs/stuck.ts). A second wake inside the cadence writes nothing.
@@ -290,6 +293,10 @@ export const listHeartbeatRuns = async (db: Db, filter: { agent?: string; limit?
 export const runHeartbeat = async (db: Db, now = new Date(), deps?: HeartbeatDeps): Promise<Record<string, number>> => {
   // PLA-I29: switches stop live runs first, then queued runs take free slots.
   const stopped = await enforceLive(db, now);
+  // PLA-I3-14: night missions take their next step, before the failed-run sweep could take a mission's ticket.
+  await nightTick(db, now).catch((e) => console.log(`[jobs] heartbeat: night failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`));
+  // PLA-I3-19: simulated users walk the test copy only when the night scheduler reports plan left over after missions.
+  await peopleTick(db, now).catch((e) => console.log(`[jobs] heartbeat: simulated users failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`));
   // PLA-16: a run that failed holding its ticket is retried once (queued here, started by the drain below),
   // or its ticket is handed to the owner after a second failure in a row.
   const failed = await sweepFailedRuns(db);
@@ -299,6 +306,8 @@ export const runHeartbeat = async (db: Db, now = new Date(), deps?: HeartbeatDep
   const held = await requeueHeld(db, now, deps?.runner);
   // PLA-I40-7: deliveries whose tests pass are accepted into the test copy where the project's switch is on.
   const auto = await sweepAutoAccept(db, now).catch((e) => (console.log(`[jobs] heartbeat: auto-accept failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`), { accepted: [] as string[], held: [] }));
+  // PLA-I3-15: under «Solo si falla», Plania's server lands a proven delivery itself (src/asking/land.ts).
+  await sweepLevels(db, now).catch((e) => console.log(`[jobs] heartbeat: levels failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`));
   // PLA-I82-13: a por_modulo initiative whose steps all landed asks the owner for its one module review.
   await sweepModuleReviews(db).catch((e) => console.log(`[jobs] heartbeat: module review failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`));
   // PLA-I46-9: QA passes on code deliveries; a review run it queues starts in the drain below.
@@ -309,8 +318,8 @@ export const runHeartbeat = async (db: Db, now = new Date(), deps?: HeartbeatDep
   const fotos = await sweepProbador(db, now).catch(logged("probador sweep"));
   // PLA-I57-1: a question whose PO was busy gets queued again now that it may be free.
   await retryConsultas(db, now).catch(() => 0);
-  // PLA-I60-4: an idea in a stage nobody has worked on since it got there gets one retry run.
-  const stalled = await sweepStalledIdeas(db, now).catch(() => 0);
+  // PLA-I60-4's stage sweep (sweepStalledIdeas) is gone (PLA-I3-5): the loop's idea-stage rule wants the stage's owner
+  // until it has had a run there, every pass, inside drainQueue's admission below.
   // PLA-58: what each live Taller run really changed joins its ticket's areas, before the drain admits anything.
   const touched = await sweepTouched(db, { git: deps?.runner?.git }).catch(logged("touched sweep"));
   const drained = await drainQueue(db, now, deps?.runner);
@@ -342,7 +351,6 @@ export const runHeartbeat = async (db: Db, now = new Date(), deps?: HeartbeatDep
     handed_to_owner: failed.held,
     freed_after_stop: freed.freed,
     requeued_held: held.requeued,
-    stalled_ideas: stalled,
     qa_opened: qa?.opened ?? 0,
     qa_started: qa?.started ?? 0,
     qa_concluded: qa?.concluded ?? 0,
@@ -356,9 +364,16 @@ export const runHeartbeat = async (db: Db, now = new Date(), deps?: HeartbeatDep
     counts.reserved = 1;
     return counts;
   }
-  const roster = (await readerOf(db).find("agents")).map((a) => ({ slug: a.slug, minutes: a.heartbeatMinutes }));
+  const roster = (await readerOf(db).find("agents")).map((a) => ({ slug: a.slug, minutes: a.heartbeatMinutes, row: a }));
   for (const row of roster) {
     if (row.minutes == null) continue;
+    // PLA-I3-19: a tender seat's cadence is the tender's own schedule: its three jobs decide what the run is asked.
+    if (isTenderSeat(row.row)) {
+      const t = await wakeTender(db, row.row, now, { git: deps?.runner?.git, env: deps?.runner?.env }).catch(() => null);
+      if (t?.kind === "queued") counts.queued += 1;
+      else counts.held += 1;
+      continue;
+    }
     const result = await wakeAgent(db, { agent: row.slug, now, trigger: "cadence" }, deps);
     if (!result.run || result.reason === "coalesced") {
       counts.held += 1;

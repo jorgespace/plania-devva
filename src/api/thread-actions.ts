@@ -23,7 +23,9 @@ import { COMPANY } from "../runner/limits.js";
 import { queueRetro } from "../runner/retro.js";
 import { DEFAULT_START_BRANCH, startBranchOf } from "../runner/start-branch.js";
 import type { ThreadRef } from "../runner/threads.js";
-import { storeOf, readerOf } from "../store/port.js";
+import { emitDomainEvent } from "../store/domain-events.js";
+import { landingCheck } from "../asking/landing-check.js";
+import { storeOf, readerOf, uowOf } from "../store/port.js";
 import { ownerEs } from "../owner.js";
 import { ownerName } from "../owner.js";
 import { defineWords, say } from "../words.js";
@@ -111,7 +113,9 @@ async function record(db: Db, ref: ThreadRef, msg: ThreadMessage, state: ActionS
 const prOf = (msg: ThreadMessage, t: Task): string | null => msg.links.find((l) => l.kind === "pr" && PR.test(l.ref))?.ref ?? (t.prUrl && PR.test(t.prUrl) ? t.prUrl : null);
 
 // PLA-I40-7: who accepts. "screen" is the owner's click; "auto" is the project's switch (src/api/auto-accept.ts).
-export type AcceptBy = "screen" | "auto";
+// PLA-I3-15: "level" is Plania's server under «Solo si falla» (src/asking/land.ts): the same merge, system actor, after
+// the level's check is checked again here (src/asking/landing-check.ts). No MCP tool or agent route reaches this function.
+export type AcceptBy = "screen" | "auto" | "level";
 
 async function merge(db: Db, ref: ThreadRef, msg: ThreadMessage, t: Task, url: string, by: AcceptBy = "screen"): Promise<ActionDone | ActionRefusal> {
   const [, repo, number] = PR.exec(url)!;
@@ -168,14 +172,16 @@ async function merge(db: Db, ref: ThreadRef, msg: ThreadMessage, t: Task, url: s
     if (!sha) return refuse("MERGE_FAILED", w().noMergeCommit, { step: "view" });
     const project = await projectOf(db, t);
     // An automatic accept is the server's write and names the evidence it stood on.
-    const auto = by === "auto";
+    const auto = by !== "screen";
     const [pass] = auto ? await readerOf(db).find("results", { taskId: t.id, verdict: "pass" }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 }) : [];
-    const ctx = auto ? { actor: SYSTEM_ACTOR, system: true, tool: "auto.accept" } : { ...webCtx, tool: "screen.thread_merge" };
-    await writeTx(db, project, ctx, async (_tx, emit) => {
+    const ctx = auto ? { actor: SYSTEM_ACTOR, system: true, tool: by === "level" ? "level.land" : "auto.accept" } : { ...webCtx, tool: "screen.thread_merge" };
+    await writeTx(db, project, ctx, async (tx, emit) => {
       await emit("pr.merged", { id: t.id, key: t.key }, { number: Number(number), url: after.url || view.url, base, merge_sha: sha, by, message_id: msg.id, ...(auto ? { evidence_id: pass?.id ?? null } : {}) });
+      // PLA-I3-3: the accept as a domain event, in the same commit as its pr.merged.
+      await emitDomainEvent(uowOf(tx), { type: "change.accepted", projectId: project.id, taskKey: t.key, payload: { by, pr: Number(number), url: after.url || view.url, merge_sha: sha } });
     });
     await mergedNow(db, project, t, { repo: repo!, number: Number(number), url: after.url || view.url, sha });
-    return record(db, ref, msg, { action: "aceptar", at: new Date().toISOString(), result: { merged: true, pr: url, base, sha, ticket: t.key, ...(auto ? { by: "auto" } : {}) } });
+    return record(db, ref, msg, { action: "aceptar", at: new Date().toISOString(), result: { merged: true, pr: url, base, sha, ticket: t.key, ...(auto ? { by } : {}) } });
   } catch (e) {
     if (e instanceof ToolError && e.code === "RELEASE_MERGE_FAILED") return refuse("MERGE_FAILED", w().mergeFailed, e.detail);
     throw e;
@@ -228,9 +234,15 @@ async function accept(db: Db, msg: ThreadMessage, ref: ThreadRef, by: AcceptBy =
   // PLA-I74-10: a delivery photographed on the wrong page is never accepted, from the card or by the auto switch.
   if (t.probador?.wrong) return refuse("PHOTO_WRONG_PAGE", t.probador.error ?? "");
   const pr = prOf(msg, t);
+  // PLA-I3-15: at the moment of landing, the level's check again: a fixed kind, a stored level the check ignores or a
+  // proof that stopped holding sends the delivery back to the owner's Aceptar.
+  if (by === "level") {
+    const check = await landingCheck(db, await projectOf(db, t), t);
+    if (!check.ok) return refuse("LEVEL_HOLDS", check.hold, { key: t.key, hold: check.hold, ...(check.effective?.ignored ? { ignored: check.effective.ignored } : {}) });
+  }
   if (pr && CODE.has(t.workType ?? "code")) return merge(db, ref, msg, t, pr, by);
   // Only a PR is accepted automatically: a doc or a plan is the owner's to read.
-  if (by === "auto") return refuse("NOT_A_PR", w().notAPr);
+  if (by !== "screen") return refuse("NOT_A_PR", w().notAPr);
   const project = await projectOf(db, t);
   await setTask(db, { project: project.slug, key: t.key, status: "Done", version: t.version } as never, { ...webCtx, tool: "screen.thread_accept" });
   return record(db, ref, msg, { action: "aceptar", at: new Date().toISOString(), result: { ticket: t.key, status: "Done" } });

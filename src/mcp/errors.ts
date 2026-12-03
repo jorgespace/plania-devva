@@ -147,6 +147,7 @@ export const ERRORS = {
   ALREADY_ANSWERED: [409, "the question was answered already (detail: answer, answered_by)"],
   DELEGATION_LIMIT: [409, "delegated answers and Won't do or reopen moves are limited to 10 per hour, and one answer per question"],
   CLAIM_HELD: [409, "another session holds a live lease (detail: owner, lease_until, workspace)"],
+  CLAIM_FENCED: [409, "your lease on this ticket was lost and another session holds it now, so this write was refused and nothing was written (detail: owner, lease_until, fence, your_fence): read the ticket again before doing anything else on it"],
   HANDOFF_HELD: [409, "the ticket was handed to another session; the hold lasts ten minutes (detail: to, until, note)"],
   SEARCH_UNAVAILABLE: [409, "search needs a devva engine and an embedder, and this server has neither configured (PLANIA_SEARCH, SEXTANT_URL); list_tasks search matches words"],
   DOC_EXISTS: [409,"attach_doc without version for a title that exists (detail: doc_id, version): pass version to replace"],
@@ -203,6 +204,15 @@ export const ERRORS = {
   REFERENCE_FILE_TOO_LARGE: [400, "a reference file over 5 MB (detail: max_bytes)"],
   REFERENCE_LIMIT: [409, "the seat already has the most references it may keep (detail: max)"],
   REFERENCE_NOT_FOUND: [404, "no reference with that id on this seat"],
+  // PLA-I3-8 (El mundo, docs/world.md): behaviours, hidden scenarios, the preview and the data copy of a change.
+  WORLD_OFF: [409, "the project does not run with the world on (settings.world.on, the owner's setting); behaviours, scenarios and data copies are not used there"],
+  WORLD_UNAVAILABLE: [409, "the preview or the data copy could not be made, or the change's versions could not be read (detail: reason, hint); nothing was left behind"],
+  VERIFIER_ONLY: [403, "only a verifier run (the QA lane's run, role qa, by its own run token, on this project and ticket) writes hidden scenarios and their results; every other caller is refused"],
+  BEHAVIOUR_NOT_FOUND: [404, "no behaviour with that id on this ticket"],
+  BEHAVIOUR_NOT_APPROVED: [409, "the behaviour is not approved by the owner (detail: state): scenarios are written only from approved behaviours"],
+  SCENARIO_NOT_FOUND: [404, "no hidden scenario with that id in this project"],
+  SCENARIO_WRONG_VERSION: [409, "record_scenario_result: the commit is not the change's version it names (detail: version, expected): old is the commit the change branched from, new the head of the ticket's branch"],
+  SCENARIO_NOT_PROOF: [409, "In review refused: an approved behaviour has no proven hidden scenario, one that failed on the old version and passed on the new (detail: behaviours [{id, text, status}]; never a scenario's steps)"],
   CAMINO_PROVIDER_UNKNOWN: [400, "despliegue: no key can be saved for that service; it is Detected or Manual, or not a service Despliegue knows (detail: provider)"],
   CAMINO_KEY_INVALID: [400, "despliegue: the pasted key has spaces, quotes or a label in it, or is shorter than 8 characters; nothing was saved"],
   CAMINO_KEY_REJECTED: [400, "despliegue: the service refused the key on its read-only test; nothing was saved (detail: status, message: the service's own words)"],
@@ -215,6 +225,20 @@ export const ERRORS = {
   CAMINO_NEEDS_APPROVAL: [409, "Publicar: a migration the release carries destroys or reshapes data and the owner has not approved that exact file (detail: files [{path, sha256, statements}])"],
   CAMINO_RULE_BLOCKS: [409, "Aceptar or Publicar: the branch's rule in Despliegue requires checks that are not green on this PR, on a repo where GitHub cannot enforce it (detail: base, checks)"],
   CAMINO_KEY_STORE: [409, "despliegue: the keychain (or the 0600 file) did not take the key; nothing else changed"],
+  CLIP_INVALID: [400, "record_clip: the clip is not one the owner can watch (detail: reason, frame, hint): no frames, more than 60, a frame missing its old or new side or not a PNG in the change's video folder, a side over 3 MB, a timing outside 100-10000 ms, 30 seconds or more in all, the same picture on both sides in every frame, or the project's world on real data"],
+  CLIP_NOT_PROOF: [409, "record_clip: the cited results are not this behaviour's proof (detail: reason): both must be of one scenario of the behaviour, the old one failing and the new one passing, and each the latest of its version"],
+  // PLA-I3-9 (Tu uso es la ley, docs/world.md "Walks"): the owner's walks through a preview, replayed and repaired by a verifier.
+  WALK_NOT_FOUND: [404, "no walk with that id on this ticket, or the scenario was not made from the owner's walk (use record_scenario_result for a verifier-written one)"],
+  WALK_CLOSED: [409, "the walk is no longer recording (detail: state saved or discarded): events and «Así está bien» apply to a walk being recorded"],
+  WALK_EMPTY: [409, "«Así está bien» on a walk with no steps: nothing was done in the preview yet"],
+  WALK_STEP_INVALID: [400, "a walk step does not fit (detail: step, steps, field): step is an index from 0 within the walk; after is one step {action, role, name, text?} and never a secret field's value"],
+  // PLA-I3-16 («Pensarlo mejor», docs/deliberate.md): drafts, a critic and a judge for a step that cannot be undone.
+  DELIBERATE_BELOW_ALWAYS: [409, "deliberate: the ticket's work is not at «Siempre» (detail: kind, level); only work that always asks the owner may use it"],
+  DELIBERATE_CAP: [409, "deliberate: a cap stops this use before any run starts (detail: cap runs_per_use or uses_per_week, limit, asked or used)"],
+  DELIBERATE_FORBIDDEN: [403, "deliberate: only the owner's screen, or a planner's run on its own ticket, may start a use; a worker, a verifier, another run or an agent token is refused"],
+  DELIBERATE_OPEN: [409, "deliberate: a use is already queued or running on this ticket, or its question still waits for the owner (detail: id)"],
+  // PLA-I3-19: usuarios simulados.
+  SIMULATED_USER_ONLY: [403, "only the live run Plania started for a simulated user, by its own run token, records that walk's result; every other caller is refused"],
 } as const satisfies Record<string, readonly [400 | 403 | 404 | 409, string]>;
 
 export type ErrorCode = keyof typeof ERRORS;

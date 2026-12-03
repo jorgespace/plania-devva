@@ -54,6 +54,11 @@ export const LIMITS_WORDS = defineWords({
         lead: "Cuando pruebas una habilidad en una entrega pasada, el agente trabaja en una copia aparte que se borra al terminar. No toca el plan, no guarda ni sube cambios y no toca la rama ni la propuesta de esa entrega.",
         extra: "Además de todo lo anterior, cuando pruebas una habilidad.",
       },
+      borrador: {
+        title: "Un borrador no toca nada de verdad",
+        lead: "Cuando pides borradores de una idea, cada agente arma una versión desechable en su propia copia. No usa Plania, no lee claves ni toca tus datos, y nada de lo que hace se guarda en el código ni se publica.",
+        extra: "Además de todo lo anterior y de lo de una prueba, cuando arma un borrador.",
+      },
       "plania-self": {
         title: "Quien trabaja en Plania no toca el Plania que está corriendo",
         lead: "Cuando el proyecto es Plania mismo, el agente trabaja en su propia copia y nunca se conecta a la base de datos del Plania que usas, ni aplica migraciones, ni reinicia Plania: eso lo haces tú.",
@@ -89,6 +94,8 @@ export const LIMITS_WORDS = defineWords({
       "git-sync": "Traer cambios de GitHub o crear ramas y copias.",
       "plan-writes": "Escribir en el plan: preguntas, tareas, documentos o imágenes.",
       "plania-in-trial": "Usar Plania mientras prueba una habilidad.",
+      "read-keys": "Leer claves: archivos de configuración secreta o las variables del sistema.",
+      "real-data": "Tocar datos de verdad: conectarse a una base de datos o aplicarle migraciones.",
       "live-database": "Conectarse a la base de datos del Plania que estás usando.",
       "apply-migrations": "Aplicar migraciones a una base de datos.",
       "restart-live": "Reiniciar el Plania que estás usando.",
@@ -204,6 +211,11 @@ export const LIMITS_WORDS = defineWords({
         lead: "When you try a skill on a past delivery, the agent works in a separate copy that is deleted when it ends. It does not touch the plan, does not save or push changes and does not touch that delivery's branch or proposal.",
         extra: "On top of all the above, when you try a skill.",
       },
+      borrador: {
+        title: "A draft touches nothing real",
+        lead: "When you ask for drafts of an idea, each agent builds a throwaway version in its own copy. It does not use Plania, reads no keys and touches none of your data, and nothing it does is saved to the code or published.",
+        extra: "On top of all the above and a trial's limits, when it builds a draft.",
+      },
       "plania-self": {
         title: "Whoever works on Plania does not touch the Plania that is running",
         lead: "When the project is Plania itself, the agent works in its own copy and never connects to the database of the Plania you use, applies migrations or restarts Plania: you do that.",
@@ -238,6 +250,8 @@ export const LIMITS_WORDS = defineWords({
       "git-sync": "Fetch changes from GitHub or create branches and copies.",
       "plan-writes": "Write to the plan: questions, tasks, documents or images.",
       "plania-in-trial": "Use Plania while it tries a skill.",
+      "read-keys": "Read keys: secret settings files or the system's variables.",
+      "real-data": "Touch real data: connect to a database or apply migrations to it.",
       "live-database": "Connect to the database of the Plania you are using.",
       "apply-migrations": "Apply migrations to a database.",
       "restart-live": "Restart the Plania you are using.",

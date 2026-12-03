@@ -27,6 +27,10 @@ kit/
     <slug>/
       SKILL.md               the skill: frontmatter, then the body
       <other>.md             detail the body points to, read only when needed
+  functions/
+    functions.json           the four functions (PLA-I3-12, docs/functions.md): role each runs as, roles it replaces,
+                             skills, and the Plania tools its run is offered
+    <function>.md            the function's prompt: planner, worker, verifier, tender
   teams/
     <slug>.json              a factory team (PLA-I71-6, ADR 0007): seats by role, who reports to whom, skills, motor
   reflector/
@@ -41,6 +45,9 @@ kit/
 Roles are the runner's names: `product-owner`, `research`, `artist`, `taller`, `qa`, `seguridad`,
 `asistente`, `copy`, `marketing`, `data`. A role with an empty list in `kits.json` carries no skill
 yet, on purpose.
+
+A project whose owner chose the four functions (`settings.crew` = `functions`) runs `planner`, `worker`, `verifier`
+and `tender` instead: their prompts and skills come from `functions/`, never from `roles/` or `kits.json`.
 
 ## What a skill is
 
@@ -108,7 +115,10 @@ A skill is kept because runs with it end better than runs without it, on the cas
 6. **Decide.** Keep it when the failure appears without the skill and not with it. If both arms end
    the same, the skill is not earning its place in the context: do not add it.
 
-Until the replay set exists, do this by hand on a scratch copy of the project, never on the live plan.
+For a change to a role prompt or a skill, `pnpm kit-trial --change <ref>` does this on the replay set's prompt cases:
+ten runs with and ten without, proven only at 10 of 10 with and at most 4 of 10 without. It changes nothing here and
+merges nothing (docs/maintenance.md). Run it after a model upgrade, once a quarter, and before merging a change a case
+exercises. Otherwise, do this by hand on a scratch copy of the project, never on the live plan.
 
 ## Checking the files
 

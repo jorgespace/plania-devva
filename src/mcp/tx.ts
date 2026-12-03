@@ -2,10 +2,10 @@ import type { Db } from "../db/client.js";
 import type * as schema from "../db/schema.js";
 import type { Actor, Project } from "../db/schema.js";
 import { bus, type PlaniaEvent } from "../events.js";
-import { onWriteEvent } from "../runner/events.js";
 import { storeOf, uowOf } from "../store/port.js";
-import { RequestIdReused } from "../store/types.js";
+import { gt, RequestIdReused, type UnitOfWork } from "../store/types.js";
 import { ToolError } from "./errors.js";
+import { loopWaits, nudgeLoop } from "../runner/loop/act.js";
 
 // A Db or an open transaction. Reads that run inside writeTx must use the transaction.
 export type Q = Db;
@@ -15,7 +15,9 @@ export type Q = Db;
 // verbose: writes return the full task besides the compact {key, status, version, changed} reply.
 // system: a poller acting on GitHub or deploy data (moves In review → Merged → Released).
 // An app-repo code ticket still needs a scan pass before Merged.
-export type Ctx = { actor: Actor; human?: boolean; system?: boolean; requestId?: string; tool?: string; verbose?: boolean; tokenId?: string; runSession?: string };
+// noNudge (PLA-I3-5): the first write of a step made of two, whose middle state the loop must not act on; the second
+// write nudges the pass.
+export type Ctx = { actor: Actor; human?: boolean; system?: boolean; requestId?: string; tool?: string; verbose?: boolean; tokenId?: string; runSession?: string; noNudge?: boolean };
 
 
 export const WEB_ACTOR: Actor = { agent: "owner", session_id: "web", machine: "screen" };
@@ -53,6 +55,8 @@ export async function writeTx<T>(
       : { type: type.startsWith("decision.") ? "decision" : "project", project: project.slug };
     changes.set(JSON.stringify(change), change);
   };
+  // PLA-I3-5: the event types this write emitted; after it commits, one of the loop's types nudges a pass.
+  const emitted = new Set<string>();
   let result: T;
   const asked = performance.now();
   let lockedAt = 0;
@@ -61,9 +65,15 @@ export async function writeTx<T>(
     result = await storeOf(db).write(project.id, { requestId: ctx.requestId, tool: ctx.tool }, async (uow) => {
       lockedAt = performance.now();
       const tx = uow.sql;
-      for (const key of await reapExpiredLeases(tx, project.id, project.slug)) touched("claim.expired", key);
+      for (const key of await reapExpiredLeases(tx, project.id, project.slug)) {
+        touched("claim.expired", key);
+        emitted.add("claim.expired");
+      }
       const emit: Emit = async (type, task, payload = {}, actor = ctx.actor) => {
+        // PLA-I3-5: fencing. A session that lost its lease on this ticket to another session is refused (CLAIM_FENCED).
+        if (task && actor === ctx.actor && !ctx.human && !ctx.system) await assertFence(uow, task.id, ctx.actor.session_id);
         touched(type, task?.key ?? null);
+        emitted.add(type);
         await uow.insert("events", {
           projectId: project.id,
           taskId: task?.id ?? null,
@@ -73,8 +83,6 @@ export async function writeTx<T>(
           tokenId: actor === ctx.actor ? (ctx.tokenId ?? null) : null,
           payload,
         });
-        // PLA-I31-1: an event that should wake a role queues it in this same transaction.
-        await onWriteEvent(tx, project, type, task, payload, process.env, actor);
       };
       return fn(tx, emit);
     });
@@ -93,7 +101,46 @@ export async function writeTx<T>(
     if (waitMs > SLOW_WRITE_MS || holdMs > SLOW_WRITE_MS) console.log(`[write] ${ctx.tool ?? "write"} on ${project.slug}: waited ${Math.round(waitMs / 100) / 10}s, held ${Math.round(holdMs / 100) / 10}s`);
   }
   for (const change of changes.values()) bus.publish(change);
+  // PLA-I3-5: the event-to-wake hook that ran here is gone. A write whose events change what the plan wants nudges one
+  // loop pass, now that it committed; the pass reads the state, so a nudge that is lost costs one timer pass, not a run.
+  // Never from inside another write (a caller that handed writeTx an open write's handle).
+  // PLA-I3-20: the writer does not wait for that pass (writers share one pending pass, nudgeLoop); tests do (loopWaits).
+  if (emitted.size && !ctx.noNudge && !insideWrite(db)) {
+    const pass = nudgeLoop(db, emitted);
+    if (loopWaits()) await pass;
+  }
   return result;
+}
+
+const insideWrite = (db: Db): boolean => {
+  try {
+    uowOf(db);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// PLA-I3-5: fencing. Every claim that gives a ticket to a new session bumps tasks.fence and records the value in its
+// claim.acquired event. A write by a session that held the ticket, never gave it up itself (no release, no handoff, no status move
+// of its own since), and whose fence is older than the ticket's while another session holds a live lease, lost its
+// lease and was taken over: it is refused. A session that holds its live claim writes exactly as before; so does any
+// session that never claimed the ticket, or that let it go itself.
+export async function assertFence(uow: UnitOfWork, taskId: string, sessionId: string | undefined): Promise<void> {
+  if (!sessionId) return;
+  const t = await uow.get("tasks", { id: taskId });
+  if (!t || !t.owner || !t.leaseUntil || t.leaseUntil.getTime() <= uow.now.getTime()) return;
+  if (t.owner.session_id === sessionId) return;
+  const claims = await uow.find("events", { taskId, type: "claim.acquired" }, { orderBy: [{ column: "id", desc: true }] });
+  const mine = claims.find((e) => e.actor?.session_id === sessionId);
+  if (!mine) return;
+  const since = await uow.find("events", { taskId, type: ["claim.released", "claim.handoff", "task.status"], id: gt(mine.id) });
+  if (since.some((e) => e.actor?.session_id === sessionId)) return;
+  const fence = t.fence ?? 0;
+  const yours = typeof mine.payload?.fence === "number" ? mine.payload.fence : null;
+  // A claim from before fencing carries no number: the claim order says the same.
+  const lost = yours !== null ? yours < fence : claims[0]!.id !== mine.id;
+  if (lost) throw new ToolError("CLAIM_FENCED", { owner: t.owner, lease_until: iso(t.leaseUntil), fence, your_fence: yours });
 }
 
 // PLA-I60-6: how long writes wait for the global write lock and hold it, over the last 2 000 writes. The load test
@@ -125,8 +172,8 @@ export const resetWriteLockStats = (): void => {
 // afterwards clears the owner (In progress goes back to Ready) and logs claim.expired. The leases
 // job runs an empty writeTx on projects with an expired lease, so this fires within a minute even
 // when nobody writes. The workspace stays, so whoever claims next knows where the code is.
-// PLA-16: with the project's slug, claim.expired goes through the event hook like an emitted event, so a
-// runner run's ticket that falls back to Ready wakes its role again.
+// PLA-16: a runner run's ticket that falls back to Ready is wanted again by the loop (PLA-I3-5: the Ready rules read
+// the state; claim.expired nudges a pass). slug is kept for callers; it no longer changes anything here.
 // It runs inside the serialized write, so the rows it reads cannot change before it updates them.
 export async function reapExpiredLeases(tx: Q, projectId: string, slug?: string): Promise<string[]> {
   const uow = uowOf(tx);
@@ -153,7 +200,6 @@ export async function reapExpiredLeases(tx: Q, projectId: string, slug?: string)
   for (const r of expired) {
     const payload = { owner: r.owner, from: r.from, to: r.to, lease_until: iso(r.lease_until) };
     await uow.insert("events", { projectId, taskId: r.id, taskKey: r.key, type: "claim.expired", actor: SYSTEM_ACTOR, payload });
-    if (slug) await onWriteEvent(tx, { id: projectId, slug }, "claim.expired", { id: r.id, key: r.key }, payload);
   }
   return expired.map((r) => r.key);
 }

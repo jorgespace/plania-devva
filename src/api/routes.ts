@@ -58,6 +58,14 @@ import { releaseRoutes } from "./release.js";
 import { limitsRoutes } from "./limits.js";
 import { selfMigrationRoutes } from "./self-migrations.js";
 import { qaRoutes } from "./qa.js";
+import { worldRoutes } from "./world.js";
+import { askingRoutes } from "./asking.js";
+import { sketchRoutes } from "./sketches.js";
+import { nightRoutes } from "./night.js"; // PLA-I3-14
+import { simulatedRoutes } from "./simulated.js"; // PLA-I3-19
+import { walkRoutes } from "./walks.js";
+import { pensarloRoutes } from "./pensarlo.js";
+import { screenRoutes } from "./screen.js";
 import { briefApi } from "./brief.js";
 import { scoreboardRoutes } from "./scoreboard.js";
 import { isOwnerAgent } from "../owner.js";
@@ -216,6 +224,8 @@ api.route("/company", oficioRefRoutes);
 // PLA-I66-3: the Marca door's writes (src/api/marca.ts), cookie only, the same way.
 api.route("/company", marcaRoutes);
 api.route("/company", companyRoutes);
+// PLA-I3-17: the owner's new screen and «Parar todo» (src/api/screen.ts), cookie only, the same way.
+api.route("/screen", screenRoutes);
 // PLA-I32-3: the threads, the same way (src/api/threads.ts).
 api.route("/threads", threadRoutes);
 
@@ -827,6 +837,20 @@ api.route("/limits", limitsRoutes());
 api.route("/projects", selfMigrationRoutes);
 // PLA-I46-9: a delivery's QA evidence and the PO's check list (src/api/qa.ts).
 api.route("/projects", qaRoutes);
+// PLA-I3-8: a ticket's behaviours and hidden scenarios, for the owner (src/api/world.ts).
+api.route("/projects", worldRoutes);
+// PLA-I3-15: «Cuándo me pregunta», the levels per kind of work, the sample and the day's reel (src/api/asking.ts).
+api.route("/projects", askingRoutes);
+// PLA-I3-13: «Tres borradores», a sketch round for an idea and «Qué va a pasar» (src/api/sketches.ts).
+api.route("/projects", sketchRoutes);
+// PLA-I3-14: El turno de noche, the missions and the week's share (src/api/night.ts).
+api.route("/projects", nightRoutes);
+// PLA-I3-19: the owner's simulated users (src/api/simulated.ts).
+api.route("/projects", simulatedRoutes);
+// PLA-I3-9: the owner's walks through a preview, «Así está bien» (src/api/walks.ts).
+api.route("/projects", walkRoutes);
+// PLA-I3-16: «Pensarlo mejor», drafts, a critic and a judge for a step that cannot be undone (src/api/pensarlo.ts).
+api.route("/projects", pensarloRoutes);
 // PLA-I41-6: the Morning brief (spec §7.3).
 api.route("/brief", briefApi);
 // AUDIT-5: the quality scoreboard, read from what Plania already stores (src/api/scoreboard.ts).

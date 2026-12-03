@@ -27,6 +27,7 @@ Plania keeps all of its data in devva. This folder runs the engine. The server d
 |---|---|
 | `<prefix>_log` | One record per committed write: the changes it made. This is the source of truth. |
 | `<prefix>_ent` | One record per row, bucketed by project. A projection of the log: each commit is applied to it, and one record (`~mark`) says how far it has got. |
+| `<prefix>_snap` | Snapshots of the in-memory state as of one commit, so start-up replays only the commits after the newest. Optional: a store without it replays the whole log. See [ADR 0010](../../docs/adr/0010-one-serialized-writer.md). |
 
 `PLANIA_DEVVA_PREFIX` sets the prefix (default `plania`). Give every store its own: the service, a dev
 server and a test run must not share lobes.
@@ -37,6 +38,10 @@ log; it either lands whole or not at all, and a second writer racing for the sam
 
 At start plania applies to `<prefix>_ent` only the commits past its watermark. `PLANIA_DEVVA_VERIFY=1`
 compares the whole projection instead; the nightly backup does the same comparison once a day.
+
+Memory starts from the newest snapshot in `<prefix>_snap` when the log's commit at its seq is the one it was taken
+after, and replays the commits after it; otherwise, and with `PLANIA_DEVVA_VERIFY=1`, from the whole log. A snapshot
+is taken every `PLANIA_DEVVA_SNAPSHOT_EVERY` commits (default 1000), inside the write queue.
 
 Use an engine build that has the fix for updates lost across a restart (`69c72d8`; the image built from
 `jl/dev01-integration-2` at `9924766` has it). On an older build the projection can fall behind after an

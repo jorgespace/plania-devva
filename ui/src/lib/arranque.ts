@@ -65,6 +65,22 @@ export const ARRANQUE_WORDS = defineWords({
         por: "La prueba ya no existe",
         arregla: "Se borró antes de arrancar: vuelve a pulsar «Probar» en la habilidad.",
       },
+      "no such sketch": {
+        por: "El borrador ya no existe",
+        arregla: "Se borró antes de arrancar: vuelve a pedir los borradores.",
+      },
+      "sketch branch": {
+        por: "No pudo preparar la rama del borrador",
+        arregla: "Revisa el repositorio en la máquina y vuelve a pedir los borradores.",
+      },
+      "sketch copy": {
+        por: "No pudo preparar la copia del borrador",
+        arregla: "Revisa el repositorio en la máquina y vuelve a pedir los borradores.",
+      },
+      "the tool list could not be read": {
+        por: "No pudo leer la lista de herramientas",
+        arregla: "Plania no respondió al arrancar: vuelve a intentarlo.",
+      },
       "trial base": {
         por: "No se encontró la entrega para la prueba",
         arregla: "La entrega ya no tiene su commit: elige otra entrega para probar.",
@@ -138,6 +154,22 @@ export const ARRANQUE_WORDS = defineWords({
       "no such trial": {
         por: "The trial no longer exists",
         arregla: "It was removed before it started: press Try on the skill again.",
+      },
+      "no such sketch": {
+        por: "The sketch no longer exists",
+        arregla: "It was removed before it started: ask for the sketches again.",
+      },
+      "sketch branch": {
+        por: "It could not prepare the sketch's branch",
+        arregla: "Check the repository on the machine and ask for the sketches again.",
+      },
+      "sketch copy": {
+        por: "It could not prepare the sketch's copy",
+        arregla: "Check the repository on the machine and ask for the sketches again.",
+      },
+      "the tool list could not be read": {
+        por: "It could not read the list of tools",
+        arregla: "Plania did not answer while it was starting: try again.",
       },
       "trial base": {
         por: "The delivery for the trial was not found",

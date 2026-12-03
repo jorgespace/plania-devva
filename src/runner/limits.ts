@@ -9,6 +9,7 @@ import type { AgentRun, PlanReading, RunnerSettings } from "../db/schema.js";
 import type { Q } from "../mcp/tx.js";
 import { storeOf, readerOf, uowOf } from "../store/port.js";
 import type { UnitOfWork } from "../store/types.js";
+import { functionDef } from "./functions.js";
 
 // ---- Writes from a handle
 
@@ -56,6 +57,9 @@ export const isRunnerRole = (v: string | null | undefined): v is RunnerRole => !
 export function roleOf(agent: { slug: string; role: string; capabilities: string[]; roleTemplate?: string | null; role_template?: string | null }): RunnerRole | null {
   const template = agent.roleTemplate ?? agent.role_template ?? null;
   if (isRunnerRole(template)) return template;
+  // PLA-I3-12: a function seat runs with the mechanics of the role kit/functions/functions.json names (runs_as).
+  const fn = functionDef(template);
+  if (fn) return isRunnerRole(fn.runs_as) ? fn.runs_as : null;
   const caps = new Set(agent.capabilities);
   if (agent.role === "product-owner" || agent.slug.startsWith("po-")) return "product-owner";
   if (agent.slug === "asistente" || agent.role === "chief-of-staff") return "asistente";

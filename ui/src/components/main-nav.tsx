@@ -1,13 +1,14 @@
 // PLA-I30-2: the nav is Inicio (the logo) · Compañía · Bandeja · Máquina (PLA-I63-5: Brief moved into Compañía). On the machine the three sit in
 // the header; on a phone they move to a bottom tab bar, so the header never overflows at 390 px.
 // Presentational: the counts come in as props (test/compania-ui.test.ts renders it).
-import { BuildingIcon, CpuIcon, InboxIcon } from "lucide-react";
+import { BuildingIcon, CpuIcon, HandIcon, InboxIcon, PackageIcon, SendIcon } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Link, NavLink } from "react-router";
 import { motionTokens } from "@/components/arc/lib/motion-tokens";
 import { Cifra } from "@/components/home/cifra";
 import { PlaniaMark } from "@/components/plania-mark";
 import { navItems } from "@/lib/compania";
+import type { screenNav } from "@/lib/pantalla";
 import { words } from "@/lib/i18n";
 import { SHELL } from "@/lib/shell-words";
 import { cn } from "@/lib/utils";
@@ -63,8 +64,8 @@ export const HeaderNav = ({ counts }: { counts: NavCounts }) => (
           to={to}
           className={({ isActive }) =>
             cn(
-              "inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition hover:text-foreground",
-              isActive ? "bg-foreground text-background" : "text-muted-foreground",
+              "inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition",
+              isActive ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
             )
           }
         >
@@ -101,6 +102,54 @@ export const TabBar = ({ counts }: { counts: NavCounts }) => (
                   <Badge to={to} counts={counts} />
                 </span>
               </span>
+              {label}
+            </NavLink>
+          </li>
+        );
+      })}
+    </ul>
+  </nav>
+);
+
+// ---- PLA-I3-17: the new screen's nav (lib/pantalla screenNav): Te toca, Pedir, Producto and Compañía one click away. Inicio stays the logo.
+// Shown only with the setting on; HeaderNav and TabBar above stay exactly as they were for Compañía.
+const SCREEN_ICON: Record<string, typeof InboxIcon> = { teToca: HandIcon, pedir: SendIcon, producto: PackageIcon, compania: BuildingIcon };
+type ScreenItems = NonNullable<ReturnType<typeof screenNav>>;
+
+export const ScreenHeaderNav = ({ items }: { items: ScreenItems }) => (
+  <nav aria-label={words(SHELL).navMain} className="hidden items-center gap-1 sm:flex" data-nav="header" data-screen-nav>
+    {items.map(({ to, label, place }) => {
+      const Icon = SCREEN_ICON[place]!;
+      return (
+        <NavLink
+          key={to}
+          to={to}
+          end={to === "/"}
+          className={({ isActive }) =>
+            cn("inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition", isActive ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")
+          }
+        >
+          <Icon className="size-4" aria-hidden />
+          {label}
+        </NavLink>
+      );
+    })}
+  </nav>
+);
+
+export const ScreenTabBar = ({ items }: { items: ScreenItems }) => (
+  <nav aria-label={words(SHELL).navMain} data-nav="tabs" data-screen-nav className="fixed inset-x-0 bottom-0 z-20 border-t bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden">
+    <ul className="grid grid-cols-4">
+      {items.map(({ to, label, place }) => {
+        const Icon = SCREEN_ICON[place]!;
+        return (
+          <li key={to}>
+            <NavLink
+              to={to}
+              end={to === "/"}
+              className={({ isActive }) => cn("flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium", isActive ? "text-foreground" : "text-muted-foreground")}
+            >
+              <Icon className="size-5" aria-hidden />
               {label}
             </NavLink>
           </li>

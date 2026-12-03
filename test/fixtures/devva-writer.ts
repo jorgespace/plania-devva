@@ -12,4 +12,6 @@ for (let i = 1; i <= Number(count); i++) {
   });
   console.log(`ACK ${start + i}`);
 }
+// PLA-I3-3: let a snapshot queued after the last write run before closing.
+await store.idle();
 store.close();

@@ -95,7 +95,8 @@ async function retry(db: Db, p: Project, agent: Agent, row: Held): Promise<boole
 }
 
 async function hold(db: Db, p: Project, agent: Agent, row: Held): Promise<boolean> {
-  const freed = await writeTx(db, p, ctx(), (tx, emit) => free(tx, emit, row, "run failed twice"));
+  // PLA-I3-5: freed and Blocked are two writes; the loop must not queue the agent on the Ready ticket in between.
+  const freed = await writeTx(db, p, { ...ctx(), noNudge: true }, (tx, emit) => free(tx, emit, row, "run failed twice"));
   if (!freed) return false;
   try {
     await setTask(
@@ -126,7 +127,10 @@ async function hold(db: Db, p: Project, agent: Agent, row: Held): Promise<boolea
 async function heldByRuns(db: Db, status: "fail" | "stopped"): Promise<(Held & { stop_reason: string | null; run: AgentRun })[]> {
   const r = readerOf(db);
   const pairs: { t: Task; run: AgentRun }[] = [];
+  // PLA-I3-14: a ticket a night mission is working is the mission's: its next run takes it (src/runner/night/).
+  const inMission = new Set((await r.find("nightMissions", { state: ["working", "verifying"] })).map((m) => m.taskId));
   for (const t of await r.find("tasks", { kind: "ticket", status: ST.inProgress })) {
+    if (inMission.has(t.id)) continue;
     for (const run of await r.find("agentRuns", { projectId: t.projectId, taskKey: t.key, status })) {
       if (sessionsOf(run.id).includes(t.owner?.session_id ?? "")) pairs.push({ t, run });
     }
@@ -217,7 +221,7 @@ export async function requeueHeld(db: Db, now = new Date(), deps: RunnerDeps = {
   // Each Ready, free, unblocked ticket with its newest run of any status; a queued or running one is not held.
   // PLA-48: an open idea too (Darle forma, a stage's Research or Artist, «Constrúyelo»): its wake can be dropped
   // the same way, most often by a deploy restarting the server while it waited out the PO's rest. Nothing else
-  // queues it again: wakePoIfWaiting only takes ideas that never had a run.
+  // queues it again: the loop's idea-stage rule is answered by the dropped run's turn (PLA-I3-5).
   // The window is the wall clock's, as it was in SQL, not the tick's now.
   const r = readerOf(db);
   const since = Date.now() - HELD_DAYS * 86_400_000;

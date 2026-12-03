@@ -9,15 +9,25 @@
 import type { Agent, AgentRun, RunLane, RunTrigger } from "../db/schema.js";
 import type { Q } from "../mcp/tx.js";
 import { readerOf } from "../store/port.js";
-import { writeVia } from "./limits.js";
+import { roleOf, writeVia } from "./limits.js";
+import { functionOf } from "./functions.js";
+import { crewSeatFor } from "./function-seats.js";
 
 export const ACTIVE_STATUSES = ["queued", "starting", "running"] as const;
 export const LIVE_STATUSES = ["starting", "running"] as const;
 const REASON_MAX = 2000;
 
 // PLA-I67-6: trial:<id> is a skill trial (src/runner/trial.ts); it has no task key.
-export const workKeyOf = (taskKey: string | null | undefined, consultaId?: string | null, trialId?: string | null): string =>
-  trialId ? `trial:${trialId}` : consultaId ? `consulta:${consultaId}` : taskKey ? `task:${taskKey}` : "general";
+// PLA-I3-13: sketch:<id> is a «Borrador» of a sketch round (src/sketches/); it has no task key either.
+// PLA-I3-19: simuser:<id> is a simulated user's walk of the test copy (src/runner/night/people.ts); no task key either.
+export const workKeyOf = (taskKey: string | null | undefined, consultaId?: string | null, trialId?: string | null, sketchId?: string | null, simulatedUserId?: string | null): string =>
+  simulatedUserId ? `${SIMULATED_PREFIX}${simulatedUserId}` : sketchId ? `sketch:${sketchId}` : trialId ? `trial:${trialId}` : consultaId ? `consulta:${consultaId}` : taskKey ? `task:${taskKey}` : "general";
+
+export const SIMULATED_PREFIX = "simuser:";
+/** PLA-I3-19: the simulated user a run walks for, or null when it is not such a run. */
+export const simulatedUserOfRun = (run: Pick<AgentRun, "workKey">): string | null => (run.workKey.startsWith(SIMULATED_PREFIX) ? run.workKey.slice(SIMULATED_PREFIX.length) : null);
+
+export const sketchIdOfRun = (run: Pick<AgentRun, "workKey">): string | null => (run.workKey.startsWith("sketch:") ? run.workKey.slice("sketch:".length) : null);
 
 export const consultaIdOfRun = (run: Pick<AgentRun, "workKey">): string | null => (run.workKey.startsWith("consulta:") ? run.workKey.slice("consulta:".length) : null);
 
@@ -28,6 +38,10 @@ export type RunInsert = {
   taskKey: string | null;
   consultaId?: string | null;
   trialId?: string | null;
+  // PLA-I3-13: a sketch's run: lane sketch, work key sketch:<id>.
+  sketchId?: string | null;
+  // PLA-I3-19: a simulated user's walk: lane work, work key simuser:<id>.
+  simulatedUserId?: string | null;
   trigger: RunTrigger;
   reason?: string | null;
   // Display text for the queued row (the screen shows it); never read for meaning.
@@ -50,20 +64,38 @@ const lastChars = (s: string): string => {
 // Insert a queued run, or coalesce into the active run on the same work key. Inside the caller's write when it is in
 // one; otherwise a write of its own under the run's project.
 export async function insertRun(tx: Q, input: RunInsert): Promise<RunInserted> {
-  const lane: RunLane = input.consultaId ? "consulta" : "work";
-  const workKey = workKeyOf(input.taskKey, input.consultaId, input.trialId);
+  const lane: RunLane = input.sketchId ? "sketch" : input.consultaId ? "consulta" : "work";
+  const workKey = workKeyOf(input.taskKey, input.consultaId, input.trialId, input.sketchId, input.simulatedUserId);
   const reason = input.reason?.trim() ? input.reason.trim().slice(0, REASON_MAX) : null;
   const out = await writeVia(
     tx,
     async (uow): Promise<RunInserted> => {
+      // PLA-I3-12: in a project on the four functions, work queued for one of the ten roles' seats goes to the function
+      // that replaces it (the screen's buttons, the brief, consultas and the QA lane alike), so no run of the ten roles
+      // is queued there. A seat's cadence wake is upkeep and goes to the tender. A skill trial stays on the seat it tries.
+      // On the ten roles nothing changes.
+      let agentId = input.agent.id;
+      let role = input.role;
+      let fn: string | null = null;
+      const row = await uow.get("agents", { id: input.agent.id });
+      if (row) {
+        const project = input.trialId ? null : await uow.get("projects", { id: input.project.id });
+        const seat = project ? await crewSeatFor(uow, row, project, input.trigger === "cadence") : row;
+        if (seat.id !== row.id) {
+          agentId = seat.id;
+          role = roleOf(seat) ?? role;
+        }
+        fn = functionOf(seat);
+      }
       // The partial unique rule, checked by hand: the read and the insert below are one serialized write.
-      const [existing] = await uow.find("agentRuns", { agentId: input.agent.id, projectId: input.project.id, workKey, status: [...ACTIVE_STATUSES] }, { limit: 1 });
+      const [existing] = await uow.find("agentRuns", { agentId, projectId: input.project.id, workKey, status: [...ACTIVE_STATUSES] }, { limit: 1 });
       if (!existing) {
         const run = await uow.insert("agentRuns", {
-          agentId: input.agent.id,
+          agentId,
           projectId: input.project.id,
           taskKey: input.taskKey,
-          role: input.role,
+          role,
+          function: fn,
           status: "queued",
           summary: input.summary.slice(0, 500),
           queuedAt: input.queuedAt ?? uow.now,

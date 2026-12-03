@@ -40,6 +40,7 @@ import { NO_DISPONIBLE, supported } from "../lib/system-support.js";
 import { readerOf } from "../store/port.js";
 import { notNull, type NewRow } from "../store/types.js";
 import { enqueueWake, serviceAgent } from "./events.js";
+import { judgeRefusal } from "../world/records.js";
 import { loadSettings, writeVia } from "./limits.js";
 import { modelFor, type QaSettings } from "./qa-settings.js";
 import { oneLine, queueRetro } from "./retro.js";
@@ -72,6 +73,7 @@ export const QA_WORDS = defineWords({
     noCommit: "No se pudo leer el commit de la entrega",
     behindPr: (commit: string) => `La copia de trabajo no llega al commit del PR (${commit})`,
     noReport: "QA terminó sin su informe",
+    notJudge: "La revisión la hizo quien construyó la entrega o alguien que no comprueba, y no cuenta",
     reviewFailed: (why: string) => `La revisión falló (${why})`,
     failCount: (fail: number, total: number) => `: ${fail} de ${total} fallan`,
     timedOut: ": no terminó a tiempo",
@@ -122,6 +124,7 @@ export const QA_WORDS = defineWords({
     noCommit: "Could not read the delivery's commit",
     behindPr: (commit: string) => `The working copy does not reach the PR's commit (${commit})`,
     noReport: "QA ended without its report",
+    notJudge: "The review was made by whoever built the delivery or by someone who does not check, and it does not count",
     reviewFailed: (why: string) => `The review failed (${why})`,
     failCount: (fail: number, total: number) => `: ${fail} of ${total} fail`,
     timedOut: ": did not finish in time",
@@ -707,6 +710,12 @@ async function driveReview(db: Db, lane: QaLane, p: Project, t: Task, qa: Agent,
     // A hold (usage, a switch, the cap) dropped or stopped it: wait, and queue it again once it would start.
     await setLane(db, lane, () => ({ runId: null, hold: cut(run.summary, 300) }));
     return "held";
+  }
+  // PLA-I3-12: a verdict counts only from a run that may judge this change: a verifier (never a worker, whatever
+  // queued it), and never the run that holds the ticket. Anything else ends the lane without a verdict.
+  if (run.status === "ok" && judgeRefusal(run, (await readerOf(db).get("tasks", { id: t.id })) ?? t)) {
+    await endLane(db, lane, "error", say(QA_WORDS).notJudge);
+    return "concluded";
   }
   const items = (await poChecksOf(db, t.id)).map((c) => c.n);
   const text = resultTextOf(run.logPath ? (deps.readLog ?? defaultReadLog)(run.logPath) : null);

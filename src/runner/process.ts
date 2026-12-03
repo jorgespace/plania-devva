@@ -160,9 +160,12 @@ const isAlive = (pid: number): boolean => {
   }
 };
 
-type Tail = { pid: number | null; logPath: string; exitPath: string; timeoutMs: number; graceMs: number; pollMs?: number; onStdout?: (chunk: string) => void; kill?: KillFn; alive?: (pid: number) => boolean };
+// PLA-I3-6: stopVia replaces the signal chain when another process owns the run (El motor: it asks, then kills the
+// tree itself). An exit file's stopped_by (the motor writes it) fills stoppedBy when this side did not stop the run;
+// "budget:time" counts as a timeout.
+export type Tail = { pid: number | null; logPath: string; exitPath: string; timeoutMs: number; graceMs: number; pollMs?: number; onStdout?: (chunk: string) => void; kill?: KillFn; alive?: (pid: number) => boolean; stopVia?: (reason: string) => void };
 
-function follow(t: Tail): Supervised {
+export function follow(t: Tail): Supervised {
   const killFn = t.kill ?? defaultKill;
   const alive = t.alive ?? isAlive;
   const timers: NodeJS.Timeout[] = [];
@@ -194,7 +197,13 @@ function follow(t: Tail): Supervised {
     }
   };
   const stop = (reason: string) => {
-    if (exited || stopping || t.pid == null) return;
+    if (exited || stopping) return;
+    if (t.stopVia) {
+      stopping = reason;
+      t.stopVia(reason);
+      return;
+    }
+    if (t.pid == null) return;
     stopping = reason;
     killFn(t.pid, "SIGINT");
     timers.push(
@@ -209,7 +218,7 @@ function follow(t: Tail): Supervised {
     const tick = () => {
       if (exited) return;
       readNew();
-      let info: { code?: number | null; signal?: NodeJS.Signals | null } | null = null;
+      let info: { code?: number | null; signal?: NodeJS.Signals | null; stopped_by?: string | null } | null = null;
       if (existsSync(t.exitPath)) {
         try {
           info = JSON.parse(readFileSync(t.exitPath, "utf8"));
@@ -225,7 +234,8 @@ function follow(t: Tail): Supervised {
         readNew();
         exited = true;
         timers.splice(0).forEach((x) => clearTimeout(x));
-        resolve({ code: info.code ?? null, signal: info.signal ?? null, timedOut, stoppedBy: stopping });
+        const by = stopping ?? (info.stopped_by === "budget:time" ? "timeout" : (info.stopped_by ?? null));
+        resolve({ code: info.code ?? null, signal: info.signal ?? null, timedOut: timedOut || info.stopped_by === "budget:time", stoppedBy: by });
         return;
       }
       timers.push(setTimeout(tick, t.pollMs ?? 500));

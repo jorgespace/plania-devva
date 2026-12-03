@@ -283,7 +283,9 @@ describe("PLA-I74-3: scenario rows", () => {
     });
   });
 
-  test("PLA-167: a run ends without releasing its step; the owner's note frees it and wakes Taller", async () => {
+  // PLA-I3-5: the pass that runs when a run ends frees a step the run left held and queues Taller on it
+  // (held-by-ended-run), so the owner's note and the watchdog's two minutes are no longer needed for it.
+  test("PLA-167: a run ends without releasing its step; the loop frees it and queues Taller when the run ends", async () => {
     let first = true;
     const taller = async (run: Run, w: World) => {
       if (first && run.key) {
@@ -297,17 +299,18 @@ describe("PLA-I74-3: scenario rows", () => {
     await row("npm", { scripts: { taller } }, async (w) => {
       await walk(w, {
         construir: async () => {
-          await w.until("the first Taller run over, its step still In progress", async () => !first && (await liveRuns(w)) === 0 && (await w.task(w.stepKey!))?.status === "In progress", 8);
-          const r = await w.click("nota", `/api/company/projects/${w.slug}/tasks/${w.stepKey}/note`, { text: "¿Cómo va? Sigue con el paso, por favor." });
-          assert.equal(r.status, 200, JSON.stringify(r.json));
+          await w.until("the first Taller run over and Taller on the step again", async () => !first && w.spawned.filter((r) => r.role === "taller").length >= 2, 8);
+          const loop = (await w.events("wake.queued")).map((e) => e.payload as Record<string, unknown>).filter((p) => p.from_event === "loop" && p.rule === "held-by-ended-run");
+          assert.equal(loop.length, 1, "the loop queued Taller on the held step once");
+          assert.equal((await w.events("claim.released")).some((e) => (e.actor as { session_id?: string } | null)?.session_id === "loop"), true, "the loop took the hold off");
         },
       });
-      await settled(w, ["pedir", "asi_es", "me_gusta", "construir", "nota", "aceptar", "publicar"]);
+      await settled(w);
       assert.equal(w.spawned.filter((r) => r.role === "taller").length, 2);
     });
   });
 
-  test("PLA-167 / watchdog: a run ends without releasing its step; with no note, the watchdog heals it within its two minutes", async () => {
+  test("PLA-167 / watchdog: a run ends without releasing its step; with no note, the step is never nobody's and the watchdog heals nothing (PLA-I3-5)", async () => {
     let first = true;
     const taller = async (run: Run, w: World) => {
       if (first && run.key) {
@@ -322,15 +325,13 @@ describe("PLA-I74-3: scenario rows", () => {
       await asiEs(w);
       await meGusta(w);
       await construir(w);
-      await w.until("the first Taller run over, its step still In progress", async () => !first && (await liveRuns(w)) === 0, 8);
-      // The bar: healed within two minutes. On the fast clock (a minute a tick): seen, two minutes, the heal.
-      await w.until("the held step healed and Taller on it again", async () => (await healed(w)) >= 1 && w.spawned.filter((r) => r.role === "taller").length >= 2, 4);
-      const heal = (await w.events("turn.healed"))[0]!.payload;
-      assert.match(JSON.stringify(heal), /held_by_ended_run|ended|release/i, `the heal says why: ${JSON.stringify(heal)}`);
+      // The bar was healed within two minutes; the loop does it when the run ends, before any tick sees a gap.
+      await w.until("the first Taller run over and Taller on the step again", async () => !first && w.spawned.filter((r) => r.role === "taller").length >= 2, 8);
+      assert.equal(await healed(w), 0, "nothing was left for the watchdog");
       await aceptar(w);
       await publicar(w);
       await enProduccion(w);
-      await settled(w, DECISIONS, { healed: 1 });
+      await settled(w, DECISIONS, { healed: 0 });
     });
   });
 
@@ -489,7 +490,8 @@ describe("PLA-I74-3: scenario rows", () => {
     });
   });
 
-  test("PLA-52 / watchdog: Plania restarts while Taller's run starts, before it took the step; the watchdog wakes Taller on it", async () => {
+  // PLA-I3-5: the loop queues Taller on the step again (the dropped run is a turn it never had); the watchdog heals none.
+  test("PLA-52 / watchdog: Plania restarts while Taller's run starts, before it took the step; the loop queues Taller on it again", async () => {
     let swept = -1;
     let first = true;
     const taller = async (run: Run, w: World) => {
@@ -508,7 +510,7 @@ describe("PLA-I74-3: scenario rows", () => {
       await aceptar(w);
       await publicar(w);
       await enProduccion(w);
-      await settled(w, DECISIONS, { healed: 1 });
+      await settled(w, DECISIONS, { healed: 0 });
     });
   });
 

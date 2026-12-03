@@ -90,8 +90,13 @@ same report as a button. More in [Getting help](#getting-help).
 
 - [docs/developers.md](docs/developers.md): the stack, dev commands, test databases, scanning a diff.
 - [docs/releasing.md](docs/releasing.md): packing a release, the installers, the manifest.
-- [docs/upgrading.md](docs/upgrading.md): upgrade notes for 2.1 to 2.18, the agents' kit and the migration record.
+- [docs/upgrading.md](docs/upgrading.md): upgrade notes for 2.1 to 2.18, the agents' kit, the migration record, and
+  Plania 1 to Plania 2 (back up first; the order to switch things on; what is not built; the known limits).
+- [docs/plania-2.md](docs/plania-2.md): what Plania 2 holds, what was removed and what stays, the MCP tools nobody
+  used during the build, the baseline and write-latency numbers, and the start on a Plania 1 store.
 - [docs/agents-kit.md](docs/agents-kit.md): what a runner agent knows, and how runs are checked.
+- [docs/maintenance.md](docs/maintenance.md): the tender's schedule, simulated users, and `pnpm kit-trial`, the prompt
+  trial a person runs on one change to `kit/` (after a model upgrade or once a quarter). No setting or variable of its own.
 - [deploy/devva/README.md](deploy/devva/README.md): the devva engine, what plania stores there, its backups and limits.
 - [CLAUDE.md](CLAUDE.md) is the map for coding agents, [GLOSSARY.md](GLOSSARY.md) has Plania's words, and
   [docs/adr/](docs/adr/README.md) the decisions already made.
@@ -154,7 +159,8 @@ The engine and the store:
 | `DEVVA_HOST`, `DEVVA_PORT` | Where the engine listens. Default `127.0.0.1:2505`. |
 | `PLANIA_DEVVA_PREFIX` | Prefix of the lobes this server uses. Default `plania`; a second server on the same engine needs its own. |
 | `PLANIA_DEVVA_DUMP_DIR` | Optional. Host folder the engine's `meta/dumps` is mounted on; set, the nightly backup also keeps the engine's own export. |
-| `PLANIA_DEVVA_VERIFY` | Optional. `1` compares the whole projection with the log at start, instead of trusting its watermark. |
+| `PLANIA_DEVVA_VERIFY` | Optional. `1` compares the whole projection with the log at start, instead of trusting its watermark, and replays the whole log instead of starting from a snapshot. |
+| `PLANIA_DEVVA_SNAPSHOT_EVERY` | Optional. How many commits pass between two snapshots of the store's state (default 1000; `0` takes none). Start-up loads the newest snapshot and replays only the commits after it. |
 
 The other settings in `.env` are optional:
 
@@ -244,6 +250,51 @@ and never reads Claude's credential files or keychain entry (`test/run-env.test.
 Motores says in one sentence which sign-in is in use. Before this change a run got the server's whole environment
 minus `ANTHROPIC_*`, which forced the plan's login; to keep that, set `PLANIA_STRIP_ANTHROPIC_ENV=1` (off by
 default).
+
+## Plania 2
+
+Plania 2 (the `plania2` branch, initiative PLA-I3) adds a sealed world per product, hidden scenarios written from the
+owner's own words, and one loop that wakes agents instead of the table of events. It starts on a Plania 1 store as it
+is, and every MCP tool, input field and error code of Plania 1 keeps working. **Everything new is off until the owner
+switches it on**, per product; the one change that is always on is the loop. Before the first start on Plania 2's
+code, take a backup: once it has written to a store, Plania 1 can no longer start on it
+([docs/upgrading.md](docs/upgrading.md), "Plania 1 to Plania 2", has the order to switch things on and the known
+limits). Step 11, twins of outside services, was dropped by the owner and is not built.
+
+| Part | Switch (default) | What it does | Doc |
+|---|---|---|---|
+| The loop | `PLANIA_LOOP` (`on`) | Each pass reads the plan and queues the runs it wants that no run meets; a write nudges a pass and does not wait for it. A session whose lease was lost is refused (`CLAIM_FENCED`). | [loop.md](docs/loop.md) |
+| Snapshots | `PLANIA_DEVVA_SNAPSHOT_EVERY` (1000) | The store's state in the lobe `<prefix>_snap`, so start-up replays only the commits after the newest snapshot. Domain events (`domain_events`) ride in the same commits. | [ADR 0010](docs/adr/0010-one-serialized-writer.md) |
+| El motor | `PLANIA_MOTOR_DIR` (unset) | A Rust process (`motor/`) that starts and supervises runs and their containers; unset, runs start through the wrapper as before. | [developers.md](docs/developers.md) |
+| Corridas selladas | `settings.sealed` (off) | QA's review (`verifiers`) or every run (`all`) in a container from the product's image; only verifiers see the hidden scenarios. Needs El motor. | [sealed-runs.md](docs/sealed-runs.md) |
+| El mundo | `settings.world` (off) | Per change: a preview before and after, a data copy of invented people, behaviours in the owner's words, hidden scenarios that must fail before and pass after; proof clips and the owner's walks. | [world.md](docs/world.md) |
+| Cuatro funciones | `settings.crew` (`roles`) | Planner, worker, verifier and tender instead of the ten roles, each offered few tools. | [functions.md](docs/functions.md) |
+| Tres borradores, Qué va a pasar | none | Up to three throwaway sketches of an idea on a cheaper model, or a plain account of what a risky change will do. | [sketches.md](docs/sketches.md) |
+| El turno de noche | `settings.night` (share 0) | Approved changes worked overnight as missions inside a weekly share of the plan; nothing is published at night. | [night-shift.md](docs/night-shift.md) |
+| Cuándo me pregunta | `settings.asking` (every kind «Siempre») | Per kind of work, «Siempre», «Al final» or «Solo si falla»; payments, deleting data, sign-in and releases always ask. | [asking.md](docs/asking.md) |
+| Pensarlo mejor | none | Drafts from different sides, a critic and a judge before a step that cannot be undone; the owner gets at most two options. | [deliberate.md](docs/deliberate.md) |
+| Pantalla nueva, Producto | «…» menu, «Pantalla nueva» (off) | The nav becomes Te toca, Pedir and Producto, the map of each product built from scenario results; the home stays Inicio. | [screen.md](docs/screen.md) |
+| Mantenimiento, usuarios simulados | a cadence on the tender's seat (none) | The tender's scheduled upkeep, proposed as ordinary tickets; simulated users walk the test copy on nights with plan left over. | [maintenance.md](docs/maintenance.md) |
+
+The `settings.*` switches are owner-only: an agent's `set_project` gets `INVALID_FILTER` for any of them. `sealed`,
+`world`, `crew` and `night` are in a project's Ajustes › Avanzado; `asking` is set through
+`PUT /api/projects/:slug/asking/:kind` (no page yet). The variables, all optional:
+
+| Var | Value |
+|---|---|
+| `PLANIA_LOOP` | `on` (default): the loop queues runs when wakes are on. `shadow`: it records what it would queue as `loop.diff` events and queues nothing. `off`: nothing wakes agents. |
+| `PLANIA_DEVVA_SNAPSHOT_EVERY` | Commits between two snapshots (default 1000; `0` takes none). |
+| `PLANIA_MOTOR_DIR` | El motor's state directory (`plania-motor serve --state-dir <dir>`). Unset: no motor, runs start as before. |
+| `PLANIA_DELIBERATE_MODEL` | The model «Pensarlo mejor»'s runs use. Unset: the default model. |
+| `PLANIA_LOOP_WAIT` | Tests only (`useTestEnv` sets it): `1` makes a write wait for the loop pass its nudge asked for. |
+| `PLANIA_MOTOR_TEST_PREFIX`, `PLANIA_MOTOR_RUST_IMAGE` | `pnpm motor:test` only: the container's name prefix and the local `rust` image it uses (never pulled). |
+
+New scripts: `pnpm motor:test` (build and test `motor/` inside Docker's `rust` image), `pnpm mcp-contract` (how the MCP
+surface differs from `test/mcp-contract.json`; `--add` records additions, never a removal), `pnpm baseline` (Plania 1's
+numbers from a store's records, read-only; the owner runs it), `pnpm kit-trial` (a prompt trial a person starts), and
+`node --import tsx scripts/measure-writes.ts` (MCP write latency on a throwaway `t_*` store of the test engine;
+[docs/plania-2.md](docs/plania-2.md)). The new routes are in "JSON API" below; the new MCP tools and error codes are in
+the generated tables under "MCP".
 
 ## Human-only questions
 
@@ -526,6 +577,7 @@ Unknown or missing data is caution, never ready. `details.dirty` null, a live cl
 | `usage_summary` | Totals of reported tokens per agent, project and week (input, output, cache_read, cache_create). |
 | `list_heartbeat_runs` | Recent heartbeat runs: agent, status, adapter, summary and task key, newest first. |
 | `thread_read` | Read a thread's messages, oldest first (the last 200, or only those after `after`: an ISO time or a message id). |
+| `list_behaviours` | A ticket's behaviours (the owner's words) and where each stands: waiting_owner (proposed), waiting_scenarios, unproven, failing (a hidden scenario failed on the change), not_proof (its scenarios pass on the old version too), proven, retired. |
 
 | Write | |
 |---|---|
@@ -572,6 +624,16 @@ Unknown or missing data is caution, never ready. `details.dirty` null, a live cl
 | `deliver_marks` | Artist: answer a logo-marks request (a run whose reason says [marcas <id>]). |
 | `propose` | Post a proposal as data in your project's thread; the owner decides it in Te toca. |
 | `deliver_stage` | Deliver an idea's stage as data. |
+| `propose_behaviour` | Record one behaviour the owner described for a ticket, in his own words («Cuando yo… veo…»), on a project with the world on (settings.world.on; WORLD_OFF otherwise). |
+| `write_scenario` | Verifier runs only (the QA lane's run, by its own token; VERIFIER_ONLY for anyone else): write one hidden scenario for an approved behaviour of the ticket (BEHAVIOUR_NOT_APPROVED otherwise), before the build starts. |
+| `record_scenario_result` | Verifier runs only (VERIFIER_ONLY for anyone else): record one run of a scenario's check. |
+| `open_world` | Make the change's world on this machine: a preview of the product at the old version (the commit the change branched from) and at the new one (its branch head), as two throwaway worktrees, and a data copy, a database of its own filled from the project's template with invented people (the app's own data only when the owner turned on real data). |
+| `close_world` | Remove the change's preview worktrees and its data copy, and release their footprints. |
+| `record_clip` | Verifier runs only (the QA lane's run, by its own token, and never the run that holds the ticket; VERIFIER_ONLY otherwise): record the short clip the owner watches on the delivery card for one approved behaviour of the ticket, on a project with the world on (WORLD_OFF otherwise). |
+| `record_walk_replay` | Verifier runs only (VERIFIER_ONLY for anyone else): record one replay of a scenario made from the owner's walk (its check starts with plania:replay-walk; WALK_NOT_FOUND otherwise), on the change's old or new version (commit must be that version's: SCENARIO_WRONG_VERSION). |
+| `repair_walk_step` | Verifier runs only (VERIFIER_ONLY for anyone else): replace one step of the owner's walk whose target moved after a redesign, with the same intent (after: {action, role, name, text?}). |
+| `deliberate` | A planner's run on its own ticket only (by its own run token; DELIBERATE_FORBIDDEN for a worker, a verifier, another run or an agent token): before a step that cannot be undone, ask Plania to think it through. |
+| `record_simulated_result` | Simulated users' walks only (the run Plania started at night for one simulated user, by its own run token; SIMULATED_USER_ONLY otherwise): record whether this walk of the product's test copy reached the user's goal. |
 <!-- mcp-tools:end -->
 
 Rules every write follows:
@@ -686,6 +748,7 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `CAMINO_KEY_INVALID` | 400 | despliegue: the pasted key has spaces, quotes or a label in it, or is shorter than 8 characters; nothing was saved |
 | `CAMINO_KEY_REJECTED` | 400 | despliegue: the service refused the key on its read-only test; nothing was saved (detail: status, message: the service's own words) |
 | `CAMINO_PROVIDER_UNKNOWN` | 400 | despliegue: no key can be saved for that service; it is Detected or Manual, or not a service Despliegue knows (detail: provider) |
+| `CLIP_INVALID` | 400 | record_clip: the clip is not one the owner can watch (detail: reason, frame, hint): no frames, more than 60, a frame missing its old or new side or not a PNG in the change's video folder, a side over 3 MB, a timing outside 100-10000 ms, 30 seconds or more in all, the same picture on both sides in every frame, or the project's world on real data |
 | `CONNECTION_INVALID` | 400 | a connection field is wrong: a key name (A-Z, digits, _, not one of Plania's own variables), a write tool the entry does not have, a reason of 3-600 characters, or a custom server that is not an npm package at an exact version (detail: field) |
 | `DELEGATION_EVIDENCE` | 400 | a delegated answer or a Won't do / reopen move needs delegated_by_owner.message_id (8 to 200 characters) and a quote of 8 to 280 characters; empty or short evidence is refused |
 | `DEPLOY_SOURCE_REQUIRED` | 400 | set_env deployed needs a source {provider, deployment_id, url}: the server stores where the time came from |
@@ -765,19 +828,24 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `TOO_LARGE` | 400 | a text field exceeds its limit (detail: field, max) |
 | `TRIAL_NO_DELIVERY` | 400 | a trial needs one finished delivery of this agent on a ticket whose work can still be read: the run is not one, or its branch is gone (detail: reason) |
 | `VERSION_REQUIRED` | 400 | set_task changes fields without the version you read |
+| `WALK_STEP_INVALID` | 400 | a walk step does not fit (detail: step, steps, field): step is an index from 0 within the walk; after is one step {action, role, name, text?} and never a secret field's value |
 | `ACTOR_MISMATCH` | 403 | actor.agent or actor.machine disagrees with the agent token's (detail: expected) |
 | `CONNECTION_REQUEST_NO_SEAT` | 403 | request_connection: only a run of a seat on that project asks for a connection, for itself; runs never connect, accept or turn on a tool |
 | `CONNECTION_TOOL_NEVER` | 403 | that tool is never allowed on a connection (merging, shipping, deleting what the agent did not make) |
 | `CONSULTA_FORBIDDEN` | 403 | answer_consulta by an agent that is not the PO the question woke (detail: consulta, agent) |
 | `DELEGATION_OFF` | 403 | delegated answers and delegated moves are off: the kill switch on the screen is off |
+| `DELIBERATE_FORBIDDEN` | 403 | deliberate: only the owner's screen, or a planner's run on its own ticket, may start a use; a worker, a verifier, another run or an agent token is refused |
 | `HUMAN_ONLY` | 403 | Won't do or reopening a closed task: the owner's call, on screen with a reason, or by an agent with a reason and delegated_by_owner {message_id, quote}. Also a human_only question: only the screen can answer it, by a click; bots are refused. answer_delegated is a different tool and only actor agent plania-bot may call it |
 | `LESSON_OWNER_ONLY` | 403 | only the owner's screen approves, edits, rejects or retires a lesson; the reflector and agents only propose (detail: lesson) |
 | `MARKS_FORBIDDEN` | 403 | deliver_marks by an agent that is not the Artist the request woke (detail: id, agent) |
 | `NOT_DELEGABLE` | 403 | answer_delegated only answers one human_only question that has named options. An approval_id on that call is ignored |
 | `SEAT_PROPOSAL_NOT_PO` | 403 | propose_seat: only the project's product owner proposes a seat; runs never create, change or retire seats |
+| `SIMULATED_USER_ONLY` | 403 | only the live run Plania started for a simulated user, by its own run token, records that walk's result; every other caller is refused |
 | `THREAD_FORBIDDEN` | 403 | thread_post or thread_read on a thread that is not yours: Asistente may use every thread, a team member only its own project's (detail: thread, agent) |
+| `VERIFIER_ONLY` | 403 | only a verifier run (the QA lane's run, role qa, by its own run token, on this project and ticket) writes hidden scenarios and their results; every other caller is refused |
 | `WAIVE_VISUAL_FORBIDDEN` | 403 | waive_check: a visual check (how the screen looks, a still, a viewport) is waived only by the QA lane or the owner (detail: n, text); prove it with a visual result or ask the owner |
 | `AGENT_NOT_FOUND` | 404 | unknown roster slug (owner_agent or reports_to) |
+| `BEHAVIOUR_NOT_FOUND` | 404 | no behaviour with that id on this ticket |
 | `CAMINO_KEY_MISSING` | 404 | despliegue: no key is saved for that service on this project |
 | `CHECK_NOT_FOUND` | 404 | no check with that n on this task |
 | `CONNECTION_NOT_FOUND` | 404 | this seat has no connection to that server |
@@ -797,14 +865,17 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `QUESTION_NOT_FOUND` | 404 | no question with that id in this project |
 | `REFERENCE_NOT_FOUND` | 404 | no reference with that id on this seat |
 | `RESULT_NOT_FOUND` | 404 | evidence_id is not a result of this project |
+| `SCENARIO_NOT_FOUND` | 404 | no hidden scenario with that id in this project |
 | `SKILL_NOT_FOUND` | 404 | no skill with that slug for this agent, no such version, or a deleted skill past its 30 days (detail: skill) |
 | `TASK_NOT_FOUND` | 404 | unknown key in this project (also an unknown parent_key or task_key) |
 | `TEAM_NOT_FOUND` | 404 | no team with that slug in the catalog; deleting also needs it to be one the owner saved or brought, not a factory team |
 | `THREAD_NOT_FOUND` | 404 | thread is not "company", a project slug with a thread, or a thread id |
 | `UNKNOWN_BRANCH` | 404 | get_context: no initiative or ticket is on that branch (detail: known) |
+| `WALK_NOT_FOUND` | 404 | no walk with that id on this ticket, or the scenario was not made from the owner's walk (use record_scenario_result for a verifier-written one) |
 | `ALREADY_ANSWERED` | 409 | the question was answered already (detail: answer, answered_by) |
 | `ALREADY_SUPERSEDED` | 409 | the decision named in supersedes was already reversed (detail: superseded_by) |
 | `BATCH_FAILED` | 409 | an atomic batch rolled back because one op failed (detail: index, op, failed: {error, status, ...}) |
+| `BEHAVIOUR_NOT_APPROVED` | 409 | the behaviour is not approved by the owner (detail: state): scenarios are written only from approved behaviours |
 | `BLOCKER_NOT_WITHDRAWABLE` | 409 | set_task withdraw_blocker: not a pending blocker parsed from a note on this task, or another session's note (detail: reason) |
 | `BRANCH_IN_USE` | 409 | the branch belongs to another live initiative (detail: owner_key); pass share_branch: true with a reason to share it |
 | `CAMINO_GITHUB_REFUSED` | 409 | despliegue: GitHub refused a change; the ones before it stay applied and the rest did not run (detail: step, status, message) |
@@ -814,13 +885,18 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `CAMINO_RULE_BLOCKS` | 409 | Aceptar or Publicar: the branch's rule in Despliegue requires checks that are not green on this PR, on a repo where GitHub cannot enforce it (detail: base, checks) |
 | `CAMINO_SQL_REVIEW` | 409 | Publicar: squawk found errors in a migration the release carries, and the production environment asks for the SQL review (detail: files [{path, issues}]) |
 | `CHECKS_OPEN` | 409 | In review, Merged, Released or Done while a check is neither done nor waived (detail: open, the check numbers) |
+| `CLAIM_FENCED` | 409 | your lease on this ticket was lost and another session holds it now, so this write was refused and nothing was written (detail: owner, lease_until, fence, your_fence): read the ticket again before doing anything else on it |
 | `CLAIM_HELD` | 409 | another session holds a live lease (detail: owner, lease_until, workspace) |
+| `CLIP_NOT_PROOF` | 409 | record_clip: the cited results are not this behaviour's proof (detail: reason): both must be of one scenario of the behaviour, the old one failing and the new one passing, and each the latest of its version |
 | `CONNECTION_EXISTS` | 409 | this seat already has a connection with that name |
 | `CONNECTION_NEEDS_LOGIN` | 409 | that server needs an interactive sign-in, so an unattended run cannot use it |
 | `CONNECTION_REQUEST_DECIDED` | 409 | the connection request was already accepted or declined |
 | `CONNECTION_REQUEST_DECLINED` | 409 | the owner declined this connection for this seat less than 30 days ago; the same request waits until then (detail: until) |
 | `DECISION_RETIRED` | 409 | the decision was retired: it cannot be superseded, pinned or retired again |
 | `DELEGATION_LIMIT` | 409 | delegated answers and Won't do or reopen moves are limited to 10 per hour, and one answer per question |
+| `DELIBERATE_BELOW_ALWAYS` | 409 | deliberate: the ticket's work is not at «Siempre» (detail: kind, level); only work that always asks the owner may use it |
+| `DELIBERATE_CAP` | 409 | deliberate: a cap stops this use before any run starts (detail: cap runs_per_use or uses_per_week, limit, asked or used) |
+| `DELIBERATE_OPEN` | 409 | deliberate: a use is already queued or running on this ticket, or its question still waits for the owner (detail: id) |
 | `DOC_EXISTS` | 409 | attach_doc without version for a title that exists (detail: doc_id, version): pass version to replace |
 | `EVIDENCE_REQUIRED` | 409 | In review without evidence for the work_type from the current claim (detail: accepts, since) |
 | `EVIDENCE_STALE` | 409 | In review needs a pass recorded against the branch's current head; the passes found are for older commits (detail: head, results) |
@@ -858,6 +934,8 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `RELEASE_NOT_READY` | 409 | release/ship: the step cannot ship now (detail: reason mode_command | no_repo | no_release | no_github_data | nothing_to_ship | before_steps | open_checks | merged | freeze: Despliegue's production environment is in its freeze window | prod_migration_unhandled: the release adds migrations and neither settings.release.prod_migrations nor Despliegue's production environment names who migrates) |
 | `REQUEST_ID_REUSED` | 409 | request_id was already used by a different tool in this project |
 | `RESOURCE_HELD` | 409 | another session holds the resource (detail: holder, lease_until, purpose) |
+| `SCENARIO_NOT_PROOF` | 409 | In review refused: an approved behaviour has no proven hidden scenario, one that failed on the old version and passed on the new (detail: behaviours [{id, text, status}]; never a scenario's steps) |
+| `SCENARIO_WRONG_VERSION` | 409 | record_scenario_result: the commit is not the change's version it names (detail: version, expected): old is the commit the change branched from, new the head of the ticket's branch |
 | `SEARCH_UNAVAILABLE` | 409 | search needs a devva engine and an embedder, and this server has neither configured (PLANIA_SEARCH, SEXTANT_URL); list_tasks search matches words |
 | `SEAT_REQUIRED` | 409 | the product owner cannot be retired: every project keeps one |
 | `SEAT_TAKEN` | 409 | that role already has a seat on this team, or a role of the owner's own with that name exists |
@@ -869,6 +947,10 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `STALE_VERSION` | 409 | the task (or doc) changed since you read it (detail: current_version) |
 | `TEAM_FULL` | 409 | a project's team holds at most eight seats |
 | `VERIFY_FAILED` | 409 | finish: one of the project's checks (settings.qa.verify) fails in the ticket's workspace (detail: failed {name, command, exit_code, tail}, hint): fix it there and call finish again |
+| `WALK_CLOSED` | 409 | the walk is no longer recording (detail: state saved or discarded): events and «Así está bien» apply to a walk being recorded |
+| `WALK_EMPTY` | 409 | «Así está bien» on a walk with no steps: nothing was done in the preview yet |
+| `WORLD_OFF` | 409 | the project does not run with the world on (settings.world.on, the owner's setting); behaviours, scenarios and data copies are not used there |
+| `WORLD_UNAVAILABLE` | 409 | the preview or the data copy could not be made, or the change's versions could not be read (detail: reason, hint); nothing was left behind |
 <!-- errors:end -->
 
 ## Hooks
@@ -960,6 +1042,15 @@ The plan and the rules live in Plania: the server's `instructions` carry the pro
 
 The screen speaks the install's language, Spanish or English, chosen at first start and changed in Plomería; the morning brief follows it. Where words live and how to add one: [docs/screen-words.md](docs/screen-words.md).
 
+**The new screen (Plania 2).** One switch in the «…» menu («Pantalla nueva», stored on the owner's profile, off by
+default) puts three places in the nav, Te toca, Pedir and Producto, with Compañía one click away; the home stays
+Inicio; Bandeja and Máquina move into the «…» menu. Its header holds «Parar todo», the plan's use for
+the window and the week, and whether anything is stuck. Producto is the map of each product with the world on: one
+tile per part (an initiative, a goal, the brand) with its colour (Funciona, Sin revisar, Se rompió), «38 de 40» and its
+last clip's date, derived on every read from scenario results; opening a tile lists only what is red or amber and what
+changed this week, with «Copia de prueba». With the switch off every page renders as before. See
+[docs/screen.md](docs/screen.md).
+
 `http://localhost:3737`, password login. React 19, Tailwind 4 and shadcn/ui. Dark ("Noche") by default, with light and
 system themes. Times arrive as UTC and show in the browser's local time.
 
@@ -1034,6 +1125,11 @@ Only the owner's screen sets these; `set_project` from an agent refuses them (IN
 | `runner` | it raises how many runs go at once and which server variables runs get |
 | `next_first` | it overrides the step the owner picked to go first |
 | `velocidad` | It decides when work is accepted without the owner and how much runs at once. |
+| `sealed` | off, runs leave their container and a worker could reach the hidden scenarios |
+| `world` | with real_data on, an agent would put real personal data in a copy; off, it would drop the hidden scenarios a change must pass |
+| `asking` | a lighter level lets changes land without the owner looking at each one |
+| `night` | it spends the plan while the owner sleeps and starts runs nobody watches |
+| `crew` | it decides who works on the project and which tools each run is offered |
 
 Advanced settings, which can be left alone:
 
@@ -1052,6 +1148,10 @@ Advanced settings, which can be left alone:
 | `maquinas` | found in the repo: the env file, the migrate and seed scripts, the migrations folder | Plania finds them in package.json and the repo; set them only when it cannot. |
 | `identity` | by slug, alphabetically | Alphabetical order works until there are enough projects to care. |
 | `team` | idle after 120 minutes | Two hours suits runs of any length the runner starts. |
+| `sealed` | off: no run goes into a container | It needs El motor, a product image and a sign-in variable on the machine; until then runs work as before. |
+| `world` | off: no behaviour holds a ticket and no data copy is made | Tickets work as before without it; turn it on per product once behaviours are written in your own words. |
+| `night` | share_pct 0: no night work; from_hour 23, to_hour 7, attempts 3, plan_tokens 2000000 | Nothing runs at night until the owner gives night work a share of the weekly plan. |
+| `crew` | roles: the ten roles, every run as before | Projects work as before on the ten roles; switch one product at a time once its behaviours are written. |
 <!-- settings-advanced:end -->
 - **Live:** writes from agents, CI or the screen appear within a second. A ticket that changed column glides to
   its new place and glows briefly. The header shows "En vivo" while the event stream is connected. Animations
@@ -1092,6 +1192,14 @@ the UI refetches what changed.
 | Route | Purpose |
 |---|---|
 | `POST /api/login`, `POST /api/logout`, `GET /api/session` | Session |
+| `GET /api/projects/:slug/world/:key`, `POST /api/projects/:slug/world/:key/behaviours`, `POST /api/projects/:slug/world/:key/behaviours/:id`, `GET /api/projects/:slug/world/:key/clips`, `GET /api/projects/:slug/world/:key/clips/:id/:n/:side` | El mundo for one ticket: its behaviours and scenarios' standing, the owner's words added approved, approving or retiring one, and the proof clips' frames (docs/world.md) |
+| `GET` / `POST /api/projects/:slug/world/:key/walks`, `POST .../walks/:id/events`, `POST .../walks/:id/ok`, `POST .../walks/:id/discard` | Walks: the owner's use of a change's preview recorded as intent; «Así está bien» makes it the behaviour's scenario (docs/world.md, "Walks"). No page yet |
+| `GET /api/projects/:slug/asking`, `PUT /api/projects/:slug/asking/:kind`, `GET .../asking/sample`, `POST .../asking/sample/:id/seen`, `GET .../asking/reel` | «Cuándo me pregunta»: the levels and offers, switching one kind, the sample of landed changes and the day's reel (docs/asking.md). No page yet |
+| `GET /api/projects/:slug/night`, `POST /api/projects/:slug/night/missions/:id/stop` | El turno de noche: the share, the missions, stopping one (docs/night-shift.md). No page yet |
+| `POST` / `GET /api/projects/:slug/ideas/:key/sketches`, `POST /api/projects/:slug/sketches/:round/keep`, `POST .../sketches/:round/discard`, `GET` / `POST /api/projects/:slug/ideas/:key/what-happens` | Tres borradores and «Qué va a pasar» (docs/sketches.md) |
+| `POST` / `GET /api/projects/:slug/tasks/:key/pensarlo` | «Pensarlo mejor»: start a use on a ticket at «Siempre», and read it (docs/deliberate.md) |
+| `GET` / `POST /api/projects/:slug/simulated-users`, `POST /api/projects/:slug/simulated-users/:id/retire` | Simulated users: list, add one (goal, part, steps) and retire one; their number shows on Producto's tiles (docs/maintenance.md) |
+| `GET` / `PUT /api/screen/setting`, `GET /api/screen`, `GET /api/screen/producto`, `POST /api/screen/stop`, `POST /api/screen/delete/:id` | The new screen: its switch, the header and Te toca's cards, Producto's map (read only), «Parar todo», and Borrar with the name and code (docs/screen.md) |
 | `GET /api/projects` | Projects with their generated line (the headline), the next step (`next_line`), read-only `readiness` (`state`, `reasons`, `line`; same object as `get_resume`), Orden's count, open question count, and all tasks without scope |
 | `GET /api/projects/:slug` | Generated resume, decisions, and all tasks without scope (with version, lease, `branch`, `base_branch`, `waits_on`, `held` and `created_at` on each task) |
 | `GET /api/projects/:slug/tasks/:key` | One task, in the `get_task` shape; each result with `stale_for_head` and `ticked_checks` (the sheet's evidence timeline) |
@@ -1151,6 +1259,12 @@ the UI refetches what changed.
 - Background jobs run inside `pnpm start` (`src/jobs/`): the two pollers, lease warnings (`claim.expiring`, five minutes
   before a lease ends), `time_after` blockers, the audit (every ten minutes), the machine footprint and the nightly backup.
   `PLANIA_JOBS=0` turns them off (tests, `pnpm dev:api`).
+- Plania 2 (`plania2`, PLA-I3-5): agents are woken by **the loop**, not by a table of events. Each pass reads the plan
+  and queues every run it wants that no run meets (a Ready ticket for its worker, an answer for whoever asked, a red
+  CI for Taller, an idea stage for its owner...), at admission, every minute, and right after a write or a run that
+  changes what is wanted, so a lost event costs one pass, never a run. `PLANIA_LOOP` is `on` by default; `shadow`
+  only records what it would queue and `off` does nothing, for tests and diagnosis (nothing else wakes agents then).
+  A session whose lease was lost to another one is refused with `CLAIM_FENCED`. See [docs/loop.md](docs/loop.md).
 - On start, the service (jobs on) writes the repo's `kit/roles/*.md` into the live `Prompt: <role>` docs, as
   `pnpm kit:sync` does: a doc edited in Plania since the last sync is left alone and named in the log (PLA-152).
   `PLANIA_KIT_SYNC=0` turns it off.

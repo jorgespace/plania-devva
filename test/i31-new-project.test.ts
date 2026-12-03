@@ -114,10 +114,15 @@ test("I31-3 #1: a created project is paused, has its goal, a PO with the templat
   assert.equal(card.paused, true);
   assert.deepEqual(card.usage, { used: 0, last_week: 0 });
 
-  // Jorge resumes it: its PO's first wake is queued (and nothing else).
+  // Jorge resumes it: its PO's first wake is queued. PLA-I3-5: the loop reads the state, so the step moved to Ready
+  // while paused is not lost either: Taller is queued on it (the wake table dropped that move for good).
   const resumed = await app.request("/api/company/projects/cafe-lindo/switch", { method: "POST", headers: jorge(), body: JSON.stringify({ paused: false }) });
   assert.equal(resumed.status, 200);
-  assert.deepEqual(await runs(), [{ slug: "po-cafe-lindo", status: "queued", task_key: null }]);
+  const order = (r: { slug: string | null }) => r.slug ?? "";
+  assert.deepEqual((await runs()).sort((x, y) => order(x).localeCompare(order(y))), [
+    { slug: "po-cafe-lindo", status: "queued", task_key: null },
+    { slug: "taller-cafe-lindo", status: "queued", task_key: t.key },
+  ]);
 });
 
 test("I31-3: the same name again is 409 PROJECT_EXISTS; a taken key prefix picks another", async () => {

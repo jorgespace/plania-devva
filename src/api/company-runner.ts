@@ -7,6 +7,8 @@
 //            queued runs that fit would add (the same weights admission uses, src/runner/admission.ts)
 //   queue    every queued run of the project with its seat, title and why it waits (held_code + detail)
 //   seats    per seat: its own «a la vez» (null: del piso), what it runs now and how many of its runs wait
+//   PLA-I3-13: a sketch run («Borrador») shows with kind "borrador" in the queue and in sketches (the live ones), and
+//   live counts them apart: they take none of the project's «a la vez» nor a seat's
 import type { Db } from "../db/client.js";
 import type { AgentRun, Project } from "../db/schema.js";
 import { agentCapOf, livePidsOn, machineRoom, planWeight, projectLimits, readMachine, workerCapacity, workerId, type MachineFacts, type MachineRoom } from "../runner/admission.js";
@@ -16,11 +18,11 @@ import { resolveMotor } from "../runner/motor.js";
 import { readerOf } from "../store/port.js";
 import { gt } from "../store/types.js";
 
-export type RunnerLive = { run_id: string; ticket: string | null; title: string | null; kind: "ticket" | "idea" | "pregunta" | "general"; since: string | null; model: string | null; effort: string | null };
+export type RunnerLive = { run_id: string; ticket: string | null; title: string | null; kind: "ticket" | "idea" | "pregunta" | "general" | "borrador"; since: string | null; model: string | null; effort: string | null };
 export type RunnerQueued = {
   run_id: string;
   agent: string;
-  lane: "work" | "consulta";
+  lane: "work" | "consulta" | "sketch";
   ticket: string | null;
   title: string | null;
   kind: RunnerLive["kind"];
@@ -33,16 +35,18 @@ export type RunnerSeat = { agent: string; max_parallel: number | null; cap: numb
 export type RunnerView = {
   limits: { max_concurrent: number; consulta_slots: number; max_per_agent: number; serialize_areas: boolean };
   // PLA-I82-19: total is every live run of the project (team or company seat, adopted after a restart included).
-  live: { work: number; consulta: number; total: number };
+  live: { work: number; consulta: number; total: number; sketch: number };
   ceiling: { max: number; live: number; live_other_projects: number; reserved: number; capacity: number };
   plan: { pct: number | null; read_at: string | null; guard: number; state: string; override: boolean; est_pct: number; live_weight: number };
   queue: RunnerQueued[];
   seats: RunnerSeat[];
+  // PLA-I3-13: the project's live sketch runs.
+  sketches: RunnerLive[];
   // PLA-I82-1: how many runs this machine holds now and its floors (null: not read, e.g. in tests).
   machine: MachineRoom | null;
 };
 
-const kindOf = (lane: string, taskKind: string | null, key: string | null): RunnerLive["kind"] => (lane === "consulta" ? "pregunta" : !key ? "general" : taskKind === "idea" ? "idea" : "ticket");
+const kindOf = (lane: string, taskKind: string | null, key: string | null): RunnerLive["kind"] => (lane === "sketch" ? "borrador" : lane === "consulta" ? "pregunta" : !key ? "general" : taskKind === "idea" ? "idea" : "ticket");
 
 export async function runnerView(
   db: Db,
@@ -77,6 +81,7 @@ export async function runnerView(
     const a = team.find((x) => x.id === agentId);
     const m = resolveMotor({
       consulta: lane === "consulta",
+      sketch: lane === "sketch",
       seat: { model: a?.motorModel ?? null, effort: a?.motorEffort ?? null, consultaModel: a?.consultaModel ?? null, consultaEffort: a?.consultaEffort ?? null },
       company: { model: settings.defaultModel, effort: settings.defaultEffort },
     });
@@ -105,7 +110,7 @@ export async function runnerView(
   const minFreeMb = env.PLANIA_MIN_FREE_MB !== undefined ? Number(env.PLANIA_MIN_FREE_MB) : settings.minFreeMb;
   return {
     limits: { max_concurrent: limits.maxConcurrent, consulta_slots: limits.consultaSlots, max_per_agent: limits.maxPerAgent, serialize_areas: limits.serializeAreas },
-    live: { work: liveRows.filter((x) => x.run.lane === "work" && x.agentProject).length, consulta: liveRows.filter((x) => x.run.lane === "consulta").length, total: liveRows.length },
+    live: { work: liveRows.filter((x) => x.run.lane === "work" && x.agentProject).length, consulta: liveRows.filter((x) => x.run.lane === "consulta").length, total: liveRows.length, sketch: liveRows.filter((x) => x.run.lane === "sketch").length },
     ceiling: { max: settings.maxConcurrent, live: all.n, live_other_projects: all.n - all.here, reserved, capacity },
     machine: facts ? machineRoom(facts, all.n, capacity, minFreeMb, settings.minFreeDiskGb) : null,
     plan: { pct: view.five_hour_pct, read_at: view.read_at, guard: view.guard_pct, state: view.state, override: view.override, est_pct: settings.estPctPerRun, live_weight: Math.round(liveWeight * 100) / 100 },
@@ -124,6 +129,9 @@ export async function runnerView(
         weight: weightOf(x.run.agentId, x.run.lane),
       })),
     seats,
+    sketches: liveRows
+      .filter((x) => x.run.lane === "sketch")
+      .map((x) => ({ run_id: x.run.id, ticket: null, title: null, kind: "borrador" as const, since: x.run.startedAt?.toISOString() ?? null, model: x.run.requestedModel, effort: x.run.requestedEffort })),
   };
 }
 

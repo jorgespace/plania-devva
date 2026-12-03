@@ -3100,6 +3100,15 @@ select.cor-mando-input { min-width: 0; flex: 1 1 auto; }
 .cor-pf-eximir-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; width: 100%; padding-top: 4px; }
 .cor-pf-eximir-form input { flex: 1 1 200px; min-width: 0; font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--cor-line, rgba(255,255,255,.18)); background: transparent; color: inherit; }
 
+/* PLA-I3-10: Video de prueba, old (left) beside new (right). */
+.cor-clip { margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.cor-clip [data-side] { display: flex; flex-direction: column; gap: 4px; }
+.cor-clip img { width: 100%; border-radius: 6px; background: #1c1c22; }
+.cor-clip-side { font-size: 11px; }
+.cor-clip-side.bad { color: var(--cor-red, #e5484d); }
+.cor-clip-side.ok { color: var(--cor-green, #30a46c); }
+.cor-clip figcaption { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+
 /* ---- PLA-I3-7 «La página del proyecto en el teléfono». Everything that changes the layout lives in the 639 px rule
    below; above it these pieces are not drawn (the steps control, the Pedir chip, the send arrow, the pulse's line). */
 /* An initiative's steps as one control on its card: the segments, «3 de 8», a chevron (components/corriente/tramos.tsx). */

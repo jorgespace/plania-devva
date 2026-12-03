@@ -8,6 +8,12 @@ import { headlineWarnings } from "./owner-lines.js";
 import { checkReleaseSettings } from "./release-plan.js";
 import { parseCaptureSettings } from "../captures/settings.js";
 import { parseQaSettings } from "../runner/qa-settings.js";
+import { parseSealedSettings } from "../runner/sealed.js";
+import { parseNightSettings } from "../runner/night/settings.js"; // PLA-I3-14
+import { parseWorldSettings } from "../world/settings.js";
+import { parseAskingSettings } from "../asking/levels.js";
+import { CREWS, onFunctions } from "../runner/functions.js";
+import { ensureFunctionSeats } from "../runner/function-seats.js";
 import { parseMaquinasSettings } from "../maquinas/settings.js";
 import { parseLocalSettings } from "../runner/repo-check.js";
 import { startBranchProblem } from "../runner/start-branch.js";
@@ -73,6 +79,32 @@ function mergeSettings(current: ProjectSettings, patch: Record<string, unknown>,
     if (!q.ok) throw new ToolError("INVALID_FILTER", { field: q.field, hint: q.hint });
     next.qa = q.settings;
   }
+  // PLA-I3-14: El turno de noche (src/runner/night/settings.ts).
+  if (next.night !== undefined) {
+    const nt = parseNightSettings(next.night);
+    if (!nt.ok) throw new ToolError("INVALID_FILTER", { field: nt.field, hint: nt.hint });
+    next.night = nt.settings as never;
+  }
+  // PLA-I3-7: runs in a container (src/runner/sealed.ts).
+  if (next.sealed !== undefined) {
+    const sl = parseSealedSettings(next.sealed);
+    if (!sl.ok) throw new ToolError("INVALID_FILTER", { field: sl.field, hint: sl.hint });
+    next.sealed = sl.settings;
+  }
+  // PLA-I3-8: El mundo (src/world/settings.ts).
+  if (next.world !== undefined) {
+    const wd = parseWorldSettings(next.world);
+    if (!wd.ok) throw new ToolError("INVALID_FILTER", { field: wd.field, hint: wd.hint });
+    next.world = wd.settings;
+  }
+  // PLA-I3-15: «Cuándo me pregunta» (src/asking/levels.ts). A fixed kind below always is refused here, from any caller.
+  if (next.asking !== undefined) {
+    const ak = parseAskingSettings(next.asking);
+    if (!ak.ok) throw new ToolError("INVALID_FILTER", { field: ak.field, hint: ak.hint });
+    next.asking = ak.settings;
+  }
+  // PLA-I3-12: the ten roles or the four functions (src/runner/functions.ts).
+  if (next.crew !== undefined && !(CREWS as readonly string[]).includes(String(next.crew))) throw new ToolError("INVALID_FILTER", { field: "settings.crew", allowed: [...CREWS] });
   // PLA-I48-2: the floor's Máquinas (src/maquinas/settings.ts): env file name, migrate and seed commands, migrations folder.
   if (next.maquinas !== undefined) {
     const m = parseMaquinasSettings(next.maquinas);
@@ -155,6 +187,8 @@ export async function setProject(
       },
     );
     if (!u) throw new ToolError("STALE_VERSION", { current_version: (await uow.get("projects", { id: p.id }))?.version });
+    // PLA-I3-12: switching to the four functions makes the project's function seats in the same write.
+    if (changes.settings && onFunctions(settings) && !onFunctions(current.settings)) await ensureFunctionSeats(tx, u);
     await emit("project.updated", null, { changes });
     return warnings.length ? { ...projectShape(u!), warnings } : projectShape(u!);
   });
@@ -274,6 +308,8 @@ const FOREIGN_KEYS: { [T in TableName]: ForeignKey<T>[] } = {
     { column: "projectId", references: "projects", onDelete: "cascade" },
     { column: "taskId", references: "tasks", onDelete: "set null" },
   ],
+  // PLA-I3-3: a project's domain events go with it.
+  domainEvents: [{ column: "projectId", references: "projects", onDelete: "cascade" }],
   digestReads: [],
   agents: [
     { column: "reportsTo", references: "agents", onDelete: "set null" },
@@ -389,6 +425,90 @@ const FOREIGN_KEYS: { [T in TableName]: ForeignKey<T>[] } = {
   connectionRequests: [
     { column: "projectId", references: "projects", onDelete: "cascade" },
     { column: "agentId", references: "agents", onDelete: "cascade" },
+  ],
+  // PLA-I3-8 (El mundo): a ticket's behaviours, hidden scenarios and results go with it.
+  behaviours: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
+  scenarios: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "behaviourId", references: "behaviours", onDelete: "cascade" },
+  ],
+  scenarioResults: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "scenarioId", references: "scenarios", onDelete: "cascade" },
+  ],
+  // PLA-I3-10 (Video de prueba): a behaviour's clips go with their ticket, behaviour, scenario and cited results.
+  scenarioClips: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "behaviourId", references: "behaviours", onDelete: "cascade" },
+    { column: "scenarioId", references: "scenarios", onDelete: "cascade" },
+    { column: "oldResultId", references: "scenarioResults", onDelete: "cascade" },
+    { column: "newResultId", references: "scenarioResults", onDelete: "cascade" },
+  ],
+  // PLA-I3-9 (Tu uso es la ley): a ticket's walks, their replays and repairs go with it, and with their behaviour.
+  walks: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "behaviourId", references: "behaviours", onDelete: "cascade" },
+  ],
+  walkReplays: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "walkId", references: "walks", onDelete: "cascade" },
+  ],
+  walkRepairs: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "walkId", references: "walks", onDelete: "cascade" },
+  ],
+  // PLA-I3-15: the changes Plania landed under «Solo si falla» go with their project and ticket.
+  levelLandings: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
+  // PLA-I3-13 (Tres borradores): an idea's sketch rounds, their sketches and its «Qué va a pasar» records go with it.
+  sketchRounds: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
+  sketches: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "roundId", references: "sketchRounds", onDelete: "cascade" },
+  ],
+  whatHappens: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
+  // PLA-I3-16: «Pensarlo mejor»'s uses and their runs go with their project and ticket.
+  deliberations: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
+  deliberationRuns: [
+    { column: "deliberationId", references: "deliberations", onDelete: "cascade" },
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
+  // PLA-I3-14: a project's night missions go with it and with their ticket.
+  nightMissions: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
+  // PLA-I3-19: simulated users go with their project and their part (a ticket or initiative, or a goal); their results
+  // go with them.
+  simulatedUsers: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "goalId", references: "goals", onDelete: "cascade" },
+  ],
+  simulatedUserResults: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "userId", references: "simulatedUsers", onDelete: "cascade" },
   ],
 };
 

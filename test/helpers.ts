@@ -30,6 +30,9 @@ export function useTestEnv(): void {
   process.env.PLANIA_JOBS = "0";
   // PLA-I60-2: admission's free-memory and disk floor reads this machine; tests that check it pass deps.machine.
   process.env.PLANIA_MACHINE_CHECK = "0";
+  // PLA-I3-20: a write waits for the loop pass its nudge asked for (on the service it does not: loopWaits in
+  // src/runner/loop/act.ts), so a test that writes and then reads the queue sees what the pass queued.
+  process.env.PLANIA_LOOP_WAIT ??= "1";
   // PLA-I2-4: machine-bound parts (test copy, stills, base lever) count as available; i2-4 tests decide per case.
   process.env.PLANIA_TEST_SYSTEM_SUPPORT = "all";
   // PLA-170: Camino's keys live in a memory store, never this machine's keychain (the Vercel poller reads it now).
@@ -53,6 +56,8 @@ export type TestStore = Reader & {
   fix<T>(fn: (uow: UnitOfWork) => Promise<T>): Promise<T>;
   // The id of one of the four seeded projects (micasa, workia, filmia, zigzag), or of any project by slug.
   projectId(slug: string): Promise<string>;
+  // PLA-I3-2: the store's lobe prefix (t_*), for a test that opens the same store from a script of its own.
+  prefix: string;
   end(): Promise<void>;
 };
 
@@ -111,6 +116,7 @@ export async function resetTestStore(): Promise<TestStore> {
       if (!p) throw new Error(`no project ${slug}`);
       return p.id;
     },
+    prefix,
     end: endStore,
   };
 }
