@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { MotoresSave, OrgProject } from "@/lib/api";
 import { MAX, countsOf, machineLine, pendingCounts, previewAdmission, seatCap, withCounts, type Counts } from "@/lib/a-la-vez";
+import { runLabel } from "@/lib/borradores";
 import { seatName, thousands } from "@/lib/corriente";
 import { words } from "@/lib/i18n";
 import { EFFORTS, MODELS, applyPreset, effortWord, presetsLine, presetsOf, clearStrip, draftOf, isOwn, motorLine, pendingOf, planReadLine, saveOf, setEffort, setModel, shownOf, type Draft, type Strip } from "@/lib/motores";
@@ -338,7 +339,7 @@ export const Motores = ({ p, def, signIn, onSave, planTo, acts, now = Date.now()
                 {preview.verdicts.slice(0, 3).map((v) => (
                   <li key={v.run.run_id}>
                     <span>
-                      <b>{v.run.title ?? v.run.ticket ?? w.aStep}</b> · {v.starts ? w.startsOnSave : v.text}
+                      <b>{runLabel(v.run, w.aStep)}</b> · {v.starts ? w.startsOnSave : v.text}
                       {v.fix && (
                         <>
                           {" "}

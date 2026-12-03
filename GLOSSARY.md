@@ -18,6 +18,7 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Seguridad, Copy, Marketing, Data | Specialist agents a project can add to its team. |
 | Asistente | The company's chief of staff: it answers the owner in the company thread and routes work across projects. |
 | Function (planner, worker, verifier, tender) | The four seats a project can work with instead of the ten roles («Cuatro funciones»): the planner shapes and splits the work, the worker builds it, the verifier proves it without having seen the build, the tender does the scheduled upkeep. |
+| Borrador (sketch) | One of up to three throwaway versions of an idea the owner asks for at once («Tres borradores»), built on a cheaper model in a copy that reaches no key, no real data and nothing that lands; he keeps one with pins and the others are thrown away. Risky work and work with no screen get «Qué va a pasar» instead: what changes, the worst case and how to undo it. See docs/sketches.md. |
 
 ## The plan
 
