@@ -96,7 +96,11 @@ export async function screenRead(db: Db, now = new Date()) {
     // The server keeps the planner's rule too: three on a card, the rest a count.
     const approved = worldOn(p.settings) ? await r.find("behaviours", { taskId, state: "approved" }, { orderBy: [{ column: "createdAt" }] }) : [];
     const all = [...approved, ...mine];
-    const shown = all.slice(0, BEHAVIOURS_PER_CARD);
+    // The batch of three that holds the first one still waiting: the batches before it are all decided, so the ones
+    // counted as «more» do show once the owner decides these (a card of three approved ones with two more hidden had
+    // nothing left to press).
+    const start = mine.length ? Math.floor(approved.length / BEHAVIOURS_PER_CARD) * BEHAVIOURS_PER_CARD : 0;
+    const shown = all.slice(start, start + BEHAVIOURS_PER_CARD);
     const [wh] = await r.find("whatHappens", { projectId: p.id, taskKey: t.key }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 });
     cards.push({
       kind: "antes",
@@ -106,7 +110,7 @@ export async function screenRead(db: Db, now = new Date()) {
       key: t.key,
       title: t.title,
       behaviours: shown.map((b) => ({ id: b.id, text: b.text, state: b.state as "proposed" | "approved" })),
-      more: all.length - shown.length,
+      more: all.length - start - shown.length,
       what_happens: wh ? (whatHappensView(wh) as never) : null,
       round: round ? (roundView(round, await r.find("sketches", { roundId: round.id })) as never) : null,
     });
