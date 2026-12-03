@@ -23,7 +23,8 @@ import { COMPANY } from "../runner/limits.js";
 import { queueRetro } from "../runner/retro.js";
 import { DEFAULT_START_BRANCH, startBranchOf } from "../runner/start-branch.js";
 import type { ThreadRef } from "../runner/threads.js";
-import { storeOf, readerOf } from "../store/port.js";
+import { emitDomainEvent } from "../store/domain-events.js";
+import { storeOf, readerOf, uowOf } from "../store/port.js";
 import { ownerEs } from "../owner.js";
 import { ownerName } from "../owner.js";
 import { defineWords, say } from "../words.js";
@@ -171,8 +172,10 @@ async function merge(db: Db, ref: ThreadRef, msg: ThreadMessage, t: Task, url: s
     const auto = by === "auto";
     const [pass] = auto ? await readerOf(db).find("results", { taskId: t.id, verdict: "pass" }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 }) : [];
     const ctx = auto ? { actor: SYSTEM_ACTOR, system: true, tool: "auto.accept" } : { ...webCtx, tool: "screen.thread_merge" };
-    await writeTx(db, project, ctx, async (_tx, emit) => {
+    await writeTx(db, project, ctx, async (tx, emit) => {
       await emit("pr.merged", { id: t.id, key: t.key }, { number: Number(number), url: after.url || view.url, base, merge_sha: sha, by, message_id: msg.id, ...(auto ? { evidence_id: pass?.id ?? null } : {}) });
+      // PLA-I3-3: the accept as a domain event, in the same commit as its pr.merged.
+      await emitDomainEvent(uowOf(tx), { type: "change.accepted", projectId: project.id, taskKey: t.key, payload: { by, pr: Number(number), url: after.url || view.url, merge_sha: sha } });
     });
     await mergedNow(db, project, t, { repo: repo!, number: Number(number), url: after.url || view.url, sha });
     return record(db, ref, msg, { action: "aceptar", at: new Date().toISOString(), result: { merged: true, pr: url, base, sha, ticket: t.key, ...(auto ? { by: "auto" } : {}) } });

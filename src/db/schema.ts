@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { CustomSpec, McpTally, ToolsSnapshot } from "../runner/conexiones.js";
+import type { DomainEventType } from "../store/domain-events.js";
 import {
   bigint,
   boolean,
@@ -1190,6 +1191,36 @@ export const agentRuns = pgTable(
 );
 
 export type AgentRun = typeof agentRuns.$inferSelect;
+
+// PLA-I3-3: domain events, the facts Plania 2's loop reads (a run started, a change was delivered...). Unlike `events`
+// (the per-tool activity log the screen and the digest read), each one names something that happened to the product's
+// work, from a typed list (src/store/domain-events.ts). A domain event is a row like any other, so it commits in the
+// same write, and the same log commit, as the rows it explains: a crash cannot keep one without the other. seq is the
+// store's own number, rising with every event, and is the cursor a reader resumes from. A store written before
+// PLA-I3-3 has none, and nothing fills them in for the past.
+export const domainEvents = pgTable(
+  "domain_events",
+  {
+    seq: bigint("seq", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    // null: the write belonged to no project.
+    projectId: uuid("project_id").references(() => projects.id, { onDelete: "cascade" }),
+    type: text("type").$type<DomainEventType>().notNull(),
+    taskKey: text("task_key"),
+    runId: uuid("run_id"),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("domain_events_project_idx").on(t.projectId, t.seq), index("domain_events_type_idx").on(t.type, t.seq)],
+);
+export type DomainEventRow = typeof domainEvents.$inferSelect;
+
+// PLA-I3-3: snapshots are not a table. Each is a set of records in the lobe <prefix>_snap, beside <prefix>_log and
+// <prefix>_ent, written by src/store/devva.ts (see docs/adr/0009-one-serialized-writer.md):
+//   {sid: "s<seq>.<part>", seq, part, body}   one slice of the encoded state: every table's rows, the store's
+//                                              counters, as of commit <seq>
+//   {sid: "s<seq>", seq, parts, nonce, at}     the head, written last: the snapshot is whole only when it exists,
+//                                              and it holds only while the log's commit <seq> has that nonce
+// A store with no <prefix>_snap lobe, or an empty one, boots by replaying the whole log, as before.
 // PLA-I67-6: trial is the owner's «Probar» of a skill on a past delivery (src/runner/trial.ts).
 export const RUN_TRIGGERS = ["event", "owner", "cadence", "consulta", "retry", "qa", "brief", "trial"] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
