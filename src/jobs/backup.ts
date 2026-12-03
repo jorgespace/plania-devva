@@ -97,13 +97,32 @@ export async function prune(dir: string, keep = KEEP, pattern: RegExp = DAILY): 
   return old;
 }
 
-// The dump, written only after the restore drill agrees with the live store.
+// How many times the log and the rows are read again when a write lands between the two reads.
+const STILL_TRIES = 8;
+
+// The log as text and the store's rows, both as of the same commit. The server keeps writing while the job runs (the
+// jobs alone write every minute), so the rows are read right after the log and kept only when the store still stood
+// at the commit the dump ends on. The store's rows change in the same step as its commit count (DevvaStore.fold).
+async function dumpWithRows(live: DevvaStore): Promise<{ text: string; rows: Map<string, string> }> {
+  for (let attempt = 1; ; attempt++) {
+    const text = await live.dump();
+    const dumped = (JSON.parse(text.slice(0, text.indexOf("\n"))) as { commits: number }).commits;
+    const at = live.commits;
+    const rows = await live.fingerprint();
+    if (at === dumped && live.commits === dumped) return { text, rows };
+    if (attempt >= STILL_TRIES) throw new Error(`restore drill: the store was written to on each of ${STILL_TRIES} reads`);
+  }
+}
+
+// The dump, written only after the restore drill agrees with the live store as it stood at the dump's last commit.
+// PLA-01: it used to compare with the live store after the drill, which had moved on by then: on a running server
+// every nightly dump failed with «restore drill: N rows differ from the live store».
 async function dumpChecked(live: DevvaStore, file: string): Promise<void> {
-  const text = await live.dump();
+  const { text, rows: a } = await dumpWithRows(live);
   const drill = await DevvaStore.open({ prefix: `drill_${process.pid}_${Date.now().toString(36)}` });
   try {
     await drill.restore(text);
-    const [a, b] = [await live.fingerprint(), await drill.fingerprint()];
+    const b = await drill.fingerprint();
     const differing = [...a].filter(([k, v]) => b.get(k) !== v).length + [...b.keys()].filter((k) => !a.has(k)).length;
     if (differing > 0) throw new Error(`restore drill: ${differing} rows differ from the live store`);
   } finally {
