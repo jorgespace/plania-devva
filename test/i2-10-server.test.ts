@@ -153,6 +153,8 @@ const ALLOWED: Record<string, string> = {
   "src/runner/retro.ts|contraseña": "secret redaction words, both languages",
   "src/mcp/checks.ts|visual(?:es": "PLA-I74-11: which checks are visual, words in both languages; finds no ticket or note",
   "src/captures/vacios.ts|vac[ií]": "PLA-I74-10: tells an empty-state frame by Artist's own words, in both languages; finds no ticket or note",
+  "src/world/recorder.ts|contrase": "PLA-I3-9: names of secret fields the recorder never reads, both languages; finds no ticket or note",
+  "src/world/walks.ts|contrase": "PLA-I3-9: the server's copy of the same secret-field names; finds no ticket or note",
 };
 
 test("check 5: no server code finds a ticket or a note by a Spanish sentence, apart from the listed fallbacks and markers", () => {

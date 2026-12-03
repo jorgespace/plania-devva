@@ -2400,6 +2400,109 @@ export const scenarioResults = pgTable(
 );
 export type ScenarioResultRow = typeof scenarioResults.$inferSelect;
 
+// PLA-I3-9 (Tu uso es la ley): the owner's walk through a change's preview, recorded by the script Plania injects when
+// it serves the preview (src/world/walk-proxy.ts, src/world/recorder.ts, docs/world.md "Walks"). A walk is intent, not
+// coordinates: each step names what was acted on by role and visible name («pulsa el botón "Guardar"»). The raw event
+// trail is never stored: each posted event is cleaned into a step on arrival, and a password, one-time code or card
+// field keeps only that it was filled. «Así está bien» (the owner's screen only) makes the walk the scenario of its
+// behaviour; the scenarios it replaces stay, listed in supersedes. A store written before PLA-I3-9 has none of these
+// rows and needs none.
+export type WalkStepData = { action: string; role?: string; name?: string; text?: string; secret?: true; path?: string };
+export const WALK_STATES = ["recording", "saved", "discarded"] as const;
+export type WalkState = (typeof WALK_STATES)[number];
+export const WALK_REVIEWS = ["ok", "needs_review"] as const;
+export type WalkReview = (typeof WALK_REVIEWS)[number];
+export const walks = pgTable(
+  "walks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    behaviourId: uuid("behaviour_id")
+      .notNull()
+      .references(() => behaviours.id, { onDelete: "cascade" }),
+    state: text("state").$type<WalkState>().notNull().default("recording"),
+    steps: jsonb("steps").$type<WalkStepData[]>().notNull().default([]),
+    // How many posted events were dropped or had a value stripped (a secret field's, or past the step limit).
+    stripped: integer("stripped").notNull().default(0),
+    // The scenario «Así está bien» made from it, and the ones it replaced (kept, marked superseded on read).
+    scenarioId: uuid("scenario_id"),
+    supersedes: jsonb("supersedes").$type<string[]>().notNull().default([]),
+    // needs_review («sin revisar»): a verifier's replay on the new version could not find a step's target. Not passing,
+    // not proof, until a verifier repairs the step or replays every step again.
+    review: text("review").$type<WalkReview>().notNull().default("ok"),
+    reviewStep: integer("review_step"),
+    // When the steps last changed (saved, or repaired): only results recorded since count for its proof.
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+    recordedBy: jsonb("recorded_by").$type<Actor>().notNull(),
+    savedAt: timestamp("saved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("walks_task_idx").on(t.taskId), index("walks_scenario_idx").on(t.scenarioId)],
+);
+export type WalkRow = typeof walks.$inferSelect;
+
+// One replay of a saved walk by a verifier run, on the change's old or new version. outcome passed / failed also
+// writes the scenario's result (scenario_results); target_not_found on the new version marks the walk «sin revisar»
+// instead (not a failure of the behaviour); on the old version it is the behaviour missing there, a failed result.
+export const WALK_OUTCOMES = ["passed", "failed", "target_not_found"] as const;
+export type WalkOutcome = (typeof WALK_OUTCOMES)[number];
+export const walkReplays = pgTable(
+  "walk_replays",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    walkId: uuid("walk_id")
+      .notNull()
+      .references(() => walks.id, { onDelete: "cascade" }),
+    version: text("version").$type<ScenarioVersion>().notNull(),
+    commit: text("commit").notNull(),
+    outcome: text("outcome").$type<WalkOutcome>().notNull(),
+    step: integer("step"),
+    note: text("note"),
+    runId: uuid("run_id"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("walk_replays_walk_idx").on(t.walkId, t.at)],
+);
+export type WalkReplayRow = typeof walkReplays.$inferSelect;
+
+// A verifier's repair of one step of a saved walk: the step before and after, who and when. Never deleted; shown on
+// the owner's screen data. A repair never changes the behaviour's words.
+export const walkRepairs = pgTable(
+  "walk_repairs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    walkId: uuid("walk_id")
+      .notNull()
+      .references(() => walks.id, { onDelete: "cascade" }),
+    step: integer("step").notNull(),
+    before: jsonb("before").$type<WalkStepData>().notNull(),
+    after: jsonb("after").$type<WalkStepData>().notNull(),
+    note: text("note"),
+    runId: uuid("run_id"),
+    actor: jsonb("actor").$type<Actor>().notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("walk_repairs_walk_idx").on(t.walkId, t.at)],
+);
+export type WalkRepairRow = typeof walkRepairs.$inferSelect;
+
 // PLA-I3-10 (Video de prueba): a short clip per behaviour, recorded by a verifier run (never the run that built the
 // change): the old version failing on the left, the new one passing on the right (src/world/clips.ts, docs/world.md).
 // No video encoder is on the machine, so a clip is an ordered set of paired frames with timings: frames[] is the

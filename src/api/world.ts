@@ -32,7 +32,7 @@ const addBody = z.object({ text: z.string().trim().min(1).max(BEHAVIOUR_TEXT_MAX
 
 worldRoutes.post("/:slug/world/:key/behaviours", async (c) => {
   const body = addBody.safeParse(await c.req.json().catch(() => undefined));
-  if (!body.success) return c.json({ error: "INVALID_BODY", hint: "text: lo que tú ves cuando funciona, con tus palabras" }, 400);
+  if (!body.success) return c.json({ error: "INVALID_BODY", hint: "text: what you see when it works, in your own words" }, 400);
   try {
     return c.json(await withDb((db) => proposeBehaviour(db, { project: c.req.param("slug"), key: c.req.param("key"), text: body.data.text }, webCtx)));
   } catch (e) {

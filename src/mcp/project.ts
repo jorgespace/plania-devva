@@ -430,6 +430,22 @@ const FOREIGN_KEYS: { [T in TableName]: ForeignKey<T>[] } = {
     { column: "oldResultId", references: "scenarioResults", onDelete: "cascade" },
     { column: "newResultId", references: "scenarioResults", onDelete: "cascade" },
   ],
+  // PLA-I3-9 (Tu uso es la ley): a ticket's walks, their replays and repairs go with it, and with their behaviour.
+  walks: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "behaviourId", references: "behaviours", onDelete: "cascade" },
+  ],
+  walkReplays: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "walkId", references: "walks", onDelete: "cascade" },
+  ],
+  walkRepairs: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "walkId", references: "walks", onDelete: "cascade" },
+  ],
 };
 
 type AnyKey = { column: string; references: TableName; onDelete: "cascade" | "set null" };

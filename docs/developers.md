@@ -120,6 +120,13 @@ With the world on, the verifier records a clip under 30 seconds per behaviour (`
 card: paired PNG frames (old | new) with timings, stored in the capture folder, because no video encoder is on the
 machine. [world.md](world.md) "Video de prueba" covers the format, who may record it, and how it is checked.
 `test/world-clip.test.ts` builds frames from bytes (no browser); `test/video-prueba-ui.test.ts` covers the card's block.
+### Tu uso es la ley: walks (PLA-I3-9)
+
+With the world on, the owner walks through a change's preview opened through Plania: a loopback proxy per walk
+(`src/world/walk-proxy.ts`) injects the recorder (`src/world/recorder.ts`) and stores what he does as intent steps.
+«Así está bien» makes the walk the behaviour's scenario; a verifier replays and repairs it. [world.md](world.md)
+"Walks" covers the records, the secret-field rules, «sin revisar» and repairs. `test/walks.test.ts` runs the
+recorder's own script in `node:vm` with fake elements and a fake preview on a loopback port; no browser.
 
 ### The loop in shadow (PLA-I3-4)
 

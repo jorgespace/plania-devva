@@ -225,3 +225,123 @@ unchanged.
   frames (a headless browser on the two previews) is the verifier's job, from its shell. The change's video folder is
   not removed by `close_world`; the frames it holds are copies, since the clip's frames live in the capture store.
 - A delivery is not held back for a missing clip: the proof gate above is what holds In review.
+
+## Walks: «Tu uso es la ley» (PLA-I3-9)
+
+The owner's own use of a change's preview becomes a hidden scenario. Code: `src/world/walks.ts` (records and rules),
+`src/world/recorder.ts` (the script), `src/world/walk-proxy.ts` (the preview through Plania), `src/world/walk-rules.ts`
+(how walks change what counts), `src/mcp/walks.ts` (the verifier's tools), `src/api/walks.ts` (the owner's routes),
+`ui/src/lib/walk.ts` (the words and step lines). Tests: `test/walks.test.ts`. Everything is behind `settings.world.on`:
+without it every route answers `WORLD_OFF` and nothing is recorded.
+
+### The preview through Plania
+
+`POST /api/projects/:slug/world/:key/walks {behaviour_id}` (cookie only) starts a walk for an approved behaviour and
+answers a `url`: a small proxy on a loopback port, in front of the preview's running copy (the delivery's copy of the
+same ticket; `WORLD_UNAVAILABLE` with reason `no_preview_running` when it is off).
+
+- It binds 127.0.0.1 and refuses any other peer, like En vivo's proxy.
+- Every request needs the screen's session cookie. Cookies are per host, not per port, so the browser signed in to
+  Plania sends it; the proxy removes it before the request reaches the preview.
+- Every HTML page gets `<script src="/__plania/walk/recorder.js">` right after `<head>`. The script is served by the
+  proxy on the page's own origin, so a same-origin script rule still lets it run. Other files pass through untouched.
+- The recorder posts batches to `/__plania/walk/events` on the same origin; the proxy hands them to
+  `appendWalkEvents`. The owner's route `POST …/walks/:id/events` takes the same body.
+- Nothing is installed or downloaded, and there is no browser extension.
+
+### Intent, not coordinates
+
+The recorder turns DOM events into steps that name what was acted on by role and visible name or label:
+
+| Step | Line the scenario stores |
+|---|---|
+| `{action: "open", path}` | abre la página /clientes |
+| `{action: "click", role: "button", name}` | pulsa el botón "Guardar" |
+| `{action: "type", role: "textbox", name, text}` | escribe "Ana" en "Nombre" |
+| `{action: "type", …, secret: true}` | rellena "Contraseña" (lo escrito no se guarda) |
+| `{action: "choose", name, text}`, `check`, `uncheck` | elige "Madrid" en "Ciudad", marca "Acepto" |
+| `{action: "see", text}` (an alert, status, dialog, live region or h1–h3 that appeared) | aparece "Guardado" |
+
+No x/y position, selector or raw value is kept: the server whitelists the fields of each step (`cleanWalkEvent`),
+keeps only the path of an opened page (no query string or hash), and never stores the raw event trail. Typing twice
+in the same field keeps the last value; at most 60 steps per walk.
+
+### Secret fields
+
+A field is secret when it is `type=password`, when its `autocomplete` names a credential, a one-time code or a card
+(`current-password`, `new-password`, `one-time-code`, `cc-*`), or when its label, name or id reads like one
+(contraseña, clave, password, PIN, CVV, código, tarjeta, card…).
+
+- **The recorder** decides that before it reads anything else of the field and never reads its `.value`: the step
+  says only that the field was filled (`secret: true`). The test runs the shipped script in `node:vm` with fields whose
+  `value` getter throws.
+- **The server** applies the same rule again to every posted event, and to its `secret`, `field_type` and
+  `autocomplete` hints. A value that arrives anyway is stripped and counted (`walks.stripped`).
+- **A repair** cannot give a secret step a value (`WALK_STEP_INVALID`).
+
+### «Así está bien»
+
+`POST …/walks/:id/ok`, the owner's act only (the cookie; no MCP tool, no agent).
+
+- It creates a scenario for the walk's behaviour. Its steps are the walk's lines, and its check is
+  `plania:replay-walk <walk id>`.
+- Every other live scenario of that behaviour (the verifier's) is listed in the walk's `supersedes`. Superseded
+  scenarios and their results stay as history; they are never counted again. A behaviour with no scenario simply gets
+  its first one.
+- `WALK_EMPTY` for a walk with no steps, `WALK_CLOSED` once it is saved or discarded. `POST …/walks/:id/discard`
+  drops a walk. Both stop the walk's proxy.
+
+### Replays, «sin revisar» and repairs
+
+Two verifier tools (a live run of role `qa` by its run token; `VERIFIER_ONLY` for anyone else). The verifier reads a
+walk's steps in `list_behaviours` (hidden part, `walk.steps`).
+
+- `record_walk_replay {scenario_id, version, commit, outcome, step?, note?}` on a walk-made scenario
+  (`WALK_NOT_FOUND` for a verifier-written one). The commit is checked as in `record_scenario_result`.
+  - `passed` or `failed` writes the scenario's result, with `scenario.passed` / `scenario.failed`.
+  - `target_not_found` (with the step's index) on the **new** version is not a failure of the behaviour. The walk
+    becomes `needs_review` («sin revisar»): no result is written, the behaviour's status is `needs_review`, it counts
+    neither as passing nor as proof, and the ticket cannot reach In review on it (`SCENARIO_NOT_PROOF`).
+  - On the **old** version a missing target is the behaviour missing there, so it is a failed result.
+  - A later replay on the new version that finds every step clears `needs_review`.
+- `repair_walk_step {scenario_id, step, after, note?}` replaces one step whose target moved.
+  - `walk_repairs` keeps the step before and after, the run and actor, and when.
+  - The owner's route shows each repair, as data and as lines.
+  - The behaviour's words never change.
+  - Only results recorded after the repair count for the walk's proof, so the verifier replays it on both versions
+    again.
+
+The owner's `GET /api/projects/:slug/world/:key` shows each walk-made scenario with `walk` {steps, lines, review,
+review_step, stripped, repairs}. A superseded scenario has `superseded: true`. `GET …/walks` lists every walk with its
+replays and repairs.
+
+### Records
+
+Three tables, linked to their ticket and behaviour (`FOREIGN_KEYS`). An existing store needs no data step.
+
+| Table | Written by | Holds |
+|---|---|---|
+| `walks` | The owner's screen | `behaviour_id`, `state` (recording, saved, discarded), `steps` (intent), `stripped`, `scenario_id`, `supersedes`, `review` (ok, needs_review), `review_step`, `changed_at` |
+| `walk_replays` | A verifier run | `walk_id`, `version`, `commit`, `outcome` (passed, failed, target_not_found), `step`, `note` |
+| `walk_repairs` | A verifier run | `walk_id`, `step`, `before`, `after`, `note`, the run and actor, `at` |
+
+### Hiding
+
+Walks are hidden like every scenario. Steps, replay notes and repairs leave the server only to a verifier run and to
+the owner's screen. Events (`walk.started`, `walk.saved`, `walk.needs_review`, `walk.repaired`, `walk.discarded`)
+carry ids, step indexes and outcomes only.
+
+`test/walks.test.ts` puts a marker in what the owner typed, in a replay's note and in a repair. It scans everything a
+worker or tokenless connection can read: every read-only tool, `start`, `get_context`, `list_events`, `get_digest`,
+the two walk tools, the worker's prompt block, events, domain events, the `/bot/v1` and export routes, and the owner's
+routes with a Bearer (401). The marker appears nowhere.
+
+### Not covered yet
+
+- No screen page uses the routes yet; a later step builds it. The words it will show are in `ui/src/lib/walk.ts`.
+- Driving a real browser to replay a walk is the verifier run's job, with its own tools. Plania keeps the records and
+  the rules. No real `claude` run has replayed a walk yet; the tests use fakes.
+- The proxy forwards to the delivery's running copy of the same ticket. Starting a copy of the preview worktrees from
+  `open_world` for the walk is not done here.
+- A page whose Content-Security-Policy forbids same-origin scripts would not run the recorder. Nothing is recorded
+  then, and nothing leaks.

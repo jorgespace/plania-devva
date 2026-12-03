@@ -226,6 +226,11 @@ export const ERRORS = {
   CAMINO_KEY_STORE: [409, "despliegue: the keychain (or the 0600 file) did not take the key; nothing else changed"],
   CLIP_INVALID: [400, "record_clip: the clip is not one the owner can watch (detail: reason, frame, hint): no frames, more than 60, a frame missing its old or new side or not a PNG in the change's video folder, a side over 3 MB, a timing outside 100-10000 ms, 30 seconds or more in all, the same picture on both sides in every frame, or the project's world on real data"],
   CLIP_NOT_PROOF: [409, "record_clip: the cited results are not this behaviour's proof (detail: reason): both must be of one scenario of the behaviour, the old one failing and the new one passing, and each the latest of its version"],
+  // PLA-I3-9 (Tu uso es la ley, docs/world.md "Walks"): the owner's walks through a preview, replayed and repaired by a verifier.
+  WALK_NOT_FOUND: [404, "no walk with that id on this ticket, or the scenario was not made from the owner's walk (use record_scenario_result for a verifier-written one)"],
+  WALK_CLOSED: [409, "the walk is no longer recording (detail: state saved or discarded): events and «Así está bien» apply to a walk being recorded"],
+  WALK_EMPTY: [409, "«Así está bien» on a walk with no steps: nothing was done in the preview yet"],
+  WALK_STEP_INVALID: [400, "a walk step does not fit (detail: step, steps, field): step is an index from 0 within the walk; after is one step {action, role, name, text?} and never a secret field's value"],
 } as const satisfies Record<string, readonly [400 | 403 | 404 | 409, string]>;
 
 export type ErrorCode = keyof typeof ERRORS;
