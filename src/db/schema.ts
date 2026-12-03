@@ -1216,10 +1216,11 @@ export type DomainEventRow = typeof domainEvents.$inferSelect;
 
 // PLA-I3-3: snapshots are not a table. Each is a set of records in the lobe <prefix>_snap, beside <prefix>_log and
 // <prefix>_ent, written by src/store/devva.ts (see docs/adr/0009-one-serialized-writer.md):
-//   {sid: "s<seq>.<part>", seq, part, body}   one slice of the encoded state: every table's rows, the store's
-//                                              counters, as of commit <seq>
-//   {sid: "s<seq>", seq, parts, nonce, at}     the head, written last: the snapshot is whole only when it exists,
-//                                              and it holds only while the log's commit <seq> has that nonce
+//   {sid: "s<seq>.<n>", body}   slice n of the encoded state as of commit <seq> (every table's rows and the
+//                               store's counters); <seq> is zero-padded to 12 digits
+//   {sid: "head", body}         one record, moved last, whose body is JSON {seq, nonce, parts, at}: it points at
+//                               the newest whole snapshot, which holds only while the log's commit <seq> has that
+//                               nonce. The previous snapshot's slices are removed once it has moved.
 // A store with no <prefix>_snap lobe, or an empty one, boots by replaying the whole log, as before.
 // PLA-I67-6: trial is the owner's «Probar» of a skill on a past delivery (src/runner/trial.ts).
 export const RUN_TRIGGERS = ["event", "owner", "cadence", "consulta", "retry", "qa", "brief", "trial"] as const;
