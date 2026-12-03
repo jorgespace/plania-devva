@@ -60,6 +60,7 @@ import { selfMigrationRoutes } from "./self-migrations.js";
 import { qaRoutes } from "./qa.js";
 import { worldRoutes } from "./world.js";
 import { askingRoutes } from "./asking.js";
+import { nightRoutes } from "./night.js"; // PLA-I3-14
 import { walkRoutes } from "./walks.js";
 import { briefApi } from "./brief.js";
 import { scoreboardRoutes } from "./scoreboard.js";
@@ -834,6 +835,8 @@ api.route("/projects", qaRoutes);
 api.route("/projects", worldRoutes);
 // PLA-I3-15: «Cuándo me pregunta», the levels per kind of work, the sample and the day's reel (src/api/asking.ts).
 api.route("/projects", askingRoutes);
+// PLA-I3-14: El turno de noche, the missions and the week's share (src/api/night.ts).
+api.route("/projects", nightRoutes);
 // PLA-I3-9: the owner's walks through a preview, «Así está bien» (src/api/walks.ts).
 api.route("/projects", walkRoutes);
 // PLA-I41-6: the Morning brief (spec §7.3).

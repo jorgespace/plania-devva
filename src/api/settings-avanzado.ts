@@ -21,6 +21,7 @@ export const AVANZADO_FIELDS = [
   "velocidad",
   "sealed",
   "world",
+  "night", // PLA-I3-14
   "crew",
 ] as const;
 export type AvanzadoField = (typeof AVANZADO_FIELDS)[number];
@@ -42,6 +43,8 @@ export const AVANZADO: Record<AvanzadoField, { key: SettingKey; editor: Avanzado
   sealed: { key: "sealed", editor: "json" },
   // PLA-I3-8: {on, real_data, people, seed, template}.
   world: { key: "world", editor: "json" },
+  // PLA-I3-14: {share_pct, from_hour, to_hour, attempts, plan_tokens}.
+  night: { key: "night", editor: "json" },
   // PLA-I3-12: the ten roles or the four functions.
   crew: { key: "crew", editor: "select", options: ["roles", "functions"] },
 };

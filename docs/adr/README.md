@@ -56,4 +56,5 @@ The files, rules and tests that hold the decision in place.
 | [0011](0011-sealed-runs-are-containers-the-motor-starts.md) | Sealed runs are containers El motor starts, and only verifiers see the scenarios |
 | [0012](0012-the-loop-wakes-agents-and-writers-are-fenced.md) | The loop wakes agents from the plan's state, and a writer that lost its lease is fenced |
 | [0013](0013-functions-are-seats-the-runner-already-knows.md) | The four functions are seats the runner already knows, and the server, not the offer, keeps the worker from judging |
+| [0015](0015-night-missions-are-a-code-cycle-inside-a-share.md) | Night missions are a cycle in code, inside a weekly share the owner sets |
 | [0016](0016-asking-levels-per-kind-of-work.md) | How much reaches the owner is a level per kind of work, and only he switches it |

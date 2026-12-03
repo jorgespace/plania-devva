@@ -64,6 +64,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       sealed: "Las revisiones de QA, o todo el trabajo, corren encerradas en un contenedor con la imagen del producto; solo QA ve los escenarios ocultos.",
       world: "Cada cambio se prueba en una copia de la app con personas inventadas, y lo que apruebas con tus palabras se vuelve una prueba oculta que quien construye no puede leer. Tus datos reales solo si tú lo enciendes.",
       asking: "Cuándo te pregunta, por tipo de trabajo: siempre, al final o solo si falla. Pagos, borrar datos, iniciar sesión y publicar siempre te preguntan.",
+      night: "De noche, los cambios que aprobaste se trabajan solos contra sus pruebas ocultas, dentro de la parte del plan semanal que tú le das. De noche no se publica nada ni entra nada que siempre te pregunta.",
       crew: "Quién trabaja en este proyecto: los diez puestos de siempre, o cuatro funciones (una planea, otra construye, otra comprueba sin haber visto la obra y otra mantiene el orden), cada una con pocas herramientas.",
     },
     defecto: {
@@ -82,6 +83,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       team: "120 minutos.",
       sealed: "apagado: todo corre como siempre.",
       world: "apagado: todo corre como siempre.",
+      night: "0 %: no hay trabajo de noche.",
       crew: "los diez puestos: todo corre como siempre.",
     },
   },
@@ -115,6 +117,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       sealed: "QA's reviews, or all the work, run shut inside a container with the product's image; only QA sees the hidden scenarios.",
       world: "Each change is tried on a copy of the app with invented people, and what you approve in your own words becomes a hidden test the builder cannot read. Your real data only if you turn it on.",
       asking: "When you are asked, per kind of work: always, at the end or only if it fails. Payments, deleting data, signing in and publishing always ask you.",
+      night: "At night, the changes you approved are worked on by themselves against their hidden tests, inside the share of the weekly plan you give it. At night nothing is published and nothing that always asks you goes in.",
       crew: "Who works on this project: the usual ten seats, or four functions (one plans, one builds, one checks without having seen the build, one keeps things tidy), each with few tools.",
     },
     defecto: {
@@ -133,6 +136,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       team: "120 minutes.",
       sealed: "off: everything runs as always.",
       world: "off: everything runs as always.",
+      night: "0%: no night work.",
       crew: "the ten seats: everything runs as always.",
     },
   },
@@ -296,6 +300,16 @@ export const SETTINGS = {
     default: "every kind always: each delivery flows as before",
     get frase() { return say(SETTING_WORDS).frase.asking; },
     owner_only: "a lighter level lets changes land without the owner looking at each one",
+  },
+  // PLA-I3-14: El turno de noche (src/runner/night/, docs/night-shift.md).
+  night: {
+    tier: "advanced",
+    get defecto() { return say(SETTING_WORDS).defecto.night!; },
+    control: "ajustes.avanzado",
+    default: "share_pct 0: no night work; from_hour 23, to_hour 7, attempts 3, plan_tokens 2000000",
+    get frase() { return say(SETTING_WORDS).frase.night; },
+    reason: "Nothing runs at night until the owner gives night work a share of the weekly plan.",
+    owner_only: "it spends the plan while the owner sleeps and starts runs nobody watches",
   },
   // PLA-I3-12: the ten roles or the four functions (src/runner/functions.ts, docs/functions.md).
   crew: {

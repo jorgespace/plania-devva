@@ -18,6 +18,7 @@ import { resolveClaudeBin } from "../lib/claude-bin.js";
 import { defaultRunLogDir, defaultRunTmpDir } from "../lib/run-dirs.js";
 import { makeDb, type Db } from "../db/client.js";
 import { bus } from "../events.js";
+import { isMissionRun } from "./night/mark.js"; // PLA-I3-14
 import type { Agent, AgentRun, AdapterConfig, RunTrigger, Project } from "../db/schema.js";
 import { registerFootprint, releaseFootprint } from "../mcp/footprint.js";
 import { SYSTEM_ACTOR, WEB_ACTOR, type Ctx, type Q } from "../mcp/tx.js";
@@ -1434,7 +1435,8 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
   // every other work-lane run as a worker when the project seals them all. Its Claude session lives in the container
   // and goes with it, so a sealed run never resumes. Off (the default): null, and nothing below changes.
   const sealedKind = sealedKindOf(project.settings, { role, consulta: !!consulta, trial: !!trial });
-  const resume = handoff || sealedKind ? null : resumable;
+  // PLA-I3-14: a night mission's run never resumes: each attempt starts clean, told only what its reason says.
+  const resume = handoff || sealedKind || isMissionRun(run) ? null : resumable;
 
   const tmp = path.join(tmpDirOf(deps), run.id);
   mkdirSync(tmp, { recursive: true, mode: 0o700 });

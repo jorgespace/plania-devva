@@ -85,6 +85,8 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
   }
   const newest = async (taskId: string, type: string) => (await r.find("events", { taskId, type }, { orderBy: [{ column: "id", desc: true }], limit: 1 }))[0] ?? null;
 
+  // PLA-I3-14: tickets a night mission is working or verifying.
+  const inMission = new Set((await r.find("nightMissions", { state: ["working", "verifying"] })).map((m) => m.taskId));
   const tasks: LTask[] = [];
   for (const t of ticketRows) {
     const parent = t.parentId ? parents.get(t.parentId) : undefined;
@@ -152,6 +154,7 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
       ciRedAt,
       reviewAt,
       ...(pendingScenarios ? { scenariosPending: true } : {}),
+      ...(inMission.has(t.id) ? { inMission: true } : {}),
     });
   }
   for (const t of ideaRows) {
