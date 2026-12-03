@@ -9,6 +9,10 @@ import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
 
 useTestEnv();
 process.env.PLANIA_EVENT_WAKES = "1";
+// PLA-I3-5: these tests build the queue by hand to test admission (caps, locks, the plan, the worker); the loop's own
+// wants on the tickets they create would join it. The loop is off here, for writes and for admission; I60-4 runs its
+// passes with an env of its own.
+process.env.PLANIA_LOOP = "off";
 const { makeDb } = await import("../src/db/client.js");
 const { seedOrg } = await import("../scripts/seed-org.js");
 const queue = await import("../src/runner/queue.js");
@@ -168,7 +172,7 @@ function fakes(gitCalls: string[][] = []) {
   const spawned: FakeChild[] = [];
   let n = 90_000;
   const deps = {
-    env: { HOME: scratch, PATH: "/usr/bin:/bin", PLANIA_RUNNER_TOKEN: "runner-token", PLANIA_PROMPTS_PROJECT: "micasa", CLAUDE_CODE_BIN: "/fake/bin/claude", PLANIA_EVENT_WAKES: "1", PLANIA_WORKER_ID: "test:main", PLANIA_WORKER_MAX_RUNS: "50" } as NodeJS.ProcessEnv,
+    env: { HOME: scratch, PATH: "/usr/bin:/bin", PLANIA_RUNNER_TOKEN: "runner-token", PLANIA_PROMPTS_PROJECT: "micasa", CLAUDE_CODE_BIN: "/fake/bin/claude", PLANIA_EVENT_WAKES: "1", PLANIA_WORKER_ID: "test:main", PLANIA_WORKER_MAX_RUNS: "50", PLANIA_LOOP: "off" } as NodeJS.ProcessEnv,
     logDir: path.join(scratch, "logs"),
     tmpDir: path.join(scratch, "tmp"),
     worktreeRoot: path.join(scratch, "worktrees"),
@@ -496,8 +500,9 @@ test("I60-4 #1: an idea moved to planning wakes the PO on it (before, nothing di
     // (PLA-I3-5: the loop reads the stage, not the event).
     const t = (await store.fix(async (uow) => (await uow.update("tasks", { key }, { stage: "planning" }))[0]))!;
     await store.fix((uow) => uow.insert("events", { projectId: t.projectId, taskId: t.id, taskKey: key, type: "task.updated", actor: { agent: "test", session_id: "i60-4" }, payload: { changes: { stage: ["design", "planning"] } } }));
-    await loopPass(db, new Date(), { env: { PLANIA_EVENT_WAKES: "1" } as never, source: "test" });
   });
+  // The loop is off for this file's writes: one pass with wakes on, the way the timer or the next write would run it.
+  await loopPass(db, new Date(), { env: { PLANIA_EVENT_WAKES: "1" } as never, source: "test" });
   const runs = await runsOn(key);
   assert.equal(runs.length, 1, JSON.stringify(runs));
   assert.equal(runs[0]!.slug, "po-micasa");
