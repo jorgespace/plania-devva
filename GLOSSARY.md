@@ -75,6 +75,9 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Copia de prueba (test copy) | The app, started on the Mac from the sandbox branch or from a delivery, so it can be tried. |
 | QA lane | What happens to a delivery before the owner sees it: the checks, the pictures, the review. |
 | Corrida sellada (sealed run) | A run inside a container built from the product's image, started by El motor. The QA lane's review is the verifier; only verifiers see the hidden scenarios. |
+| El mundo (the world) | Per change, when the owner turns it on for a product: a preview of the app before and after the change, a data copy filled with invented people, and hidden scenarios. |
+| Comportamiento (behaviour) | What a change must do, in the owner's own words: «Cuando yo…, veo…». Only the owner approves one. |
+| Escenario oculto (hidden scenario) | A test the verifier writes from an approved behaviour before the build starts: steps and one fixed check. The builder never reads it; it learns only which behaviour failed. It proves the change when it fails on the version before the change and passes after. |
 | Devuelta (returned) | A delivery sent back to Taller, by QA or by the owner's «Pedir cambios». |
 | Retro | A look at a returned delivery that proposes at most one fix so it does not happen again. |
 | Release | The step that takes what is in sandbox to production. Only the owner ships it. |

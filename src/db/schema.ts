@@ -844,6 +844,9 @@ export type ProjectSettings = {
   // PLA-I3-7 (Corridas selladas): runs in a container through El motor: {runs off|verifiers|all, image,
   // scenarios_volume, network} (src/runner/sealed.ts). Unset: off, every run as before; no stored row needs it.
   sealed?: import("../runner/sealed.js").SealedSettings;
+  // PLA-I3-8 (El mundo): a preview and a data copy per change, behaviours and hidden scenarios: {on, real_data, people,
+  // seed, template} (src/world/settings.ts). Unset: off, every ticket flows as before; no stored row needs it.
+  world?: import("../world/settings.js").WorldSettings;
 };
 
 // 2.13: mode "command" (default) shows the command the owner runs; "merge" lets him ship from the screen
@@ -2311,3 +2314,88 @@ export const maquinaCopias = pgTable(
   (t) => [index("maquina_copias_project_idx").on(t.projectId, t.deletedAt)],
 );
 export type MaquinaCopia = typeof maquinaCopias.$inferSelect;
+
+// PLA-I3-8 (El mundo): behaviours, hidden scenarios and their results, each hanging from the ticket it belongs to
+// (src/world/records.ts, docs/world.md). A store written before PLA-I3-8 has none of these rows and needs none: a
+// project without settings.world.on, and a ticket without approved behaviours, flows as before.
+//
+// A behaviour is the owner's own words for what the change must do («Cuando yo… veo…»). Only the owner's screen
+// approves one; an agent may record the owner's words (proposed) and never approve them.
+export const BEHAVIOUR_STATES = ["proposed", "approved", "retired"] as const;
+export type BehaviourState = (typeof BEHAVIOUR_STATES)[number];
+export const behaviours = pgTable(
+  "behaviours",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    state: text("state").$type<BehaviourState>().notNull().default("proposed"),
+    // Who wrote it down: the screen, or the agent that recorded the owner's words.
+    recordedBy: jsonb("recorded_by").$type<Actor>().notNull(),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("behaviours_task_idx").on(t.taskId, t.state)],
+);
+export type BehaviourRow = typeof behaviours.$inferSelect;
+
+// A hidden scenario: written by a verifier run from one approved behaviour, before any worker starts. steps (the
+// intent, in plain lines) and check (one fixed command that exits 0 when the behaviour holds) are hidden: they leave the
+// server only to a verifier run and the owner's screen. Never changed once written: a better scenario is a new one.
+export const scenarios = pgTable(
+  "scenarios",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    behaviourId: uuid("behaviour_id")
+      .notNull()
+      .references(() => behaviours.id, { onDelete: "cascade" }),
+    steps: jsonb("steps").$type<string[]>().notNull().default([]),
+    check: text("check").notNull(),
+    // The verifier run that wrote it.
+    runId: uuid("run_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("scenarios_task_idx").on(t.taskId), index("scenarios_behaviour_idx").on(t.behaviourId)],
+);
+export type ScenarioRow = typeof scenarios.$inferSelect;
+
+// One run of a scenario's check against one version of the change: old (the commit the change branched from) or new
+// (the head of the ticket's branch). Written only by a verifier run, with the scenario.passed / scenario.failed domain
+// event in the same write. note is the verifier's short output; hidden like the steps.
+export const SCENARIO_VERSIONS = ["old", "new"] as const;
+export type ScenarioVersion = (typeof SCENARIO_VERSIONS)[number];
+export const scenarioResults = pgTable(
+  "scenario_results",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    scenarioId: uuid("scenario_id")
+      .notNull()
+      .references(() => scenarios.id, { onDelete: "cascade" }),
+    version: text("version").$type<ScenarioVersion>().notNull(),
+    commit: text("commit").notNull(),
+    passed: boolean("passed").notNull(),
+    note: text("note"),
+    runId: uuid("run_id"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("scenario_results_scenario_idx").on(t.scenarioId, t.at)],
+);
+export type ScenarioResultRow = typeof scenarioResults.$inferSelect;

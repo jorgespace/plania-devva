@@ -9,6 +9,7 @@ import { checkReleaseSettings } from "./release-plan.js";
 import { parseCaptureSettings } from "../captures/settings.js";
 import { parseQaSettings } from "../runner/qa-settings.js";
 import { parseSealedSettings } from "../runner/sealed.js";
+import { parseWorldSettings } from "../world/settings.js";
 import { parseMaquinasSettings } from "../maquinas/settings.js";
 import { parseLocalSettings } from "../runner/repo-check.js";
 import { startBranchProblem } from "../runner/start-branch.js";
@@ -79,6 +80,12 @@ function mergeSettings(current: ProjectSettings, patch: Record<string, unknown>,
     const sl = parseSealedSettings(next.sealed);
     if (!sl.ok) throw new ToolError("INVALID_FILTER", { field: sl.field, hint: sl.hint });
     next.sealed = sl.settings;
+  }
+  // PLA-I3-8: El mundo (src/world/settings.ts).
+  if (next.world !== undefined) {
+    const wd = parseWorldSettings(next.world);
+    if (!wd.ok) throw new ToolError("INVALID_FILTER", { field: wd.field, hint: wd.hint });
+    next.world = wd.settings;
   }
   // PLA-I48-2: the floor's Máquinas (src/maquinas/settings.ts): env file name, migrate and seed commands, migrations folder.
   if (next.maquinas !== undefined) {
@@ -398,6 +405,21 @@ const FOREIGN_KEYS: { [T in TableName]: ForeignKey<T>[] } = {
   connectionRequests: [
     { column: "projectId", references: "projects", onDelete: "cascade" },
     { column: "agentId", references: "agents", onDelete: "cascade" },
+  ],
+  // PLA-I3-8 (El mundo): a ticket's behaviours, hidden scenarios and results go with it.
+  behaviours: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
+  scenarios: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "behaviourId", references: "behaviours", onDelete: "cascade" },
+  ],
+  scenarioResults: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "scenarioId", references: "scenarios", onDelete: "cascade" },
   ],
 };
 

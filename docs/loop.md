@@ -114,6 +114,7 @@ Rules of `src/runner/events.ts`, in the order of its header, then the ones its c
 | 17 | Run ended well → Taller's oldest other workable ticket it owns (`wakeTallerIfWaiting`, PLA-104) | Rule 1 | `ready-taller` |
 | 18 | A switch that is off queues nothing: the company's, a project's for all but Asistente | `desired` wants nothing under a switch that is off, with the same exception | (all) |
 | 19 | One active run per (agent, project, work key); a second wake coalesces (PLA-I60-1) | One want per slot, the first rule that wants it naming it; a want is met by any active run on the slot | (all) |
+| 20 | No wake rule: admission holds a worker (held code `scenarios`) and queues the verifier (PLA-I3-8, `src/world/admission.ts`) | A workable ticket of a project with the world on has an approved behaviour with no hidden scenario: the verifier (role qa) is wanted on it instead of its worker; once it ran without writing, it is the owner's turn | `scenarios-first` |
 
 Not wake rules, and left as they are:
 

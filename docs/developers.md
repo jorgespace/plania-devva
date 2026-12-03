@@ -106,6 +106,14 @@ into WSL2; [ADR 0011](adr/0011-sealed-runs-are-containers-the-motor-starts.md) t
 uses a fake motor, and one real container from the local `rust:1-slim-bookworm` image (skipped when Docker or that
 image is absent; never pulled). `PLANIA_MOTOR_TEST_PREFIX` names the container `pnpm motor:test` makes.
 
+### El mundo (PLA-I3-8)
+
+`settings.world` (owner-only, off by default) gives each change a preview, a data copy of invented people, and hidden
+scenarios that a verifier writes from the owner's approved behaviours before any worker starts.
+[world.md](world.md) covers the records, who may write what, the proof gate, the template format and how hiding is
+enforced. `test/world.test.ts` uses a fake git and shell, plus one real data copy on the local Postgres (skipped when
+none answers).
+
 ### The loop in shadow (PLA-I3-4)
 
 `src/runner/loop/` works out the runs that should exist from the plan's state and compares them with what the wake

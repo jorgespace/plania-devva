@@ -62,6 +62,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       identity: "En qué lugar sale el proyecto en las listas (menor primero).",
       team: "Cuántos minutos sin señal hacen que un agente cuente como atorado.",
       sealed: "Las revisiones de QA, o todo el trabajo, corren encerradas en un contenedor con la imagen del producto; solo QA ve los escenarios ocultos.",
+      world: "Cada cambio se prueba en una copia de la app con personas inventadas, y lo que apruebas con tus palabras se vuelve una prueba oculta que quien construye no puede leer. Tus datos reales solo si tú lo enciendes.",
     },
     defecto: {
       start_branch: "la rama de prueba de siempre.",
@@ -78,6 +79,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       identity: "Por nombre, en orden alfabético.",
       team: "120 minutos.",
       sealed: "apagado: todo corre como siempre.",
+      world: "apagado: todo corre como siempre.",
     },
   },
   en: {
@@ -108,6 +110,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       identity: "Where the project shows in lists (lowest first).",
       team: "How many minutes without a signal make an agent count as stuck.",
       sealed: "QA's reviews, or all the work, run shut inside a container with the product's image; only QA sees the hidden scenarios.",
+      world: "Each change is tried on a copy of the app with invented people, and what you approve in your own words becomes a hidden test the builder cannot read. Your real data only if you turn it on.",
     },
     defecto: {
       start_branch: "the usual test branch.",
@@ -124,6 +127,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       identity: "By name, in alphabetical order.",
       team: "120 minutes.",
       sealed: "off: everything runs as always.",
+      world: "off: everything runs as always.",
     },
   },
 });
@@ -268,6 +272,16 @@ export const SETTINGS = {
     get frase() { return say(SETTING_WORDS).frase.sealed; },
     reason: "It needs El motor, a product image and a sign-in variable on the machine; until then runs work as before.",
     owner_only: "off, runs leave their container and a worker could reach the hidden scenarios",
+  },
+  // PLA-I3-8: El mundo, a preview and a data copy per change and hidden scenarios (src/world/, docs/world.md).
+  world: {
+    tier: "advanced",
+    get defecto() { return say(SETTING_WORDS).defecto.world!; },
+    control: "ajustes.avanzado",
+    default: "off: no behaviour holds a ticket and no data copy is made",
+    get frase() { return say(SETTING_WORDS).frase.world; },
+    reason: "Tickets work as before without it; turn it on per product once behaviours are written in your own words.",
+    owner_only: "with real_data on, an agent would put real personal data in a copy; off, it would drop the hidden scenarios a change must pass",
   },
 } as const satisfies Record<keyof ProjectSettings, SettingDef>;
 
