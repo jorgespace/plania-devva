@@ -13,6 +13,8 @@ import path from "node:path";
 
 export const KIT_PLUGIN = "plania";
 const SLUG = /^[a-z][a-z0-9-]{0,39}$/;
+// PLA-I3-12: the four functions' names (src/runner/functions.ts FUNCTION_NAMES; this file may not import it).
+const FUNCTION_KEYS = new Set(["planner", "worker", "verifier", "tender"]);
 
 // The process's own PLANIA_KIT_DIR counts too: the runner is often handed a reduced env (tests, a child's env).
 export const kitRoot = (env: NodeJS.ProcessEnv = process.env): string =>
@@ -87,7 +89,17 @@ export function repoSkills(env: NodeJS.ProcessEnv = process.env): KitSkill[] {
 }
 
 // kit/kits.json: the skills a role carries by default. A missing or broken file means none.
+// PLA-I3-12: a function (planner, worker, verifier, tender) carries the skills kit/functions/functions.json gives it.
 export function defaultSkills(role: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  if (FUNCTION_KEYS.has(role)) {
+    try {
+      const defs = JSON.parse(readFileSync(path.join(kitRoot(env), "functions", "functions.json"), "utf8")) as Record<string, { skills?: unknown }>;
+      const list = defs[role]?.skills;
+      return Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && SLUG.test(s)) : [];
+    } catch {
+      return [];
+    }
+  }
   try {
     const kits = JSON.parse(readFileSync(path.join(kitRoot(env), "kits.json"), "utf8")) as Record<string, unknown>;
     const list = kits[role];

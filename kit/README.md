@@ -27,6 +27,10 @@ kit/
     <slug>/
       SKILL.md               the skill: frontmatter, then the body
       <other>.md             detail the body points to, read only when needed
+  functions/
+    functions.json           the four functions (PLA-I3-12, docs/functions.md): role each runs as, roles it replaces,
+                             skills, and the Plania tools its run is offered
+    <function>.md            the function's prompt: planner, worker, verifier, tender
   teams/
     <slug>.json              a factory team (PLA-I71-6, ADR 0007): seats by role, who reports to whom, skills, motor
   reflector/
@@ -41,6 +45,9 @@ kit/
 Roles are the runner's names: `product-owner`, `research`, `artist`, `taller`, `qa`, `seguridad`,
 `asistente`, `copy`, `marketing`, `data`. A role with an empty list in `kits.json` carries no skill
 yet, on purpose.
+
+A project whose owner chose the four functions (`settings.crew` = `functions`) runs `planner`, `worker`, `verifier`
+and `tender` instead: their prompts and skills come from `functions/`, never from `roles/` or `kits.json`.
 
 ## What a skill is
 

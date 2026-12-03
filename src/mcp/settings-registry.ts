@@ -64,6 +64,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       sealed: "Las revisiones de QA, o todo el trabajo, corren encerradas en un contenedor con la imagen del producto; solo QA ve los escenarios ocultos.",
       world: "Cada cambio se prueba en una copia de la app con personas inventadas, y lo que apruebas con tus palabras se vuelve una prueba oculta que quien construye no puede leer. Tus datos reales solo si tú lo enciendes.",
       asking: "Cuándo te pregunta, por tipo de trabajo: siempre, al final o solo si falla. Pagos, borrar datos, iniciar sesión y publicar siempre te preguntan.",
+      crew: "Quién trabaja en este proyecto: los diez puestos de siempre, o cuatro funciones (una planea, otra construye, otra comprueba sin haber visto la obra y otra mantiene el orden), cada una con pocas herramientas.",
     },
     defecto: {
       start_branch: "la rama de prueba de siempre.",
@@ -81,6 +82,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       team: "120 minutos.",
       sealed: "apagado: todo corre como siempre.",
       world: "apagado: todo corre como siempre.",
+      crew: "los diez puestos: todo corre como siempre.",
     },
   },
   en: {
@@ -113,6 +115,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       sealed: "QA's reviews, or all the work, run shut inside a container with the product's image; only QA sees the hidden scenarios.",
       world: "Each change is tried on a copy of the app with invented people, and what you approve in your own words becomes a hidden test the builder cannot read. Your real data only if you turn it on.",
       asking: "When you are asked, per kind of work: always, at the end or only if it fails. Payments, deleting data, signing in and publishing always ask you.",
+      crew: "Who works on this project: the usual ten seats, or four functions (one plans, one builds, one checks without having seen the build, one keeps things tidy), each with few tools.",
     },
     defecto: {
       start_branch: "the usual test branch.",
@@ -130,6 +133,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       team: "120 minutes.",
       sealed: "off: everything runs as always.",
       world: "off: everything runs as always.",
+      crew: "the ten seats: everything runs as always.",
     },
   },
 });
@@ -292,6 +296,16 @@ export const SETTINGS = {
     default: "every kind always: each delivery flows as before",
     get frase() { return say(SETTING_WORDS).frase.asking; },
     owner_only: "a lighter level lets changes land without the owner looking at each one",
+  },
+  // PLA-I3-12: the ten roles or the four functions (src/runner/functions.ts, docs/functions.md).
+  crew: {
+    tier: "advanced",
+    get defecto() { return say(SETTING_WORDS).defecto.crew!; },
+    control: "ajustes.avanzado",
+    default: "roles: the ten roles, every run as before",
+    get frase() { return say(SETTING_WORDS).frase.crew; },
+    reason: "Projects work as before on the ten roles; switch one product at a time once its behaviours are written.",
+    owner_only: "it decides who works on the project and which tools each run is offered",
   },
 } as const satisfies Record<keyof ProjectSettings, SettingDef>;
 

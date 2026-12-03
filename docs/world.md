@@ -43,8 +43,10 @@ The server decides who the caller is (`callerOf` in `src/world/records.ts`). It 
 
 - **Owner**: the screen's cookie (`/api/projects/:slug/world/:key`). Reads everything, the hidden parts included.
   Adds behaviours, which are approved as he writes them, and approves or retires the ones an agent recorded.
-- **Verifier**: an MCP connection whose run token (`run:<id>`, `src/auth/run-tokens.ts`) names a live run of role
-  `qa`, on the work lane, not a trial, on this project, and on this ticket when the run has one. The
+- **Verifier**: an MCP connection whose run token (`run:<id>`, `src/auth/run-tokens.ts`) names a live run of the
+  verifier function, or of role `qa` when the run plays no function ([functions.md](functions.md)), on the work lane,
+  not a trial, on this project, and on this ticket when the run has one. The run whose session holds the ticket's
+  claim, the one building it, is never the verifier (`VERIFIER_ONLY`, reason `built_by_this_run`). The
   `x-plania-run` header is not used, because anyone can send it.
 - **Worker**: everyone else. That includes agent tokens, static tokens and other runs.
   - `write_scenario` and `record_scenario_result` answer `VERIFIER_ONLY`.

@@ -12,12 +12,13 @@
 //              behaviours reaches In review only when each one has a proven scenario (assertScenarioProof).
 //
 // Who the caller is comes from the server, never from what the caller says: callerOf reads the run token behind the
-// MCP connection (src/auth/run-tokens.ts). Only a live run of role qa on this project (the QA lane's seat, the
-// verifier of docs/sealed-runs.md) is a verifier. The owner is the screen's cookie (human). Everyone else, agent tokens,
+// MCP connection (src/auth/run-tokens.ts). Only a live run on this project of the verifier function, or of role qa when
+// it plays no function (the QA lane's seat, the verifier of docs/sealed-runs.md), is a verifier, and never the run
+// that holds the ticket's claim (PLA-I3-12, docs/functions.md). The owner is the screen's cookie (human). Everyone else, agent tokens,
 // other runs and connections with no token alike, is a worker for what they may read.
 import type { Identity } from "../auth/tokens.js";
 import type { Db } from "../db/client.js";
-import type { Actor, BehaviourRow, Project, ScenarioResultRow, ScenarioRow, ScenarioVersion, Task, WalkRepairRow, WalkRow, WalkStepData } from "../db/schema.js";
+import type { Actor, AgentRun, BehaviourRow, Project, ScenarioResultRow, ScenarioRow, ScenarioVersion, Task, WalkRepairRow, WalkRow, WalkStepData } from "../db/schema.js";
 import { stepLine } from "../../ui/src/lib/walk.js";
 import { countingResults, supersededIds, walkOfScenario } from "./walk-rules.js";
 import { ToolError } from "../mcp/errors.js";
@@ -26,6 +27,7 @@ import { writeTx, type Ctx, type Q } from "../mcp/tx.js";
 import { emitDomainEvent } from "../store/domain-events.js";
 import { readerOf, uowOf } from "../store/port.js";
 import { worldOn } from "./settings.js";
+import { runSession } from "../runner/run-session.js";
 
 export const BEHAVIOUR_TEXT_MAX = 500;
 export const SCENARIO_STEPS_MAX = 20;
@@ -44,14 +46,32 @@ export async function callerOf(db: Q, input: { human?: boolean; identity?: Pick<
   const runId = input.identity?.runId;
   if (!runId || !UUID.test(runId)) return { kind: "worker" };
   const run = await readerOf(db).get("agentRuns", { id: runId });
-  if (!run || !["starting", "running"].includes(run.status) || run.role !== "qa" || run.trigger === "trial" || run.lane !== "work") return { kind: "worker" };
+  if (!run || !["starting", "running"].includes(run.status) || !judgesAsVerifier(run) || run.trigger === "trial" || run.lane !== "work") return { kind: "worker" };
   return { kind: "verifier", runId: run.id, projectId: run.projectId, taskKey: run.taskKey };
+}
+
+/** PLA-I3-12: whether a run may judge as the verifier: a run of the verifier function, or a run of role qa that plays no
+ *  function (the ten roles' QA seat). A run of any other function (a worker above all) never does, whatever its role. */
+export const judgesAsVerifier = (run: Pick<AgentRun, "role"> & { function?: string | null }): boolean =>
+  run.function ? run.function === "verifier" : run.role === "qa";
+
+/** PLA-I3-12: why a run may not judge this ticket's change, or null when it may: not a verifier (not_verifier), or the
+ *  run whose session holds the ticket's claim, the one building it (built_by_this_run). */
+export function judgeRefusal(run: Pick<AgentRun, "id" | "role"> & { function?: string | null }, t: Pick<Task, "owner">): "not_verifier" | "built_by_this_run" | null {
+  if (!judgesAsVerifier(run)) return "not_verifier";
+  const holder = (t.owner as { session_id?: unknown } | null)?.session_id;
+  return holder && holder === runSession(run.id) ? "built_by_this_run" : null;
 }
 
 /** A verifier on this project (and on this ticket, when its run has one), or VERIFIER_ONLY. */
 export function verifierFor(caller: Caller, p: Project, t: Task): Extract<Caller, { kind: "verifier" }> {
   if (caller.kind !== "verifier" || caller.projectId !== p.id || (caller.taskKey !== null && caller.taskKey !== t.key)) {
     throw new ToolError("VERIFIER_ONLY", { key: t.key, hint: "hidden scenarios are written and judged by the QA lane's own run; build to the behaviours instead (list_behaviours)" });
+  }
+  // PLA-I3-12: never the run that holds the ticket (the one building it), for every verifier write, as for a clip.
+  const holder = (t.owner as { session_id?: unknown } | null)?.session_id;
+  if (holder && holder === runSession(caller.runId)) {
+    throw new ToolError("VERIFIER_ONLY", { key: t.key, reason: "built_by_this_run", hint: "the run that works the change never judges it; a verifier that never saw the build does" });
   }
   return caller;
 }

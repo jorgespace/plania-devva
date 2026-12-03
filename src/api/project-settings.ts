@@ -235,6 +235,7 @@ export async function setAdvanced(db: Db, slug: string, input: { version: number
       patch = { [field]: typeof value === "string" ? value.trim() : null };
       break;
     case "claim_from":
+    case "crew": // PLA-I3-12
       if (value !== null && !AVANZADO[field].options!.includes(String(value))) return bad;
       patch = { [field]: value };
       break;

@@ -1062,6 +1062,7 @@ Only the owner's screen sets these; `set_project` from an agent refuses them (IN
 | `sealed` | off, runs leave their container and a worker could reach the hidden scenarios |
 | `world` | with real_data on, an agent would put real personal data in a copy; off, it would drop the hidden scenarios a change must pass |
 | `asking` | a lighter level lets changes land without the owner looking at each one |
+| `crew` | it decides who works on the project and which tools each run is offered |
 
 Advanced settings, which can be left alone:
 
@@ -1082,6 +1083,7 @@ Advanced settings, which can be left alone:
 | `team` | idle after 120 minutes | Two hours suits runs of any length the runner starts. |
 | `sealed` | off: no run goes into a container | It needs El motor, a product image and a sign-in variable on the machine; until then runs work as before. |
 | `world` | off: no behaviour holds a ticket and no data copy is made | Tickets work as before without it; turn it on per product once behaviours are written in your own words. |
+| `crew` | roles: the ten roles, every run as before | Projects work as before on the ten roles; switch one product at a time once its behaviours are written. |
 <!-- settings-advanced:end -->
 - **Live:** writes from agents, CI or the screen appear within a second. A ticket that changed column glides to
   its new place and glows briefly. The header shows "En vivo" while the event stream is connected. Animations

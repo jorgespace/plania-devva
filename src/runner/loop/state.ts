@@ -11,6 +11,7 @@ import { gt } from "../../store/types.js";
 import { scenariosPending } from "../../world/records.js";
 import { roleOf } from "../limits.js";
 import { runPrefixOf } from "../run-session.js";
+import { crewOf, functionDefs, functionOf } from "../functions.js";
 import type { LAgent, LProject, LQuestion, LRun, LRunStatus, LTask, LoopState } from "./model.js";
 
 const RUNNER_ADAPTER = "claude_code";
@@ -28,7 +29,7 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
   const agents: LAgent[] = [];
   for (const a of agentRows) {
     const role = roleOf(a);
-    if (role) agents.push({ id: a.id, slug: a.slug, role, projectId: a.projectId ?? null, paused: !!a.pausedAt, capabilities: a.capabilities ?? [] });
+    if (role) agents.push({ id: a.id, slug: a.slug, role, projectId: a.projectId ?? null, paused: !!a.pausedAt, capabilities: a.capabilities ?? [], fn: functionOf(a) });
   }
   const runnerIds = new Set(agents.map((a) => a.id));
 
@@ -66,6 +67,7 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
     level: p.settings.auto_accept ? 2 : p.settings.auto_accept_invisible ? 1 : 0,
     resumedAt: resumed.get(p.id) ?? null,
     nextFirst: (p.settings.next_first as string | undefined) ?? null,
+    crew: crewOf(p.settings),
   }));
 
   // Tickets that are open steps, and open ideas.
@@ -210,5 +212,8 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
     if (!ownerMessage || e.createdAt.getTime() > ownerMessage.at) ownerMessage = { projectId: e.projectId, at: e.createdAt.getTime() };
   }
 
-  return { companyPaused: !!settings?.companyPaused, projects, agents, tasks, runs, questions, ownerMessage };
+  // PLA-I3-12: role → the function that replaces it (kit/functions/functions.json).
+  const crewMap: Record<string, string> = {};
+  for (const def of Object.values(functionDefs())) for (const role of def!.replaces) crewMap[role] ??= def!.name;
+  return { companyPaused: !!settings?.companyPaused, projects, agents, tasks, runs, questions, ownerMessage, crewMap };
 }
