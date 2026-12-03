@@ -273,7 +273,7 @@ limits). Step 11, twins of outside services, was dropped by the owner and is not
 | El turno de noche | `settings.night` (share 0) | Approved changes worked overnight as missions inside a weekly share of the plan; nothing is published at night. | [night-shift.md](docs/night-shift.md) |
 | Cuándo me pregunta | `settings.asking` (every kind «Siempre») | Per kind of work, «Siempre», «Al final» or «Solo si falla»; payments, deleting data, sign-in and releases always ask. | [asking.md](docs/asking.md) |
 | Pensarlo mejor | none | Drafts from different sides, a critic and a judge before a step that cannot be undone; the owner gets at most two options. | [deliberate.md](docs/deliberate.md) |
-| Pantalla nueva, Producto | «…» menu, «Pantalla nueva» (off) | The home becomes Te toca, with Pedir and Producto, the map of each product built from scenario results. | [screen.md](docs/screen.md) |
+| Pantalla nueva, Producto | «…» menu, «Pantalla nueva» (off) | The nav becomes Te toca, Pedir and Producto, the map of each product built from scenario results; the home stays Inicio. | [screen.md](docs/screen.md) |
 | Mantenimiento, usuarios simulados | a cadence on the tender's seat (none) | The tender's scheduled upkeep, proposed as ordinary tickets; simulated users walk the test copy on nights with plan left over. | [maintenance.md](docs/maintenance.md) |
 
 The `settings.*` switches are owner-only: an agent's `set_project` gets `INVALID_FILTER` for any of them. `sealed`,
@@ -1043,8 +1043,8 @@ The plan and the rules live in Plania: the server's `instructions` carry the pro
 The screen speaks the install's language, Spanish or English, chosen at first start and changed in Plomería; the morning brief follows it. Where words live and how to add one: [docs/screen-words.md](docs/screen-words.md).
 
 **The new screen (Plania 2).** One switch in the «…» menu («Pantalla nueva», stored on the owner's profile, off by
-default) makes the home Te toca instead of Inicio, with three places in the nav, Te toca, Pedir and Producto, and
-Compañía one click away; Bandeja and Máquina move into the «…» menu. Its header holds «Parar todo», the plan's use for
+default) puts three places in the nav, Te toca, Pedir and Producto, with Compañía one click away; the home stays
+Inicio; Bandeja and Máquina move into the «…» menu. Its header holds «Parar todo», the plan's use for
 the window and the week, and whether anything is stuck. Producto is the map of each product with the world on: one
 tile per part (an initiative, a goal, the brand) with its colour (Funciona, Sin revisar, Se rompió), «38 de 40» and its
 last clip's date, derived on every read from scenario results; opening a tile lists only what is red or amber and what

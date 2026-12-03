@@ -23,23 +23,22 @@ const antes = (n: number, more = 0, over: Partial<Antes> = {}): Antes => ({
 });
 const undo = (over: Partial<s.UndoFacts> = {}): s.UndoFacts => ({ data_changes: 0, service: null, manual_rollback: false, env: "prod", ...over });
 
-test("check 5: with the setting off there is no new nav and the home is Inicio; on, four places with Compañía one click away", () => {
+test("check 5: with the setting off there is no new nav; on, four places with Compañía one click away, none of them the home", () => {
   assert.equal(s.screenNav("compania"), null);
   assert.equal(s.screenNav(null), null);
   assert.equal(s.screenNav(undefined), null);
-  assert.equal(s.homeOf("compania"), "inicio");
-  assert.equal(s.homeOf(null), "inicio");
   assert.equal(s.isNewScreen("compania"), false);
   const nav = s.screenNav("nueva", "es")!;
   assert.deepEqual(
     nav.map((n) => n.to),
-    ["/", "/pedir", "/producto", "/ceo"],
+    ["/te-toca", "/pedir", "/producto", "/ceo"],
   );
   assert.deepEqual(
     nav.map((n) => n.label),
     ["Te toca", "Pedir", "Producto", "Compañía"],
   );
-  assert.equal(s.homeOf("nueva"), "teToca");
+  // The home stays Inicio with the new screen on: no place of the new screen takes "/".
+  assert.ok(!nav.some((n) => n.to === "/"));
   assert.deepEqual(
     s.screenNav("nueva", "en")!.map((n) => n.place),
     ["teToca", "pedir", "producto", "compania"],

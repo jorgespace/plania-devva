@@ -111,7 +111,7 @@ export const TabBar = ({ counts }: { counts: NavCounts }) => (
   </nav>
 );
 
-// ---- PLA-I3-17: the new screen's nav (lib/pantalla screenNav): Te toca, Pedir, Producto and Compañía one click away.
+// ---- PLA-I3-17: the new screen's nav (lib/pantalla screenNav): Te toca, Pedir, Producto and Compañía one click away. Inicio stays the logo.
 // Shown only with the setting on; HeaderNav and TabBar above stay exactly as they were for Compañía.
 const SCREEN_ICON: Record<string, typeof InboxIcon> = { teToca: HandIcon, pedir: SendIcon, producto: PackageIcon, compania: BuildingIcon };
 type ScreenItems = NonNullable<ReturnType<typeof screenNav>>;

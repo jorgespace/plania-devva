@@ -54,7 +54,7 @@ nudges a pass and does not wait for it.
 
 Switch the parts on in this order, one product at a time, checking each before the next:
 
-1. **La pantalla nueva** (the «…» menu, «Pantalla nueva»): the new home, Te toca with Pedir and Producto. Any time;
+1. **La pantalla nueva** (the «…» menu, «Pantalla nueva»): Te toca, Pedir and Producto in the nav; the home stays Inicio. Any time;
    off again puts every page back.
 2. **El motor**, only if you want sealed runs: build `motor/` (`pnpm motor:test -- build --release` builds it inside
    Docker's `rust` image), run `plania-motor serve --state-dir <dir>` on the machine, set `PLANIA_MOTOR_DIR=<dir>` in
