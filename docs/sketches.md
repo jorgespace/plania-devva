@@ -95,7 +95,7 @@ apply:
 
 ## The twin seam
 
-Twins do not exist yet (step 11). `src/sketches/twins.ts` holds the seam: a `TwinDirectory` with `twinOf` and
+Twins do not exist (step 11 was dropped). `src/sketches/twins.ts` holds the seam: a `TwinDirectory` with `twinOf` and
 `tryConnection`, set with `setTwinDirectory`, defaulting to `NO_TWINS`. Until one is set, the record says plainly that
 the service has no twin yet and nothing was tried.
 

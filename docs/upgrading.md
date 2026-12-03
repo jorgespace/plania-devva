@@ -81,7 +81,7 @@ unless started ([deliberate.md](deliberate.md), [sketches.md](sketches.md)).
 
 ### What is not built
 
-- **Step 11, twins of outside services (gemelos)**, is not built: the owner has not named the first service yet.
+- **Step 11, twins of outside services (gemelos)**, is not built: the owner dropped it.
   Sketches and the tender's upkeep have the place where a twin would plug in (`src/sketches/twins.ts`), and both say
   plainly that there is none.
 

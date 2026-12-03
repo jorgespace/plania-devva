@@ -107,7 +107,7 @@ steps last changed).
   on the old version too, or has no old result), stale (proven on a commit the branch has moved past), or the owner's
   walk needs review. A behaviour with no passing scenario is never green.
 
-Twins (step 11) do not exist yet, so «a twin not compared» makes nothing amber yet.
+Twins do not exist (step 11 was dropped), so «a twin not compared» makes nothing amber yet.
 
 **A part's tile.** Its colour is its worst behaviour's (amber with none). Its count is green of approved («38 de 40»;
 «Sin pruebas todavía» with none). Its date is its behaviours' latest clip. A goal with no linked behaviour and the

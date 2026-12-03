@@ -30,7 +30,7 @@ asked. None is a free prompt.
 
 | Job | What decides it | What happens |
 |---|---|---|
-| Refresh twins | The twin directory (`src/sketches/twins.ts`): `twinsOf(project)` lists the project's twins, `refresh(twin)` refreshes one | Done in code, never by the run. Twins are not built yet (step 11), so the directory lists none: the job does nothing and says so («No twins listed: nothing to refresh.») |
+| Refresh twins | The twin directory (`src/sketches/twins.ts`): `twinsOf(project)` lists the project's twins, `refresh(twin)` refreshes one | Done in code, never by the run. Twins are not built (step 11 was dropped), so the directory lists none: the job does nothing and says so («No twins listed: nothing to refresh.») |
 | Keep documents true | A document of the plan (the `docs` records, not the runner's prompt docs) that names a card that does not exist or was dropped (Won't do); a Markdown file of the product's repo, read at its start branch with git, that names a file (in backticks or as a relative link) the repo no longer has | Each finding becomes one item of the run's work list: propose the correction as a ticket. At most 3 per pass |
 | Propose tidy-ups | An area (`tasks.areas`) with 3 or more bug tickets created in the last 30 days and no open debt ticket of its own | Each one becomes one item: propose one tidy-up there that changes no behaviour. At most 2 per pass |
 

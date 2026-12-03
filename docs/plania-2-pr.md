@@ -31,7 +31,7 @@ It starts on a Plania 1 store as it is, and every MCP tool, input field and erro
 | 8 | El mundo: preview, data copy, behaviours and hidden scenarios (`settings.world`) |
 | 9 | Walks: the owner's own use recorded as a scenario |
 | 10 | Proof clips on the delivery card |
-| 11 | **Not built**: twins of outside services. The owner has not named the first service; only the place where one would plug in exists |
+| 11 | **Dropped by the owner, not built**: twins of outside services. Only the place where one would plug in exists |
 | 12 | The four functions (planner, worker, verifier, tender) instead of the ten roles (`settings.crew`) |
 | 13 | Tres borradores and «Qué va a pasar» |
 | 14 | El turno de noche (`settings.night`) |

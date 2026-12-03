@@ -259,7 +259,7 @@ is, and every MCP tool, input field and error code of Plania 1 keeps working. **
 switches it on**, per product; the one change that is always on is the loop. Before the first start on Plania 2's
 code, take a backup: once it has written to a store, Plania 1 can no longer start on it
 ([docs/upgrading.md](docs/upgrading.md), "Plania 1 to Plania 2", has the order to switch things on and the known
-limits). Step 11, twins of outside services, is not built.
+limits). Step 11, twins of outside services, was dropped by the owner and is not built.
 
 | Part | Switch (default) | What it does | Doc |
 |---|---|---|---|
