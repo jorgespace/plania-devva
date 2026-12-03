@@ -132,7 +132,12 @@ const size = await storeOf(db).read(async (r) => ({ tasks: await r.count("tasks"
 // The measured writes, with wakes as the service has them.
 if (process.env.MEASURE_WAKES === "1") process.env.PLANIA_EVENT_WAKES = "1";
 const timings: Record<string, number[]> = { "set_task title": [], "set_task note": [], create_task: [], finish: [] };
+// MEASURE_SETTLE=1: each timed write starts on an idle server (Plania 2's pending pass has ended), as a write that
+// comes alone does; without it the writes come back to back and meet the pass the previous one asked for.
+const settle: () => Promise<unknown> =
+  process.env.MEASURE_SETTLE === "1" ? await import("../src/runner/loop/act.js").then((m: Json) => m.loopSettled ?? (async () => undefined)).catch(() => async () => undefined) : async () => undefined;
 async function timed(name: string, fn: () => Promise<unknown>): Promise<void> {
+  await settle();
   const a = performance.now();
   await fn();
   timings[name]!.push(performance.now() - a);
@@ -153,12 +158,14 @@ const stat = (xs: number[]) => {
   const q = (p: number) => Math.round(s[Math.min(s.length - 1, Math.floor(p * s.length))]! * 10) / 10;
   return { n: s.length, p50_ms: q(0.5), p95_ms: q(0.95), mean_ms: Math.round((s.reduce((a, b) => a + b, 0) / s.length) * 10) / 10 };
 };
+// Plania 2's last pass may still be queued; count the runs once it ran (main has no loop).
+await import("../src/runner/loop/act.js").then((m: Json) => m.loopSettled?.()).catch(() => undefined);
 const after = await storeOf(db).read(async (r) => ({ runs_queued: await r.count("agentRuns", { status: "queued" }) }));
 const baseline = readBaseline ? await storeOf(db).read((r) => readBaseline!(r, new Date())) : null;
 console.log(
   JSON.stringify({
     label: LABEL,
-    env: { PLANIA_LOOP: process.env.PLANIA_LOOP ?? null, wakes: process.env.PLANIA_EVENT_WAKES },
+    env: { PLANIA_LOOP: process.env.PLANIA_LOOP ?? null, wakes: process.env.PLANIA_EVENT_WAKES, wait: process.env.MEASURE_WAIT === "1", settle: process.env.MEASURE_SETTLE === "1" },
     tickets: TICKETS,
     samples: SAMPLES,
     size,

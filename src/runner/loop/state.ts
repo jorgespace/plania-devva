@@ -19,6 +19,8 @@ const RUNNER_ADAPTER = "claude_code";
 const RUN_HISTORY_MS = 14 * 24 * 60 * 60_000;
 const OPEN_TICKET = [ST.ready, ST.inProgress, ST.blocked, ST.needsOwner, ST.inReview];
 const ms = (d: Date | null | undefined): number | null => (d ? d.getTime() : null);
+// The event types the per-ticket facts read (one read per pass, grouped by ticket).
+const PER_TASK_TYPES = ["task.status", "claim.released", "claim.acquired", "claim.expired", "pr.ci_failed", "pr.reviewed", "task.updated", "pedido.construir"] as const;
 
 export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
   const r = readerOf(db);
@@ -70,20 +72,38 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
     crew: crewOf(p.settings),
   }));
 
+  // PLA-I3-20: the events the per-ticket facts below read, in one read, grouped by ticket, newest first. One read per
+  // ticket copied the whole events table each time: on 640 tickets and 4 900 events a pass took about a third of a
+  // second and held up every write that came during it (docs/plania-2.md).
+  const taskEventRows = await r.find("events", { type: [...PER_TASK_TYPES] }, { orderBy: [{ column: "id", desc: true }] });
+  const eventsOf = new Map<string, typeof taskEventRows>();
+  for (const e of taskEventRows) {
+    if (!e.taskId) continue;
+    const list = eventsOf.get(e.taskId);
+    if (list) list.push(e);
+    else eventsOf.set(e.taskId, [e]);
+  }
+  const taskEvents = (taskId: string, types: readonly string[]) => (eventsOf.get(taskId) ?? []).filter((e) => types.includes(e.type));
+
   // Tickets that are open steps, and open ideas.
   const ticketRows = await r.find("tasks", { kind: "ticket", status: OPEN_TICKET });
   const ideaRows = await r.find("tasks", { kind: "idea", status: ST.open });
   const rule = await workableRule(r, ticketRows, now);
   const parentIds = [...new Set(ticketRows.map((t) => t.parentId).filter((x): x is string => !!x))];
-  const parents = new Map((parentIds.length ? await r.find("tasks", { id: parentIds }) : []).map((p) => [p.id, p]));
+  // PLA-I3-20: every task and every blocker row in one read each, for the same reason as the events above.
+  const allTasks = await r.find("tasks");
+  const taskById = new Map(allTasks.map((t) => [t.id, t]));
+  const blockersOf = new Map<string, string[]>();
+  for (const b of await r.find("taskBlockers")) blockersOf.set(b.taskId, [...(blockersOf.get(b.taskId) ?? []), b.blockerId]);
+  const parents = new Map(parentIds.flatMap((id) => (taskById.has(id) ? [[id, taskById.get(id)!] as const] : [])));
   // PLA-164: an initiative built from an idea the owner said «Constrúyelo» to has started, whatever its status says.
   const builtByOwner = new Set<string>();
   for (const p of parents.values()) {
-    for (const idea of await r.find("tasks", { projectId: p.projectId, kind: "idea", promotedTo: p.key })) {
-      if ((await r.count("events", { taskId: idea.id, type: "pedido.construir" })) > 0) builtByOwner.add(p.id);
+    for (const idea of allTasks.filter((x) => x.projectId === p.projectId && x.kind === "idea" && x.promotedTo === p.key)) {
+      if (taskEvents(idea.id, ["pedido.construir"]).length > 0) builtByOwner.add(p.id);
     }
   }
-  const newest = async (taskId: string, type: string) => (await r.find("events", { taskId, type }, { orderBy: [{ column: "id", desc: true }], limit: 1 }))[0] ?? null;
+  const newest = (taskId: string, type: string) => taskEvents(taskId, [type])[0] ?? null;
 
   // PLA-I3-14: tickets a night mission is working or verifying.
   const inMission = new Set((await r.find("nightMissions", { state: ["working", "verifying"] })).map((m) => m.taskId));
@@ -96,12 +116,12 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
     let unblockedAt: number | null = null;
     if (t.status === ST.ready) {
       // When its last blocker moved (landed, for an unblocked ticket): the landing that freed it (PLA-15).
-      const blockerIds = (await r.find("taskBlockers", { taskId: t.id })).map((b) => b.blockerId);
+      const blockerIds = blockersOf.get(t.id) ?? [];
       // PLA-I3-5: the moment each blocker began to hold (its oldest move in the newest run of holding statuses), so a
       // landed blocker moving on (Merged, Released, Done) does not make the ticket wanted again.
-      for (const b of blockerIds.length ? await r.find("tasks", { id: blockerIds }) : []) {
+      for (const b of blockerIds.flatMap((id) => taskById.get(id) ?? [])) {
         let heldSince = (b.statusChangedAt ?? b.createdAt).getTime();
-        for (const e of await r.find("events", { taskId: b.id, type: "task.status" }, { orderBy: [{ column: "id", desc: true }] })) {
+        for (const e of taskEvents(b.id, ["task.status"])) {
           if (!isIn(SETTLED, e.payload.to as string)) break;
           heldSince = e.createdAt.getTime();
         }
@@ -111,7 +131,7 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
       // that run's agent handed it back. PLA-I3-5: a claim or an expired lease after it is newer, so a lease that ran
       // out (PLA-16) is not a hand-back.
       // The release a status move writes beside it (reason "status") is part of that move, not a change of its own.
-      const moves = await r.find("events", { taskId: t.id, type: ["task.status", "claim.released", "claim.acquired", "claim.expired"] }, { orderBy: [{ column: "id", desc: true }], limit: 4 });
+      const moves = taskEvents(t.id, ["task.status", "claim.released", "claim.acquired", "claim.expired"]).slice(0, 4);
       const move = moves.find((e) => !(e.type === "claim.released" && e.payload.reason === "status"));
       if (move && (move.type === "task.status" || move.type === "claim.released") && move.payload.to === ST.ready) handedBackBy = runOfSession(move.actor.session_id)?.agentId ?? null;
     }
@@ -129,8 +149,8 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
     let ciRedAt: number | null = null;
     let reviewAt: number | null = null;
     if (t.status === ST.inReview) {
-      ciRedAt = ms((await newest(t.id, "pr.ci_failed"))?.createdAt);
-      reviewAt = ms((await newest(t.id, "pr.reviewed"))?.createdAt);
+      ciRedAt = ms(newest(t.id, "pr.ci_failed")?.createdAt);
+      reviewAt = ms(newest(t.id, "pr.reviewed")?.createdAt);
     }
     tasks.push({
       id: t.id,
@@ -161,13 +181,13 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
     const owner = t.ownerAgent && runnerIds.has(t.ownerAgent) ? t.ownerAgent : null;
     // The newest stage change (task.updated with changes.stage), else the idea's creation.
     let stageAt: number | null = null;
-    for (const e of await r.find("events", { taskId: t.id, type: "task.updated" }, { orderBy: [{ column: "id", desc: true }] })) {
+    for (const e of taskEvents(t.id, ["task.updated"])) {
       if (Array.isArray((e.payload.changes as Record<string, unknown> | undefined)?.stage)) {
         stageAt = e.createdAt.getTime();
         break;
       }
     }
-    const build = await r.find("events", { taskId: t.id, type: "pedido.construir" }, { orderBy: [{ column: "id", desc: true }], limit: 1 });
+    const build = taskEvents(t.id, ["pedido.construir"]);
     tasks.push({
       id: t.id,
       key: t.key,
@@ -199,7 +219,10 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
   const keyOf = new Map<string, string>();
   const questionRows = [...(await r.find("questions", { answeredAt: null })), ...(await r.find("questions", { answeredAt: gt(since) }))];
   const missingTasks = [...new Set(questionRows.map((q) => q.taskId))];
-  for (const t of missingTasks.length ? await r.find("tasks", { id: missingTasks }) : []) keyOf.set(t.id, t.key);
+  for (const id of missingTasks) {
+    const t = taskById.get(id);
+    if (t) keyOf.set(t.id, t.key);
+  }
   const questions: LQuestion[] = [];
   for (const q of questionRows) {
     const key = keyOf.get(q.taskId);

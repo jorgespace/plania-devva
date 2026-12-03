@@ -225,6 +225,7 @@ export async function loopPass(
 // slower than on main (docs/plania-2.md), so writeTx does not wait for it (loopWaits). The promise settles when
 // the shared pass ends; it never rejects.
 let pendingWrite: Promise<void> | null = null;
+export const WRITE_PASS_DELAY_MS = 100;
 export function nudgeLoop(db: Db, types: Iterable<string>, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   let any = false;
   for (const t of types) if (LOOP_NUDGE_TYPES.has(t)) any = true;
@@ -234,7 +235,14 @@ export function nudgeLoop(db: Db, types: Iterable<string>, env: NodeJS.ProcessEn
   const clear = () => {
     if (pendingWrite === mine) pendingWrite = null;
   };
-  mine = loopPass(db, new Date(), { env, source: "write", onStart: clear })
+  // On the service the pass starts WRITE_PASS_DELAY_MS later: the write's answer leaves first (a pass started at once ran
+  // on the same thread before the answer was sent), and the writes of that moment share the pass.
+  const delay = loopWaits() ? 0 : WRITE_PASS_DELAY_MS;
+  mine = new Promise<void>((resolve) => {
+    if (delay) setTimeout(resolve, delay);
+    else resolve();
+  })
+    .then(() => loopPass(db, new Date(), { env, source: "write", onStart: clear }))
     .then(
       () => undefined,
       (e: unknown) => console.log(`[loop] pass after a write failed: ${e instanceof Error ? e.message : String(e)}`),
