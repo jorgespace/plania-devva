@@ -3,8 +3,8 @@ import { killTree } from "../lib/proc-tree.js";
 
 // `gh auth token` on a Mac reads the login keychain through `security`. A timeout on `gh` kills
 // that process and leaves `security` waiting on the dialog; the next tick then starts another.
-// The child is spawned detached, with no shell, so it is its own process group. On timeout the
-// group is signalled, which takes the grandchildren with it. The child is unref'd so a leftover
+// The child is spawned detached (not on Windows, see groupSpawnOptions), with no shell, so it is its
+// own process group. On timeout the group is signalled, which takes the grandchildren with it. The child is unref'd so a leftover
 // process does not hold the server open.
 
 export type GroupResult =
@@ -18,6 +18,14 @@ export type GroupRun = (
 ) => Promise<GroupResult>;
 
 const DEFAULT_MAX_BUFFER = 1024 * 1024;
+
+// On Windows `detached` means DETACHED_PROCESS: gh starts with no console, and the console program it
+// starts itself (`tzutil /g`) gets a console of its own, which the default terminal shows as a window
+// for a moment on every `gh auth token`. Without it, windowsHide gives gh a hidden console that its
+// children share. Windows has no process groups to need `detached` for: killGroup takes the tree.
+export function groupSpawnOptions(platform: NodeJS.Platform = process.platform): SpawnOptions {
+  return { detached: platform !== "win32", shell: false, stdio: ["ignore", "pipe", "pipe"], windowsHide: true };
+}
 
 function killGroup(pid: number | undefined): void {
   if (!pid || pid <= 0) return;
@@ -81,7 +89,7 @@ export function runInGroup(
       return len + buf.length;
     };
 
-    const spawnOpts: SpawnOptions = { detached: true, shell: false, stdio: ["ignore", "pipe", "pipe"], windowsHide: true };
+    const spawnOpts = groupSpawnOptions();
     if (opts.env) spawnOpts.env = opts.env;
 
     let child: ChildProcess;
