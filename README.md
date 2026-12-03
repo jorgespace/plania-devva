@@ -579,6 +579,7 @@ Unknown or missing data is caution, never ready. `details.dirty` null, a live cl
 | `record_scenario_result` | Verifier runs only (VERIFIER_ONLY for anyone else): record one run of a scenario's check. |
 | `open_world` | Make the change's world on this machine: a preview of the product at the old version (the commit the change branched from) and at the new one (its branch head), as two throwaway worktrees, and a data copy, a database of its own filled from the project's template with invented people (the app's own data only when the owner turned on real data). |
 | `close_world` | Remove the change's preview worktrees and its data copy, and release their footprints. |
+| `record_clip` | Verifier runs only (the QA lane's run, by its own token, and never the run that holds the ticket; VERIFIER_ONLY otherwise): record the short clip the owner watches on the delivery card for one approved behaviour of the ticket, on a project with the world on (WORLD_OFF otherwise). |
 | `record_walk_replay` | Verifier runs only (VERIFIER_ONLY for anyone else): record one replay of a scenario made from the owner's walk (its check starts with plania:replay-walk; WALK_NOT_FOUND otherwise), on the change's old or new version (commit must be that version's: SCENARIO_WRONG_VERSION). |
 | `repair_walk_step` | Verifier runs only (VERIFIER_ONLY for anyone else): replace one step of the owner's walk whose target moved after a redesign, with the same intent (after: {action, role, name, text?}). |
 <!-- mcp-tools:end -->
@@ -695,6 +696,7 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `CAMINO_KEY_INVALID` | 400 | despliegue: the pasted key has spaces, quotes or a label in it, or is shorter than 8 characters; nothing was saved |
 | `CAMINO_KEY_REJECTED` | 400 | despliegue: the service refused the key on its read-only test; nothing was saved (detail: status, message: the service's own words) |
 | `CAMINO_PROVIDER_UNKNOWN` | 400 | despliegue: no key can be saved for that service; it is Detected or Manual, or not a service Despliegue knows (detail: provider) |
+| `CLIP_INVALID` | 400 | record_clip: the clip is not one the owner can watch (detail: reason, frame, hint): no frames, more than 60, a frame missing its old or new side or not a PNG in the change's video folder, a side over 3 MB, a timing outside 100-10000 ms, 30 seconds or more in all, the same picture on both sides in every frame, or the project's world on real data |
 | `CONNECTION_INVALID` | 400 | a connection field is wrong: a key name (A-Z, digits, _, not one of Plania's own variables), a write tool the entry does not have, a reason of 3-600 characters, or a custom server that is not an npm package at an exact version (detail: field) |
 | `DELEGATION_EVIDENCE` | 400 | a delegated answer or a Won't do / reopen move needs delegated_by_owner.message_id (8 to 200 characters) and a quote of 8 to 280 characters; empty or short evidence is refused |
 | `DEPLOY_SOURCE_REQUIRED` | 400 | set_env deployed needs a source {provider, deployment_id, url}: the server stores where the time came from |
@@ -830,6 +832,7 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `CAMINO_SQL_REVIEW` | 409 | Publicar: squawk found errors in a migration the release carries, and the production environment asks for the SQL review (detail: files [{path, issues}]) |
 | `CHECKS_OPEN` | 409 | In review, Merged, Released or Done while a check is neither done nor waived (detail: open, the check numbers) |
 | `CLAIM_HELD` | 409 | another session holds a live lease (detail: owner, lease_until, workspace) |
+| `CLIP_NOT_PROOF` | 409 | record_clip: the cited results are not this behaviour's proof (detail: reason): both must be of one scenario of the behaviour, the old one failing and the new one passing, and each the latest of its version |
 | `CONNECTION_EXISTS` | 409 | this seat already has a connection with that name |
 | `CONNECTION_NEEDS_LOGIN` | 409 | that server needs an interactive sign-in, so an unattended run cannot use it |
 | `CONNECTION_REQUEST_DECIDED` | 409 | the connection request was already accepted or declined |

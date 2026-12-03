@@ -2502,3 +2502,42 @@ export const walkRepairs = pgTable(
   (t) => [index("walk_repairs_walk_idx").on(t.walkId, t.at)],
 );
 export type WalkRepairRow = typeof walkRepairs.$inferSelect;
+
+// PLA-I3-10 (Video de prueba): a short clip per behaviour, recorded by a verifier run (never the run that built the
+// change): the old version failing on the left, the new one passing on the right (src/world/clips.ts, docs/world.md).
+// No video encoder is on the machine, so a clip is an ordered set of paired frames with timings: frames[] is the
+// manifest, each frame's two PNGs live in the capture store (src/captures/clip.ts). It cites the two results it shows,
+// one failing on old and one passing on new, of the same scenario. A store without these rows needs none.
+export type ClipSide = { file: string; width: number | null; height: number | null; bytes: number };
+export type ClipFrameRow = { ms: number; old: ClipSide; new: ClipSide };
+export const scenarioClips = pgTable(
+  "scenario_clips",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    behaviourId: uuid("behaviour_id")
+      .notNull()
+      .references(() => behaviours.id, { onDelete: "cascade" }),
+    scenarioId: uuid("scenario_id")
+      .notNull()
+      .references(() => scenarios.id, { onDelete: "cascade" }),
+    oldResultId: uuid("old_result_id")
+      .notNull()
+      .references(() => scenarioResults.id, { onDelete: "cascade" }),
+    newResultId: uuid("new_result_id")
+      .notNull()
+      .references(() => scenarioResults.id, { onDelete: "cascade" }),
+    // The verifier run that recorded it.
+    runId: uuid("run_id").notNull(),
+    durationMs: integer("duration_ms").notNull(),
+    frames: jsonb("frames").$type<ClipFrameRow[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("scenario_clips_task_idx").on(t.taskId, t.behaviourId)],
+);
+export type ScenarioClip = typeof scenarioClips.$inferSelect;

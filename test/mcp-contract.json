@@ -555,6 +555,23 @@
       "request_id": "optional",
       "role": "required"
     },
+    "record_clip": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "behaviour_id": "required",
+      "frames": "required",
+      "frames[].ms": "required",
+      "frames[].new": "required",
+      "frames[].old": "required",
+      "key": "required",
+      "new_result_id": "required",
+      "old_result_id": "required",
+      "project": "required",
+      "request_id": "optional"
+    },
     "record_routine_run": {
       "actor": "required",
       "actor.agent": "optional",
@@ -981,6 +998,8 @@
     "CHECKS_OPEN",
     "CHECK_NOT_FOUND",
     "CLAIM_HELD",
+    "CLIP_INVALID",
+    "CLIP_NOT_PROOF",
     "CONNECTION_EXISTS",
     "CONNECTION_INVALID",
     "CONNECTION_NEEDS_LOGIN",

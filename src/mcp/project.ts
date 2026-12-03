@@ -421,6 +421,15 @@ const FOREIGN_KEYS: { [T in TableName]: ForeignKey<T>[] } = {
     { column: "taskId", references: "tasks", onDelete: "cascade" },
     { column: "scenarioId", references: "scenarios", onDelete: "cascade" },
   ],
+  // PLA-I3-10 (Video de prueba): a behaviour's clips go with their ticket, behaviour, scenario and cited results.
+  scenarioClips: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+    { column: "behaviourId", references: "behaviours", onDelete: "cascade" },
+    { column: "scenarioId", references: "scenarios", onDelete: "cascade" },
+    { column: "oldResultId", references: "scenarioResults", onDelete: "cascade" },
+    { column: "newResultId", references: "scenarioResults", onDelete: "cascade" },
+  ],
   // PLA-I3-9 (Tu uso es la ley): a ticket's walks, their replays and repairs go with it, and with their behaviour.
   walks: [
     { column: "projectId", references: "projects", onDelete: "cascade" },
