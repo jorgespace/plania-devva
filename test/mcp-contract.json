@@ -584,6 +584,21 @@
       "scenario_id": "required",
       "version": "required"
     },
+    "record_walk_replay": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "commit": "required",
+      "note": "optional",
+      "outcome": "required",
+      "project": "required",
+      "request_id": "optional",
+      "scenario_id": "required",
+      "step": "optional",
+      "version": "required"
+    },
     "register_footprint": {
       "actor": "required",
       "actor.agent": "optional",
@@ -619,6 +634,25 @@
       "name": "required",
       "project": "required",
       "request_id": "optional"
+    },
+    "repair_walk_step": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "after": "required",
+      "after.action": "required",
+      "after.name": "optional",
+      "after.path": "optional",
+      "after.role": "optional",
+      "after.secret": "optional",
+      "after.text": "optional",
+      "note": "optional",
+      "project": "required",
+      "request_id": "optional",
+      "scenario_id": "required",
+      "step": "required"
     },
     "report_tokens": {
       "actor": "required",
@@ -1117,6 +1151,10 @@
     "VERIFY_FAILED",
     "VERSION_REQUIRED",
     "WAIVE_VISUAL_FORBIDDEN",
+    "WALK_CLOSED",
+    "WALK_EMPTY",
+    "WALK_NOT_FOUND",
+    "WALK_STEP_INVALID",
     "WORLD_OFF",
     "WORLD_UNAVAILABLE"
   ]

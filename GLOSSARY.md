@@ -78,6 +78,7 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | El mundo (the world) | Per change, when the owner turns it on for a product: a preview of the app before and after the change, a data copy filled with invented people, and hidden scenarios. |
 | Comportamiento (behaviour) | What a change must do, in the owner's own words: «Cuando yo…, veo…». Only the owner approves one. |
 | Escenario oculto (hidden scenario) | A test the verifier writes from an approved behaviour before the build starts: steps and one fixed check. The builder never reads it; it learns only which behaviour failed. It proves the change when it fails on the version before the change and passes after. |
+| Recorrido (walk) | The owner's own use of a change's preview, recorded by Plania as intent (what he pressed, typed and saw, by name, never a password). «Así está bien» makes it the behaviour's scenario. A verifier replays it; one that no longer replays is «sin revisar» until repaired, and every repair is shown. |
 | Devuelta (returned) | A delivery sent back to Taller, by QA or by the owner's «Pedir cambios». |
 | Retro | A look at a returned delivery that proposes at most one fix so it does not happen again. |
 | Release | The step that takes what is in sandbox to production. Only the owner ships it. |

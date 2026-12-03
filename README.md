@@ -579,6 +579,8 @@ Unknown or missing data is caution, never ready. `details.dirty` null, a live cl
 | `record_scenario_result` | Verifier runs only (VERIFIER_ONLY for anyone else): record one run of a scenario's check. |
 | `open_world` | Make the change's world on this machine: a preview of the product at the old version (the commit the change branched from) and at the new one (its branch head), as two throwaway worktrees, and a data copy, a database of its own filled from the project's template with invented people (the app's own data only when the owner turned on real data). |
 | `close_world` | Remove the change's preview worktrees and its data copy, and release their footprints. |
+| `record_walk_replay` | Verifier runs only (VERIFIER_ONLY for anyone else): record one replay of a scenario made from the owner's walk (its check starts with plania:replay-walk; WALK_NOT_FOUND otherwise), on the change's old or new version (commit must be that version's: SCENARIO_WRONG_VERSION). |
+| `repair_walk_step` | Verifier runs only (VERIFIER_ONLY for anyone else): replace one step of the owner's walk whose target moved after a redesign, with the same intent (after: {action, role, name, text?}). |
 <!-- mcp-tools:end -->
 
 Rules every write follows:
@@ -772,6 +774,7 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `TOO_LARGE` | 400 | a text field exceeds its limit (detail: field, max) |
 | `TRIAL_NO_DELIVERY` | 400 | a trial needs one finished delivery of this agent on a ticket whose work can still be read: the run is not one, or its branch is gone (detail: reason) |
 | `VERSION_REQUIRED` | 400 | set_task changes fields without the version you read |
+| `WALK_STEP_INVALID` | 400 | a walk step does not fit (detail: step, steps, field): step is an index from 0 within the walk; after is one step {action, role, name, text?} and never a secret field's value |
 | `ACTOR_MISMATCH` | 403 | actor.agent or actor.machine disagrees with the agent token's (detail: expected) |
 | `CONNECTION_REQUEST_NO_SEAT` | 403 | request_connection: only a run of a seat on that project asks for a connection, for itself; runs never connect, accept or turn on a tool |
 | `CONNECTION_TOOL_NEVER` | 403 | that tool is never allowed on a connection (merging, shipping, deleting what the agent did not make) |
@@ -812,6 +815,7 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `TEAM_NOT_FOUND` | 404 | no team with that slug in the catalog; deleting also needs it to be one the owner saved or brought, not a factory team |
 | `THREAD_NOT_FOUND` | 404 | thread is not "company", a project slug with a thread, or a thread id |
 | `UNKNOWN_BRANCH` | 404 | get_context: no initiative or ticket is on that branch (detail: known) |
+| `WALK_NOT_FOUND` | 404 | no walk with that id on this ticket, or the scenario was not made from the owner's walk (use record_scenario_result for a verifier-written one) |
 | `ALREADY_ANSWERED` | 409 | the question was answered already (detail: answer, answered_by) |
 | `ALREADY_SUPERSEDED` | 409 | the decision named in supersedes was already reversed (detail: superseded_by) |
 | `BATCH_FAILED` | 409 | an atomic batch rolled back because one op failed (detail: index, op, failed: {error, status, ...}) |
@@ -882,6 +886,8 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `STALE_VERSION` | 409 | the task (or doc) changed since you read it (detail: current_version) |
 | `TEAM_FULL` | 409 | a project's team holds at most eight seats |
 | `VERIFY_FAILED` | 409 | finish: one of the project's checks (settings.qa.verify) fails in the ticket's workspace (detail: failed {name, command, exit_code, tail}, hint): fix it there and call finish again |
+| `WALK_CLOSED` | 409 | the walk is no longer recording (detail: state saved or discarded): events and «Así está bien» apply to a walk being recorded |
+| `WALK_EMPTY` | 409 | «Así está bien» on a walk with no steps: nothing was done in the preview yet |
 | `WORLD_OFF` | 409 | the project does not run with the world on (settings.world.on, the owner's setting); behaviours, scenarios and data copies are not used there |
 | `WORLD_UNAVAILABLE` | 409 | the preview or the data copy could not be made, or the change's versions could not be read (detail: reason, hint); nothing was left behind |
 <!-- errors:end -->
