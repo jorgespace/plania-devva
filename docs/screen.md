@@ -10,10 +10,11 @@ The decision behind its shape is [ADR 0018](adr/0018-the-new-screen-is-a-switch-
   runner's company knobs.
 - Read and set with `GET` / `PUT /api/screen/setting` (cookie only: a Bearer token gets 403), and switched from the
   shell's «…» menu («Pantalla nueva»).
-- **Off:** the router's home is Inicio, the nav is Compañía · Bandeja · Máquina, and `/pedir` and `/producto` redirect
-  home. Every Compañía page renders exactly as before.
-- **On:** the home (`/`) is Te toca, the nav is Te toca · Pedir · Producto · Compañía, and Bandeja and Máquina move into
-  the «…» menu. `/te-toca` redirects to `/`.
+- **Off:** the nav is Compañía · Bandeja · Máquina, and `/te-toca`, `/pedir` and `/producto` redirect home. Every
+  Compañía page renders exactly as before.
+- **On:** the nav is Te toca (`/te-toca`) · Pedir · Producto · Compañía, and Bandeja and Máquina move into the «…» menu.
+- **Either way the home (`/`) is Inicio**, reached from the logo. The owner asked for this on 2026-12-03: Te toca is a
+  page of its own and does not take Inicio's place.
 
 ## The header
 

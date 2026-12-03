@@ -162,11 +162,11 @@ export function AppShell() {
   // PLA-29: Compañía (/ceo) is the building itself: it runs edge to edge under the header, with no gutter or
   // max width around it. The phone keeps room for the tab bar.
   // PLA-I62: La corriente (Compañía) and Plomería (/machine) too.
-  // PLA-I3-17: the new screen (setting on) brings its own nav and runs edge to edge on its three places.
+  // PLA-I3-17: the new screen (setting on) brings its own nav and runs edge to edge on its three places. The home stays Inicio.
   const screen = useScreenSetting();
   const screenItems = screenNav(screen ?? "compania");
   const pathname = useLocation().pathname;
-  const fullBleed = ["/ceo", "/machine"].includes(pathname) || (!!screenItems && ["/", "/pedir", "/producto"].includes(pathname));
+  const fullBleed = ["/ceo", "/machine"].includes(pathname) || (!!screenItems && ["/te-toca", "/pedir", "/producto"].includes(pathname));
   // The Bandeja badge and Máquina's quiet Limpieza count; live changes refresh them.
   const inbox = useQuery({ queryKey: ["inbox"], queryFn: () => api.inbox(), staleTime: 15_000 });
   const counts = { inbox: inbox.data?.count ?? 0, chores: inbox.data?.chores ?? 0 };

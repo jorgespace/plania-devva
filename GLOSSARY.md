@@ -117,8 +117,8 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Inicio | The home screen: every project at a glance, what waits on the owner, what the Mac is running. |
 | Compañía | The company screen: Corriente, Te toca, Asistente, Brief and Pedir in its header, and each project's tabs. |
 | Corriente | Compañía's first view: every project's work as a stream, by stage. Older text calls it La corriente. |
-| Te toca | Everything that cannot go on until the owner acts, across all projects, one card at a time: questions, proposals and steps only he can take. With the new screen on, it is also his home, in three kinds of card. See docs/screen.md. |
-| Pantalla nueva (the new screen) | The one switch, in the «…» menu, that makes Te toca the home with Pedir and Producto beside it. Off by default: then every page is as it was. See docs/screen.md. |
+| Te toca | Everything that cannot go on until the owner acts, across all projects, one card at a time: questions, proposals and steps only he can take. With the new screen on, it is also a page of its own, in three kinds of card; the home stays Inicio. See docs/screen.md. |
+| Pantalla nueva (the new screen) | The one switch, in the «…» menu, that puts Te toca, Pedir and Producto in the nav; the home stays Inicio. Off by default: then every page is as it was. See docs/screen.md. |
 | Parar todo | The new screen's one button that stops every run, queued step, night mission and container, pauses the company and lists what it stopped. |
 | Antes de empezar | Te toca's card before work starts: at most three behaviours, each decided on its own, with «Qué va a pasar» and the sketches. |
 | Listo para ver | Te toca's card for a finished change: its proof clip, Aceptar and Pedir cambios. |

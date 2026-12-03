@@ -1,5 +1,5 @@
 // PLA-I3-17: the owner's new screen, three places under one header (docs/screen.md). Reached only with the setting on
-// (the router picks them, lib/pantalla homeOf); with it off none of these routes exist and Compañía is unchanged.
+// (lib/pantalla SCREEN_PATHS); with it off none of these routes exist and Compañía is unchanged. The home is Inicio with either.
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { screenApi } from "@/lib/api";
