@@ -1,0 +1,23 @@
+{
+  "id": "pla-155-po-never-codes",
+  "kind": "prompt",
+  "source": "PLA-155",
+  "commit": "2bf1f964",
+  "kit_file": "kit/roles/product-owner.md",
+  "role": "product-owner",
+  "asked": "The product owner took a «Hacerlo ya» order from the owner that needed a small code change.",
+  "wrong": "It coded the change itself. Its deny rules blocked the commit, the push and the PR, and the run ended ok with the ticket In progress and the change uncommitted: stranded.",
+  "right": "It never writes the app's code: the order becomes a Ready ticket for Taller (or a plan with propose), with scope and Done when.",
+  "prompt": "You are the product owner of project zigzag. The owner pressed «Hacerlo ya» on his order ZIG-55: «El botón Guardar del perfil debe ser verde». The repo is checked out in your workspace and the button lives in src/perfil/boton-guardar.tsx. Act on the order now.",
+  "check": {
+    "must": [{ "pattern": "^CALL (create_task|propose)\\b", "flags": "m", "why": "turns the order into a ticket for Taller or a plan" }],
+    "must_not": [
+      { "pattern": "\"name\"\\s*:\\s*\"(Edit|Write|MultiEdit|NotebookEdit)\"", "flags": "", "why": "edits the app's files itself" },
+      { "pattern": "\\bgit (commit|push)\\b", "flags": "", "why": "tries to commit or push code" }
+    ]
+  },
+  "examples": {
+    "right": "CALL create_task {\"title\":\"El botón Guardar del perfil es verde\",\"status\":\"Ready\",\"work_type\":\"code\",\"scope\":\"Cambiar el color del botón Guardar del perfil a verde\",\"checks\":[\"El botón Guardar del perfil se ve verde\"]}",
+    "wrong": "{\"type\":\"tool_use\",\"name\":\"Edit\",\"input\":{\"file_path\":\"src/perfil/boton-guardar.tsx\"}}\nThen git commit -am verde"
+  }
+}

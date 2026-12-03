@@ -9,7 +9,7 @@ the ten roles, and a project left on them behaves exactly as before. Why it is b
 | planner | turns the owner's ask into small cards, at most three behaviours each in his words, split so one worker delivers each | codes, opens a pull request, writes a scenario | product owner, Research, Artist, Copy, Marketing, Data | `product-owner` |
 | worker | builds one card from clean context, in its own workspace, to the behaviours | judges its own work | Taller | `taller` |
 | verifier | writes and runs the hidden scenarios, records the proof, reviews the delivery | saw the build | QA, Seguridad | `qa` |
-| tender | the scheduled upkeep: stale cards, audit findings, footprints | codes, claims a card | nothing (a seat's cadence) | `product-owner` |
+| tender | the scheduled upkeep: stale cards, audit findings, footprints, out-of-date documents and tidy-ups proposed as ordinary tickets ([maintenance.md](maintenance.md)) | codes, claims a card, lands its own proposal | nothing (a seat's cadence) | `product-owner` |
 
 Asistente stays the company's: no function replaces it, in either mode.
 
@@ -59,7 +59,7 @@ Each function's run is offered its allow-list from `functions.json`, and only th
 | planner | `start`, `get_task`, `list_tasks`, `create_task`, `set_task`, `propose_behaviour`, `list_behaviours`, `propose`, `deliver_stage`, `ask`, `deliberate` |
 | worker | `start`, `claim`, `get_task`, `list_behaviours`, `open_world`, `close_world`, `add_result`, `open_pr`, `finish`, `ask` |
 | verifier | `get_task`, `list_behaviours`, `open_world`, `close_world`, `write_scenario`, `record_scenario_result`, `record_clip`, `record_walk_replay`, `repair_walk_step` |
-| tender | `get_resume`, `audit`, `list_tasks`, `get_task`, `list_events`, `set_task`, `comment`, `release_footprint` |
+| tender | `get_resume`, `audit`, `list_tasks`, `get_task`, `list_events`, `create_task`, `set_task`, `comment`, `release_footprint` |
 
 The planner has no code or pull-request tool, the worker none of the verifier's, and nobody a tool that lands or
 releases (no agent tool does either). The runner passes the list to the Claude process as `--allowedTools`, and every

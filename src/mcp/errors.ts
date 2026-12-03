@@ -237,6 +237,8 @@ export const ERRORS = {
   DELIBERATE_CAP: [409, "deliberate: a cap stops this use before any run starts (detail: cap runs_per_use or uses_per_week, limit, asked or used)"],
   DELIBERATE_FORBIDDEN: [403, "deliberate: only the owner's screen, or a planner's run on its own ticket, may start a use; a worker, a verifier, another run or an agent token is refused"],
   DELIBERATE_OPEN: [409, "deliberate: a use is already queued or running on this ticket, or its question still waits for the owner (detail: id)"],
+  // PLA-I3-19: usuarios simulados.
+  SIMULATED_USER_ONLY: [403, "only the live run Plania started for a simulated user, by its own run token, records that walk's result; every other caller is refused"],
 } as const satisfies Record<string, readonly [400 | 403 | 404 | 409, string]>;
 
 export type ErrorCode = keyof typeof ERRORS;

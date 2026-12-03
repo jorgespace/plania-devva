@@ -111,8 +111,9 @@ Twins (step 11) do not exist yet, so «a twin not compared» makes nothing amber
 
 **A part's tile.** Its colour is its worst behaviour's (amber with none). Its count is green of approved («38 de 40»;
 «Sin pruebas todavía» with none). Its date is its behaviours' latest clip. A goal with no linked behaviour and the
-brand are always amber «sin revisar», never green: nothing stored can prove them. The tile keeps a slot (`people` in
-`TileView`) for the simulated users' number of step 19; it is empty now.
+brand are always amber «sin revisar», never green: nothing stored can prove them. Below them, the simulated users' number (`people` in
+`TileView`): «7 de 10 personas lo logran», empty until one of the part's simulated users has walked. It is never proof
+and never changes the colour ([maintenance.md](maintenance.md)).
 
 **Opening a part** lists only its red and amber behaviours, red first, in the owner's words with why each is there,
 and what changed in the last seven days (`behaviourChanges`): behaviours approved, proven (a first pass on the new

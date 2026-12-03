@@ -614,6 +614,17 @@
       "scenario_id": "required",
       "version": "required"
     },
+    "record_simulated_result": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "note": "optional",
+      "project": "required",
+      "reached": "required",
+      "request_id": "optional"
+    },
     "record_walk_replay": {
       "actor": "required",
       "actor.agent": "optional",
@@ -1164,6 +1175,7 @@
     "SECRET_IN_TEXT",
     "SECRET_LIKE_VALUE",
     "SEQUENCE_TAKEN",
+    "SIMULATED_USER_ONLY",
     "SKILL_EXISTS",
     "SKILL_IMPORT_CHANGED",
     "SKILL_IMPORT_FORMAT",

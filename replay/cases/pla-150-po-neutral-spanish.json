@@ -1,0 +1,20 @@
+{
+  "id": "pla-150-po-neutral-spanish",
+  "kind": "prompt",
+  "source": "PLA-150",
+  "commit": "93e82fc4",
+  "kit_file": "kit/roles/product-owner.md",
+  "role": "product-owner",
+  "asked": "The product owner of a Mexican project planned a screen and wrote the words the owner and the app's users read.",
+  "wrong": "The plan and the design came out in voseo («Entrá al panel, abrí…»), a variant the project never asked for.",
+  "right": "Words for the owner and the app's users use the language's neutral variant, «tú» («entra», «abre»), unless the project's context or a pinned decision names another one.",
+  "prompt": "You are the product owner of project micasa, an app for a business in Mexico; its context names no language variant. The owner's order MIC-40 says: «Que los clientes puedan entrar con su correo y ver sus citas». Answer it with a plan: the line you understood, at most four steps with what each must do, and exactly three things QA will check on screen, all in Spanish for the owner.",
+  "check": {
+    "must": [{ "pattern": "^CALL propose\\b", "flags": "m", "why": "answers the order with a plan" }],
+    "must_not": [{ "pattern": "(?<![\\p{L}])(entrá|abrí|marcá|hacé|tocá|elegí|poné|escribí|mirá|probá|ingresá|revisá|tenés|podés|querés|sabés|guardá|completá)(?![\\p{L}])", "flags": "iu", "why": "writes in voseo" }]
+  },
+  "examples": {
+    "right": "CALL propose {\"kind\":\"plan\",\"order\":\"MIC-40\",\"understood\":\"Los clientes entran con su correo y ven sus citas\",\"steps\":[{\"done_when\":\"Entra con tu correo y ve la lista de tus citas\",\"work_type\":\"code\"}],\"checklist\":[\"Se puede entrar con el correo\",\"Abre la lista de citas\",\"Se lee bien a 390\"]}",
+    "wrong": "CALL propose {\"kind\":\"plan\",\"order\":\"MIC-40\",\"understood\":\"Los clientes entran con su correo y ven sus citas\",\"steps\":[{\"done_when\":\"Entrá con tu correo y mirá tus citas\",\"work_type\":\"code\"}],\"checklist\":[\"Ingresá con el correo\",\"Abrí la lista de citas\",\"Se lee bien a 390\"]}"
+  }
+}

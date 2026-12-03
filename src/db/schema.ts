@@ -2792,3 +2792,52 @@ export const nightMissions = pgTable(
   (t) => [index("night_missions_project_idx").on(t.projectId, t.state), index("night_missions_task_idx").on(t.taskId)],
 );
 export type NightMission = typeof nightMissions.$inferSelect;
+
+// PLA-I3-19 (usuarios simulados, docs/maintenance.md): a simulated user is a goal in the owner's plain words, the part of
+// the product it belongs to (an initiative or a ticket with none: task_id, or a goal: goal_id; the parts of the
+// Producto map) and the steps it may take. At night, only when the night scheduler reports plan left over after
+// missions, one walks the product's test copy (never production) as a tool-limited run (src/runner/night/people.ts) and
+// reports whether it reached its goal (simulated_user_results, written by that run alone through
+// record_simulated_result). The share that reach their goal is a number per part on the map; it never proves a
+// behaviour and never changes a tile's colour. A store written before PLA-I3-19 has none of these rows and needs none.
+export const SIMULATED_USER_STATES = ["active", "retired"] as const;
+export type SimulatedUserState = (typeof SIMULATED_USER_STATES)[number];
+export const simulatedUsers = pgTable(
+  "simulated_users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    // The part it belongs to: one of the two is set.
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "cascade" }),
+    goalId: uuid("goal_id").references(() => goals.id, { onDelete: "cascade" }),
+    goal: text("goal").notNull(),
+    steps: jsonb("steps").$type<string[]>().notNull().default([]),
+    state: text("state").$type<SimulatedUserState>().notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("simulated_users_project_idx").on(t.projectId, t.state)],
+);
+export type SimulatedUser = typeof simulatedUsers.$inferSelect;
+
+export const simulatedUserResults = pgTable(
+  "simulated_user_results",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => simulatedUsers.id, { onDelete: "cascade" }),
+    // The run that walked; one result per run.
+    runId: uuid("run_id").notNull(),
+    reached: boolean("reached").notNull(),
+    note: text("note").notNull().default(""),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("simulated_user_results_user_idx").on(t.userId, t.at), uniqueIndex("simulated_user_results_run_unique").on(t.runId)],
+);
+export type SimulatedUserResult = typeof simulatedUserResults.$inferSelect;

@@ -92,6 +92,8 @@ same report as a button. More in [Getting help](#getting-help).
 - [docs/releasing.md](docs/releasing.md): packing a release, the installers, the manifest.
 - [docs/upgrading.md](docs/upgrading.md): upgrade notes for 2.1 to 2.18, the agents' kit and the migration record.
 - [docs/agents-kit.md](docs/agents-kit.md): what a runner agent knows, and how runs are checked.
+- [docs/maintenance.md](docs/maintenance.md): the tender's schedule, simulated users, and `pnpm kit-trial`, the prompt
+  trial a person runs on one change to `kit/` (after a model upgrade or once a quarter). No setting or variable of its own.
 - [deploy/devva/README.md](deploy/devva/README.md): the devva engine, what plania stores there, its backups and limits.
 - [CLAUDE.md](CLAUDE.md) is the map for coding agents, [GLOSSARY.md](GLOSSARY.md) has Plania's words, and
   [docs/adr/](docs/adr/README.md) the decisions already made.
@@ -583,6 +585,7 @@ Unknown or missing data is caution, never ready. `details.dirty` null, a live cl
 | `record_walk_replay` | Verifier runs only (VERIFIER_ONLY for anyone else): record one replay of a scenario made from the owner's walk (its check starts with plania:replay-walk; WALK_NOT_FOUND otherwise), on the change's old or new version (commit must be that version's: SCENARIO_WRONG_VERSION). |
 | `repair_walk_step` | Verifier runs only (VERIFIER_ONLY for anyone else): replace one step of the owner's walk whose target moved after a redesign, with the same intent (after: {action, role, name, text?}). |
 | `deliberate` | A planner's run on its own ticket only (by its own run token; DELIBERATE_FORBIDDEN for a worker, a verifier, another run or an agent token): before a step that cannot be undone, ask Plania to think it through. |
+| `record_simulated_result` | Simulated users' walks only (the run Plania started at night for one simulated user, by its own run token; SIMULATED_USER_ONLY otherwise): record whether this walk of the product's test copy reached the user's goal. |
 <!-- mcp-tools:end -->
 
 Rules every write follows:
@@ -789,6 +792,7 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `MARKS_FORBIDDEN` | 403 | deliver_marks by an agent that is not the Artist the request woke (detail: id, agent) |
 | `NOT_DELEGABLE` | 403 | answer_delegated only answers one human_only question that has named options. An approval_id on that call is ignored |
 | `SEAT_PROPOSAL_NOT_PO` | 403 | propose_seat: only the project's product owner proposes a seat; runs never create, change or retire seats |
+| `SIMULATED_USER_ONLY` | 403 | only the live run Plania started for a simulated user, by its own run token, records that walk's result; every other caller is refused |
 | `THREAD_FORBIDDEN` | 403 | thread_post or thread_read on a thread that is not yours: Asistente may use every thread, a team member only its own project's (detail: thread, agent) |
 | `VERIFIER_ONLY` | 403 | only a verifier run (the QA lane's run, role qa, by its own run token, on this project and ticket) writes hidden scenarios and their results; every other caller is refused |
 | `WAIVE_VISUAL_FORBIDDEN` | 403 | waive_check: a visual check (how the screen looks, a still, a viewport) is waived only by the QA lane or the owner (detail: n, text); prove it with a visual result or ask the owner |
@@ -1140,6 +1144,7 @@ the UI refetches what changed.
 | Route | Purpose |
 |---|---|
 | `POST /api/login`, `POST /api/logout`, `GET /api/session` | Session |
+| `GET` / `POST /api/projects/:slug/simulated-users`, `POST /api/projects/:slug/simulated-users/:id/retire` | Simulated users: list, add one (goal, part, steps) and retire one; their number shows on Producto's tiles (docs/maintenance.md) |
 | `GET` / `PUT /api/screen/setting`, `GET /api/screen`, `GET /api/screen/producto`, `POST /api/screen/stop`, `POST /api/screen/delete/:id` | The new screen: its switch, the header and Te toca's cards, Producto's map (read only), «Parar todo», and Borrar with the name and code (docs/screen.md) |
 | `GET /api/projects` | Projects with their generated line (the headline), the next step (`next_line`), read-only `readiness` (`state`, `reasons`, `line`; same object as `get_resume`), Orden's count, open question count, and all tasks without scope |
 | `GET /api/projects/:slug` | Generated resume, decisions, and all tasks without scope (with version, lease, `branch`, `base_branch`, `waits_on`, `held` and `created_at` on each task) |

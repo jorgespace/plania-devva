@@ -101,6 +101,9 @@ export async function nightBudget(db: Q, project: Pick<Project, "id" | "settings
   const view = planView(reading, settings.planGuardPct, now, false);
   const week = (await weekUsage(db, { kind: "all" }, start)).used;
   const ids = new Set((await readerOf(db).find("nightMissions", { projectId: project.id })).flatMap(runsOfMission));
+  // PLA-I3-19: simulated users' walks are night work of the project too, inside the same share.
+  const walks = (await readerOf(db).find("agentRuns", { projectId: project.id, queuedAt: gt(new Date(start.getTime() - 86_400_000)) })).filter((r) => r.workKey.startsWith("simuser:"));
+  for (const w of walks) ids.add(w.id);
   const runs = ids.size ? await readerOf(db).find("agentRuns", { id: [...ids] }) : [];
   const night = runs.filter((r) => (r.startedAt ?? r.queuedAt).getTime() >= start.getTime()).reduce((n, r) => n + used(r), 0);
   const seven = view.seven_day_pct;

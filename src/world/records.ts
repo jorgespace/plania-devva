@@ -47,6 +47,9 @@ export async function callerOf(db: Q, input: { human?: boolean; identity?: Pick<
   if (!runId || !UUID.test(runId)) return { kind: "worker" };
   const run = await readerOf(db).get("agentRuns", { id: runId });
   if (!run || !["starting", "running"].includes(run.status) || !judgesAsVerifier(run) || run.trigger === "trial" || run.lane !== "work") return { kind: "worker" };
+  // PLA-I3-19: a simulated user's walk (work key simuser:<id>, src/runner/queue.ts) runs on the verifier's seat but never
+  // judges: its result never counts as proof of a behaviour.
+  if (run.workKey.startsWith("simuser:")) return { kind: "worker" };
   return { kind: "verifier", runId: run.id, projectId: run.projectId, taskKey: run.taskKey };
 }
 

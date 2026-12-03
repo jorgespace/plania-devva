@@ -85,6 +85,8 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Cuándo me pregunta (asking levels) | Per kind of work, how much reaches the owner: «Siempre», «Al final» or «Solo si falla». Payments, deleting data, signing in and publishing are always «Siempre». A kind is offered a lighter level after ten deliveries he accepted without changes; only he switches it. Under «Solo si falla» Plania lands a proven change itself; one in five still reaches him, the rest go to the day's reel. |
 | Pensarlo mejor (think it through) | For a step that cannot be undone: two or three drafts written apart, each from a different side, one critic and one judge with a written rubric. The owner gets at most two options, each with its worst case, as a question only he answers; never the drafts. Only for work at «Siempre»; five runs a use, three uses a week. |
 | Turno de noche (night shift) | Approved changes worked overnight as missions, inside the share of the weekly plan the owner gives each product. A mission works, checks with a run that never saw the build, and starts over clean until every behaviour passes or its budget ends. Nothing is published at night; a mission that fails lands nothing and leaves one card. |
+| Mantenimiento (upkeep) | The tender's scheduled pass, off until its seat has a cadence and only on the four functions: refresh twins, find documents that went untrue, find areas that break often. It proposes each fix as an ordinary ticket and never builds, judges or lands it. See docs/maintenance.md. |
+| Arreglo de orden (tidy-up) | A change that leaves behaviour as it is, proposed by the tender as an ordinary debt ticket. It goes through the same scenarios, verifier and landing rules as any change. |
 | Devuelta (returned) | A delivery sent back to Taller, by QA or by the owner's «Pedir cambios». |
 | Retro | A look at a returned delivery that proposes at most one fix so it does not happen again. |
 | Release | The step that takes what is in sandbox to production. Only the owner ships it. |
@@ -99,6 +101,8 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Skill | A procedure an agent follows for one kind of work, loaded only when that work comes up. |
 | Kit | The role prompt and the skills a run was given. Also the folder in this repo that holds them. |
 | Pack | The older name and form of a skill: one document handed to the roles that carry it. |
+| Prueba de prompts (prompt trial) | `pnpm kit-trial`: one change to one kit file, run on the replay set's real misses ten times with it and ten without. Proven only at 10 of 10 with and at most 4 of 10 without; a person merges. |
+| Replay case (prompt) | A real miss of an agent kept in `replay/cases`: what it was asked, what it did wrong, what right looks like, a check a script runs and the ticket it came from. |
 | Project context | Three short notes per project: its words, its commands, and where things live. |
 | Protocol | The order of work every agent follows, served by Plania itself. |
 | Rules | A project's own additions to the protocol. |
@@ -116,6 +120,7 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Listo para ver | Te toca's card for a finished change: its proof clip, Aceptar and Pedir cambios. |
 | Siempre me pregunta | Te toca's card for what always waits on him: payments, deleting data, sign-in and releases (Publicar, Deshacer, Borrar), and «Pensarlo mejor»'s questions. |
 | Producto (el mapa) | The new screen's map of a product: one tile per Parte, built on every read from scenarios that pass. Nobody types it. See docs/screen.md. |
+| Usuarios simulados (simulated users) | A goal in the owner's words, the part it belongs to and the steps it may take. On nights with plan left over after missions, one walks the local test copy with a single tool to report. Their number shows on the part's tile («7 de 10 personas lo logran»); it is never proof and never changes a colour. |
 | Parte | One tile of the map: an initiative (or a ticket with none) whose approved behaviours it shows, named by its own title. A goal and the project's Marca are parts too. |
 | Funciona / Sin revisar / Se rompió | A part's or a behaviour's colour on the map: green when its proof passes on the code its branch is at, red when its last test failed, amber for everything else. |
 | Piso (floor) | One project's level in the company view. |

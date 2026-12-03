@@ -87,6 +87,10 @@ has a share above 0.
 - **Stops.** Between any two runs of a mission is a boundary. Past the night's hours, at the share, at the window's
   limit or on the owner's stop, the mission stops there: nothing new starts, and a running run is never killed; it
   ends on its own and the next one is not queued. Admission still applies its own plan check to every run.
+- **Plan left over.** After the night's tick, `peopleTick` may start one simulated user's walk, only when this
+  scheduler's readings say the project has plan left over: night, share and window not at their stop, and no mission
+  that could still run (`planLeftOver`, `src/runner/night/people.ts`). Walks count in the project's night share
+  ([maintenance.md](maintenance.md)).
 
 ## Nothing is published at night
 

@@ -62,6 +62,7 @@ import { worldRoutes } from "./world.js";
 import { askingRoutes } from "./asking.js";
 import { sketchRoutes } from "./sketches.js";
 import { nightRoutes } from "./night.js"; // PLA-I3-14
+import { simulatedRoutes } from "./simulated.js"; // PLA-I3-19
 import { walkRoutes } from "./walks.js";
 import { pensarloRoutes } from "./pensarlo.js";
 import { screenRoutes } from "./screen.js";
@@ -844,6 +845,8 @@ api.route("/projects", askingRoutes);
 api.route("/projects", sketchRoutes);
 // PLA-I3-14: El turno de noche, the missions and the week's share (src/api/night.ts).
 api.route("/projects", nightRoutes);
+// PLA-I3-19: the owner's simulated users (src/api/simulated.ts).
+api.route("/projects", simulatedRoutes);
 // PLA-I3-9: the owner's walks through a preview, «Así está bien» (src/api/walks.ts).
 api.route("/projects", walkRoutes);
 // PLA-I3-16: «Pensarlo mejor», drafts, a critic and a judge for a step that cannot be undone (src/api/pensarlo.ts).

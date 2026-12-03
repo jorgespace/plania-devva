@@ -20,6 +20,8 @@ import type { NewRow } from "../store/types.js";
 import type { Job } from "./index.js";
 import { sweepProbador } from "../captures/probador.js";
 import { nightTick } from "../runner/night/index.js"; // PLA-I3-14
+import { peopleTick } from "../runner/night/people.js"; // PLA-I3-19
+import { isTenderSeat, wakeTender } from "../runner/tender/index.js"; // PLA-I3-19
 
 // PLA-I26: on each agent's cadence, pick Ready work and wake them through their adapter.
 // Stuck agents stay on sweepStuck (src/jobs/stuck.ts). A second wake inside the cadence writes nothing.
@@ -293,6 +295,8 @@ export const runHeartbeat = async (db: Db, now = new Date(), deps?: HeartbeatDep
   const stopped = await enforceLive(db, now);
   // PLA-I3-14: night missions take their next step, before the failed-run sweep could take a mission's ticket.
   await nightTick(db, now).catch((e) => console.log(`[jobs] heartbeat: night failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`));
+  // PLA-I3-19: simulated users walk the test copy only when the night scheduler reports plan left over after missions.
+  await peopleTick(db, now).catch((e) => console.log(`[jobs] heartbeat: simulated users failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`));
   // PLA-16: a run that failed holding its ticket is retried once (queued here, started by the drain below),
   // or its ticket is handed to the owner after a second failure in a row.
   const failed = await sweepFailedRuns(db);
@@ -360,9 +364,16 @@ export const runHeartbeat = async (db: Db, now = new Date(), deps?: HeartbeatDep
     counts.reserved = 1;
     return counts;
   }
-  const roster = (await readerOf(db).find("agents")).map((a) => ({ slug: a.slug, minutes: a.heartbeatMinutes }));
+  const roster = (await readerOf(db).find("agents")).map((a) => ({ slug: a.slug, minutes: a.heartbeatMinutes, row: a }));
   for (const row of roster) {
     if (row.minutes == null) continue;
+    // PLA-I3-19: a tender seat's cadence is the tender's own schedule: its three jobs decide what the run is asked.
+    if (isTenderSeat(row.row)) {
+      const t = await wakeTender(db, row.row, now, { git: deps?.runner?.git, env: deps?.runner?.env }).catch(() => null);
+      if (t?.kind === "queued") counts.queued += 1;
+      else counts.held += 1;
+      continue;
+    }
     const result = await wakeAgent(db, { agent: row.slug, now, trigger: "cadence" }, deps);
     if (!result.run || result.reason === "coalesced") {
       counts.held += 1;

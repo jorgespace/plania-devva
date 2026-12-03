@@ -18,6 +18,8 @@ export const PRODUCTO_WORDS = defineWords({
     color: { verde: "Funciona", ambar: "Sin revisar", rojo: "Se rompió" } as Record<MapColorWord, string>,
     count: (green: number, total: number) => `${green} de ${total}`,
     countNone: "Sin pruebas todavía",
+    // PLA-I3-19: of the part's simulated users with a walk, how many reached their goal.
+    people: (reached: number, total: number) => (total === 1 ? `${reached} de 1 persona lo logra` : `${reached} de ${total} personas lo logran`),
     lastClip: (day: string) => `Último video: ${day}`,
     noClip: "Sin video todavía",
     kindGoal: "Meta",
@@ -64,6 +66,7 @@ export const PRODUCTO_WORDS = defineWords({
     color: { verde: "Works", ambar: "Not checked", rojo: "Broke" },
     count: (green: number, total: number) => `${green} of ${total}`,
     countNone: "No tests yet",
+    people: (reached: number, total: number) => (total === 1 ? `${reached} of 1 person makes it` : `${reached} of ${total} people make it`),
     lastClip: (day: string) => `Last clip: ${day}`,
     noClip: "No clip yet",
     kindGoal: "Goal",

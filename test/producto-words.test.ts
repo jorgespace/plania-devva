@@ -42,6 +42,21 @@ function strings(v: unknown, out: string[] = []): string[] {
   return out;
 }
 
+test("PLA-I3-19: the simulated users' number on a tile, in Spanish and English, beside the colour and never in it", () => {
+  const es = m.tileView(part({ people: { reached: 7, total: 10 } }), "es", "UTC");
+  assert.equal(es.people, "7 de 10 personas lo logran");
+  assert.equal(m.tileView(part({ people: { reached: 1, total: 1 } }), "es").people, "1 de 1 persona lo logra");
+  assert.equal(m.tileView(part({ people: { reached: 0, total: 3 } }), "es").people, "0 de 3 personas lo logran");
+  assert.equal(m.tileView(part({ people: { reached: 7, total: 10 } }), "en").people, "7 of 10 people make it");
+  assert.equal(m.tileView(part({ people: { reached: 1, total: 1 } }), "en").people, "1 of 1 person makes it");
+  assert.equal(m.tileView(part({ people: { reached: 0, total: 0 } }), "es").people, null, "no walk yet: nothing shown");
+  assert.equal(m.tileView(part({ people: null }), "es").people, null);
+  // The colour is the behaviours' alone: every one reaching the goal leaves a red part red, none leaves a green one green.
+  assert.equal(m.tileView(part({ color: "rojo", people: { reached: 10, total: 10 } }), "es").colorWord, "Se rompió");
+  assert.equal(m.tileView(part({ color: "verde", people: { reached: 0, total: 10 } }), "es").colorWord, "Funciona");
+  for (const s of [es.people!, m.tileView(part({ people: { reached: 2, total: 5 } }), "en").people!]) assert.ok(!KEYLIKE.test(s) && !BRANCHLIKE.test(s) && !PATHLIKE.test(s));
+});
+
 test("a tile: plain name, one colour word, «38 de 40» and the last clip's date; room left for the users' number", () => {
   const t = m.tileView(part(), "es", "UTC");
   assert.equal(t.name, "Agenda de visitas");
