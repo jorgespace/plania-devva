@@ -22,7 +22,8 @@ export const ADMIT_LOCK = 7_600_017;
 export const LIVE = ["starting", "running"] as const;
 
 // PLA-I71-3: seat_paused, the owner paused the seat (agents.paused_at); its runs wait until it is resumed.
-export type HeldCode = "project_cap" | "agent_cap" | "ceiling" | "machine" | "start_rate" | "plan" | "rest" | "lock" | "areas" | "seat_paused";
+// PLA-I3-8: scenarios, a worker waits until the verifier has written the hidden scenarios of the approved behaviours.
+export type HeldCode = "project_cap" | "agent_cap" | "ceiling" | "machine" | "start_rate" | "plan" | "rest" | "lock" | "areas" | "seat_paused" | "scenarios";
 
 export type Limits = { maxConcurrent: number; consultaSlots: number; maxPerAgent: number; serializeAreas: boolean };
 
@@ -292,6 +293,7 @@ export const HELD_WORDS = defineWords<HeldWords>({
     lock: "Espera a que termine el trabajo en la misma rama o ticket",
     areas: "Espera: otro trabajo toca los mismos archivos",
     seat_paused: "En pausa: lo reanudas desde su ficha en Equipo",
+    scenarios: "Espera a que QA escriba las pruebas ocultas de lo que aprobaste",
   },
   en: {
     project_cap: "Waiting for room in the project",
@@ -304,6 +306,7 @@ export const HELD_WORDS = defineWords<HeldWords>({
     lock: "Waiting for the work on the same branch or ticket to finish",
     areas: "Waiting: other work touches the same files",
     seat_paused: "Paused: resume it from its panel in Equipo",
+    scenarios: "Waiting for QA to write the hidden tests of what you approved",
   },
 });
 export const heldText = (code: HeldCode): string | null => say(HELD_WORDS)[code] ?? null;

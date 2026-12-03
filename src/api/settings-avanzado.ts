@@ -20,6 +20,7 @@ export const AVANZADO_FIELDS = [
   "qa",
   "velocidad",
   "sealed",
+  "world",
 ] as const;
 export type AvanzadoField = (typeof AVANZADO_FIELDS)[number];
 export type AvanzadoEditor = "text" | "select" | "switch" | "number" | "env" | "json";
@@ -38,6 +39,8 @@ export const AVANZADO: Record<AvanzadoField, { key: SettingKey; editor: Avanzado
   velocidad: { key: "velocidad", editor: "json" },
   // PLA-I3-7: {runs off|verifiers|all, image, scenarios_volume, network}.
   sealed: { key: "sealed", editor: "json" },
+  // PLA-I3-8: {on, real_data, people, seed, template}.
+  world: { key: "world", editor: "json" },
 };
 
 /** Every advanced key of the registry whose control is «Avanzado» has a field here (test/settings-registry.test.ts);

@@ -39,6 +39,7 @@ export const AVANZADO_WORDS = defineWords({
       qa: "Otros ajustes de QA",
       velocidad: "Velocidad al construir",
       sealed: "Trabajo encerrado en contenedor",
+      world: "Copia de prueba de cada cambio y pruebas ocultas",
     } as Record<string, string>,
     opciones: {
       backlog: "De lo pendiente",
@@ -88,6 +89,7 @@ export const AVANZADO_WORDS = defineWords({
       qa: "Other QA settings",
       velocidad: "Building speed",
       sealed: "Work shut in a container",
+      world: "A test copy of each change and hidden tests",
     },
     opciones: {
       backlog: "From what is pending",

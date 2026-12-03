@@ -8,6 +8,7 @@ import { ST } from "../../state/status.js";
 import { workableRule } from "../../state/workable.js";
 import { readerOf } from "../../store/port.js";
 import { gt } from "../../store/types.js";
+import { scenariosPending } from "../../world/records.js";
 import { roleOf } from "../limits.js";
 import { runPrefixOf } from "../run-session.js";
 import type { LAgent, LProject, LQuestion, LRun, LRunStatus, LTask, LoopState } from "./model.js";
@@ -97,6 +98,9 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
       const move = await newest(t.id, "task.status");
       if (move && move.payload.to === ST.ready) handedBackBy = runOfSession(move.actor.session_id)?.agentId ?? null;
     }
+    // PLA-I3-8: the hidden scenarios come first (rule scenarios-first). Always false for a project without the world.
+    const proj = projectRows.find((p) => p.id === t.projectId);
+    const pendingScenarios = t.status === ST.ready && !!proj && (await scenariosPending(db, proj, t.id));
     let heldByEndedRun: string | null = null;
     if (t.status === ST.inProgress) {
       // PLA-16, PLA-167: held by a runner run that is no longer live, or whose lease lapsed.
@@ -130,6 +134,7 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
       heldByEndedRun,
       ciRedAt,
       reviewAt,
+      ...(pendingScenarios ? { scenariosPending: true } : {}),
     });
   }
   for (const t of ideaRows) {
