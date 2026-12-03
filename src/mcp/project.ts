@@ -274,6 +274,8 @@ const FOREIGN_KEYS: { [T in TableName]: ForeignKey<T>[] } = {
     { column: "projectId", references: "projects", onDelete: "cascade" },
     { column: "taskId", references: "tasks", onDelete: "set null" },
   ],
+  // PLA-I3-3: a project's domain events go with it.
+  domainEvents: [{ column: "projectId", references: "projects", onDelete: "cascade" }],
   digestReads: [],
   agents: [
     { column: "reportsTo", references: "agents", onDelete: "set null" },

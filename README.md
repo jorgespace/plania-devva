@@ -154,7 +154,8 @@ The engine and the store:
 | `DEVVA_HOST`, `DEVVA_PORT` | Where the engine listens. Default `127.0.0.1:2505`. |
 | `PLANIA_DEVVA_PREFIX` | Prefix of the lobes this server uses. Default `plania`; a second server on the same engine needs its own. |
 | `PLANIA_DEVVA_DUMP_DIR` | Optional. Host folder the engine's `meta/dumps` is mounted on; set, the nightly backup also keeps the engine's own export. |
-| `PLANIA_DEVVA_VERIFY` | Optional. `1` compares the whole projection with the log at start, instead of trusting its watermark. |
+| `PLANIA_DEVVA_VERIFY` | Optional. `1` compares the whole projection with the log at start, instead of trusting its watermark, and replays the whole log instead of starting from a snapshot. |
+| `PLANIA_DEVVA_SNAPSHOT_EVERY` | Optional. How many commits pass between two snapshots of the store's state (default 1000; `0` takes none). Start-up loads the newest snapshot and replays only the commits after it. |
 
 The other settings in `.env` are optional:
 

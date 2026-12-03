@@ -52,3 +52,4 @@ The files, rules and tests that hold the decision in place.
 | [0007](0007-teams-are-data-and-travel-in-the-open-layout.md) | Teams are data, and a company travels as text in the open agent-companies layout |
 | [0008](0008-one-pedir-per-project-one-palette-for-the-app.md) | One Pedir bar inside a project, one Pedir palette for the app |
 | [0009](0009-el-motor-supervises-runs.md) | El motor, a Rust process of its own, supervises runs behind the spawn seam |
+| [0010](0010-one-serialized-writer.md) | The store has one serialized writer, and domain events and snapshots ride on it |
