@@ -8,6 +8,7 @@ import { headlineWarnings } from "./owner-lines.js";
 import { checkReleaseSettings } from "./release-plan.js";
 import { parseCaptureSettings } from "../captures/settings.js";
 import { parseQaSettings } from "../runner/qa-settings.js";
+import { parseSealedSettings } from "../runner/sealed.js";
 import { parseMaquinasSettings } from "../maquinas/settings.js";
 import { parseLocalSettings } from "../runner/repo-check.js";
 import { startBranchProblem } from "../runner/start-branch.js";
@@ -72,6 +73,12 @@ function mergeSettings(current: ProjectSettings, patch: Record<string, unknown>,
     const q = parseQaSettings(next.qa);
     if (!q.ok) throw new ToolError("INVALID_FILTER", { field: q.field, hint: q.hint });
     next.qa = q.settings;
+  }
+  // PLA-I3-7: runs in a container (src/runner/sealed.ts).
+  if (next.sealed !== undefined) {
+    const sl = parseSealedSettings(next.sealed);
+    if (!sl.ok) throw new ToolError("INVALID_FILTER", { field: sl.field, hint: sl.hint });
+    next.sealed = sl.settings;
   }
   // PLA-I48-2: the floor's Máquinas (src/maquinas/settings.ts): env file name, migrate and seed commands, migrations folder.
   if (next.maquinas !== undefined) {

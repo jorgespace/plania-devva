@@ -74,6 +74,7 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | El Probador | Before-and-after pictures of a delivery, at desktop and phone width, with the changes marked. |
 | Copia de prueba (test copy) | The app, started on the Mac from the sandbox branch or from a delivery, so it can be tried. |
 | QA lane | What happens to a delivery before the owner sees it: the checks, the pictures, the review. |
+| Corrida sellada (sealed run) | A run inside a container built from the product's image, started by El motor. The QA lane's review is the verifier; only verifiers see the hidden scenarios. |
 | Devuelta (returned) | A delivery sent back to Taller, by QA or by the owner's «Pedir cambios». |
 | Retro | A look at a returned delivery that proposes at most one fix so it does not happen again. |
 | Release | The step that takes what is in sandbox to production. Only the owner ships it. |
