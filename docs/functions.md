@@ -56,7 +56,7 @@ Each function's run is offered its allow-list from `functions.json`, and only th
 
 | Function | Tools |
 |---|---|
-| planner | `start`, `get_task`, `list_tasks`, `create_task`, `set_task`, `propose_behaviour`, `list_behaviours`, `propose`, `deliver_stage`, `ask` |
+| planner | `start`, `get_task`, `list_tasks`, `create_task`, `set_task`, `propose_behaviour`, `list_behaviours`, `propose`, `deliver_stage`, `ask`, `deliberate` |
 | worker | `start`, `claim`, `get_task`, `list_behaviours`, `open_world`, `close_world`, `add_result`, `open_pr`, `finish`, `ask` |
 | verifier | `get_task`, `list_behaviours`, `open_world`, `close_world`, `write_scenario`, `record_scenario_result`, `record_clip`, `record_walk_replay`, `repair_walk_step` |
 | tender | `get_resume`, `audit`, `list_tasks`, `get_task`, `list_events`, `set_task`, `comment`, `release_footprint` |
