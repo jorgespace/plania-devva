@@ -114,6 +114,14 @@ scenarios that a verifier writes from the owner's approved behaviours before any
 enforced. `test/world.test.ts` uses a fake git and shell, plus one real data copy on the local Postgres (skipped when
 none answers).
 
+### Tu uso es la ley: walks (PLA-I3-9)
+
+With the world on, the owner walks through a change's preview opened through Plania: a loopback proxy per walk
+(`src/world/walk-proxy.ts`) injects the recorder (`src/world/recorder.ts`) and stores what he does as intent steps.
+«Así está bien» makes the walk the behaviour's scenario; a verifier replays and repairs it. [world.md](world.md)
+"Walks" covers the records, the secret-field rules, «sin revisar» and repairs. `test/walks.test.ts` runs the
+recorder's own script in `node:vm` with fake elements and a fake preview on a loopback port; no browser.
+
 ### The loop in shadow (PLA-I3-4)
 
 `src/runner/loop/` works out the runs that should exist from the plan's state and compares them with what the wake

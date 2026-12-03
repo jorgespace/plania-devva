@@ -224,6 +224,11 @@ export const ERRORS = {
   CAMINO_NEEDS_APPROVAL: [409, "Publicar: a migration the release carries destroys or reshapes data and the owner has not approved that exact file (detail: files [{path, sha256, statements}])"],
   CAMINO_RULE_BLOCKS: [409, "Aceptar or Publicar: the branch's rule in Despliegue requires checks that are not green on this PR, on a repo where GitHub cannot enforce it (detail: base, checks)"],
   CAMINO_KEY_STORE: [409, "despliegue: the keychain (or the 0600 file) did not take the key; nothing else changed"],
+  // PLA-I3-9 (Tu uso es la ley, docs/world.md "Walks"): the owner's walks through a preview, replayed and repaired by a verifier.
+  WALK_NOT_FOUND: [404, "no walk with that id on this ticket, or the scenario was not made from the owner's walk (use record_scenario_result for a verifier-written one)"],
+  WALK_CLOSED: [409, "the walk is no longer recording (detail: state saved or discarded): events and «Así está bien» apply to a walk being recorded"],
+  WALK_EMPTY: [409, "«Así está bien» on a walk with no steps: nothing was done in the preview yet"],
+  WALK_STEP_INVALID: [400, "a walk step does not fit (detail: step, steps, field): step is an index from 0 within the walk; after is one step {action, role, name, text?} and never a secret field's value"],
 } as const satisfies Record<string, readonly [400 | 403 | 404 | 409, string]>;
 
 export type ErrorCode = keyof typeof ERRORS;
