@@ -43,10 +43,11 @@ const ticket = (over: Partial<LTask> = {}): LTask => ({
 const run = (over: Partial<LRun> = {}): LRun => ({ id: "r1", agentId: "taller", projectId: "p", taskKey: "T-1", workKey: "task:T-1", status: "queued", trigger: "event", lane: "work", queuedAt: 150, ...over });
 const rules = (s: LoopState) => desired(s).map((w) => `${w.rule}:${w.agentId}:${w.taskKey ?? "-"}`);
 
-test("PLANIA_LOOP: off unless shadow or on", () => {
-  assert.equal(loopMode({}), "off");
+// PLA-I3-5: on is the default now (the wake table is gone); an unknown value is on, so a typo never stops the work.
+test("PLANIA_LOOP: on unless shadow or off", () => {
+  assert.equal(loopMode({}), "on");
   assert.equal(loopMode({ PLANIA_LOOP: "off" }), "off");
-  assert.equal(loopMode({ PLANIA_LOOP: "nonsense" }), "off");
+  assert.equal(loopMode({ PLANIA_LOOP: "nonsense" }), "on");
   assert.equal(loopMode({ PLANIA_LOOP: " Shadow " }), "shadow");
   assert.equal(loopMode({ PLANIA_LOOP: "on" }), "on");
 });

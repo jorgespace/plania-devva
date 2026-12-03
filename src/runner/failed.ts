@@ -95,7 +95,8 @@ async function retry(db: Db, p: Project, agent: Agent, row: Held): Promise<boole
 }
 
 async function hold(db: Db, p: Project, agent: Agent, row: Held): Promise<boolean> {
-  const freed = await writeTx(db, p, ctx(), (tx, emit) => free(tx, emit, row, "run failed twice"));
+  // PLA-I3-5: freed and Blocked are two writes; the loop must not queue the agent on the Ready ticket in between.
+  const freed = await writeTx(db, p, { ...ctx(), noNudge: true }, (tx, emit) => free(tx, emit, row, "run failed twice"));
   if (!freed) return false;
   try {
     await setTask(

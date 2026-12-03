@@ -16,6 +16,7 @@ const { findProject } = await import("../src/mcp/queries.js");
 const { pollGithubProject } = await import("../src/jobs/github.js");
 const { sweepTurns, resetTurnWatchForTests } = await import("../src/jobs/turns.js");
 const { runSession } = await import("../src/runner/run-session.js");
+const { loopPass } = await import("../src/runner/loop/act.js");
 const { projectEtapas } = await import("../src/api/etapa.js");
 
 const A = { actor: { agent: "test-agent", session_id: "s-198" } };
@@ -60,6 +61,8 @@ async function heldByRun(key: string, runStatus: "ok" | "running"): Promise<stri
   await ts.fix(async (u) => {
     await u.insert("agentRuns", {
       id, agentId: taller, projectId: pid, role: "taller", status: runStatus, summary: "listo", taskKey: key, workKey: `task:${key}`, trigger: "event",
+      // PLA-I3-5: queued before it claimed the step, as a real run is (the loop reads the order).
+      queuedAt: ago(6 * MIN),
       startedAt: ago(5 * MIN), endedAt: runStatus === "running" ? null : ago(MIN),
     });
     await u.update("tasks", { key }, {
@@ -127,7 +130,8 @@ test("#1 the watchdog finds a step an ended run holds whose PR merged on GitHub:
   assert.equal(await ts.count("events", { type: "turn.healed", taskKey: key }), 0);
 });
 
-test("#1b with the PR still open on GitHub the watchdog heals as before", async () => {
+// PLA-I3-5: the watchdog follows no merge and wakes nobody; the loop frees the hold (rule held-by-ended-run).
+test("#1b with the PR still open on GitHub nothing follows a merge: the watchdog logs the gap and the loop frees the step", async () => {
   const key = await ticket("Paso con PR abierto");
   await heldByRun(key, "ok");
   const n = await storedPr((await row(key)).id, "open");
@@ -136,6 +140,7 @@ test("#1b with the PR still open on GitHub the watchdog heals as before", async 
   await sweepTurns(db, t0, ON, gh);
   const s = await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON, gh);
   assert.equal(s.healed, 1);
+  await loopPass(db, new Date(t0.getTime() + 3 * MIN), { env: ON, source: "test" });
   assert.equal((await row(key)).status, "Ready");
 });
 

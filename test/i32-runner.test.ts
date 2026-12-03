@@ -286,7 +286,8 @@ test("I32-5 #4: an event wake on a Mianovia ticket goes to taller-mianovia, neve
   await writes.createTask(db, { project: "mianovia", key: "MIA-1", title: "Invitaciones", scope: "s", checks: ["c"], work_type: "code" } as never, A);
   const t = (await store.get("tasks", { key: "MIA-1" }))!;
   await writes.setTask(db, { project: "mianovia", key: "MIA-1", status: "Ready", version: t.version } as never, A);
-  assert.deepEqual((await queued()).map((r) => [r.slug, r.task_key]), [["taller-mianovia", "MIA-1"]]);
+  // PLA-I3-5: the loop also queues what earlier tests left wanted in other projects; this ticket's run is Mianovia's.
+  assert.deepEqual((await queued()).filter((r) => r.task_key === "MIA-1").map((r) => [r.slug, r.task_key]), [["taller-mianovia", "MIA-1"]]);
 
   // An idea moving to research wakes that project's Research.
   await deleteRuns();
@@ -298,5 +299,5 @@ test("I32-5 #4: an event wake on a Mianovia ticket goes to taller-mianovia, neve
   });
   const v = (await store.get("tasks", { key: idea.key }))!.version;
   const moved = await writes.setTask(db, { project: "mianovia", key: idea.key, stage: "research", version: v } as never, A).catch((e: Error) => e);
-  if (!(moved instanceof Error)) assert.deepEqual((await queued()).map((r) => r.slug), ["research-mianovia"]);
+  if (!(moved instanceof Error)) assert.deepEqual((await queued()).filter((r) => r.task_key === idea.key).map((r) => r.slug), ["research-mianovia"]);
 });

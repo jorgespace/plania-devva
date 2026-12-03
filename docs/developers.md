@@ -106,11 +106,13 @@ into WSL2; [ADR 0011](adr/0011-sealed-runs-are-containers-the-motor-starts.md) t
 uses a fake motor, and one real container from the local `rust:1-slim-bookworm` image (skipped when Docker or that
 image is absent; never pulled). `PLANIA_MOTOR_TEST_PREFIX` names the container `pnpm motor:test` makes.
 
-### The loop in shadow (PLA-I3-4)
+### The loop (PLA-I3-4, PLA-I3-5)
 
-`src/runner/loop/` works out the runs that should exist from the plan's state and compares them with what the wake
-table queued. `PLANIA_LOOP=shadow` records each difference as a `loop.diff` event and starts nothing; unset or `off`
-(the default) it does nothing. [loop.md](loop.md) maps every wake rule to the state condition that replaces it, and
+`src/runner/loop/` works out the runs that should exist from the plan's state and queues the ones no run meets
+(`act.ts`); the event-to-wake table is gone. `PLANIA_LOOP` is `on` by default (it queues when wakes are on);
+`shadow` records each difference as a `loop.diff` event and starts nothing; `off` does nothing. A test that wants a
+run woken writes the state and calls `loopPass` (or writes through `writeTx` with `PLANIA_EVENT_WAKES=1`, which nudges a
+pass); `test/loop-on.test.ts` covers every rule and fencing (`CLAIM_FENCED`). [loop.md](loop.md) maps every wake rule to the state condition that replaces it, and
 describes the invariants and the seeded simulation (`test/loop-sim.test.ts`).
 
 ## The baseline: measuring Plania 1

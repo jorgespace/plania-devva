@@ -469,7 +469,8 @@ test("I60-3 #4: a stop asked from any process reaches the run's own worker; a wa
 
 // ---- T4: the idea pipeline
 
-const { sweepStalledIdeas } = await import("../src/runner/stalled.js");
+// PLA-I3-5: the stage sweep (sweepStalledIdeas) is gone; the loop's idea-stage rule replaced it.
+const { loopPass } = await import("../src/runner/loop/act.js");
 
 const ideaIn = async (title: string, stage: string) => {
   const key = ((await writes.createTask(db, { project: "micasa", kind: "idea", title, scope: "s" } as never, ACT)) as { key: string }).key;
@@ -491,10 +492,11 @@ test("I60-4 #1: an idea moved to planning wakes the PO on it (before, nothing di
   const v = (await store.get("tasks", { key }))!.version;
   // The stage move as an agent makes it (no doc requirement is checked for an event's target).
   await writes.setTask(db, { project: "micasa", key, stage: "planning", version: v } as never, ACT).catch(async () => {
-    // Without the Design doc the move is refused; write the event the hook reads instead.
+    // Without the Design doc the move is refused; write the stage and its event straight, then one loop pass
+    // (PLA-I3-5: the loop reads the stage, not the event).
     const t = (await store.fix(async (uow) => (await uow.update("tasks", { key }, { stage: "planning" }))[0]))!;
-    const { onWriteEvent } = await import("../src/runner/events.js");
-    await onWriteEvent(db, { id: await store.projectId("micasa"), slug: "micasa" }, "task.updated", { id: t.id, key }, { changes: { stage: ["design", "planning"] } }, { PLANIA_EVENT_WAKES: "1" } as never);
+    await store.fix((uow) => uow.insert("events", { projectId: t.projectId, taskId: t.id, taskKey: key, type: "task.updated", actor: { agent: "test", session_id: "i60-4" }, payload: { changes: { stage: ["design", "planning"] } } }));
+    await loopPass(db, new Date(), { env: { PLANIA_EVENT_WAKES: "1" } as never, source: "test" });
   });
   const runs = await runsOn(key);
   assert.equal(runs.length, 1, JSON.stringify(runs));
@@ -502,7 +504,7 @@ test("I60-4 #1: an idea moved to planning wakes the PO on it (before, nothing di
   assert.equal(runs[0]!.status, "queued");
 });
 
-test("I60-4 #2: an idea left in a stage with no run of its owner gets one retry; a second sweep queues nothing", async () => {
+test("I60-4 #2: an idea left in a stage with no run of its owner gets one run from the loop; a second pass queues nothing", async () => {
   await t2Reset();
   await store.fix((uow) => uow.update("projects", { slug: "micasa" }, { runsPaused: false }));
   const key = await ideaIn("Panel de usuarios", "planning");
@@ -516,12 +518,12 @@ test("I60-4 #2: an idea left in a stage with no run of its owner gets one retry;
     await uow.insert("events", { projectId, taskId: t.id, taskKey: key, type: "task.updated", actor: { agent: "artist-micasa", session_id: "s" }, payload: { changes: { stage: ["design", "planning"] } } });
   });
   const env = { PLANIA_EVENT_WAKES: "1" } as NodeJS.ProcessEnv;
-  assert.ok((await sweepStalledIdeas(db, new Date(), env)) >= 1);
+  assert.ok((await loopPass(db, new Date(), { env, source: "test" })).queued.some((q) => q.taskKey === key && q.rule === "idea-stage"));
   const runs = (await runsOn(key)).filter((r) => r.status === "queued");
-  assert.deepEqual(runs.map((r) => [r.slug, r.trigger]), [["po-micasa", "retry"]]);
+  assert.deepEqual(runs.map((r) => [r.slug, r.trigger]), [["po-micasa", "event"]]);
   assert.equal((await runsOn(key)).filter((r) => r.status === "queued").length, 1);
-  await sweepStalledIdeas(db, new Date(), env);
-  assert.equal((await runsOn(key)).filter((r) => r.status === "queued").length, 1, "the second sweep queues nothing more");
+  await loopPass(db, new Date(), { env, source: "test" });
+  assert.equal((await runsOn(key)).filter((r) => r.status === "queued").length, 1, "the second pass queues nothing more");
 });
 
 test("I60-4 #3: a question run does not start the PO's rest; an event run starts at once; a cadence run waits", async () => {

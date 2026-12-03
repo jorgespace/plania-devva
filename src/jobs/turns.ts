@@ -1,8 +1,12 @@
 // PLA-I74-5: the watchdog. Every minute it reads every open step's turn (src/state/turn.ts). A step whose turn has been
-// nobody's for over two minutes gets one heal (src/runner/heal.ts): wake the agent the transitions table names, after
-// releasing a hold an ended run left. Each heal is logged as turn.healed with its reason, and feeds the run report;
-// the bar is zero. A step still nobody's two minutes after its heal raises one owner card: a question only he answers.
-// One heal and one card per step within HEAL_WINDOW, so a step that keeps falling back never loops.
+// nobody's for over two minutes is logged once as turn.healed with its reason, and feeds the run report; the bar is
+// zero. A step still nobody's two minutes later raises one owner card: a question only he answers. One log and one card
+// per step within HEAL_WINDOW, so a step that keeps falling back never loops.
+// PLA-I3-5: the watchdog wakes nobody any more. Its «wake» heals (wake the step's worker, after releasing a hold an
+// ended run left) were the fallback for wakes the event table lost; the loop (src/runner/loop/act.ts) now queues every
+// run the state wants, every pass, and takes an ended run's hold off itself (rule held-by-ended-run). A step the loop
+// does not want and that is still nobody's (its worker already had its turn) is the owner's: the card. turn.healed
+// says heal "loop" for those steps, and never woke anyone.
 // PLA-170: a merged step whose production build failed is healed by asking Taller for the fix (the same step «Pedir
 // arreglo» makes, one per failed deploy); its card, if that could not be asked, says the build failed.
 // PLA-188: a step a run handed back is not healed (waking the same agent changes nothing): its card names who returned
@@ -19,7 +23,6 @@ import { ST } from "../state/status.js";
 import { SYSTEM_ACTOR } from "../mcp/tx.js";
 import { ToolError } from "../mcp/errors.js";
 import { eventWakesEnabled } from "../runner/events.js";
-import { healStep } from "../runner/heal.js";
 import { followMergeNow, type GithubDeps } from "./github.js";
 import { loadSettings } from "../runner/limits.js";
 import type { Nobody } from "../state/turn.js";
@@ -139,7 +142,6 @@ async function healOrCard(db: Db, p: Project, key: string, title: string, turn: 
     if (merged) return "merged";
   }
   if (!healed) {
-    const heal = turn.heal.kind === "wake" ? await healStep(db, p, key, { reason: `${turn.heal.reason} (watchdog)`, release: turn.heal.release, from: "turn.watchdog", now }) : null;
     const fix = turn.heal.kind === "deploy_fix" ? await arregloDePaso(db, p.slug, key, { system: true }) : null;
     await logEvent(db, {
       projectId: p.id,
@@ -149,13 +151,14 @@ async function healOrCard(db: Db, p: Project, key: string, title: string, turn: 
       actor: SYSTEM_ACTOR,
       payload: {
         reason: turn.why,
-        heal: turn.heal.kind === "wake" ? (turn.heal.release ? "release+wake" : "wake") : turn.heal.kind,
-        agent: heal?.agent ?? turn.agent,
-        released: heal?.released ?? false,
-        woke: heal?.woke ?? false,
-        run_id: heal?.run_id ?? null,
+        // PLA-I3-5: a step whose heal was a wake is the loop's to queue; the watchdog only logs it.
+        heal: turn.heal.kind === "wake" ? "loop" : turn.heal.kind,
+        agent: turn.agent,
+        released: false,
+        woke: false,
+        run_id: null,
         ...(turn.detail ? { said: clip(turn.detail) } : {}),
-        skipped: heal?.skipped ?? (fix && "error" in fix ? fix.error : null),
+        skipped: turn.heal.kind === "wake" ? "the loop queues it" : fix && "error" in fix ? fix.error : null,
         ...(fix && "key" in fix ? { fix_key: fix.key } : {}),
       },
     });

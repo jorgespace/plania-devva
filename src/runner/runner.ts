@@ -71,9 +71,8 @@ import { areasOverlap, claim, setTask } from "../mcp/writes.js";
 import { isShared, sharedAreasOf } from "./touched.js";
 import { PREGUNTA_MARK } from "../captures/preguntas.js";
 import { tallerDatabase } from "../captures/prueba.js";
-import { EVENT_SUMMARY, enqueueWake, serviceAgent, wakePoIfWaiting } from "./events.js";
-import { loopMode } from "./loop/model.js";
-import { shadowPass, startShadowTimer } from "./loop/shadow.js";
+import { EVENT_SUMMARY, enqueueWake, serviceAgent } from "./events.js";
+import { loopPass, startLoopTimer } from "./loop/act.js";
 import { capacityFacts, capacityHold, agentFacts, agentHold, projectGoal } from "./hold.js";
 
 export { projectGoal };
@@ -596,9 +595,9 @@ export async function admit(db: Db, now: Date, deps: RunnerDeps = {}, opts: Admi
   const result: AdmitResult = { started: 0, dropped: 0, outcomes: new Map() };
   // PLA-202: a reservation taken or released in this process is in runner_reservations before the counters read it.
   await reservationWrites;
-  // PLA-I3-4: the loop in shadow compares the runs it would want with what is queued, before admission takes any; it
-  // starts nothing and never fails admission. PLANIA_LOOP off (the default): nothing runs here.
-  if (loopMode(env) !== "off") await shadowPass(db, now, { env, source: "admission" }).catch(() => undefined);
+  // PLA-I3-5: the loop queues the runs the plan wants before admission takes any (PLANIA_LOOP=shadow only records them,
+  // off does nothing). A pass that fails never fails admission.
+  await loopPass(db, now, { env, source: "admission" }).catch(() => undefined);
   const settings = await loadSettings(db);
   // The free /usage probe runs outside the write.
   // PLA-144: probe whenever the last reading is stale, also with the override on (state "ok" there), so the screen's
@@ -930,10 +929,10 @@ export function startAdmissionLoop(db: Db, deps: RunnerDeps = {}, log: (line: st
     setInterval(() => void actOnStopRequests(db).catch(() => undefined), 5_000),
   ];
   void renewWorker(db, deps.env ?? process.env).catch(() => undefined);
-  // PLA-I3-4: the loop's timer (a pass even when nothing is queued). PLANIA_LOOP off: none.
-  const stopShadow = startShadowTimer(db, deps.env ?? process.env, log);
+  // PLA-I3-4, PLA-I3-5: the loop's timer (a pass even when nothing is queued). PLANIA_LOOP off: none.
+  const stopLoop = startLoopTimer(db, deps.env ?? process.env, log);
   return () => {
-    stopShadow();
+    stopLoop();
     timers.forEach((t) => clearInterval(t));
     setQueueKick(() => {});
   };
@@ -1905,9 +1904,9 @@ export async function finishRun(db: Db, input: FinishInput, deps: RunnerDeps = {
   }
   // PLA-155: a PO that wrote code on a «Hacerlo ya» ticket cannot commit it (its deny rules) and leaves it In progress.
   if (roleOf(agent) === "product-owner" && run.taskKey && !consultaRun) await handPoCodeToTaller(db, project, run.taskKey, input.cwd, deps.git ?? defaultGit).catch(() => null);
-  // PLA-I40-6: a PO that ends well with another request waiting gets one wake for it. PLA-104: Taller too, for its
-  // oldest unblocked Ready ticket.
-  if (status === "ok") await wakePoIfWaiting(db, agent, { id: project.id, slug: project.slug }, run.taskKey, deps.env ?? process.env).catch(() => null);
+  // PLA-I40-6, PLA-104 (PLA-I3-5): whatever else waits for this agent is wanted by the loop; a pass now, so it is queued
+  // before the next timer pass (rules ready-owner, ready-taller, po-scoped-code, build-asked, idea-stage).
+  await loopPass(db, new Date(), { env: deps.env ?? process.env, source: "run.ended" }).catch(() => null);
   // PLA-I60-1: wakes that arrived for this work while it ran get one more run (a stopped run's work is the owner's call).
   const absorbed = finished[0]!.absorbed?.trim();
   if (absorbed && status !== "stopped") {

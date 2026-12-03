@@ -1,5 +1,4 @@
 import { retryConsultas } from "../pedidos/consultas.js";
-import { sweepStalledIdeas } from "../runner/stalled.js";
 import type { Db } from "../db/client.js";
 import { ADAPTERS, type AdapterConfig, type AdapterName, type RunTrigger } from "../db/schema.js";
 import { spawn, type SpawnDeps, type SpawnTask } from "../adapters/index.js";
@@ -309,8 +308,8 @@ export const runHeartbeat = async (db: Db, now = new Date(), deps?: HeartbeatDep
   const fotos = await sweepProbador(db, now).catch(logged("probador sweep"));
   // PLA-I57-1: a question whose PO was busy gets queued again now that it may be free.
   await retryConsultas(db, now).catch(() => 0);
-  // PLA-I60-4: an idea in a stage nobody has worked on since it got there gets one retry run.
-  const stalled = await sweepStalledIdeas(db, now).catch(() => 0);
+  // PLA-I60-4's stage sweep (sweepStalledIdeas) is gone (PLA-I3-5): the loop's idea-stage rule wants the stage's owner
+  // until it has had a run there, every pass, inside drainQueue's admission below.
   // PLA-58: what each live Taller run really changed joins its ticket's areas, before the drain admits anything.
   const touched = await sweepTouched(db, { git: deps?.runner?.git }).catch(logged("touched sweep"));
   const drained = await drainQueue(db, now, deps?.runner);
@@ -342,7 +341,6 @@ export const runHeartbeat = async (db: Db, now = new Date(), deps?: HeartbeatDep
     handed_to_owner: failed.held,
     freed_after_stop: freed.freed,
     requeued_held: held.requeued,
-    stalled_ideas: stalled,
     qa_opened: qa?.opened ?? 0,
     qa_started: qa?.started ?? 0,
     qa_concluded: qa?.concluded ?? 0,

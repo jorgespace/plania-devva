@@ -162,6 +162,8 @@ async function deliver(key: string, head: string, prNumber: number) {
     if (t.status !== "In review") await uow.update("tasks", { id: t.id }, { status: "In review", statusChangedAt: uow.now, prUrl: url, branch: `jl/${key.toLowerCase()}` });
     // Taller ticked its Done when before delivering.
     await uow.update("checks", { taskId: t.id }, { done: true, doneAt: uow.now });
+    // PLA-I3-5: Taller's run on it (the loop queued it when the ticket was made Ready) is what delivered it.
+    await uow.delete("agentRuns", { taskKey: key, role: "taller", status: "queued" });
     const pr = { projectId, repo: "jorg3l3on/zigzag", number: prNumber };
     if (await uow.get("pullRequests", pr)) await uow.update("pullRequests", pr, { headSha: head, updatedAt: uow.now });
     else await uow.insert("pullRequests", { ...pr, url, taskId: t.id, state: "open", headSha: head, headBranch: `jl/${key.toLowerCase()}`, baseBranch: "sandbox", ciState: "none" });

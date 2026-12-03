@@ -932,11 +932,13 @@ export async function claimInTx(tx: Q, emit: Emit, p: Project, input: ClaimInput
       blockedNote: null,
       expiringWarnedAt: null,
       handoff: null,
+      // PLA-I3-5: a new holder bumps the fencing counter; writeTx refuses the session that held it before.
+      fence: (t.fence ?? 0) + 1,
       ...(workspace ? { workspace } : {}),
     },
     true,
   );
-  await emit("claim.acquired", u, { from: t.status, ttl_minutes: minutes, lease_until: iso(u.leaseUntil), workspace: u.workspace, ...(t.handoff ? { handoff: t.handoff } : {}) });
+  await emit("claim.acquired", u, { from: t.status, ttl_minutes: minutes, lease_until: iso(u.leaseUntil), workspace: u.workspace, fence: u.fence, ...(t.handoff ? { handoff: t.handoff } : {}) });
   return writeReply(tx, u, ctx, ["claim", "status"], { claim: claimShape(u), workspace: u.workspace, ...(t.handoff ? { handoff: t.handoff } : {}) }, warnings);
 }
 

@@ -1,16 +1,15 @@
-// PLA-I3-4: the loop in shadow. With PLANIA_LOOP=shadow (or on, which does the same until PLA-I3-5) admission and a
-// timer call shadowPass: it reads the plan (loadLoopState), works out the runs that should exist (desired), compares them
-// with the runs there are (diff) and records each new difference as a loop.diff event. It starts nothing, queues nothing
-// and changes no run: the wake table (src/runner/events.ts) keeps doing the waking. With PLANIA_LOOP off (the default) it
-// returns at once and reads nothing.
+// PLA-I3-4: the loop in shadow. With PLANIA_LOOP=shadow, admission and the loop's timer (act.ts loopPass) call
+// shadowPass: it reads the plan (loadLoopState), works out the runs that should exist (desired), compares them with the
+// runs there are (diff) and records each new difference as a loop.diff event. It starts nothing, queues nothing and
+// changes no run. PLA-I3-5: with the wake table gone nothing else queues the plan's wakes either, so shadow is for
+// diagnosis only (what the loop would queue); on, the default, queues them (act.ts). Off: it returns at once.
 //
 // Where loop.diff goes: the events log (the events table), beside the wake.queued rows it is compared with, not a
 // domain event. Domain events (src/store/domain-events.ts) are the facts the loop reads; a record of what the loop
 // itself thought would feed it its own output, and it is an observation for the owner's sessions to read with
 // list_events, not a fact about the plan. Like wake.queued it is inserted directly, so no wake rule ever reads it.
 import type { Db } from "../../db/client.js";
-import { storeOf } from "../../store/port.js";
-import { COMPANY } from "../limits.js";
+import { COMPANY, writeVia } from "../limits.js";
 import { desired, diff, diffKey, loopMode, type LoopDiff, type LoopMode, type LoopState } from "./model.js";
 import { loadLoopState } from "./state.js";
 
@@ -49,7 +48,6 @@ function payloadOf(d: LoopDiff, state: LoopState, mode: LoopMode, source: string
 export async function shadowPass(db: Db, now: Date, opts: { env?: NodeJS.ProcessEnv; source?: "admission" | "timer" } = {}): Promise<ShadowPass> {
   const mode = loopMode(opts.env ?? process.env);
   if (mode === "off") return { mode, differences: [], recorded: [] };
-  const store = storeOf(db);
   const state = await loadLoopState(db, now);
   const differences = diff(desired(state), state.runs);
   const keys = new Set(differences.map(diffKey));
@@ -57,27 +55,14 @@ export async function shadowPass(db: Db, now: Date, opts: { env?: NodeJS.Process
   const fresh = differences.filter((d) => !recorded.has(diffKey(d))).slice(0, MAX_PER_PASS);
   if (!fresh.length) return { mode, differences, recorded: [] };
   const projectIds = new Set(state.projects.map((p) => p.id));
-  await store.write(COMPANY, {}, async (uow) => {
+  // A write that belongs to no project: writeVia with COMPANY (PLA-I3-5, the review of PLA-I3-4).
+  await writeVia(db, async (uow) => {
     for (const d of fresh) {
       const row = payloadOf(d, state, mode, opts.source ?? "admission");
       if (!projectIds.has(row.projectId)) continue;
       await uow.insert("events", { projectId: row.projectId, taskId: null, taskKey: row.taskKey, type: LOOP_DIFF_EVENT, actor: { agent: "plania", session_id: "loop" }, payload: row.payload });
     }
-  });
+  }, COMPANY);
   for (const d of fresh) recorded.add(diffKey(d));
   return { mode, differences, recorded: fresh };
-}
-
-// PLA-I3-4: the loop's own timer, beside admission's. Nothing when PLANIA_LOOP is off.
-export const SHADOW_INTERVAL_MS = 60_000;
-export function startShadowTimer(db: Db, env: NodeJS.ProcessEnv, log: (line: string) => void = () => {}): () => void {
-  if (loopMode(env) === "off") return () => {};
-  const t = setInterval(() => {
-    void shadowPass(db, new Date(), { env, source: "timer" }).then(
-      (r) => r.recorded.length && log(`[loop] ${r.recorded.length} new difference(s) with the wake table`),
-      (e: unknown) => log(`[loop] shadow pass failed: ${e instanceof Error ? e.message : String(e)}`),
-    );
-  }, SHADOW_INTERVAL_MS);
-  t.unref?.();
-  return () => clearInterval(t);
 }
