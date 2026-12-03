@@ -121,4 +121,51 @@ describe("devva backup", () => {
       if (engineDir) rmSync(path.join(engineDir, "plania_20261115.jsonl"), { force: true });
     }
   });
+
+  // On a running server the jobs alone write every minute, and the drill takes longer than that once the log is long:
+  // the nightly dump failed every hour for a week («restore drill: N rows differ from the live store») because the
+  // drill was compared with the live store as it stood after the drill, not at the commit the dump ends on.
+  test("a write that lands while the drill runs does not fail the dump", async () => {
+    const day = new Date("2026-11-16T18:00:00Z");
+    const restore = DevvaStore.prototype.restore;
+    let wrote = 0;
+    DevvaStore.prototype.restore = async function (this: Store, text: string) {
+      // The server goes on writing to the live store while the throwaway one is being loaded.
+      await store.write("", {}, (uow) => uow.insert("machineState", { key: `during-drill-${wrote++}`, value: { n: 1 } }));
+      return restore.call(this, text);
+    };
+    try {
+      const before = store.commits;
+      assert.deepEqual(await runBackup(makeDb().db, day, { dir, engineDumpDir: "" }), { dumped: 1, pruned: 0, failed: 0 });
+      assert.equal(wrote, 1, "the write landed during the drill");
+      const state = await backupState(makeDb().db);
+      assert.equal(state.error, null);
+      assert.equal(state.day, "2026-11-16");
+      const text = gunzipSync(readFileSync(path.join(dir, "plania-20261116.devva.jsonl.gz"))).toString("utf8");
+      assert.equal(JSON.parse(text.split("\n")[0]!).commits, before, "the dump holds the store as it stood when it was read");
+    } finally {
+      DevvaStore.prototype.restore = restore;
+    }
+  });
+
+  test("a write that lands between reading the log and reading the rows makes the job read both again", async () => {
+    const day = new Date("2026-11-17T18:00:00Z");
+    const dump = DevvaStore.prototype.dump;
+    let reads = 0;
+    DevvaStore.prototype.dump = async function (this: Store) {
+      const text = await dump.call(this);
+      // Only the live store's first read is followed by a write; the next read finds the store holding still.
+      if (this === store && reads++ === 0) await store.write("", {}, (uow) => uow.insert("machineState", { key: "after-the-read", value: { n: 1 } }));
+      return text;
+    };
+    try {
+      assert.deepEqual(await runBackup(makeDb().db, day, { dir, engineDumpDir: "" }), { dumped: 1, pruned: 0, failed: 0 });
+      assert.equal(reads, 2, "the log was read again after the write");
+      const text = gunzipSync(readFileSync(path.join(dir, "plania-20261117.devva.jsonl.gz"))).toString("utf8");
+      assert.ok(text.includes("after-the-read"), "the dump holds the write that made it read again");
+      assert.equal((await backupState(makeDb().db)).error, null);
+    } finally {
+      DevvaStore.prototype.dump = dump;
+    }
+  });
 });
