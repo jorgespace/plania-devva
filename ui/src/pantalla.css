@@ -58,5 +58,23 @@
 .pan-pin-n { flex: 0 0 auto; width: 24px; text-align: center; font-weight: 700; color: var(--cor-amber); }
 .pan-file { position: absolute; width: 1px; height: 1px; opacity: 0; }
 
-/* Producto, for now. */
+/* Producto: the map (PLA-I3-18). One column on a phone, two from 480px, three from 720px. */
+.pan-search { width: 100%; }
+.pan-map { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 480px) { .pan-map { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 720px) { .pan-map { grid-template-columns: repeat(3, 1fr); } }
+.pan-tile { padding: 14px; display: flex; flex-direction: column; gap: 4px; text-align: left; font: inherit; color: inherit; cursor: pointer; border-left-width: 3px; min-height: 44px; }
+.pan-tile.ok { border-left-color: var(--cor-green); }
+.pan-tile.warn { border-left-color: var(--cor-amber); }
+.pan-tile.bad { border-left-color: var(--cor-red); }
+.pan-tile:focus-visible { outline: 2px solid rgba(167, 139, 250, 0.6); outline-offset: 2px; }
+.pan-tile-name { font-size: 16px; font-weight: 600; color: var(--cor-text); }
+.pan-tile-count { font-size: 20px; font-weight: 600; color: var(--cor-text); font-variant-numeric: tabular-nums; }
+.pan-map-state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.pan-map-state.ok { color: var(--cor-green); }
+.pan-map-state.warn { color: var(--cor-amber); }
+.pan-map-state.bad { color: var(--cor-red); }
+.pan-dot { width: 8px; height: 8px; border-radius: 999px; background: currentColor; flex: 0 0 auto; }
+.pan-changes { display: flex; flex-direction: column; gap: 4px; padding-left: 18px; list-style: disc; }
+
 .pan-empty { padding: 28px 16px; text-align: center; display: flex; flex-direction: column; gap: 6px; align-items: center; }

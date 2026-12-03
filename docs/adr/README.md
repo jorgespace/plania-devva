@@ -61,3 +61,4 @@ The files, rules and tests that hold the decision in place.
 | [0016](0016-asking-levels-per-kind-of-work.md) | How much reaches the owner is a level per kind of work, and only he switches it |
 | [0017](0017-pensarlo-mejor-is-a-procedure-in-code.md) | «Pensarlo mejor» is a procedure in code, with caps the owner does not raise |
 | [0018](0018-the-new-screen-is-a-switch-over-records-that-exist.md) | The owner's new screen is one switch, reads records that already exist, and «Parar todo» pauses the company |
+| [0019](0019-the-product-map-is-a-read-over-scenario-results.md) | The product map is a read over scenario results, and a part is an initiative |

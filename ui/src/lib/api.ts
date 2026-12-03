@@ -1072,6 +1072,8 @@ export const screenApi = {
   setting: () => request<{ screen: import("./pantalla").Screen }>("GET", "/screen/setting"),
   setSetting: (screen: import("./pantalla").Screen) => request<{ screen: import("./pantalla").Screen }>("PUT", "/screen/setting", { screen }),
   read: () => request<ScreenRead>("GET", "/screen"),
+  // PLA-I3-18: the map of the product, derived from scenario results on the server (src/screen/producto.ts).
+  producto: () => request<import("./producto").MapRead>("GET", "/screen/producto"),
   stopAll: () => request<StopAllResult>("POST", "/screen/stop", {}),
   confirmDelete: (id: string, input: { name: string; code: string }) => request<DecisionResult>("POST", `/screen/delete/${encodeURIComponent(id)}`, input),
   // El mundo's own routes (src/api/world.ts): approve one behaviour, retire one, or add the owner's words approved.

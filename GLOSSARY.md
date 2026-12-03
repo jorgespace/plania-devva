@@ -115,6 +115,9 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Antes de empezar | Te toca's card before work starts: at most three behaviours, each decided on its own, with «Qué va a pasar» and the sketches. |
 | Listo para ver | Te toca's card for a finished change: its proof clip, Aceptar and Pedir cambios. |
 | Siempre me pregunta | Te toca's card for what always waits on him: payments, deleting data, sign-in and releases (Publicar, Deshacer, Borrar), and «Pensarlo mejor»'s questions. |
+| Producto (el mapa) | The new screen's map of a product: one tile per Parte, built on every read from scenarios that pass. Nobody types it. See docs/screen.md. |
+| Parte | One tile of the map: an initiative (or a ticket with none) whose approved behaviours it shows, named by its own title. A goal and the project's Marca are parts too. |
+| Funciona / Sin revisar / Se rompió | A part's or a behaviour's colour on the map: green when its proof passes on the code its branch is at, red when its last test failed, amber for everything else. |
 | Piso (floor) | One project's level in the company view. |
 | Lane | One row of the board per open initiative, always with the same five columns. |
 | Sueltos | The lane for tickets that belong to no initiative. |
