@@ -157,7 +157,8 @@ recorder's own script in `node:vm` with fake elements and a fake preview on a lo
 (`act.ts`); the event-to-wake table is gone. `PLANIA_LOOP` is `on` by default (it queues when wakes are on);
 `shadow` records each difference as a `loop.diff` event and starts nothing; `off` does nothing. A test that wants a
 run woken writes the state and calls `loopPass` (or writes through `writeTx` with `PLANIA_EVENT_WAKES=1`, which nudges a
-pass); `test/loop-on.test.ts` covers every rule and fencing (`CLAIM_FENCED`). [loop.md](loop.md) maps every wake rule to the state condition that replaces it, and
+pass; `useTestEnv` sets `PLANIA_LOOP_WAIT=1` so the write waits for it, which the service's writes do not, and
+`loopSettled()` is the explicit await); `test/loop-on.test.ts` covers every rule and fencing (`CLAIM_FENCED`). [loop.md](loop.md) maps every wake rule to the state condition that replaces it, and
 describes the invariants and the seeded simulation (`test/loop-sim.test.ts`).
 
 ### Mantenimiento y usuarios simulados (PLA-I3-19)

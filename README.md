@@ -90,7 +90,10 @@ same report as a button. More in [Getting help](#getting-help).
 
 - [docs/developers.md](docs/developers.md): the stack, dev commands, test databases, scanning a diff.
 - [docs/releasing.md](docs/releasing.md): packing a release, the installers, the manifest.
-- [docs/upgrading.md](docs/upgrading.md): upgrade notes for 2.1 to 2.18, the agents' kit and the migration record.
+- [docs/upgrading.md](docs/upgrading.md): upgrade notes for 2.1 to 2.18, the agents' kit, the migration record, and
+  Plania 1 to Plania 2 (back up first; the order to switch things on; what is not built; the known limits).
+- [docs/plania-2.md](docs/plania-2.md): what Plania 2 holds, what was removed and what stays, the MCP tools nobody
+  used during the build, the baseline and write-latency numbers, and the start on a Plania 1 store.
 - [docs/agents-kit.md](docs/agents-kit.md): what a runner agent knows, and how runs are checked.
 - [docs/maintenance.md](docs/maintenance.md): the tender's schedule, simulated users, and `pnpm kit-trial`, the prompt
   trial a person runs on one change to `kit/` (after a model upgrade or once a quarter). No setting or variable of its own.
@@ -247,6 +250,51 @@ and never reads Claude's credential files or keychain entry (`test/run-env.test.
 Motores says in one sentence which sign-in is in use. Before this change a run got the server's whole environment
 minus `ANTHROPIC_*`, which forced the plan's login; to keep that, set `PLANIA_STRIP_ANTHROPIC_ENV=1` (off by
 default).
+
+## Plania 2
+
+Plania 2 (the `plania2` branch, initiative PLA-I3) adds a sealed world per product, hidden scenarios written from the
+owner's own words, and one loop that wakes agents instead of the table of events. It starts on a Plania 1 store as it
+is, and every MCP tool, input field and error code of Plania 1 keeps working. **Everything new is off until the owner
+switches it on**, per product; the one change that is always on is the loop. Before the first start on Plania 2's
+code, take a backup: once it has written to a store, Plania 1 can no longer start on it
+([docs/upgrading.md](docs/upgrading.md), "Plania 1 to Plania 2", has the order to switch things on and the known
+limits). Step 11, twins of outside services, is not built.
+
+| Part | Switch (default) | What it does | Doc |
+|---|---|---|---|
+| The loop | `PLANIA_LOOP` (`on`) | Each pass reads the plan and queues the runs it wants that no run meets; a write nudges a pass and does not wait for it. A session whose lease was lost is refused (`CLAIM_FENCED`). | [loop.md](docs/loop.md) |
+| Snapshots | `PLANIA_DEVVA_SNAPSHOT_EVERY` (1000) | The store's state in the lobe `<prefix>_snap`, so start-up replays only the commits after the newest snapshot. Domain events (`domain_events`) ride in the same commits. | [ADR 0010](docs/adr/0010-one-serialized-writer.md) |
+| El motor | `PLANIA_MOTOR_DIR` (unset) | A Rust process (`motor/`) that starts and supervises runs and their containers; unset, runs start through the wrapper as before. | [developers.md](docs/developers.md) |
+| Corridas selladas | `settings.sealed` (off) | QA's review (`verifiers`) or every run (`all`) in a container from the product's image; only verifiers see the hidden scenarios. Needs El motor. | [sealed-runs.md](docs/sealed-runs.md) |
+| El mundo | `settings.world` (off) | Per change: a preview before and after, a data copy of invented people, behaviours in the owner's words, hidden scenarios that must fail before and pass after; proof clips and the owner's walks. | [world.md](docs/world.md) |
+| Cuatro funciones | `settings.crew` (`roles`) | Planner, worker, verifier and tender instead of the ten roles, each offered few tools. | [functions.md](docs/functions.md) |
+| Tres borradores, Qué va a pasar | none | Up to three throwaway sketches of an idea on a cheaper model, or a plain account of what a risky change will do. | [sketches.md](docs/sketches.md) |
+| El turno de noche | `settings.night` (share 0) | Approved changes worked overnight as missions inside a weekly share of the plan; nothing is published at night. | [night-shift.md](docs/night-shift.md) |
+| Cuándo me pregunta | `settings.asking` (every kind «Siempre») | Per kind of work, «Siempre», «Al final» or «Solo si falla»; payments, deleting data, sign-in and releases always ask. | [asking.md](docs/asking.md) |
+| Pensarlo mejor | none | Drafts from different sides, a critic and a judge before a step that cannot be undone; the owner gets at most two options. | [deliberate.md](docs/deliberate.md) |
+| Pantalla nueva, Producto | «…» menu, «Pantalla nueva» (off) | The home becomes Te toca, with Pedir and Producto, the map of each product built from scenario results. | [screen.md](docs/screen.md) |
+| Mantenimiento, usuarios simulados | a cadence on the tender's seat (none) | The tender's scheduled upkeep, proposed as ordinary tickets; simulated users walk the test copy on nights with plan left over. | [maintenance.md](docs/maintenance.md) |
+
+The `settings.*` switches are owner-only: an agent's `set_project` gets `INVALID_FILTER` for any of them. `sealed`,
+`world`, `crew` and `night` are in a project's Ajustes › Avanzado; `asking` is set through
+`PUT /api/projects/:slug/asking/:kind` (no page yet). The variables, all optional:
+
+| Var | Value |
+|---|---|
+| `PLANIA_LOOP` | `on` (default): the loop queues runs when wakes are on. `shadow`: it records what it would queue as `loop.diff` events and queues nothing. `off`: nothing wakes agents. |
+| `PLANIA_DEVVA_SNAPSHOT_EVERY` | Commits between two snapshots (default 1000; `0` takes none). |
+| `PLANIA_MOTOR_DIR` | El motor's state directory (`plania-motor serve --state-dir <dir>`). Unset: no motor, runs start as before. |
+| `PLANIA_DELIBERATE_MODEL` | The model «Pensarlo mejor»'s runs use. Unset: the default model. |
+| `PLANIA_LOOP_WAIT` | Tests only (`useTestEnv` sets it): `1` makes a write wait for the loop pass its nudge asked for. |
+| `PLANIA_MOTOR_TEST_PREFIX`, `PLANIA_MOTOR_RUST_IMAGE` | `pnpm motor:test` only: the container's name prefix and the local `rust` image it uses (never pulled). |
+
+New scripts: `pnpm motor:test` (build and test `motor/` inside Docker's `rust` image), `pnpm mcp-contract` (how the MCP
+surface differs from `test/mcp-contract.json`; `--add` records additions, never a removal), `pnpm baseline` (Plania 1's
+numbers from a store's records, read-only; the owner runs it), `pnpm kit-trial` (a prompt trial a person starts), and
+`node --import tsx scripts/measure-writes.ts` (MCP write latency on a throwaway `t_*` store of the test engine;
+[docs/plania-2.md](docs/plania-2.md)). The new routes are in "JSON API" below; the new MCP tools and error codes are in
+the generated tables under "MCP".
 
 ## Human-only questions
 
@@ -1144,6 +1192,12 @@ the UI refetches what changed.
 | Route | Purpose |
 |---|---|
 | `POST /api/login`, `POST /api/logout`, `GET /api/session` | Session |
+| `GET /api/projects/:slug/world/:key`, `POST /api/projects/:slug/world/:key/behaviours`, `POST /api/projects/:slug/world/:key/behaviours/:id`, `GET /api/projects/:slug/world/:key/clips`, `GET /api/projects/:slug/world/:key/clips/:id/:n/:side` | El mundo for one ticket: its behaviours and scenarios' standing, the owner's words added approved, approving or retiring one, and the proof clips' frames (docs/world.md) |
+| `GET` / `POST /api/projects/:slug/world/:key/walks`, `POST .../walks/:id/events`, `POST .../walks/:id/ok`, `POST .../walks/:id/discard` | Walks: the owner's use of a change's preview recorded as intent; «Así está bien» makes it the behaviour's scenario (docs/world.md, "Walks"). No page yet |
+| `GET /api/projects/:slug/asking`, `PUT /api/projects/:slug/asking/:kind`, `GET .../asking/sample`, `POST .../asking/sample/:id/seen`, `GET .../asking/reel` | «Cuándo me pregunta»: the levels and offers, switching one kind, the sample of landed changes and the day's reel (docs/asking.md). No page yet |
+| `GET /api/projects/:slug/night`, `POST /api/projects/:slug/night/missions/:id/stop` | El turno de noche: the share, the missions, stopping one (docs/night-shift.md). No page yet |
+| `POST` / `GET /api/projects/:slug/ideas/:key/sketches`, `POST /api/projects/:slug/sketches/:round/keep`, `POST .../sketches/:round/discard`, `GET` / `POST /api/projects/:slug/ideas/:key/what-happens` | Tres borradores and «Qué va a pasar» (docs/sketches.md) |
+| `POST` / `GET /api/projects/:slug/tasks/:key/pensarlo` | «Pensarlo mejor»: start a use on a ticket at «Siempre», and read it (docs/deliberate.md) |
 | `GET` / `POST /api/projects/:slug/simulated-users`, `POST /api/projects/:slug/simulated-users/:id/retire` | Simulated users: list, add one (goal, part, steps) and retire one; their number shows on Producto's tiles (docs/maintenance.md) |
 | `GET` / `PUT /api/screen/setting`, `GET /api/screen`, `GET /api/screen/producto`, `POST /api/screen/stop`, `POST /api/screen/delete/:id` | The new screen: its switch, the header and Te toca's cards, Producto's map (read only), «Parar todo», and Borrar with the name and code (docs/screen.md) |
 | `GET /api/projects` | Projects with their generated line (the headline), the next step (`next_line`), read-only `readiness` (`state`, `reasons`, `line`; same object as `get_resume`), Orden's count, open question count, and all tasks without scope |

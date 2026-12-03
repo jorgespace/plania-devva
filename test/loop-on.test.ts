@@ -2,7 +2,8 @@
 //   - every case of docs/loop.md's table (rules 1-19) gets the right run from one loop pass, and nothing else;
 //   - a write whose event never reached anything (the rows written straight, no writeTx) still gets its run within one
 //     pass; a crashed run comes back on the next pass; the run.wanted domain event is in the queued run's write;
-//   - a write through writeTx nudges a pass, so the run is queued before the write returns;
+//   - a write through writeTx nudges a pass; with PLANIA_LOOP_WAIT (tests) the run is queued before the write returns,
+//     without it (the service, PLA-I3-20) the write returns first and writers share one pending pass;
 //   - PLANIA_LOOP shadow and off, and wakes off, queue nothing;
 //   - admission starts a run the loop queued;
 //   - fencing: a session whose lease was lost and taken over is refused (CLAIM_FENCED); every other writer is not.
@@ -292,6 +293,28 @@ test("a write through writeTx nudges a pass: the run is queued before the write 
   const t = await ticket({ status: "Backlog" });
   await writes.setTask(db(), { project: "zigzag", key: t.key, status: "Ready", version: t.version } as never, { actor: { agent: "test", session_id: "loop-on" } });
   assert.deepEqual(await queuedRuns(), [`loop-taller:${t.key}`]);
+});
+
+test("PLA-I3-20: on the service a write does not wait for its pass, and writers share one pending pass", async () => {
+  const { loopSettled, nudgeLoop } = await import("../src/runner/loop/act.js");
+  // Two nudges before the pass starts are one pass.
+  const first = nudgeLoop(db(), ["task.created"], ON);
+  assert.equal(nudgeLoop(db(), ["task.status"], ON), first);
+  await first;
+  // A type the plan's wants do not read, or the loop off, asks for no pass.
+  assert.notEqual(nudgeLoop(db(), ["note"], ON), nudgeLoop(db(), ["note"], ON));
+  await loopSettled();
+  // Without PLANIA_LOOP_WAIT (the service), the write returns once it committed; its pass queues the run after.
+  const t = await ticket({ status: "Backlog" });
+  delete process.env.PLANIA_LOOP_WAIT;
+  try {
+    await writes.setTask(db(), { project: "zigzag", key: t.key, status: "Ready", version: t.version } as never, { actor: { agent: "test", session_id: "loop-on" } });
+    assert.deepEqual(await queuedRuns(), [], "the write returned before its pass queued anything");
+    await loopSettled();
+    assert.deepEqual(await queuedRuns(), [`loop-taller:${t.key}`]);
+  } finally {
+    process.env.PLANIA_LOOP_WAIT = "1";
+  }
 });
 
 test("PLANIA_LOOP: on by default (and for any unknown value); shadow and off queue nothing; wakes off queue nothing", async () => {

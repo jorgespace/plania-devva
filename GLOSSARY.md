@@ -19,6 +19,8 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Asistente | The company's chief of staff: it answers the owner in the company thread and routes work across projects. |
 | Function (planner, worker, verifier, tender) | The four seats a project can work with instead of the ten roles («Cuatro funciones»): the planner shapes and splits the work, the worker builds it, the verifier proves it without having seen the build, the tender does the scheduled upkeep. |
 | Borrador (sketch) | One of up to three throwaway versions of an idea the owner asks for at once («Tres borradores»), built on a cheaper model in a copy that reaches no key, no real data and nothing that lands; he keeps one with pins and the others are thrown away. Risky work and work with no screen get «Qué va a pasar» instead: what changes, the worst case and how to undo it. See docs/sketches.md. |
+| Qué va a pasar | What a risky change, or one with no screen, will do before it is built: what changes, the worst case and how to undo it. It is shown instead of sketches. |
+| Gemelo (twin) | A stand-in for an outside service (payments, mail) that a sketch or a test could call instead of the real one. Not built: Plania 2 has only the place where one would plug in. |
 
 ## The plan
 
@@ -54,7 +56,6 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Question | Something an agent asks the owner about a ticket; the ticket waits until he answers. |
 | Human-only question | A question only the owner's own screen may answer. |
 | Needs owner | The state of a ticket that waits on the owner's answer. |
-| Te toca | Everything that cannot go on until the owner acts, across all projects, one card at a time. |
 | Bandeja | The inbox: the list of what waits on the owner. |
 | Thread | The conversation where a project's agents report and the owner answers. The company thread is the Asistente's. |
 
@@ -64,6 +65,8 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 |---|---|
 | Run | One wake of one agent: a single headless session with a start, an end and a result. |
 | Runner | The part of Plania that wakes agents and starts their runs. |
+| Loop | The part of the runner that, on every pass, reads the plan and queues the runs it wants that no run is doing: a Ready ticket for its worker, an answer for whoever asked. It replaced the table of events that woke agents. |
+| El motor | The program, separate from Plania, that starts and watches runs and the containers of sealed runs. Off until set up on the machine; without it runs start as before. |
 | Claim (lease) | A session's timed hold on a ticket, so that nobody else works on it. |
 | Heartbeat | Two things: how often an agent may be woken, and a session renewing its claim. |
 | Handoff | Passing a claim to another session, with a note. |
@@ -114,7 +117,8 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Inicio | The home screen: every project at a glance, what waits on the owner, what the Mac is running. |
 | Compañía | The company screen: Corriente, Te toca, Asistente, Brief and Pedir in its header, and each project's tabs. |
 | Corriente | Compañía's first view: every project's work as a stream, by stage. Older text calls it La corriente. |
-| Te toca | What waits on the owner: questions, proposals and steps only he can take. With the new screen on, it is also his home, in three kinds of card. See docs/screen.md. |
+| Te toca | Everything that cannot go on until the owner acts, across all projects, one card at a time: questions, proposals and steps only he can take. With the new screen on, it is also his home, in three kinds of card. See docs/screen.md. |
+| Pantalla nueva (the new screen) | The one switch, in the «…» menu, that makes Te toca the home with Pedir and Producto beside it. Off by default: then every page is as it was. See docs/screen.md. |
 | Parar todo | The new screen's one button that stops every run, queued step, night mission and container, pauses the company and lists what it stopped. |
 | Antes de empezar | Te toca's card before work starts: at most three behaviours, each decided on its own, with «Qué va a pasar» and the sketches. |
 | Listo para ver | Te toca's card for a finished change: its proof clip, Aceptar and Pedir cambios. |

@@ -1490,7 +1490,7 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
     const doc = fn ? functionPrompt(fn, env) : await promptDoc(db, role, env);
     if (!doc) {
       rmSync(tmp, { recursive: true, force: true });
-      return fail(fn ? `fail: no prompt (kit/functions/${fn}.md)` : `fail: no prompt doc (${PROMPT_DOCS[role]})`);
+      return fail(fn ? `fail: no prompt doc (kit/functions/${fn}.md)` : `fail: no prompt doc (${PROMPT_DOCS[role]})`);
     }
     promptVersion = doc.version;
     // AUDIT-9: the project's own context rides with the role prompt (not for the company's Asistente or a QA review,
