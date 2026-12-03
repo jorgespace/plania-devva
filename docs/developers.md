@@ -120,6 +120,13 @@ With the world on, the verifier records a clip under 30 seconds per behaviour (`
 card: paired PNG frames (old | new) with timings, stored in the capture folder, because no video encoder is on the
 machine. [world.md](world.md) "Video de prueba" covers the format, who may record it, and how it is checked.
 `test/world-clip.test.ts` builds frames from bytes (no browser); `test/video-prueba-ui.test.ts` covers the card's block.
+### El turno de noche (PLA-I3-14)
+
+`settings.night` (owner-only, default share 0: off) lets approved changes run overnight as missions inside a weekly
+share of the plan. [docs/night-shift.md](night-shift.md) covers the mission, its cycle, the scheduler, what the machine
+needs and the owner's routes; [ADR 0015](adr/0015-night-missions-are-a-code-cycle-inside-a-share.md) the decision.
+`test/night-shift.test.ts` drives missions through the runner's fake engine with fake git; the clock is the test's.
+
 ### Cuándo me pregunta (PLA-I3-15)
 
 `settings.asking` (owner-only, every kind «Siempre» by default) sets per kind of work how much reaches the owner.

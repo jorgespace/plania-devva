@@ -40,6 +40,7 @@ export const AVANZADO_WORDS = defineWords({
       velocidad: "Velocidad al construir",
       sealed: "Trabajo encerrado en contenedor",
       world: "Copia de prueba de cada cambio y pruebas ocultas",
+      night: "Turno de noche",
       crew: "Quién trabaja en el proyecto",
     } as Record<string, string>,
     opciones: {
@@ -93,6 +94,7 @@ export const AVANZADO_WORDS = defineWords({
       velocidad: "Building speed",
       sealed: "Work shut in a container",
       world: "A test copy of each change and hidden tests",
+      night: "Night shift",
       crew: "Who works on the project",
     },
     opciones: {

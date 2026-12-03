@@ -61,6 +61,7 @@ import { qaRoutes } from "./qa.js";
 import { worldRoutes } from "./world.js";
 import { askingRoutes } from "./asking.js";
 import { sketchRoutes } from "./sketches.js";
+import { nightRoutes } from "./night.js"; // PLA-I3-14
 import { walkRoutes } from "./walks.js";
 import { pensarloRoutes } from "./pensarlo.js";
 import { briefApi } from "./brief.js";
@@ -838,6 +839,8 @@ api.route("/projects", worldRoutes);
 api.route("/projects", askingRoutes);
 // PLA-I3-13: «Tres borradores», a sketch round for an idea and «Qué va a pasar» (src/api/sketches.ts).
 api.route("/projects", sketchRoutes);
+// PLA-I3-14: El turno de noche, the missions and the week's share (src/api/night.ts).
+api.route("/projects", nightRoutes);
 // PLA-I3-9: the owner's walks through a preview, «Así está bien» (src/api/walks.ts).
 api.route("/projects", walkRoutes);
 // PLA-I3-16: «Pensarlo mejor», drafts, a critic and a judge for a step that cannot be undone (src/api/pensarlo.ts).
