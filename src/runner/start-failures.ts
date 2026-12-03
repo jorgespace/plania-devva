@@ -22,6 +22,13 @@ export const START_FAILURES = [
   // PLA-I67-6: the trial's copy of the work: a base that is not a commit, or a copy git could not make (trial.ts).
   "trial base",
   "trial copy",
+  // PLA-I3-13: a «Borrador» run whose sketch row is gone before it starts (runner.ts).
+  "no such sketch",
+  // PLA-I3-13: the sketch's own branch or copy of the work could not be made (sketch-run.ts).
+  "sketch branch",
+  "sketch copy",
+  // PLA-I3-12: a run that is offered only some of Plania's tools could not read the list to narrow it (runner.ts).
+  "the tool list could not be read",
   // start() threw before the process ran: "fail: start (<error>)" (runner.ts, where admitted runs start).
   "start",
 ] as const;
