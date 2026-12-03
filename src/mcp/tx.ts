@@ -5,7 +5,7 @@ import { bus, type PlaniaEvent } from "../events.js";
 import { storeOf, uowOf } from "../store/port.js";
 import { gt, RequestIdReused, type UnitOfWork } from "../store/types.js";
 import { ToolError } from "./errors.js";
-import { nudgeLoop } from "../runner/loop/act.js";
+import { loopWaits, nudgeLoop } from "../runner/loop/act.js";
 
 // A Db or an open transaction. Reads that run inside writeTx must use the transaction.
 export type Q = Db;
@@ -104,7 +104,11 @@ export async function writeTx<T>(
   // PLA-I3-5: the event-to-wake hook that ran here is gone. A write whose events change what the plan wants nudges one
   // loop pass, now that it committed; the pass reads the state, so a nudge that is lost costs one timer pass, not a run.
   // Never from inside another write (a caller that handed writeTx an open write's handle).
-  if (emitted.size && !ctx.noNudge && !insideWrite(db)) await nudgeLoop(db, emitted);
+  // PLA-I3-20: the writer does not wait for that pass (writers share one pending pass, nudgeLoop); tests do (loopWaits).
+  if (emitted.size && !ctx.noNudge && !insideWrite(db)) {
+    const pass = nudgeLoop(db, emitted);
+    if (loopWaits()) await pass;
+  }
   return result;
 }
 

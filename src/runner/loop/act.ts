@@ -173,7 +173,13 @@ const wakesOn = (env: NodeJS.ProcessEnv): boolean => eventWakesEnabled(env) || e
 // One pass, run alone: passes asked for while one runs wait for it, then the next reads what it wrote.
 let chain: Promise<unknown> = Promise.resolve();
 
-export async function loopPass(db: Db, now: Date, opts: { env?: NodeJS.ProcessEnv; source?: "admission" | "timer" | "write" | "run.ended" | "test" } = {}): Promise<LoopPass> {
+// onStart: called when the pass starts reading (after the passes ahead of it); with it, the pass reads the plan as of
+// that moment instead of `now`.
+export async function loopPass(
+  db: Db,
+  now: Date,
+  opts: { env?: NodeJS.ProcessEnv; source?: "admission" | "timer" | "write" | "run.ended" | "test"; onStart?: () => void } = {},
+): Promise<LoopPass> {
   const env = opts.env ?? process.env;
   const mode = loopMode(env);
   if (mode === "off") return { mode, acted: false, missing: 0, queued: [] };
@@ -183,6 +189,10 @@ export async function loopPass(db: Db, now: Date, opts: { env?: NodeJS.ProcessEn
   }
   if (!wakesOn(env)) return { mode, acted: false, missing: 0, queued: [] };
   const run = async (): Promise<LoopPass> => {
+    if (opts.onStart) {
+      opts.onStart();
+      now = new Date();
+    }
     const state = await loadLoopState(db, now);
     const missing = diff(desired(state), state.runs).flatMap((d) => (d.kind === "missing" ? [d.want] : []));
     const queued: LoopQueued[] = [];
@@ -209,11 +219,40 @@ export async function loopPass(db: Db, now: Date, opts: { env?: NodeJS.ProcessEn
 
 // After a write: one pass, its failure swallowed (a write never fails because the loop did). Only types in
 // LOOP_NUDGE_TYPES nudge it.
-export async function nudgeLoop(db: Db, types: Iterable<string>, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+// PLA-I3-20: writers share one pending pass. A nudge while a pass is queued and not yet started joins it (that pass
+// reads the plan when it starts, so it sees this write too); a nudge while a pass is reading queues one more. On a store
+// of 640 tickets and 4 900 events, awaiting a pass of its own made set_task, create_task and finish six to ten times
+// slower than on main (docs/plania-2.md), so writeTx does not wait for it (loopWaits). The promise settles when
+// the shared pass ends; it never rejects.
+let pendingWrite: Promise<void> | null = null;
+export function nudgeLoop(db: Db, types: Iterable<string>, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   let any = false;
   for (const t of types) if (LOOP_NUDGE_TYPES.has(t)) any = true;
-  if (!any || loopMode(env) !== "on" || !wakesOn(env)) return;
-  await loopPass(db, new Date(), { env, source: "write" }).catch((e: unknown) => console.log(`[loop] pass after a write failed: ${e instanceof Error ? e.message : String(e)}`));
+  if (!any || loopMode(env) !== "on" || !wakesOn(env)) return Promise.resolve();
+  if (pendingWrite) return pendingWrite;
+  let mine: Promise<void> | null = null;
+  const clear = () => {
+    if (pendingWrite === mine) pendingWrite = null;
+  };
+  mine = loopPass(db, new Date(), { env, source: "write", onStart: clear })
+    .then(
+      () => undefined,
+      (e: unknown) => console.log(`[loop] pass after a write failed: ${e instanceof Error ? e.message : String(e)}`),
+    )
+    .finally(clear);
+  pendingWrite = mine;
+  return mine;
+}
+
+// Whether a write waits for the pass its nudge asked for. Off on the service: the write returns once it committed, and
+// its pass follows. Tests set PLANIA_LOOP_WAIT=1 (test/helpers.ts useTestEnv), so a test that writes and then reads the
+// queue sees what the pass queued, as when every write awaited its pass.
+export const loopWaits = (env: NodeJS.ProcessEnv = process.env): boolean => env.PLANIA_LOOP_WAIT === "1";
+
+// Resolves once every pass asked for so far has ended (a test's explicit await).
+export async function loopSettled(): Promise<void> {
+  await pendingWrite;
+  await chain;
 }
 
 // The loop's own timer, beside admission's. shadow records on it; off has none.

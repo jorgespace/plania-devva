@@ -40,7 +40,12 @@ A pass runs:
   the queue is read;
 - on the loop's **timer**, every 60 s (`startLoopTimer`, started with `startAdmissionLoop`);
 - after a **write** whose events change what is wanted (`nudgeLoop` from `writeTx`, the types in `LOOP_NUDGE_TYPES`),
-  once it committed, so the run is queued before the write returns, as the wake table's was;
+  once it committed. Writers share one pending pass: a nudge while a pass is queued and not yet started joins it
+  (it reads the plan when it starts, so it sees every write that joined), and a nudge while a pass is reading queues
+  one more. The write does not wait for that pass (PLA-I3-20): on a store of 640 tickets and 4 900 events a pass
+  takes about a third of a second, and awaiting one made `set_task`, `create_task` and `finish` six to ten times
+  slower than on main ([plania-2.md](plania-2.md)). Tests set `PLANIA_LOOP_WAIT=1` (`useTestEnv`), so their writes
+  wait for the pass as the wake table's did; `loopSettled()` waits for every pass asked for so far;
 - after a **run ends** (`finishRun`), in place of `wakePoIfWaiting`.
 
 A step Plania makes in two writes, whose middle state must not be acted on, marks the first with `noNudge` on its
