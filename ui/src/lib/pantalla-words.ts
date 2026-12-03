@@ -1,4 +1,4 @@
-// PLA-I3-17: every word of the owner's new screen (Pedir, Te toca, Producto and the header above them), in both
+// PLA-I3-17: every word of the owner's new screen (Pedir, Te toca and the header above them; Producto's are lib/producto-words.ts), in both
 // languages (lib/i18n.ts). The builders in lib/pantalla.ts read these; components never write their own.
 // No "@/" imports: node tests read this file directly.
 import { defineWords } from "./i18n.js";
@@ -118,10 +118,6 @@ export const PANTALLA_WORDS = defineWords({
     borrarWrong: "El nombre o el código no coinciden.",
     pensarloLead: "Lo pensamos mejor antes de un paso que no se puede deshacer.",
     pick: (n: number) => `Elegir la opción ${n}`,
-    // Producto
-    productoTitle: "Producto",
-    productoEmpty: "Aquí verás tu producto: cada pantalla y lo que hace, tal como lo aprobaste.",
-    productoLater: "Todavía no hay nada que mostrar.",
     // shared
     readError: "No se pudo leer. Vuelve a intentarlo.",
     retry: "Reintentar",
@@ -233,9 +229,6 @@ export const PANTALLA_WORDS = defineWords({
     borrarWrong: "The name or the code does not match.",
     pensarloLead: "We thought it through before a step that cannot be undone.",
     pick: (n: number) => `Pick option ${n}`,
-    productoTitle: "Product",
-    productoEmpty: "Here you will see your product: each screen and what it does, as you approved it.",
-    productoLater: "There is nothing to show yet.",
     readError: "It could not be read. Try again.",
     retry: "Retry",
     loading: "Loading…",

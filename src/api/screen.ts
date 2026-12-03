@@ -3,6 +3,8 @@
 //   GET  /api/screen/setting                 {screen}: "compania" (default) or "nueva"
 //   PUT  /api/screen/setting {screen}        the owner's switch
 //   GET  /api/screen                         the header's facts and Te toca's cards (src/screen/read.ts)
+//   GET  /api/screen/producto                PLA-I3-18: the map of the product (src/screen/producto.ts), derived from
+//                                            scenario results on every read. There is no write route for it.
 //   POST /api/screen/stop                    «Parar todo» (src/screen/stop-all.ts) → {paused, already, stopped, lines}
 //   POST /api/screen/delete/:id {name, code} Borrar on a delivery that deletes data: the name and the code the screen
 //                                            showed, checked here, then Aceptar's own action (company-decisions.ts)
@@ -14,6 +16,7 @@ import { SESSION_COOKIE, verifySession } from "../auth/session.js";
 import { withDb } from "../db/client.js";
 import { actOnDecision, decisionsRead } from "./company-decisions.js";
 import { deletingCard, screenRead } from "../screen/read.js";
+import { productMap } from "../screen/producto.js";
 import { SCREENS, readScreen, setScreen } from "../screen/setting.js";
 import { stopEverything, type StopAllDeps } from "../screen/stop-all.js";
 import { deleteConfirmed, ownerLine } from "../../ui/src/lib/pantalla.js";
@@ -48,6 +51,8 @@ screenRoutes.put("/setting", async (c) => {
 });
 
 screenRoutes.get("/", async (c) => c.json(await withDb((db) => screenRead(db, stopDeps.now?.() ?? new Date()))));
+
+screenRoutes.get("/producto", async (c) => c.json(await withDb((db) => productMap(db, stopDeps.now?.() ?? new Date()))));
 
 screenRoutes.post("/stop", async (c) => c.json(await withDb((db) => stopEverything(db, stopDeps))));
 
