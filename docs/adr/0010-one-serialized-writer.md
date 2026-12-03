@@ -1,4 +1,4 @@
-# 0009. The store has one serialized writer, and domain events and snapshots ride on it
+# 0010. The store has one serialized writer, and domain events and snapshots ride on it
 
 Status: Accepted
 Recorded: 2026-12-03 (PLA-I3-3)

@@ -16,7 +16,7 @@
 //   snapshots      the in-memory state as of one commit, in <prefix>_snap. Boot loads the newest one that matches
 //                  the log and replays only the commits after it; with none it replays the whole log, as before.
 //                  One is taken after a write once snapshotEvery commits have passed the last one, and at boot
-//                  when the replay was that long. docs/adr/0009-one-serialized-writer.md has why there is one writer.
+//                  when the replay was that long. docs/adr/0010-one-serialized-writer.md has why there is one writer.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";

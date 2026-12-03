@@ -1215,7 +1215,7 @@ export const domainEvents = pgTable(
 export type DomainEventRow = typeof domainEvents.$inferSelect;
 
 // PLA-I3-3: snapshots are not a table. Each is a set of records in the lobe <prefix>_snap, beside <prefix>_log and
-// <prefix>_ent, written by src/store/devva.ts (see docs/adr/0009-one-serialized-writer.md):
+// <prefix>_ent, written by src/store/devva.ts (see docs/adr/0010-one-serialized-writer.md):
 //   {sid: "s<seq>.<n>", body}   slice n of the encoded state as of commit <seq> (every table's rows and the
 //                               store's counters); <seq> is zero-padded to 12 digits
 //   {sid: "head", body}         one record, moved last, whose body is JSON {seq, nonce, parts, at}: it points at

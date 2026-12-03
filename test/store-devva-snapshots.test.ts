@@ -263,12 +263,12 @@ describe("devva store snapshots", () => {
     assert.deepEqual(slices("", 5), [""]);
   });
 
-  test("schema.ts describes the new records and ADR 0009 records the one-writer decision", () => {
+  test("schema.ts describes the new records and ADR 0010 records the one-writer decision", () => {
     assert.ok(tableNames().includes("domainEvents"));
     assert.ok("domainEvents" in schema);
     const source = readFileSync(path.join(ROOT, "src", "db", "schema.ts"), "utf8");
     assert.match(source, /<prefix>_snap/, "the snapshot records are described");
-    const adr = path.join(ROOT, "docs", "adr", "0009-one-serialized-writer.md");
+    const adr = path.join(ROOT, "docs", "adr", "0010-one-serialized-writer.md");
     assert.ok(existsSync(adr));
     const text = readFileSync(adr, "utf8");
     for (const heading of ["## Context", "## Decision", "## Consequences", "## Where it shows"]) assert.ok(text.includes(heading), heading);

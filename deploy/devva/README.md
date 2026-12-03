@@ -27,7 +27,7 @@ Plania keeps all of its data in devva. This folder runs the engine. The server d
 |---|---|
 | `<prefix>_log` | One record per committed write: the changes it made. This is the source of truth. |
 | `<prefix>_ent` | One record per row, bucketed by project. A projection of the log: each commit is applied to it, and one record (`~mark`) says how far it has got. |
-| `<prefix>_snap` | Snapshots of the in-memory state as of one commit, so start-up replays only the commits after the newest. Optional: a store without it replays the whole log. See [ADR 0009](../../docs/adr/0009-one-serialized-writer.md). |
+| `<prefix>_snap` | Snapshots of the in-memory state as of one commit, so start-up replays only the commits after the newest. Optional: a store without it replays the whole log. See [ADR 0010](../../docs/adr/0010-one-serialized-writer.md). |
 
 `PLANIA_DEVVA_PREFIX` sets the prefix (default `plania`). Give every store its own: the service, a dev
 server and a test run must not share lobes.
