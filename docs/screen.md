@@ -56,7 +56,8 @@ Compañía, and the place links there with their count.
 | Pensarlo mejor | «Pensarlo mejor»'s human-only question, two options at most | the decision route (`elegir`) |
 | Question | any other question waiting for him, a failed night mission's among them | the decision route (`elegir` or `responder`) |
 
-- **At most three behaviours** a card (`BEHAVIOURS_PER_CARD`); the rest is a count. Each proposed one has its own
+- **At most three behaviours** a card (`BEHAVIOURS_PER_CARD`); the rest is a count. The card shows the batch of three
+  that holds the first one still waiting, so the counted ones show once the shown ones are decided. Each proposed one has its own
   «Sí, así» and «Así no». There is no control that approves several. The planner's rule (kit) asks for three too,
   but `propose_behaviour` does not refuse a fourth, so the screen keeps the cap itself.
 - **Publicar** shows the database warning when the release carries data changes, with how many, and whether it can be

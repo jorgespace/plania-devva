@@ -64,8 +64,8 @@ export const HeaderNav = ({ counts }: { counts: NavCounts }) => (
           to={to}
           className={({ isActive }) =>
             cn(
-              "inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition hover:text-foreground",
-              isActive ? "bg-foreground text-background" : "text-muted-foreground",
+              "inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition",
+              isActive ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
             )
           }
         >
@@ -126,7 +126,7 @@ export const ScreenHeaderNav = ({ items }: { items: ScreenItems }) => (
           to={to}
           end={to === "/"}
           className={({ isActive }) =>
-            cn("inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition hover:text-foreground", isActive ? "bg-foreground text-background" : "text-muted-foreground")
+            cn("inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition", isActive ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground")
           }
         >
           <Icon className="size-4" aria-hidden />

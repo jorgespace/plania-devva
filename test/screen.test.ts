@@ -223,6 +223,11 @@ test("PLA-I3-17: Te toca's read caps behaviours at three per card and counts the
   const antes = read.cards.find((c: Json) => c.kind === "antes" && c.key === t.key);
   assert.equal(antes.behaviours.length, 3);
   assert.equal(antes.more, 2);
+  // Once the three shown are approved, the card shows the two that were counted, not three approved ones again.
+  for (const b of antes.behaviours) assert.equal((await post(`/api/projects/micasa/world/${t.key}/behaviours/${b.id}`, { state: "approved" })).status, 200);
+  const next = (await get("/api/screen")).cards.find((c: Json) => c.kind === "antes" && c.key === t.key);
+  assert.deepEqual(next.behaviours.map((b: Json) => [b.text, b.state]), [["Cuando abro la agenda veo el aviso 4", "proposed"], ["Cuando abro la agenda veo el aviso 5", "proposed"]]);
+  assert.equal(next.more, 0);
   assert.ok(read.cards.some((c: Json) => c.kind === "listo" && c.key === plain));
   assert.equal(typeof read.watch, "object");
   assert.equal(read.stopped.paused, false);

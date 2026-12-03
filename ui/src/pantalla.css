@@ -28,7 +28,7 @@
 .pan-card-head { display: flex; flex-direction: column; gap: 2px; }
 .pan-card-title { font-size: 16px; font-weight: 600; color: var(--cor-text); }
 .pan-card-project { font-size: 12px; color: var(--cor-muted); }
-.pan-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.pan-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .pan-acts > * { flex: 1 1 auto; }
 @media (min-width: 640px) { .pan-acts > * { flex: 0 0 auto; } }
 .pan-behaviours { display: flex; flex-direction: column; gap: 10px; }
@@ -78,3 +78,14 @@
 .pan-changes { display: flex; flex-direction: column; gap: 4px; padding-left: 18px; list-style: disc; }
 
 .pan-empty { padding: 28px 16px; text-align: center; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+
+/* Pedir on the new screen: the bar sits in the page's column, too narrow for one row. Its text field takes a row of its
+   own and the send button closes the bar at the right, below what was written. A phone keeps the bar's own rule.
+   The bar fills the column: the stream's side padding and top line belong to a bar pinned to the page's foot. */
+.pan .cor-pedir { padding: 0; border-top: 0; background: transparent; }
+@media (min-width: 640px) {
+  .pan .cor-pedir-shell { flex-wrap: wrap; }
+  .pan .cor-pedir-field { flex: 1 1 100%; order: 1; }
+  .pan .cor-pedir-shell > [data-pedir-picture] { margin-left: auto; }
+  .pan .cor-pedir-shell > .cor-btn[data-pedir-send] { order: 2; margin-left: auto; }
+}
