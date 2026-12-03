@@ -18,10 +18,10 @@ import type { Db } from "../db/client.js";
 import type { AgentRun, NightMission } from "../db/schema.js";
 import { installLanguage } from "../language.js";
 import { MotorClient, motorDirOf, type MotorRun } from "../runner/engine/index.js";
-import { COMPANY, loadSettings } from "../runner/limits.js";
+import { COMPANY, loadSettings, writeVia } from "../runner/limits.js";
 import { stopLive, stopRun } from "../runner/runner.js";
 import { stopMission } from "../runner/night/missions.js";
-import { readerOf, storeOf } from "../store/port.js";
+import { readerOf } from "../store/port.js";
 import { stopLines, type StoppedItem } from "../../ui/src/lib/pantalla.js";
 
 /** What «Parar todo» needs from the engine: the runs it holds and a way to stop one. MotorClient fits. */
@@ -46,7 +46,7 @@ export async function stopEverything(db: Db, deps: StopAllDeps = {}): Promise<St
   const wasPaused = (await loadSettings(db)).companyPaused;
 
   // 1. The company switch first, so nothing new starts while the rest is stopped.
-  await storeOf(db).write(COMPANY, {}, (uow) => uow.update("runnerSettings", { id: 1 }, wasPaused ? { companyPaused: true, updatedAt: uow.now } : { companyPaused: true, companyPausedAt: uow.now, updatedAt: uow.now }));
+  await writeVia(db, (uow) => uow.update("runnerSettings", { id: 1 }, wasPaused ? { companyPaused: true, updatedAt: uow.now } : { companyPaused: true, companyPausedAt: uow.now, updatedAt: uow.now }), COMPANY);
 
   const runs = (await r.find("agentRuns", { status: ["queued", ...LIVE] })) as AgentRun[];
   const names = await namesOf(db, runs);
@@ -64,9 +64,9 @@ export async function stopEverything(db: Db, deps: StopAllDeps = {}): Promise<St
   // 3. Queued runs end here.
   const queued = runs.filter((x) => x.status === "queued");
   if (queued.length) {
-    await storeOf(db).write(COMPANY, {}, async (uow) => {
+    await writeVia(db, async (uow) => {
       for (const run of queued) await uow.update("agentRuns", { id: run.id, status: "queued" }, { status: "stopped", stopReason: STOP_ALL_REASON, endedAt: uow.now });
-    });
+    }, COMPANY);
     for (const run of queued) stopped.push({ kind: "queued", ...names(run) });
   }
 
