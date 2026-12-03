@@ -7,6 +7,9 @@
 // the pure lib/i18n.ts (PLA-I2-10: the words in both languages).
 import { defineWords, getLanguage, words, type Language } from "./i18n.js";
 
+/** PLA-I3-13: sketch runs live at once per project (SKETCH_SLOTS in src/runner/hold.ts). */
+export const SKETCH_SLOTS = 3;
+
 export const A_LA_VEZ = defineWords({
   es: {
     queueEmpty: "Cola vacía",
@@ -16,6 +19,8 @@ export const A_LA_VEZ = defineWords({
     planWould: (pct: number, guard: number) => `El plan llegaría a ${pct} % (tope ${guard} %); sigue cuando baje`,
     waitQuestions: (n: number) => `Esperando: ya hay ${n} ${n === 1 ? "pregunta" : "preguntas"} en curso`,
     allowQuestions: (next: number) => `Dejar ${next} preguntas a la vez`,
+    // PLA-I3-13: a sketch run («Borrador») waits only for the other sketches.
+    waitSketches: (n: number) => `Borrador esperando: ya hay ${n} borradores armándose`,
     waitProject: (project: string, work: number, max: number) => `Esperando lugar: ${project} ya tiene ${work} de ${max} trabajando`,
     allowProject: (next: number, project: string) => `Dejar ${next} a la vez en ${project}`,
     waitAgent: (who: string, used: number) => `Esperando: ${who} ya hace ${used} ${used === 1 ? "cosa" : "cosas"} a la vez`,
@@ -54,6 +59,7 @@ export const A_LA_VEZ = defineWords({
     planWould: (pct: number, guard: number) => `The plan would reach ${pct} % (limit ${guard} %); it goes on when it drops`,
     waitQuestions: (n: number) => `Waiting: ${n} ${n === 1 ? "question is" : "questions are"} already in progress`,
     allowQuestions: (next: number) => `Allow ${next} questions at once`,
+    waitSketches: (n: number) => `Draft waiting: ${n} drafts are already being built`,
     waitProject: (project: string, work: number, max: number) => `Waiting for room: ${project} already has ${work} of ${max} working`,
     allowProject: (next: number, project: string) => `Allow ${next} at once in ${project}`,
     waitAgent: (who: string, used: number) => `Waiting: ${who} is already doing ${used} ${used === 1 ? "thing" : "things"} at once`,
@@ -81,11 +87,11 @@ export const A_LA_VEZ = defineWords({
   },
 });
 export type RunnerHeld = "project_cap" | "agent_cap" | "ceiling" | "machine" | "start_rate" | "plan" | "rest" | "lock" | "areas" | "seat_paused" | "scenarios";
-export type RunnerLive = { run_id: string; ticket: string | null; title: string | null; kind: "ticket" | "idea" | "pregunta" | "general"; since: string | null; model: string | null; effort: string | null };
+export type RunnerLive = { run_id: string; ticket: string | null; title: string | null; kind: "ticket" | "idea" | "pregunta" | "general" | "borrador"; since: string | null; model: string | null; effort: string | null };
 export type RunnerQueued = {
   run_id: string;
   agent: string;
-  lane: "work" | "consulta";
+  lane: "work" | "consulta" | "sketch";
   ticket: string | null;
   title: string | null;
   kind: RunnerLive["kind"];
@@ -100,12 +106,14 @@ export type MachineRoom = { holds: number; live: number; capacity: number; free_
 export type RunnerView = {
   limits: { max_concurrent: number; consulta_slots: number; max_per_agent: number; serialize_areas: boolean };
   // PLA-I82-19: total, every live run of the project (absent on older servers).
-  live: { work: number; consulta: number; total?: number };
+  live: { work: number; consulta: number; total?: number; sketch?: number };
   ceiling: { max: number; live: number; live_other_projects: number; reserved: number; capacity: number };
   plan: { pct: number | null; read_at: string | null; guard: number; state: string; override: boolean; est_pct: number; live_weight: number };
   queue: RunnerQueued[];
   seats: RunnerSeat[];
   machine?: MachineRoom | null;
+  // PLA-I3-13: the project's live sketch runs (absent on older servers).
+  sketches?: RunnerLive[];
 };
 // Structural stand-ins for api.ts's OrgMember and MotoresSave (only the fields used here).
 type OrgMember = { agent: string; role: string };
@@ -186,6 +194,7 @@ export function previewAdmission(r: RunnerView, c: Counts, team: OrgMember[], pr
   let mac = r.ceiling.live + r.ceiling.reserved;
   let work = r.live.work;
   let ask = r.live.consulta;
+  let sketches = r.live.sketch ?? 0;
   const perAgent = new Map(r.seats.map((s) => [s.agent, s.live.length]));
   let plan = (r.plan.pct ?? 0) + r.plan.live_weight;
   let planAdd = 0;
@@ -195,6 +204,23 @@ export function previewAdmission(r: RunnerView, c: Counts, team: OrgMember[], pr
     const base = { run, starts: false, fix: null as Fix | null };
     if (run.held_code && fixed.has(run.held_code)) {
       verdicts.push({ ...base, code: run.held_code, text: heldText(run.held_code, run.held_detail, who, language) });
+      continue;
+    }
+    // PLA-I3-13: a sketch takes SKETCH_SLOTS of its own (src/runner/hold.ts), never the project's or the machine's
+    // ceiling numbers; only the plan stops it too.
+    if (run.lane === "sketch") {
+      if (sketches >= SKETCH_SLOTS) {
+        verdicts.push({ ...base, code: "project_cap", text: w.waitSketches(sketches) });
+        continue;
+      }
+      if (r.plan.pct != null && !r.plan.override && plan + run.weight >= r.plan.guard) {
+        verdicts.push({ ...base, code: "plan", text: w.planWould(Math.round(plan + run.weight), r.plan.guard) });
+        continue;
+      }
+      sketches += 1;
+      plan += run.weight;
+      planAdd += run.weight;
+      verdicts.push({ ...base, starts: true, code: null, text: "" });
       continue;
     }
     if (mac >= c.ceiling) {

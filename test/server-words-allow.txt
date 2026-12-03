@@ -32,3 +32,5 @@ src/mcp/writes.ts | an English error hint for agents naming «Constrúyelo»
 src/world/recorder.ts | PLA-I3-9: RECORDER_JS is JavaScript run inside the browser, and the secret-field rule lists Spanish field names (contraseña, clave, código, tarjeta) as detector data; no sentence
 src/mcp/world.ts | PLA-I3-8: «Cuando yo… veo…» in a tool description names the form of the owner's own words inside English agent-only text
 src/world/records.ts | PLA-I3-8: «…» in worldBlock only quotes the behaviour's own text (the owner's words) inside an English agent-only prompt
+src/runner/sketch-run.ts | sketchPrompt is agent-only English naming the screen's «Borrador»
+src/sketches/round.ts | keptReason is agent-only English for the planner naming the screen's «Borrador» and quoting the owner's pins

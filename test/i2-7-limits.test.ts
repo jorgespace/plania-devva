@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { limitsInput, limitsRoutes } from "../src/api/limits.js";
 import { writeSettings } from "../src/db/install.js";
 import { OUTBOUND } from "../src/outbound.js";
-import { CONSULTA_DENY_RULES, DENY_GROUPS, DENY_RULES, PROTECTED_BRANCHES, QA_DENY_RULES, RUN_GROUP_IDS, TRIAL_DENY_RULES, deniedBy, selfRules } from "../src/runner/deny.js";
+import { CONSULTA_DENY_RULES, DENY_GROUPS, DENY_RULES, PROTECTED_BRANCHES, QA_DENY_RULES, RUN_GROUP_IDS, SKETCH_DENY_RULES, TRIAL_DENY_RULES, deniedBy, selfRules } from "../src/runner/deny.js";
 import { newInstallSettings } from "../src/runner/isolation.js";
 import { claudeArgs, isolationOf } from "../src/runner/runner.js";
 import { checkBase } from "../src/runner/worktree.js";
@@ -25,7 +25,7 @@ const allText = (p: LimitsPage) => JSON.stringify(p);
 
 test("I2-7 #1: every deny group and every rule has plain words on the page", () => {
   const ids = DENY_GROUPS.map((g) => g.id);
-  assert.deepEqual(ids, ["protected-branches", "force-push", "pull-requests", "production", "plania-writes", "qa", "preguntar", "probar", "plania-self"]); // PLA-I2-9 added plania-self, PLA-I67-6 probar
+  assert.deepEqual(ids, ["protected-branches", "force-push", "pull-requests", "production", "plania-writes", "qa", "preguntar", "probar", "borrador", "plania-self"]); // PLA-I2-9 added plania-self, PLA-I67-6 probar, PLA-I3-13 borrador
   // PLA-I2-10: in every language.
   for (const lang of LANGUAGES) {
     const { groups: GROUP_WORDS, does: DOES_WORDS } = LIMITS_WORDS[lang];
@@ -61,7 +61,7 @@ test("I2-7: one example per rule, refused by deniedBy()", () => {
     for (const r of g.rules) {
       assert.equal(deniedBy(r.example.tool, r.example.command, [r.rule]), r.rule, `${r.rule} does not refuse ${r.example.command ?? r.example.tool}`);
       // PLA-I2-9: plania-self rides on top of a run of the Plania project (selfRules).
-      const lane = RUN_GROUP_IDS.includes(g.id) ? DENY_RULES : g.id === "qa" ? QA_DENY_RULES : g.id === "plania-self" ? selfRules("plania") : g.id === "probar" ? TRIAL_DENY_RULES : CONSULTA_DENY_RULES;
+      const lane = RUN_GROUP_IDS.includes(g.id) ? DENY_RULES : g.id === "qa" ? QA_DENY_RULES : g.id === "plania-self" ? selfRules("plania") : g.id === "probar" ? TRIAL_DENY_RULES : g.id === "borrador" ? SKETCH_DENY_RULES : CONSULTA_DENY_RULES;
       assert.notEqual(deniedBy(r.example.tool, r.example.command, lane), null, `${g.id}: ${r.example.command ?? r.example.tool}`);
     }
   }

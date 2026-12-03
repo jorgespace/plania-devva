@@ -34,7 +34,11 @@ export function cleanEffort(v: string | null | undefined): Effort | null | undef
   return isEffort(t) ? t : undefined;
 }
 
-export type MotorSource = "qa" | "consulta" | "seat" | "company" | "cli" | "step";
+export type MotorSource = "qa" | "consulta" | "seat" | "company" | "cli" | "step" | "sketch";
+
+// PLA-I3-13: a «Borrador» (sketch run, src/sketches/) is throwaway work, so it runs on the cheapest model whatever the
+// seat or the company asks for. One constant: change it here.
+export const SKETCH_MODEL = "haiku";
 export type Motor = { model: string | null; effort: Effort | null; source: { model: MotorSource; effort: MotorSource } };
 
 export type MotorInput = {
@@ -46,6 +50,8 @@ export type MotorInput = {
   company: { model: string | null; effort: string | null };
   // PLA-I73-6: the effort the plan gave this step (high for the skeleton), over the seat's.
   stepEffort?: string | null;
+  // PLA-I3-13: a sketch run takes SKETCH_MODEL over everything else.
+  sketch?: boolean;
 };
 
 const effortOf = (v: string | null | undefined): Effort | null => (v && isEffort(v) ? v : null);
@@ -56,6 +62,7 @@ export function resolveMotor(i: MotorInput): Motor {
     return [null, "cli"];
   };
   const [model, ms] = pick<string>([
+    [i.sketch ? SKETCH_MODEL : null, "sketch"],
     [i.qaModel, "qa"],
     [i.consulta ? i.seat.consultaModel : null, "consulta"],
     [i.seat.model, "seat"],
