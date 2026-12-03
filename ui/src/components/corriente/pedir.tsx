@@ -10,6 +10,7 @@ import { Link } from "react-router";
 import { api, uploadPedidoImages, type AskResult, type ConsultaView, type OrgProject } from "@/lib/api";
 import { ASK_MAX, modesOf, type AskInput, type AskMode } from "@/lib/corriente";
 import { askedLine } from "@/lib/edificio";
+import { onItsWayLine, restoreText } from "@/lib/pedir-envio";
 import { words } from "@/lib/i18n";
 import { PEDIR } from "@/lib/pedir-words";
 import { Images } from "./images";
@@ -59,7 +60,8 @@ const Thread = ({ c, po, onPedirlo, onMore, busy }: { c: ConsultaView; po: strin
               <span className="cor-label">{w.why}</span> {a.why.join(" ")}
             </p>
           )}
-          {a.sources.length > 0 && (
+          {/* PLA-I82-9: file paths stay behind the trail's click, out of the owner's answer. */}
+          {trail && a.sources.length > 0 && (
             <p className="cor-cap">
               {w.whereSeen} {a.sources.map((s) => `${s.path}${s.line ? `:${s.line}` : ""}${s.missing ? w.missing : ""}`).join(" · ")}
             </p>
@@ -126,7 +128,7 @@ export const Pedir = ({
   const [mode, setMode] = useState<AskMode>("forma");
   const [files, setFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<{ text: string; key: string | null } | null>(null);
+  const [sent, setSent] = useState<{ text: string; key: string | null; pending?: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fromAnswer, setFromAnswer] = useState<string | null>(null);
   const [openQ, setOpenQ] = useState<string | null>(initialQuestion ?? null);
@@ -152,29 +154,38 @@ export const Pedir = ({
     if (!p || !input.text.trim() || sending) return;
     setSending(true);
     setError(null);
+    // PLA-I82-15 (guided test 4): the box clears and the status line confirms at once; the answer replaces it when
+    // the server has it. A failed send puts the words (and pictures) back.
+    const withAnswer = fromAnswer && input.mode !== "pregunta" ? { ...input, consulta: fromAnswer } : input;
+    const sentFiles = files;
+    const sentMode = mode;
+    setSent({ text: onItsWayLine(input.text, input.mode === "pregunta"), key: null, pending: true });
+    setText("");
+    setFiles([]);
+    setMode("forma");
+    setFromAnswer(null);
     try {
-      const withAnswer = fromAnswer && input.mode !== "pregunta" ? { ...input, consulta: fromAnswer } : input;
       const r = await onAsk(p.slug, withAnswer);
       if (input.mode === "pregunta" && r.consulta) {
-        setText("");
-        setFiles([]);
+        setSent(null);
         setOpenQ(r.consulta);
         void consultas.refetch();
         return;
       }
       let lost: string | null = null;
-      if (files.length && r.key) {
-        const up = await uploadPedidoImages(p.slug, r.key, files);
+      if (sentFiles.length && r.key) {
+        const up = await uploadPedidoImages(p.slug, r.key, sentFiles);
         if (up.error) lost = typeof up.error.detail.message === "string" ? up.error.detail.message : w.tryFromRequest;
         onPictures();
       }
-      setSent({ text: askedLine(r, p.title) + (withAnswer.consulta ? w.answerAttached : "") + (lost ? w.picturesLost(files.length, lost) : ""), key: input.mode === "forma" ? r.key : null });
-      setText("");
-      setFiles([]);
-      setMode("forma");
-      setFromAnswer(null);
+      setSent({ text: askedLine(r, p.title) + (withAnswer.consulta ? w.answerAttached : "") + (lost ? w.picturesLost(sentFiles.length, lost) : ""), key: input.mode === "forma" ? r.key : null });
     } catch {
-      setError(w.sendFailed);
+      setSent(null);
+      setText((now) => restoreText(input.text, now));
+      setFiles((now) => (now.length ? now : sentFiles));
+      setMode(sentMode);
+      if (withAnswer.consulta) setFromAnswer(withAnswer.consulta);
+      setError(w.restored);
     } finally {
       setSending(false);
     }
@@ -259,12 +270,13 @@ export const Pedir = ({
             {sending ? w.sending : mode === "pregunta" ? w.ask : w.pedir}
           </Btn>
           <span className="cor-cap">⌘ ↵</span>
-          <span className="cor-text" role="status" aria-live="polite" data-pedir-said={error ? "error" : sent ? "ok" : undefined}>
+          <span className="cor-text" role="status" aria-live="polite" data-pedir-said={error ? "error" : sent ? (sent.pending ? "pending" : "ok") : undefined}>
             {error ? (
               <span className="cor-state bad">{error}</span>
             ) : sent ? (
               <>
-                ✓ {sent.text}{" "}
+                {sent.pending ? "" : "✓ "}
+                {sent.text}{" "}
                 {sent.key && p && (
                   <Link to={pedidosTo(p.slug)} className="cor-inline">
                     {w.seeInPedidos}

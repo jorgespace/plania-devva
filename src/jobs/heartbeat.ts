@@ -7,6 +7,7 @@ import { requeueHeld, sweepFailedRuns, sweepStoppedRuns } from "../runner/failed
 import { sweepTouched } from "../runner/touched.js";
 import { COMPANY } from "../runner/limits.js";
 import { sweepAutoAccept } from "../api/auto-accept.js";
+import { sweepModuleReviews } from "../api/module-review.js";
 import { sweepQa } from "../runner/qa.js";
 import { cleanupWorktrees, drainQueue, prewarmQueued, enforceLive, pruneRunLogs, runLogDir, slotReservation, wakeClaude, type RunnerDeps } from "../runner/runner.js";
 import { writeLockStats } from "../mcp/tx.js";
@@ -298,6 +299,8 @@ export const runHeartbeat = async (db: Db, now = new Date(), deps?: HeartbeatDep
   const held = await requeueHeld(db, now, deps?.runner);
   // PLA-I40-7: deliveries whose tests pass are accepted into the test copy where the project's switch is on.
   const auto = await sweepAutoAccept(db, now).catch((e) => (console.log(`[jobs] heartbeat: auto-accept failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`), { accepted: [] as string[], held: [] }));
+  // PLA-I82-13: a por_modulo initiative whose steps all landed asks the owner for its one module review.
+  await sweepModuleReviews(db).catch((e) => console.log(`[jobs] heartbeat: module review failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`));
   // PLA-I46-9: QA passes on code deliveries; a review run it queues starts in the drain below.
   // PLA-52: a sweep that throws is said in the log, never dropped: a silent stall hides deliveries.
   const logged = (what: string) => (e: unknown) => (console.log(`[jobs] heartbeat: ${what} failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`), null);

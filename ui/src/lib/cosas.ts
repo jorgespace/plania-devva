@@ -25,13 +25,14 @@ export type Parada = (typeof PARADAS)[number];
 const IDEA_STOPS: readonly PedidoStop[] = ["buzon", "entendido", "investigacion", "diseno", "plan", "lista"];
 const STAGE_STOP: Record<string, PedidoStop> = { idea: "entendido", research: "investigacion", design: "diseno", planning: "plan", ready: "lista" };
 
-export type Tipo = "pedido" | "idea" | "iniciativa" | "suelto" | "decision" | "publicar" | "jugada";
+// PLA-I82-33: leccion, a lesson a teammate asks the owner to approve (it was shown as a «Decisión»).
+export type Tipo = "pedido" | "idea" | "iniciativa" | "suelto" | "decision" | "leccion" | "publicar" | "jugada";
 
 export const GRUPOS = ["toca", "mueve", "fila", "quieto", "hecho"] as const;
 export type Grupo = (typeof GRUPOS)[number];
 
 // PLA-I2-10: every word of the list and its sentence, in both languages. The Spanish constants (PARADA_NAME,
-// TIPO_NAME, GRUPO_NAME, RETRY) stay for callers that read them; cosasOf and fraseOf take the language last.
+// TIPO_NAME, GRUPO_NAME, RETRY) stay for callers that read them; cosasOf takes the language last.
 export const COSAS_WORDS = defineWords({
   es: {
     paradas: {
@@ -47,7 +48,7 @@ export const COSAS_WORDS = defineWords({
     } as Record<Parada, string>,
     /** PLA-62: the short names, when the thread is narrow (hilo.tsx). */
     paradasShort: { entendido: "Entend.", investigacion: "Invest.", publicado: "Public." } as Partial<Record<Parada, string>>,
-    tipos: { pedido: "Pedido tuyo", idea: "Idea", iniciativa: "Iniciativa", suelto: "Paso suelto", decision: "Decisión", publicar: "Publicar", jugada: "Tu jugada" } as Record<Tipo, string>,
+    tipos: { pedido: "Pedido tuyo", idea: "Idea", iniciativa: "Iniciativa", suelto: "Paso suelto", decision: "Decisión", leccion: "Lección", publicar: "Publicar", jugada: "Tu jugada" } as Record<Tipo, string>,
     grupos: { toca: "Te toca", mueve: "Se mueve", fila: "En fila", quieto: "Quieto", hecho: "Hecho" } as Record<Grupo, string>,
     retry: "Volver a intentar",
     quote: (s: string) => `«${s}»`,
@@ -70,9 +71,10 @@ export const COSAS_WORDS = defineWords({
     answer: "Responder",
     decide: "Decidir",
     of: (done: number, total: number) => `${done} de ${total}`,
-    aDelivery: "Una entrega",
     delivered: "entregada: espera que la aceptes.",
     manyDelivered: (n: number) => `Taller entregó ${n} pasos; cada uno espera que lo aceptes o pidas ajuste.`,
+    stepWaits: (t: string) => `${t} espera algo de ti.`,
+    manyStepsWait: (n: number) => `${n} pasos esperan algo de ti.`,
     waitsForYou: "Te espera",
     manyWaitForYou: (n: number) => `${n} te esperan`,
     closeIt: "Todos sus pasos están hechos: ciérrala.",
@@ -81,6 +83,9 @@ export const COSAS_WORDS = defineWords({
     couldNotStart: "No pudo arrancar",
     someone: "Alguien",
     works: (who: string, t: string) => `${who} trabaja ${t}.`,
+    // PLA-201
+    entregaRota: (t: string, check: string, line: string | null) => `${t}: el PR está listo, pero la entrega no pasó: la revisión local «${check}» falló${line ? ` (${line})` : ""}.`,
+    prListo: "PR listo",
     missingStep: (t: string, why: string) => `Falta ${t}. ${why}`,
     stepsDone: "Sus pasos están hechos: espera publicarse.",
     noStepsYet: "Sin pasos todavía.",
@@ -111,34 +116,12 @@ export const COSAS_WORDS = defineWords({
     nobodyTook: (t: string) => `Nadie tomó ${t}.`,
     notTaken: "Sin tomar",
     asks: (seat: string) => `${seat} pregunta`,
+    // PLA-I82-33 (guided test 4): a lesson waiting for approval says so, with whose it is.
+    lessonOf: (seat: string) => `Lección de ${seat}`,
+    reviewLesson: "Revisar la lección",
     publishTitle: (title: string) => `Publicar ${title}`,
     acceptedWaits: "Lo aceptado espera publicarse.",
     stepReady: (t: string) => `${t} está listo y espera tu señal.`,
-    minutes: (m: number) => `${m} min`,
-    hours: (h: number) => `${h} h`,
-    days: (d: number) => `${d} días`,
-    // Feminine number words (cosa, entrega), 0 to 10.
-    numF: ["Cero", "Una", "Dos", "Tres", "Cuatro", "Cinco", "Seis", "Siete", "Ocho", "Nueve", "Diez"],
-    emptyMueve: "Todavía no hay nada aquí.",
-    emptySub: "Pide lo primero y se vuelve una fila.",
-    emptyFalta: "Cada cosa que pidas avanza sola de Buzón a Lista. Nadie escribe código hasta que digas «Constrúyelo».",
-    companyStopped: "La compañía está detenida.",
-    projectPaused: (title: string) => `${title} está en pausa.`,
-    movingNow: (num: string, n: number) => `${num} ${n === 1 ? "cosa se mueve" : "cosas se mueven"} ahora.`,
-    nobodyWorks: "Nadie trabaja ahora.",
-    stuckFor: (t: string) => `Tu «Constrúyelo» lleva ${t} sin subir al tablero.`,
-    stuckNoTime: "Tu «Constrúyelo» no ha subido al tablero.",
-    deliveriesWait: (num: string, n: number) => `${num} ${n === 1 ? "entrega te espera" : "entregas te esperan"}.`,
-    thingsWait: (num: string, n: number) => `${num} ${n === 1 ? "cosa te espera" : "cosas te esperan"}.`,
-    // The word the deliveries sentence carries (the paused line says «aceptarlas» after it).
-    deliveriesWord: "entregas",
-    nothingYet: "Todavía no hay nada aquí: pide lo primero, o pide al PO que arme el plan.",
-    pausedToca: (one: boolean, company: boolean, fila: number) =>
-      `Puedes ${one ? "atenderla" : "aceptarlas"} en pausa. Nada nuevo arranca hasta que ${company ? "reanudes la compañía" : "lo reanudes"}${fila ? `: ${fila === 1 ? "una cosa tiene" : `${fila} cosas tienen`} un paso listo.` : "."}`,
-    pausedNothing: "Nada arranca hasta que lo reanudes.",
-    stepsLeft: (open: number, total: number, title: string) => `${open === 1 ? "Falta 1 paso" : `Faltan ${open} pasos`} de ${total} para terminar ${title}.`,
-    filaWait: (num: string, n: number) => `${num} ${n === 1 ? "cosa espera" : "cosas esperan"} turno; no te necesitan.`,
-    nothingElse: "Nada más por ahora.",
   },
   en: {
     paradas: {
@@ -153,7 +136,7 @@ export const COSAS_WORDS = defineWords({
       publicado: "Published",
     },
     paradasShort: { entendido: "Underst.", investigacion: "Research", publicado: "Publ." } as Partial<Record<Parada, string>>,
-    tipos: { pedido: "Your request", idea: "Idea", iniciativa: "Initiative", suelto: "Loose step", decision: "Decision", publicar: "Publish", jugada: "Your move" },
+    tipos: { pedido: "Your request", idea: "Idea", iniciativa: "Initiative", suelto: "Loose step", decision: "Decision", leccion: "Lesson", publicar: "Publish", jugada: "Your move" },
     grupos: { toca: "Your turn", mueve: "Moving", fila: "In line", quieto: "Still", hecho: "Done" },
     retry: "Try again",
     quote: (s: string) => `“${s}”`,
@@ -174,9 +157,10 @@ export const COSAS_WORDS = defineWords({
     answer: "Answer",
     decide: "Decide",
     of: (done: number, total: number) => `${done} of ${total}`,
-    aDelivery: "A delivery",
     delivered: "delivered: it waits for you to accept it.",
     manyDelivered: (n: number) => `Taller delivered ${n} steps; each waits for you to accept it or ask for changes.`,
+    stepWaits: (t: string) => `${t} waits for something from you.`,
+    manyStepsWait: (n: number) => `${n} steps wait for something from you.`,
     waitsForYou: "Waiting for you",
     manyWaitForYou: (n: number) => `${n} waiting for you`,
     closeIt: "All its steps are done: close it.",
@@ -185,6 +169,8 @@ export const COSAS_WORDS = defineWords({
     couldNotStart: "Could not start",
     someone: "Someone",
     works: (who: string, t: string) => `${who} is working on ${t}.`,
+    entregaRota: (t: string, check: string, line: string | null) => `${t}: the PR is ready, but the delivery did not go through: the local check “${check}” failed${line ? ` (${line})` : ""}.`,
+    prListo: "PR ready",
     missingStep: (t: string, why: string) => `Still to do: ${t}. ${why}`,
     stepsDone: "Its steps are done: it waits to be published.",
     noStepsYet: "No steps yet.",
@@ -215,32 +201,11 @@ export const COSAS_WORDS = defineWords({
     nobodyTook: (t: string) => `Nobody took ${t}.`,
     notTaken: "Not taken",
     asks: (seat: string) => `${seat} asks`,
+    lessonOf: (seat: string) => `${seat}'s lesson`,
+    reviewLesson: "Review the lesson",
     publishTitle: (title: string) => `Publish ${title}`,
     acceptedWaits: "What you accepted waits to be published.",
     stepReady: (t: string) => `${t} is ready and waits for your signal.`,
-    minutes: (m: number) => `${m} min`,
-    hours: (h: number) => `${h} h`,
-    days: (d: number) => `${d} days`,
-    numF: ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"],
-    emptyMueve: "There is nothing here yet.",
-    emptySub: "Ask for the first thing and it becomes a row.",
-    emptyFalta: "Each thing you ask for moves by itself from Inbox to Ready. Nobody writes code until you say “Build it”.",
-    companyStopped: "The company is stopped.",
-    projectPaused: (title: string) => `${title} is paused.`,
-    movingNow: (num: string, n: number) => `${num} ${n === 1 ? "thing is moving" : "things are moving"} now.`,
-    nobodyWorks: "Nobody is working now.",
-    stuckFor: (t: string) => `Your “Build it” has waited ${t} to reach the board.`,
-    stuckNoTime: "Your “Build it” has not reached the board.",
-    deliveriesWait: (num: string, n: number) => `${num} ${n === 1 ? "delivery waits for you" : "deliveries wait for you"}.`,
-    thingsWait: (num: string, n: number) => `${num} ${n === 1 ? "thing waits for you" : "things wait for you"}.`,
-    deliveriesWord: "deliveries",
-    nothingYet: "There is nothing here yet: ask for the first thing, or ask the PO to make the plan.",
-    pausedToca: (one: boolean, company: boolean, fila: number) =>
-      `You can ${one ? "handle it" : "accept them"} while paused. Nothing new starts until you ${company ? "resume the company" : "resume it"}${fila ? `: ${fila === 1 ? "one thing has" : `${fila} things have`} a step ready.` : "."}`,
-    pausedNothing: "Nothing starts until you resume it.",
-    stepsLeft: (open: number, total: number, title: string) => `${open === 1 ? "1 step" : `${open} steps`} of ${total} left to finish ${title}.`,
-    filaWait: (num: string, n: number) => `${num} ${n === 1 ? "thing waits its" : "things wait their"} turn; they do not need you.`,
-    nothingElse: "Nothing else for now.",
   },
 });
 type W = (typeof COSAS_WORDS)["es"];
@@ -296,6 +261,8 @@ export type Palanca =
   // PLA-132: that setting is Despliegue's production environment; its Resumen names it with a fix that opens it.
   | { kind: "camino"; sec: string; label: string }
   | { kind: "detener"; run: string }
+  // PLA-201: a step whose PR is green but whose delivery was refused: deliver it as it is (then Aprobar merges).
+  | { kind: "entregar"; key: string }
   // PLA-161: En fila also offers Aplazar, so the owner can hold queued work before Reanudar: a loose step goes back
   // to Backlog (Quieto, where Pasar a Lista undoes it), an initiative goes On hold (its steps read Pospuesto).
   | { kind: "primero"; key: string | null; aplazar: Aplazar }
@@ -323,6 +290,8 @@ export type Cosa = {
   since: string | null;
   /** PLA-I3-3: what an initiative spent (phase 1's roll-up); absent on other things and from older servers. */
   tokens?: Tokens | null;
+  /** PLA-190: who works one of its steps now, when the thing sits in another group (a step of it waits on him). */
+  trabaja?: string;
 };
 export type Hecha = { key: string; title: string; idea_key: string | null; done_at: string | null };
 export type Cosas = {
@@ -413,7 +382,7 @@ function decisionLever(d: Decision, p: OrgProject, w: W): Palanca {
   if (moveDecision(p) === d.id && p.next_move) return { kind: "jugada", action: p.next_move.accion, decision: d.id };
   if (isDelivery(d)) return { kind: "entregas", ids: [d.id] };
   const action = d.actions[0] ?? "responder";
-  return { kind: "decision", id: d.id, action, label: d.kind === "plan" ? w.seePlan : d.kind === "question" ? w.answer : w.decide };
+  return { kind: "decision", id: d.id, action, label: d.kind === "plan" ? w.seePlan : d.kind === "question" ? w.answer : d.kind === "leccion" ? w.reviewLesson : w.decide };
 }
 
 // ---- the read
@@ -451,22 +420,58 @@ function ticketThing(
     const rest = after.startsWith(": ") ? after.slice(2) : after.startsWith(w.ownIs) ? w.ownIsCap + after.slice(w.ownIs.length) : after;
     return rest ? rest[0]!.toUpperCase() + rest.slice(1) : e;
   };
-  const out = (grupo: Cosa["grupo"], espera: string, word: string, palanca: Palanca | null, s: string | null): Cosa => ({ ...base, grupo, hilo, espera: own(espera), cap: cap(word), palanca, decisions: decisions.map((d) => d.id), since: s });
+  // Se mueve's sentence for the step someone works now (PLA-190: also carried when the thing lands in another group).
+  const vivo = focusOf(ts, paused, "vivo");
+  const worksLine = vivo
+    ? (() => {
+        const m = workerOn(vivo.key, p);
+        const who = m ? seatName(m.role) : vivo.etapa.holder ? seatName(vivo.etapa.holder.role) : w.someone;
+        return w.works(who, quote(vivo.title));
+      })()
+    : null;
+  const out = (grupo: Cosa["grupo"], espera: string, word: string, palanca: Palanca | null, s: string | null): Cosa => ({
+    ...base,
+    grupo,
+    hilo,
+    espera: own(espera),
+    cap: cap(word),
+    palanca,
+    decisions: decisions.map((d) => d.id),
+    since: s,
+    ...(grupo !== "mueve" && worksLine ? { trabaja: worksLine } : {}),
+  });
 
   // Te toca: deliveries, another decision on one of its steps, Cerrar.
   const tocaT = ts.filter((t) => tonoOf(t, paused) === "toca");
-  if (deliveries.length > 0 || tocaT.length > 0) {
+  const t0 = tocaT[0] ?? null;
+  if (deliveries.length > 0) {
     const nd = Math.max(deliveries.length, tocaT.length);
-    const first = deliveries[0] ?? null;
-    const palanca: Palanca = first && moveDecision(p) && deliveries.some((d) => d.id === moveDecision(p)) && p.next_move
+    const first = deliveries[0]!;
+    const palanca: Palanca = moveDecision(p) && deliveries.some((d) => d.id === moveDecision(p)) && p.next_move
       ? { kind: "jugada", action: p.next_move.accion, decision: moveDecision(p) }
       : { kind: "entregas", ids: deliveries.map((d) => d.id) };
-    const t0 = tocaT[0] ?? null;
-    const espera = nd === 1 ? `${t0 ? quote(t0.title) : (first?.title ?? w.aDelivery)}: ${t0?.etapa.reason ?? w.delivered}` : w.manyDelivered(nd);
-    return out("toca", espera, nd === 1 ? w.waitsForYou : w.manyWaitForYou(nd), palanca, since(t0) ?? first?.at ?? null);
+    const espera = deliveries.length === 1 ? `${t0 ? quote(t0.title) : first.title}: ${t0?.etapa.reason ?? w.delivered}` : w.manyDelivered(deliveries.length);
+    return out("toca", espera, nd === 1 ? w.waitsForYou : w.manyWaitForYou(nd), palanca, since(t0) ?? first.at ?? null);
+  }
+  // PLA-201: a step whose PR is open and green but whose delivery was refused is the owner's call, not «Se mueve»: what
+  // failed, and «Entregar así» (it becomes a delivery; Aprobar merges it).
+  const rota = ts.find((t) => t.entrega_rota);
+  if (rota?.entrega_rota) {
+    const e = rota.entrega_rota;
+    return out("toca", w.entregaRota(quote(rota.title), e.check, e.line), w.prListo, { kind: "entregar", key: rota.key }, e.at);
   }
   const other = decisions[0];
-  if (other) return out("toca", other.title, w.tipos.decision, decisionLever(other, p, w), other.at);
+  // PLA-194: steps that wait on the owner with no delivery (merged but no deploy seen, a question) say their own
+  // reason and carry their question's lever; «Taller entregó…» with «Ver antes y después» opened an empty Entrega.
+  if (t0) {
+    const reason = t0.etapa.reason;
+    const one = reason ? (reason.includes(quote(t0.title)) ? reason : `${quote(t0.title)}: ${reason}`) : w.stepWaits(quote(t0.title));
+    const espera = tocaT.length === 1 ? one : `${w.manyStepsWait(tocaT.length)} ${one}`;
+    const palanca = other ? decisionLever(other, p, w) : null;
+    return out("toca", espera, tocaT.length === 1 ? w.waitsForYou : w.manyWaitForYou(tocaT.length), palanca, since(t0) ?? other?.at ?? null);
+  }
+  // PLA-I82-33: a lesson on one of its steps is labelled a lesson, with its text.
+  if (other) return out("toca", other.title, other.kind === "leccion" ? (other.asker ? w.lessonOf(seatName(other.asker.role)) : w.tipos.leccion) : w.tipos.decision, decisionLever(other, p, w), other.at);
   if (base.tipo === "iniciativa" && ctx.canClose) return out("toca", w.closeIt, w.readyToClose, { kind: "cerrar", key: base.key, version: ctx.version }, null);
 
   // NEWPROJ-5: a step whose newest run could not start waits on the owner: what happened and what to fix, and a retry
@@ -480,12 +485,10 @@ function ticketThing(
   }
 
   // Se mueve: someone works one of its steps now.
-  const vivo = focusOf(ts, paused, "vivo");
   if (vivo) {
     const m = workerOn(vivo.key, p);
-    const who = m ? seatName(m.role) : vivo.etapa.holder ? seatName(vivo.etapa.holder.role) : w.someone;
     const run = runOn(vivo.key, p);
-    return out("mueve", w.works(who, quote(vivo.title)), etapaWord(vivo.etapa.etapa, language), run ? { kind: "detener", run } : null, m?.now?.since ?? since(vivo));
+    return out("mueve", worksLine!, etapaWord(vivo.etapa.etapa, language), run ? { kind: "detener", run } : null, m?.now?.since ?? since(vivo));
   }
   // En fila: it starts by itself or is in review.
   const fila = focusOf(ts, paused, "fila");
@@ -648,15 +651,16 @@ export function cosasOf({ p, decisions, ficha, companyPaused = false }: CosasInp
   const used = new Set(out.flatMap((c) => c.decisions));
   for (const d of mine) {
     if (used.has(d.id)) continue;
+    const lesson = d.kind === "leccion";
     out.push({
       key: d.ref ?? d.id,
-      tipo: "decision",
+      tipo: lesson ? "leccion" : "decision",
       idea_key: null,
       title: d.title,
       grupo: "toca",
       hilo: { idea: null, ideaTono: null, valvula: "abierta", tramos: [], publicado: false, at: "construccion" },
       espera: d.detail ?? d.title,
-      cap: (d.asker ? w.asks(seatName(d.asker.role)) : w.tipos.decision).toUpperCase(),
+      cap: (lesson ? (d.asker ? w.lessonOf(seatName(d.asker.role)) : w.tipos.leccion) : d.asker ? w.asks(seatName(d.asker.role)) : w.tipos.decision).toUpperCase(),
       palanca: decisionLever(d, p, w),
       decisions: [d.id],
       since: d.at,
@@ -717,69 +721,3 @@ export function cosasOf({ p, decisions, ficha, companyPaused = false }: CosasInp
 // ---- PLA-I64-3: the sentence on top (LIB-0137), generated from the list and today's line (lib/edificio.ts nowLine,
 // wrapped, not changed): what moves; in amber, what waits on the owner (only when something does); one line on what
 // is left.
-export type Frase = { mueve: string; toca: string | null; falta: string; /** A grey second line (the empty project). */ sub?: string };
-
-const elapsed = (since: string | null, now: number, w: W): string | null => {
-  if (!since) return null;
-  const m = Math.max(0, Math.round((now - Date.parse(since)) / 60_000));
-  if (m < 60) return w.minutes(m);
-  const h = Math.floor(m / 60);
-  return h < 48 ? w.hours(h) : w.days(Math.floor(h / 24));
-};
-
-export function fraseOf(
-  p: OrgProject,
-  c: Cosas,
-  line: { state: string; say: string; why: string },
-  opts: { now: number; companyPaused?: boolean; totals?: { open: number; done: number } | null },
-  language: Language = getLanguage(),
-): Frase {
-  const w = words(COSAS_WORDS, language);
-  const num = (n: number) => (n <= 10 ? w.numF[n]! : String(n));
-  const g = (k: Exclude<Grupo, "hecho">) => c.grupos.find((x) => x.grupo === k)?.cosas ?? [];
-  const toca = g("toca");
-  const mueve = g("mueve");
-  const fila = g("fila");
-  const quieto = g("quieto");
-  const paused = !!opts.companyPaused || p.paused;
-
-  // An empty project: what will happen when he asks (board A4).
-  if (c.abiertas === 0 && c.hecho.iniciativas.length === 0 && c.hecho.sueltos === 0 && !paused)
-    return { mueve: w.emptyMueve, toca: null, sub: w.emptySub, falta: w.emptyFalta };
-
-  // What moves.
-  let first: string;
-  if (opts.companyPaused) first = w.companyStopped;
-  else if (p.paused) first = w.projectPaused(p.title);
-  else if ((line.state === "work" || line.state === "back") && mueve.length > 0) first = line.say;
-  else if (mueve.length === 1) first = mueve[0]!.espera;
-  else if (mueve.length > 1) first = w.movingNow(num(mueve.length), mueve.length);
-  else first = w.nobodyWorks;
-
-  // What waits on him (amber), only when something does.
-  let amber: string | null = null;
-  if (toca.length > 0) {
-    const stuck = toca.find((x) => x.hilo.valvula === "atorada");
-    const deliveries = toca.reduce((n, x) => n + (x.palanca?.kind === "entregas" ? x.palanca.ids.length : x.palanca?.kind === "jugada" && x.tipo === "iniciativa" ? 1 : 0), 0);
-    if (stuck) {
-      const t = elapsed(stuck.since, opts.now, w);
-      amber = t ? w.stuckFor(t) : w.stuckNoTime;
-    } else if (deliveries > 1) amber = w.deliveriesWait(num(deliveries), deliveries);
-    else if (line.state === "you") amber = line.say;
-    else if (toca.length === 1) amber = toca[0]!.espera;
-    else amber = w.thingsWait(num(toca.length), toca.length);
-  }
-
-  // What is left.
-  let last: string;
-  if (c.abiertas === 0) last = w.nothingYet;
-  else if (paused && toca.length > 0) last = w.pausedToca(toca.length === 1 && !!amber && !amber.includes(w.deliveriesWord), !!opts.companyPaused, fila.length);
-  else if (paused) last = line.why || w.pausedNothing;
-  else {
-    const t = opts.totals;
-    const left = t && t.open > 0 ? w.stepsLeft(t.open, t.open + t.done, p.title) : null;
-    const still = mueve.length === 0 && fila.length === 0 && quieto.length > 0 ? quieto[0]!.espera : null;
-    last = [left, still].filter(Boolean).join(" ") || (fila.length ? w.filaWait(num(fila.length), fila.length) : w.nothingElse);
-  }
-  return { mueve: first, toca: amber, falta: last };
-}

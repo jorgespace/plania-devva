@@ -334,6 +334,43 @@ describe("PLA-I74-3: scenario rows", () => {
     });
   });
 
+  test("PLA-188: Taller takes the step, cannot finish, says why and sets it back to Ready; Plania does not wake it again and the owner's card quotes it", async () => {
+    let first = true;
+    const said = "No pude reproducir el fallo: no tengo acceso al log del build del host.";
+    const taller = async (run: Run, w: World) => {
+      if (first && run.key) {
+        first = false;
+        await run.call("start", { project: run.project, key: run.key, workspace: { worktree_path: run.workspace!.path, branch: run.workspace!.branch } });
+        await run.call("add_result", { project: run.project, key: run.key, kind: "verify", verdict: "warn", cite: said });
+        const t = await run.call("get_task", { project: run.project, key: run.key });
+        await run.call("set_task", { project: run.project, key: run.key, status: "Ready", version: t.version });
+        await run.call("thread_post", { project: run.project, thread: run.project, body: "Devolví el paso: sin el log del build no puedo seguir." });
+        return "Devolví el paso a Listo.";
+      }
+      return SCRIPTS.taller!(run, w);
+    };
+    await row("npm", { scripts: { taller } }, async (w) => {
+      await pedir(w);
+      await asiEs(w);
+      await meGusta(w);
+      await construir(w);
+      await w.until("the first Taller run over, its step back in Ready", async () => !first && (await liveRuns(w)) === 0 && (await w.task(w.stepKey!))?.status === "Ready", 8);
+      const card = async () => (await w.store.find("questions", { projectId: w.pid, answeredAt: null })).find((q) => q.question.includes("devolvió sin terminar")) ?? null;
+      await w.until("the owner's card quoting what Taller said", async () => !!(await card()), 8);
+      assert.ok((await card())!.question.includes(said), (await card())!.question);
+      assert.equal(await runsOn(w, w.stepKey!), 1, "Taller is not woken again on a step it handed back");
+      const heal = (await w.store.find("events", { projectId: w.pid, type: "turn.healed" }, { orderBy: [{ column: "id" }], limit: 1 }))[0]!.payload as Record<string, unknown>;
+      assert.deepEqual([heal.reason, heal.heal, heal.woke], ["handed_back", "none", false]);
+      const vague = (await w.store.find("questions", { projectId: w.pid })).filter((q) => q.question.includes("nadie lo tomó")).map((q) => ({ question: q.question }));
+      assert.deepEqual(vague, [], "no «estaba listo y nadie lo tomó» card");
+      // The owner gives what was missing; Taller wakes on the answer and delivers.
+      const r = await w.click("responder", `/api/projects/${w.slug}/questions/${(await card())!.id}/answer`, { answer: "El log dice: falta la variable de la base en producción." });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      await w.until("Taller back on the step after the answer", async () => (await runsOn(w, w.stepKey!)) >= 2, 6);
+      assert.deepEqual(w.fakeErrors, []);
+    });
+  });
+
   test("PLA-166/168: the app compiles slowly on its first start; the check-up measures it, El Probador waits that long and the photos come", async () => {
     await row("npm", {}, async (w) => {
       // Every new copy answers 200 s after its start (fast clock): longer than the old fixed 180 s wait.
@@ -500,6 +537,40 @@ describe("PLA-I74-3: scenario rows", () => {
       assert.ok(["Ready", "In progress"].includes(fix.status), fix.status);
       await w.until("Taller woken on the fix", async () => w.spawned.some((x) => x.role === "taller" && x.key === r.json.key), 4);
       assert.deepEqual(w.clicks.map((c) => c.what), [...DECISIONS, "arreglo"]);
+      assert.deepEqual(w.fakeErrors, []);
+    });
+  });
+
+  test("PLA-170: a project with no deploy setting and no key ships: the host's GitHub status says READY, the step is «En producción»", async () => {
+    await row("npm", { host: "none" }, async (w) => {
+      await walk(w);
+      await settled(w);
+      const p = await m.queries.findProject(db, w.slug);
+      assert.equal(p.settings.vercel, undefined, "nothing about the host was set");
+    });
+  });
+
+  test("PLA-170: no deploy setting and no key, the host answers ERROR after Publicar; the red card comes from GitHub and the watchdog asks Taller for the fix with no click", async () => {
+    await row("npm", { host: "none" }, async (w) => {
+      w.host.outcome = "ERROR";
+      await pedir(w);
+      await asiEs(w);
+      await meGusta(w);
+      await construir(w);
+      await aceptar(w);
+      await publicar(w);
+      const ficha = async () => (await w.read(`/api/company/projects/${w.slug}/ideas/${w.ideaKey}`)).json;
+      await w.until("the red deploy card on the ficha", async () => (await ficha()).built?.deploy?.state === "error", 4);
+      assert.ok(!["Released", "Done"].includes((await w.task(w.stepKey!))!.status), "a failed deploy is not «En producción»");
+      // The watchdog: two minutes of grace, then the fix step, made by Plania, under the initiative.
+      await w.until("the fix step, asked by the watchdog", async () => !!(await ficha()).built?.deploy?.fix_key, 6);
+      const fixKey = (await ficha()).built.deploy.fix_key as string;
+      const fix = (await w.task(fixKey))!;
+      assert.match(fix.scope ?? "", /Vercel: failure/, "the fix carries what the host said");
+      await w.until("Taller woken on the fix", async () => w.spawned.some((x) => x.role === "taller" && x.key === fixKey), 4);
+      assert.deepEqual(w.clicks.map((c) => c.what), [...DECISIONS], "no click after Publicar");
+      const vague = (await w.store.find("questions", { projectId: w.pid })).filter((q) => q.question.includes("algo de fuera")).map((q) => ({ question: q.question }));
+      assert.deepEqual(vague, [], "no «waits on something outside» card");
       assert.deepEqual(w.fakeErrors, []);
     });
   });

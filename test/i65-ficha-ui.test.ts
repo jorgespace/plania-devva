@@ -90,7 +90,7 @@ test("I65-2: more than sixteen steps are grouped, the most urgent state wins", (
 
 test("I65-2: the text says the stop, the state and the steps done", () => {
   assert.equal(geo.rioLabel(geo.rioOf(at("diseno", { state: "espera" }))), "Corriente: parada Diseño, te toca.");
-  assert.equal(geo.rioLabel(geo.rioOf(at("lista"))), "Corriente: parada Lista, te toca; la presa «Constrúyelo» espera tu sí; 12 pasos en el plan.");
+  assert.equal(geo.rioLabel(geo.rioOf(at("lista"))), "Corriente: parada Lista, te toca; espera tu «Constrúyelo»; 12 pasos en el plan.");
   const b = geo.rioOf(at("lista", { built: { steps: [step("Done", "hecho"), step("In progress", "construyendo")], published_at: null } }));
   assert.equal(geo.rioLabel(b), "Corriente: en construcción, alguien la trabaja; 1 de 2 pasos hechos.");
   const pub = geo.rioOf(at("lista", { built: { steps: [step("Released", "publicado")], published_at: "x" } }));

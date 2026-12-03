@@ -19,6 +19,7 @@ import type { Actor, Project } from "../db/schema.js";
 import { ask } from "../mcp/questions.js";
 import { writeTx, type Q } from "../mcp/tx.js";
 import { storeOf, readerOf } from "../store/port.js";
+import { gte } from "../store/types.js";
 import { lastReading, loadSettings, planView, roleOf, screenTz } from "./limits.js";
 import { asistenteAgent, enqueueWake, eventWakesEnabled } from "./events.js";
 import { projectGoal } from "./runner.js";
@@ -303,6 +304,8 @@ export type AsistenteTick = {
 };
 
 const WEEK_MS = 7 * 24 * HOUR;
+// PLA-197: after the owner dismissed a proposal («Descartar»), the PO's idle-ideas wake waits four weeks.
+export const DISMISS_QUIET_MS = 4 * WEEK_MS;
 
 // One Asistente run, queued in its home project, or null when it cannot run now: wakes off, no runner
 // agent, company paused, or a run already going. A queued run takes the new reason too.
@@ -376,7 +379,8 @@ export async function routineAccept(db: Db, now: Date): Promise<number> {
 const OPEN_FOR_PO = [ST.ready, ST.inProgress, ST.needsOwner];
 
 // A PO with a goal and nothing to do (no Ready, In progress or Needs owner ticket of its own, no run going)
-// is woken once a week at most to put 2-3 ideas in its project thread and ask the owner which one.
+// is woken once a week at most to put 2-3 ideas in its project thread and ask the owner which one; not at all for
+// four weeks after the owner dismissed one of its proposals (PLA-197).
 export async function idleProposals(db: Db, env: NodeJS.ProcessEnv, now: Date): Promise<number> {
   if (!eventWakesEnabled(env)) return 0;
   const r = readerOf(db);
@@ -390,6 +394,8 @@ export async function idleProposals(db: Db, env: NodeJS.ProcessEnv, now: Date): 
     if (work) continue;
     const recent = (await r.find("events", { projectId: p.id, type: "po.propose_queued" })).some((e) => e.createdAt.getTime() >= now.getTime() - WEEK_MS);
     if (recent) continue;
+    const dismissed = await r.get("events", { projectId: p.id, type: "proposal.dismissed", createdAt: gte(new Date(now.getTime() - DISMISS_QUIET_MS)) });
+    if (dismissed) continue;
     const queued = await writeTx(db, p, actorCtx("jobs.asistente.propose"), async (tx, emit) => {
       const out = await enqueueWake(tx, { agent: po, project: p, taskKey: null, reason: "idle with a goal: propose 2-3 ideas in the project thread and ask the owner to pick one", now, trigger: "cadence" });
       if (out.kind !== "queued") return false;

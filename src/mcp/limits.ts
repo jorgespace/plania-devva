@@ -39,6 +39,11 @@ export const TEXT_LIMITS: Record<string, number> = {
   rules: 20_000,
   adr_body: 100_000,
   markdown: 200_000,
+  // PLA-216 (guided test 4): finish's muestra.datos (the SQL that seeds fake rows for El Probador) is nested, and nested
+  // strings without an entry here were capped at 500, so a three-row sample (~700 characters) was refused although the
+  // tool schema allows 20000. frase keeps the schema's 160.
+  datos: 20_000,
+  frase: 160,
 };
 
 const DEFAULT_TEXT = 10_000;

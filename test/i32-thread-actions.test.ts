@@ -277,9 +277,18 @@ test("PLA-108: a PR that conflicts with sandbox is not merged; the delivery goes
   assert.match(body.hint, /volvió a Taller/);
   assert.equal(calls.some((a) => a[1] === "merge"), false, "nothing merged");
   assert.equal((await store.get("tasks", { key: t.key }))!.status, "Ready");
-  const [noteEvent] = await store.find("events", { type: "note", taskKey: t.key }, { orderBy: [{ column: "id", desc: true }], limit: 1 });
-  const note = noteEvent!.payload.text as string;
-  assert.match(note, /choca con la rama de trabajo/);
+  const latest = async (type: string) => (await store.find("events", { type, taskKey: t.key }, { orderBy: [{ column: "id", desc: true }], limit: 1 }))[0];
+  const noteEvent = (await latest("note"))!;
+  assert.match(noteEvent.payload.text as string, /choca con la rama de trabajo/);
+  // PLA-I82-27 (guided test 4): Plania wrote the note and the move, not the owner.
+  assert.equal((noteEvent.actor as { agent?: string }).agent, "plania");
+  const moved = await latest("task.status");
+  assert.equal((moved?.actor as { agent?: string } | undefined)?.agent, "plania");
+  // The delivery's card stays, closed with why it went back (as QA's returns are), not silently gone.
+  const m = (await messages()).find((x) => x.id === t.message)!;
+  assert.equal(m.action_state?.action, "cambios");
+  assert.equal(m.action_state?.result.conflict, true);
+  assert.equal(m.action_state?.result.by, "plania");
   const run = await runsOf(taller, t.key);
   assert.equal(run.length, 1, "one run for Taller");
   assert.match(run[0]!.reason ?? "", /Merge origin\/sandbox into the branch/);

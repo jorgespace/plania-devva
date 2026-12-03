@@ -27,6 +27,8 @@ const ENV = path.join(PRUEBA, ".env.local");
 const ORIGINAL = "# local values\nDATABASE_URL=postgres://a@127.0.0.1:5433/zig\n\nexport RESEND_API_KEY=\n# keep me\nNEXT_PUBLIC_SITE_URL=http://localhost:3000\n";
 let store: TestStore;
 let tracked = "";
+// PLA-I76-3: what `git check-ignore` answers (0 ignored, 1 not ignored, 128 no repo).
+let ignoreCode = 0;
 let gitCalls: { command: string; cwd: string }[] = [];
 
 const post = async (body: unknown, headers: Record<string, string> = { Cookie: `${SESSION_COOKIE}=${createSession()}` }) => {
@@ -58,6 +60,7 @@ before(async () => {
     env: { ...process.env, PLANIA_WORKTREES_ROOT: WT },
     exec: async (command, opts) => {
       gitCalls.push({ command, cwd: opts.cwd });
+      if (command.startsWith("git check-ignore")) return { code: ignoreCode, stdout: "", stderr: "" };
       return command.startsWith("git ls-files") ? { code: 0, stdout: tracked, stderr: "" } : { code: 0, stdout: "", stderr: "" };
     },
   });
@@ -71,6 +74,7 @@ after(async () => {
 beforeEach(() => {
   writeFileSync(ENV, ORIGINAL);
   tracked = "";
+  ignoreCode = 0;
   gitCalls = [];
 });
 
@@ -150,6 +154,18 @@ describe("POST /maquinas/llaves", () => {
     assert.equal(t.body.error, "ENV_FILE_TRACKED");
     assert.ok(!t.text.includes("would_be_committed_51"));
     assert.equal(readFileSync(ENV, "utf8"), ORIGINAL, "untouched");
+  });
+
+  test("PLA-I76-3: an untracked file git does not ignore is refused too; nothing written", async () => {
+    ignoreCode = 1;
+    const t = await post({ name: "RESEND_API_KEY", value: "would_be_added_77" });
+    assert.equal(t.status, 409);
+    assert.equal(t.body.error, "ENV_FILE_TRACKED");
+    assert.match(t.text, /gitignore/);
+    assert.ok(!t.text.includes("would_be_added_77"));
+    assert.equal(readFileSync(ENV, "utf8"), ORIGINAL, "untouched");
+    assert.ok(gitCalls.some((c) => /^git check-ignore -q -- '\.env\.local'$/.test(c.command)));
+    ignoreCode = 0;
   });
 
   test("the value is in no database row and no console line", async () => {

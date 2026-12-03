@@ -130,7 +130,7 @@ test("I35-1 #1: GET /api/company has plan, this_week, next and work per project 
   assert.equal(proposal.project, "mianovia");
   assert.equal(proposal.options.length, 3);
   assert.equal(proposal.options[0].recommended, true);
-  assert.deepEqual(proposal.actions, ["elegir", "responder"]);
+  assert.deepEqual(proposal.actions, ["elegir", "responder", "descartar"]); // PLA-197: Descartar
   assert.equal(proposal.state, null);
   const kickoff = c.decisions.find((d: Json) => d.kind === "action");
   assert.deepEqual([kickoff.title, kickoff.ref, kickoff.actions, kickoff.detail], ["Kickoff con la boutique", "MIA-I1-1", ["hecho", "aplazar"], "Llevar el borrador Campos y flujos"]);

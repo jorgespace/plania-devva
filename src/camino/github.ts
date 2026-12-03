@@ -5,7 +5,7 @@
 // branch, rulesets (a private repo on GitHub Free answers 403/404: the plan does not allow them), workflows and their
 // files, check names seen in the last 7 days per branch, recent runs, the last 200 non-merge commits, and the
 // account's repos for the pickers.
-import type { DiscoveryGithub, GhBranch, GhCheckSeen, GhCommit, GhFile, GhRuleset, GhRun, GhWorkflow } from "./types.js";
+import type { DiscoveryGithub, GhBranch, GhCheckSeen, GhCommit, GhFile, GhPrBase, GhPush, GhRuleset, GhRun, GhSecState, GhSecurity, GhWfHealth, GhWorkflow } from "./types.js";
 import type { HttpFetch } from "./providers.js";
 
 export type GhResponse = { status: number; headers: { get(name: string): string | null }; json(): Promise<unknown> };
@@ -90,7 +90,68 @@ type RepoJson = {
   allow_rebase_merge?: boolean;
   delete_branch_on_merge?: boolean;
   allow_update_branch?: boolean;
+  security_and_analysis?: { dependabot_security_updates?: { status?: string } } | null;
 };
+
+/** PLA-I78-12: how many days of runs Corridas reads (it was 7; the trend needs more). */
+export const RUNS_DAYS = 30;
+/** PLA-I78-1: how many recent PRs into each role branch are read for the checks they got. */
+export const PRS_PER_BASE = 10;
+
+type CheckRunJson = { name: string; app?: { slug?: string } | null; status?: string; conclusion?: string | null; completed_at: string | null; started_at: string | null };
+type StatusJson = { context: string; state?: string; updated_at: string };
+const runState = (c: CheckRunJson): "ok" | "bad" | "wait" => (c.status && c.status !== "completed" ? "wait" : c.conclusion === "success" || c.conclusion === "neutral" || c.conclusion === "skipped" ? "ok" : c.conclusion ? "bad" : "wait");
+const statusState = (s: StatusJson): "ok" | "bad" | "wait" => (s.state === "success" ? "ok" : s.state === "pending" ? "wait" : "bad");
+
+/** PLA-I78-3: one security endpoint read as on/off/unknown. GitHub answers 404 both when the setting is off and when the
+ * token may not see it, so a 404 counts as «off» only for a token with admin rights on the repo. */
+async function secRead(api: GhApi, path: string, admin: boolean, scopes: string[] | null): Promise<GhSecState & { paused?: boolean }> {
+  const noScope = scopes !== null && !scopes.includes("repo");
+  try {
+    const r = await api.call("GET", path);
+    if (r.status === 204) return { state: "on" };
+    if (r.status === 200) {
+      const d = (await r.json().catch(() => null)) as { enabled?: boolean; paused?: boolean } | null;
+      return d && typeof d.enabled === "boolean" ? { state: d.enabled ? "on" : "off", paused: !!d.paused } : { state: "unknown", reason: "error" };
+    }
+    if (r.status === 404 && admin && !noScope) return { state: "off" };
+    if (r.status === 404 || r.status === 403) return { state: "unknown", reason: noScope ? "no_scope" : !admin ? "no_admin" : "error" };
+    return { state: "unknown", reason: "error" };
+  } catch {
+    return { state: "unknown", reason: "error" };
+  }
+}
+
+/** PLA-I78-3/6: the repo's security settings and, when alerts are on, the open ones by severity. */
+export async function readSecurity(api: GhApi, repo: string, rj: { html_url: string; permissions?: { admin?: boolean }; security_and_analysis?: RepoJson["security_and_analysis"] }, scopes: string[] | null): Promise<GhSecurity> {
+  const R = `/repos/${enc(repo)}`;
+  const admin = !!rj.permissions?.admin;
+  const [alerts, fixesRaw] = await Promise.all([secRead(api, `${R}/vulnerability-alerts`, admin, scopes), secRead(api, `${R}/automated-security-fixes`, admin, scopes)]);
+  // The repo GET carries the same fact for admins; it settles a fixes read that failed.
+  const sa = rj.security_and_analysis?.dependabot_security_updates?.status;
+  const fixes = fixesRaw.state === "unknown" && (sa === "enabled" || sa === "disabled") ? { state: sa === "enabled" ? ("on" as const) : ("off" as const) } : fixesRaw;
+  let open: GhSecurity["open"] = null;
+  let open_reason: GhSecurity["open_reason"] = null;
+  if (alerts.state === "on") {
+    const counts = { critical: 0, high: 0, medium: 0, low: 0 };
+    let failed: GhSecurity["open_reason"] = null;
+    for (let page = 1; page <= 3; page++) {
+      const a = await getJson<{ security_advisory?: { severity?: string }; security_vulnerability?: { severity?: string } }[]>(api, `${R}/dependabot/alerts?state=open&per_page=100&page=${page}`);
+      if (!a.data) {
+        failed = a.status === 403 ? "no_scope" : "error";
+        break;
+      }
+      for (const x of a.data) {
+        const sev = (x.security_vulnerability?.severity ?? x.security_advisory?.severity ?? "low") as keyof typeof counts;
+        if (sev in counts) counts[sev]++;
+      }
+      if (a.data.length < 100) break;
+    }
+    if (failed) open_reason = failed;
+    else open = { ...counts, url: `${rj.html_url}/security/dependabot` };
+  } else open_reason = alerts.state === "off" ? "off" : alerts.reason === "no_scope" ? "no_scope" : "error";
+  return { alerts, fixes, open, open_reason };
+}
 
 /** PLA-I70-20: how many branches get ahead/behind (a branch with no count never offers «Borrar»); role branches first. */
 const COMPARE_MAX = 60;
@@ -117,7 +178,7 @@ export async function discoverGithub(api: GhApi, repo: string, roles: string[], 
     getJson<{ name: string; commit: { sha: string }; protected: boolean }[]>(api, `${R}/branches?per_page=100`),
     getJson<{ id: number; name: string; enforcement: string; target: string }[]>(api, `${R}/rulesets?per_page=100`),
     getJson<{ workflows: { id: number; name: string; path: string; state: string }[] }>(api, `${R}/actions/workflows?per_page=100`),
-    getJson<{ workflow_runs: any[] }>(api, `${R}/actions/runs?per_page=60&created=>=${new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10)}`),
+    getJson<{ workflow_runs: any[] }>(api, `${R}/actions/runs?per_page=100&created=>=${new Date(now.getTime() - RUNS_DAYS * 86_400_000).toISOString().slice(0, 10)}`),
     getJson<{ content: string; sha: string; path: string }>(api, `${R}/contents/.github/dependabot.yml?ref=${encodeURIComponent(def)}`),
     getJson<{ sha: string; parents: unknown[]; commit: { message: string; author: { date: string } | null } }[]>(api, `${R}/commits?sha=${encodeURIComponent(def)}&per_page=100&page=1`),
     getJson<{ sha: string; parents: unknown[]; commit: { message: string; author: { date: string } | null } }[]>(api, `${R}/commits?sha=${encodeURIComponent(def)}&per_page=100&page=2`),
@@ -143,7 +204,7 @@ export async function discoverGithub(api: GhApi, repo: string, roles: string[], 
     const full = await limited(
       4,
       rulesRes.data.map((r) => async () => {
-        const d = await getJson<{ id: number; name: string; enforcement: string; target: string; conditions?: { ref_name?: { include?: string[] } }; rules?: { type: string; parameters?: { required_status_checks?: { context: string }[] } }[] }>(api, `${R}/rulesets/${r.id}`);
+        const d = await getJson<{ id: number; name: string; enforcement: string; target: string; conditions?: { ref_name?: { include?: string[] } }; rules?: { type: string; parameters?: { required_status_checks?: { context: string }[]; required_approving_review_count?: number } }[]; bypass_actors?: unknown[] }>(api, `${R}/rulesets/${r.id}`);
         const x = d.data ?? { ...r };
         return {
           id: x.id,
@@ -153,6 +214,13 @@ export async function discoverGithub(api: GhApi, repo: string, roles: string[], 
           branches: (x.conditions?.ref_name?.include ?? []).map((s) => s.replace(/^refs\/heads\//, "")),
           required_checks: (x.rules ?? []).flatMap((ru) => ru.parameters?.required_status_checks?.map((c) => c.context) ?? []),
           plania: x.name.startsWith("plania-"),
+          ...(d.data
+            ? {
+                rule_types: (x.rules ?? []).map((ru) => ru.type),
+                bypass: Array.isArray(d.data.bypass_actors) ? d.data.bypass_actors.length : 0,
+                approvals: (x.rules ?? []).find((ru) => ru.type === "pull_request")?.parameters?.required_approving_review_count ?? null,
+              }
+            : {}),
         } satisfies GhRuleset;
       }),
     );
@@ -189,7 +257,22 @@ export async function discoverGithub(api: GhApi, repo: string, roles: string[], 
     attempt: r.run_attempt ?? 1,
     url: r.html_url,
     workflow_id: r.workflow_id ?? null,
+    pr: Array.isArray(r.pull_requests) && r.pull_requests[0]?.base?.ref ? { number: r.pull_requests[0].number, base: r.pull_requests[0].base.ref } : null,
+    failed_step: null,
   }));
+  // PLA-I78-12: the step that failed, for the most recent failures (one call each).
+  await limited(
+    4,
+    runs
+      .filter((x) => x.conclusion === "failure")
+      .slice(0, 8)
+      .map((x) => async () => {
+        const j = await getJson<{ jobs: { name: string; conclusion: string | null; steps?: { name: string; conclusion: string | null }[] }[] }>(api, `${R}/actions/runs/${x.id}/jobs?filter=latest&per_page=30`);
+        const job = j.data?.jobs.find((jj) => jj.conclusion === "failure");
+        const step = job?.steps?.find((st) => st.conclusion === "failure");
+        if (job) x.failed_step = { job: job.name, step: step?.name ?? "" };
+      }),
+  );
 
   // Check names seen in 7 days, per branch: the role branches' heads and the heads of recent runs.
   const heads = new Map<string, { branch: string; at: string }>();
@@ -213,8 +296,76 @@ export async function discoverGithub(api: GhApi, repo: string, roles: string[], 
       for (const s of st.data?.statuses ?? []) note(s.context, null, h.branch, s.updated_at ?? h.at);
     }),
   );
+  // PLA-I78-1: a check is requirable for branch B when it shows on PRs whose base is B, not on B's own commits (Vercel
+  // reports on main only after a merge). The last PRs into each role branch, with what their head commit got.
+  const roleBases = [...new Set([...roles, def])];
+  const pullsRes = await getJson<{ number: number; state: "open" | "closed"; created_at: string; merged_at: string | null; head: { sha: string; ref: string }; base: { ref: string }; user?: { login?: string } | null }[]>(api, `${R}/pulls?state=all&sort=created&direction=desc&per_page=100`);
+  const pulls = pullsRes.data ?? [];
+  const pr_checks: GhPrBase[] = await Promise.all(
+    roleBases.map(async (base) => {
+      const into = pulls.filter((x) => x.base.ref === base && (x.state === "open" || x.merged_at)).slice(0, PRS_PER_BASE);
+      const prs = await limited(
+        4,
+        into.map((x) => async () => {
+          const [cr, st] = await Promise.all([
+            getJson<{ check_runs: CheckRunJson[] }>(api, `${R}/commits/${x.head.sha}/check-runs?per_page=100`),
+            getJson<{ statuses: StatusJson[] }>(api, `${R}/commits/${x.head.sha}/status`),
+          ]);
+          const got: Record<string, "ok" | "bad" | "wait"> = {};
+          for (const c of cr.data?.check_runs ?? []) {
+            got[c.name] = runState(c);
+            note(c.name, c.app?.slug ?? null, `pr:${base}`, c.completed_at ?? c.started_at ?? x.created_at);
+          }
+          for (const s of st.data?.statuses ?? []) {
+            got[s.context] = statusState(s);
+            note(s.context, null, `pr:${base}`, s.updated_at ?? x.created_at);
+          }
+          return { number: x.number, head: x.head.ref, state: x.state, created_at: x.created_at, merged_at: x.merged_at, checks: got, author: x.user?.login ?? null };
+        }),
+      );
+      return { base, prs };
+    }),
+  );
+  // PLA-I78-2: pushes made straight to a role branch (not a PR merge) in 30 days: a new rule would refuse them.
+  const monthAgo = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  const direct_pushes: Record<string, GhPush[]> = {};
+  await Promise.all(
+    roleBases.map(async (b) => {
+      const a = await getJson<{ timestamp: string; activity_type: string; after: string; actor?: { login?: string } | null }[]>(api, `${R}/activity?ref=${encodeURIComponent(`refs/heads/${b}`)}&activity_type=push&per_page=30`);
+      if (a.data) direct_pushes[b] = a.data.filter((x) => x.activity_type === "push" && x.timestamp >= monthAgo).map((x) => ({ at: x.timestamp, actor: x.actor?.login ?? null, sha: x.after }));
+    }),
+  );
+  // PLA-I78-7: what the repo itself tracks at its root (lockfiles), not what the local folder has.
+  const rootRes = await getJson<{ name: string; type: string }[]>(api, `${R}/contents/?ref=${encodeURIComponent(def)}`);
+  const root_files = rootRes.data ? rootRes.data.filter((x) => x.type === "file").map((x) => x.name) : null;
+  // PLA-I78-9: each workflow's runs over 90 days, and whether any ever passed.
+  const wf_health: Record<string, GhWfHealth> = {};
+  await limited(
+    4,
+    workflows.slice(0, 12).map((wf) => async () => {
+      const [all, good] = await Promise.all([
+        getJson<{ total_count: number; workflow_runs: any[] }>(api, `${R}/actions/workflows/${wf.id}/runs?per_page=30`),
+        getJson<{ total_count: number }>(api, `${R}/actions/workflows/${wf.id}/runs?status=success&per_page=1`),
+      ]);
+      if (!all.data) return;
+      const list = all.data.workflow_runs ?? [];
+      const l = list[0];
+      wf_health[String(wf.id)] = {
+        total: all.data.total_count ?? list.length,
+        success: good.data?.total_count ?? list.filter((x) => x.conclusion === "success").length,
+        last: l ? { conclusion: l.conclusion ?? null, at: l.updated_at ?? l.created_at, event: l.event, url: l.html_url } : null,
+        recent: list.slice(0, 30).map((x) => ({ conclusion: x.conclusion ?? null, at: x.created_at })),
+      };
+    }),
+  );
+  const security = await readSecurity(api, repo, rj, token.scopes);
+
   const weekAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
-  const checks = [...seen.values()].filter((c) => c.last_at >= weekAgo).sort((a, b) => a.name.localeCompare(b.name));
+  // A check seen on a PR into a role branch stays listed whatever its age; one seen only on heads, for 7 days.
+  const checks = [...seen.values()]
+    .filter((c) => c.last_at >= weekAgo || c.branches.some((b) => b.startsWith("pr:")))
+    .map((c) => ({ ...c, branches: c.branches.filter((b) => !b.startsWith("pr:")) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   const commits: GhCommit[] = [...(c1.data ?? []), ...(c2.data ?? [])]
     .filter((c) => (c.parents?.length ?? 0) <= 1)
@@ -246,5 +397,11 @@ export async function discoverGithub(api: GhApi, repo: string, roles: string[], 
     runs,
     commits,
     repos,
+    pr_checks,
+    direct_pushes,
+    security,
+    root_files,
+    wf_health,
+    runs_days: RUNS_DAYS,
   };
 }

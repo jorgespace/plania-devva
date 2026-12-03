@@ -1,9 +1,11 @@
 // PLA-I62-7: a project's PRs details (board C4), from the ficha read (GET /company/projects/:slug/ficha): the list and
 // the open one beside it (Rama, Fusionado, Ver la entrega, Ver el paso, GitHub). PLA-135: the Docs detail left with
 // Archivo; a doc opens in the reader (docs-proyecto.tsx).
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, type Decision, type OrgFicha, type OrgProject } from "@/lib/api";
+import { cosasOf } from "@/lib/cosas";
 import { deliveryFor } from "@/lib/etapas";
 import { Key, Label, ReadError, You } from "./parts";
 import { LOCALE } from "@/lib/locale";
@@ -13,8 +15,16 @@ import { LISTAS_WORDS } from "@/lib/listas-words";
 const dayOf = (iso: string | null) => (iso ? new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short" }).format(new Date(iso)).replace(".", "") : "");
 
 /** all: every doc and PR (PLA-I64-6), so the one opened is the one clicked even past the first 30 docs or 20 PRs. */
-export function useFicha(slug: string, all = false) {
-  return useQuery({ queryKey: ["company-ficha", slug, all ? "todo" : "rows"], queryFn: () => api.companyFicha(slug, all), staleTime: 15_000 });
+export function useFicha(slug: string | null, all = false) {
+  return useQuery({ queryKey: ["company-ficha", slug, all ? "todo" : "rows"], queryFn: () => api.companyFicha(slug!, all), staleTime: 15_000, enabled: slug !== null });
+}
+
+/** PLA-204: how many things a project has open, counted as the list and the Panel count them (the same read and the
+ *  same rule, lib/cosas.ts), for the bar's number beside «Todo». Tickets are not things: an initiative is one thing
+ *  whatever its steps. No project (the page before one is open): undefined, and no request. */
+export function useAbiertas(p: OrgProject | null, decisions: Decision[], companyPaused: boolean): number | undefined {
+  const f = useFicha(p?.slug ?? null);
+  return useMemo(() => (p ? cosasOf({ p, decisions, ficha: f.data ?? null, companyPaused }).abiertas : undefined), [p, decisions, f.data, companyPaused]);
 }
 
 export const Prs = ({ p, decisions, open, links }: { p: OrgProject; decisions: Decision[]; open: number | null; links: { pr: (n: number) => string; paso: (key: string) => string; entrega: (d: Decision) => string } }) => {

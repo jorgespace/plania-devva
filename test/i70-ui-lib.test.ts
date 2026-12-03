@@ -40,7 +40,8 @@ test("I9: the review says each changed environment field in plain words", () => 
   const lines = ent.envChanges([e], [next], "es");
   assert.deepEqual(lines, [
     "Producción: la revisión del SQL pasa de sí a no",
-    "Producción: la copia antes de migrar pasa de La del servicio (rama o punto en el tiempo) a Ninguna",
+    // PLA-I79-9: a new production copies itself on this Mac before migrating.
+    "Producción: la copia antes de migrar pasa de La del servicio y una copia en esta Mac antes de publicar migraciones a Ninguna",
     "Producción: no publicar viernes tarde pasa de no a sí",
   ]);
   assert.ok(lines.every((l) => !/vercel|neon|paso →|build/i.test(l)));

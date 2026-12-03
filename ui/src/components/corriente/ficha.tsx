@@ -12,7 +12,8 @@ import { createContext, useContext, useEffect, useRef, useState, type CSSPropert
 import { useQuery } from "@tanstack/react-query";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
+import { Mando, mandoRowProps } from "./mando";
 import { api, type Decision, type IdeaAnswerInput, type IdeaBuilt, type IdeaDetail, type IdeaNote, type IdeaStop, type OrgProject, type PedidoStop, type PedidoTrailItem } from "@/lib/api";
 import { cardActs, deliveryFor, etapaWord, type CardAct } from "@/lib/etapas";
 import { acceptWords } from "@/lib/evidencia";
@@ -31,6 +32,7 @@ import { LOCALE } from "@/lib/locale";
 import { FICHA_WORDS } from "@/lib/ficha-words";
 import { ideaName } from "@/lib/nombre";
 import { stopBar } from "@/lib/ficha";
+import { CONSTRUIR_WORDS, buildFacts } from "@/lib/construir";
 import { CRONO_WORDS, cronoView, type CronoBar, type Cronometro as CronoData } from "@/lib/cronometro";
 import { informeView, type RunReport } from "@/lib/informe";
 import { words } from "@/lib/i18n";
@@ -209,7 +211,7 @@ const Empty = ({ title, line, children }: { title: string; line: string; childre
 );
 const eb = (s: IdeaStop, now: number, timeZone?: string, extra?: string) => [selName(s.stop), s.by ? say().delivered(whoName(s.by)) : null, s.at ? dayHm(s.at, now, timeZone) : null, extra].filter(Boolean).join(" · ");
 
-const PlanSteps = ({ titles, chans, links, keys }: { titles: string[]; chans?: Chan[]; links?: FichaLinks; keys?: string[] }) => {
+const PlanSteps = ({ titles, chans, links, keys, mando }: { titles: string[]; chans?: Chan[]; links?: FichaLinks; keys?: string[]; mando?: (key: string, title: string) => ReactNode }) => {
   // Three per column up to four columns; more steps add rows (the panel scrolls inside).
   const w = say();
   const cols = Math.min(4, Math.max(1, Math.ceil(titles.length / 3)));
@@ -228,7 +230,7 @@ const PlanSteps = ({ titles, chans, links, keys }: { titles: string[]; chans?: C
           </>
         );
         return (
-          <li key={k} className={cls}>
+          <li key={k} className={mando && keys ? `${cls} con-mando`.trim() : cls} {...mandoRowProps(mando && keys ? keys[k]! : null)}>
             {links && keys ? (
               <Link to={links.paso(keys[k]!)} className="cor-ficha-paso" data-control="ficha-paso">
                 {inner}
@@ -236,6 +238,7 @@ const PlanSteps = ({ titles, chans, links, keys }: { titles: string[]; chans?: C
             ) : (
               <span className="cor-ficha-paso">{inner}</span>
             )}
+            {mando && keys && mando(keys[k]!, t)}
           </li>
         );
       })}
@@ -354,7 +357,7 @@ const Delivery = ({ d, m, ui, set, links, now, timeZone, acts, slug }: { d: Idea
       <>
         <Eyebrow links={links}>{[`${selName("construccion")} · ${b.key}`, w.builtDone(b.done, b.total), open.length ? w.prsOpen(open.join(", "), open.length) : null, merged ? w.prsMerged(merged) : null].filter(Boolean).join(" · ")}</Eyebrow>
         {b.steps.length ? (
-          <PlanSteps titles={b.steps.map((s) => s.title)} keys={b.steps.map((s) => s.key)} chans={b.steps.map((s) => (b.published_at ? "fin" : s.status === "Done" || s.status === "Merged" || s.status === "Released" ? "done" : s.etapa === "te_toca" ? "you" : s.etapa && ["construyendo", "en_qa", "en_revision", "devuelto"].includes(s.etapa) ? "live" : "todo"))} links={links} />
+          <PlanSteps titles={b.steps.map((s) => s.title)} keys={b.steps.map((s) => s.key)} chans={b.steps.map((s) => (b.published_at ? "fin" : s.status === "Done" || s.status === "Merged" || s.status === "Released" ? "done" : s.etapa === "te_toca" ? "you" : s.etapa && ["construyendo", "en_qa", "en_revision", "devuelto"].includes(s.etapa) ? "live" : "todo"))} links={links} mando={(key, title) => <Mando slug={slug} k={key} title={title} href={links.paso(key)} acts={acts} />} />
         ) : (
           <p className="cor-text">{w.noSteps}</p>
         )}
@@ -787,12 +790,12 @@ const Nota = ({ d, ui, set, acts, slug }: { d: IdeaDetail; ui: Ui; set: (p: Part
 
 // ---- «Ahora»: one sentence and one white button
 
-type Tone = "you" | "live" | "calm";
+type Tone = "you" | "live" | "calm" | "bad" | "done";
 /** PLA-62: the lever the thing's row in the list offered (Pasar a Lista, Hacer primero, Detener, Reenviar): the ficha's
  *  bar carries it too, before its own buttons, so opening a thing never loses what the row could do. */
 export const FichaExtra = createContext<ReactNode>(null);
 
-const Bar = ({ tone, label, children, side }: { tone: Tone; label: string; children: ReactNode; side?: ReactNode }) => {
+export const Bar = ({ tone, label, children, side }: { tone: Tone; label: string; children: ReactNode; side?: ReactNode }) => {
   const extra = useContext(FichaExtra);
   return (
     <div className={`cor-ficha-ahora ${tone}`} data-ahora={tone} role="region" aria-label={say().now(label)}>
@@ -947,9 +950,33 @@ const Ahora = ({ p, d, m, ui, set, acts, decisions, links }: { p: OrgProject; d:
           {w.ordered} <span>{w.passingLine}</span>
         </Bar>
       );
+    // PLA-I82-12 (guided test 4): before «Constrúyelo», the size, whether it migrates the database, and what the PO
+    // decided for him (each one changeable on Entendido).
+    const facts = buildFacts(d);
+    const cw = words(CONSTRUIR_WORDS);
     return (
       <Bar tone="you" label={w.yourTurn} side={<Btn kind="primary" disabled={busy("construir")} onClick={() => acts.pedido(p.slug, k, "construir")} data-control="ficha-construir">{w.buildIt}</Btn>}>
         {w.needsBuild} <span>{w.needsBuildLine}</span>
+        {(facts.size || facts.migration !== null) && (
+          <span className="cor-build-facts" data-construir-migracion={facts.migration === null ? "" : String(facts.migration)}>
+            {[facts.size, facts.migration === null ? null : facts.migration ? cw.migration : cw.noMigration].filter(Boolean).join(" · ")}
+          </span>
+        )}
+        {facts.assumed.length > 0 && (
+          <span className="cor-build-assumed" data-construir-asumidas={facts.assumed.length}>
+            <span>{cw.assumedHead(facts.assumed.length)}</span>
+            {facts.assumed.map((a) => (
+              <span key={a.n} className="cor-build-assumed-row">
+                <span className="cor-ellipsis" title={a.line}>
+                  {a.line}
+                </span>
+                <button type="button" className="cor-inline" aria-label={cw.changeAria(a.question)} onClick={() => set({ sel: "entendido" })} data-control="ficha-cambiar-decision">
+                  {cw.change}
+                </button>
+              </span>
+            ))}
+          </span>
+        )}
         {buildWarning(revision, Date.now()) && (
           <span className="cor-build-warn" role="note" data-aviso-revision>
             {buildWarning(revision, Date.now())}
@@ -1125,6 +1152,7 @@ export const Ficha = ({ p, k, now, timeZone, acts, decisions, links, onClose, ex
   const w = say();
   const q = useQuery({ queryKey: ["idea", p.slug, k], queryFn: () => api.idea(p.slug, k), refetchInterval: 15_000 });
   const d = q.data;
+  const here = useLocation();
   const [state, setUi] = useState<Ui | null>(null);
   // The first read decides where it opens; from then on the owner's clicks do.
   const ui = state ?? (d ? initialUi(d) : null);
@@ -1191,6 +1219,7 @@ export const Ficha = ({ p, k, now, timeZone, acts, decisions, links, onClose, ex
             {ideaName(d.summary || d.title) || d.title}
           </h2>
         </div>
+        <Mando slug={p.slug} k={d.built?.key ?? d.key} title={ideaName(d.summary || d.title) || d.title} href={`${here.pathname}${here.search}`} acts={acts} trigger="label" />
         <Btn kind="quiet" small aria-pressed={ui.sub === "recorrido"} onClick={() => set({ sub: ui.sub === "recorrido" ? "entrega" : "recorrido" })} data-control="ficha-recorrido">
           {w.trail}
         </Btn>

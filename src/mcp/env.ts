@@ -1,3 +1,4 @@
+import { knownSecrets, patternHits } from "../lib/scan/delivery.js";
 import type { Db } from "../db/client.js";
 import type { DeploySource, envStates } from "../db/schema.js";
 import { readerOf, uowOf } from "../store/port.js";
@@ -43,6 +44,9 @@ const RANDOM_LIKE = /^[A-Za-z0-9+/=_-]{20,}$/;
 export function looksLikeSecret(flag: string, value: FlagValue): boolean {
   if (typeof value !== "string") return SECRET_NAME.test(flag) && typeof value !== "boolean";
   if (SECRET_PREFIX.test(value)) return true;
+  // PLA-I76-5: a password in a URL, a private key, or any token shape the delivery scanner knows.
+  if (patternHits(value).length) return true;
+  if (knownSecrets(process.env).some((k) => value.includes(k))) return true;
   if (value.length >= 20 && RANDOM_LIKE.test(value) && !/^[a-z][a-z0-9_-]*$/.test(value)) return true;
   return SECRET_NAME.test(flag) && value.length > 12;
 }

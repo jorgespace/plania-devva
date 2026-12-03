@@ -4,9 +4,8 @@
 // otras N»). A row opens today's view of the thing (the idea, the initiative, the step) and comes back here.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
-import { useQuery } from "@tanstack/react-query";
-import { api, type Decision, type OrgProject, type Pulso } from "@/lib/api";
-import { cosasOf, grupoName, tipoName, type Cosa, type Cosas, type Frase, type Grupo, type Hecha } from "@/lib/cosas";
+import type { Decision, OrgProject } from "@/lib/api";
+import { cosasOf, grupoName, tipoName, type Cosa, type Cosas, type Grupo, type Hecha } from "@/lib/cosas";
 import { cuentaAria, cuentasOf, filtrar, tokensLabel, tokensTitle, type Filtro } from "@/lib/fila";
 import { Hilo, HiloHead } from "./hilo";
 import { ladoFits } from "./lado";
@@ -16,8 +15,9 @@ import { LOCALE } from "@/lib/locale";
 import { getLanguage, words, type Language } from "@/lib/i18n";
 import { TODO_WORDS } from "@/lib/todo-words";
 import { TramosBoton, TramosHoja } from "./tramos";
+import { Elegir, mandoRowProps } from "./mando";
+import { pick as pickKeys, rangeOf } from "@/lib/mando";
 import { tramoWords } from "@/lib/tramo";
-import { pulsoLabel, reanudarLine, pulsoLine, reanudarLabel, type MetaLine } from "@/lib/barra";
 
 export type TodoLinks = {
   /** Where a row opens (today's view of the thing). */
@@ -94,7 +94,10 @@ export type Lado = { open: string | null; onPaso: (key: string) => void };
 /** PLA-I3-7: an initiative's steps on a phone: one control on its card, and the sheet it opens. */
 type Tramos = { open: string | null; onOpen: (key: string) => void };
 
-const Row = ({ c, links, act, lado, tramos }: { c: Cosa; links: TodoLinks; act?: ReactNode; lado?: Lado; tramos?: Tramos }) => {
+/** PLA-I80-2: a row that can be chosen for the bar: whether it is, and how a click or «x» changes that. */
+type Pick = { on: boolean; onPick: (range: boolean) => void };
+
+const Row = ({ c, links, act, mando, pick, lado, tramos }: { c: Cosa; links: TodoLinks; act?: ReactNode; mando?: ReactNode; pick?: Pick; lado?: Lado; tramos?: Tramos }) => {
   const toca = c.grupo === "toca";
   const navigate = useNavigate();
   const paso = links.paso;
@@ -103,11 +106,12 @@ const Row = ({ c, links, act, lado, tramos }: { c: Cosa; links: TodoLinks; act?:
   // PLA-I3-7: drawn only at 639 px and under (corriente.css), where it takes the thread's place.
   const control = !!paso && !!tramos && c.tipo === "iniciativa" && c.hilo.tramos.length > 0;
   return (
-    <li className={cls("cor-cosa", toca && "you", c.grupo === "mueve" && "liv")} data-cosa={c.key} data-grupo={c.grupo}>
+    <li className={cls("cor-cosa", toca && "you", c.grupo === "mueve" && "liv", pick?.on && "elegida")} data-cosa={c.key} data-grupo={c.grupo} {...mandoRowProps(mando ? c.key : null, pick ? () => pick.onPick(false) : undefined)}>
+      {pick && <Elegir k={c.key} title={c.title} on={pick.on} onPick={pick.onPick} />}
       <Link to={links.open(c)} className="cor-cosa-nm" data-control="abrir-cosa">
         <span className="cor-cosa-ids">
           <Label tone={toca ? "amber" : undefined}>{tipoName(c.tipo)}</Label>
-          {c.tipo !== "publicar" && c.tipo !== "decision" && c.tipo !== "jugada" && <span className="cor-key">{c.key}</span>}
+          {c.tipo !== "publicar" && c.tipo !== "decision" && c.tipo !== "leccion" && c.tipo !== "jugada" && <span className="cor-key">{c.key}</span>}
         </span>
         <b className="cor-cosa-t" title={c.full ?? c.title}>
           {c.title}
@@ -122,8 +126,20 @@ const Row = ({ c, links, act, lado, tramos }: { c: Cosa; links: TodoLinks; act?:
           <span className="cor-cosa-espera" title={c.espera}>
             {c.espera}
           </span>
+          {c.trabaja && (
+            <span className="cor-cosa-trabaja" data-trabaja>
+              {c.trabaja}
+            </span>
+          )}
         </span>
-        {act}
+        {mando ? (
+          <span className="cor-cosa-acts">
+            {act}
+            {mando}
+          </span>
+        ) : (
+          act
+        )}
       </div>
     </li>
   );
@@ -179,6 +195,8 @@ export const TodoList = ({
   timeZone,
   companyPaused,
   actOf,
+  mandoOf,
+  barra,
   plan,
   lado,
 }: {
@@ -188,6 +206,10 @@ export const TodoList = ({
   timeZone?: string;
   companyPaused: boolean;
   actOf?: (c: Cosa) => ReactNode;
+  /** PLA-I80-1: El mando on a row (null: none for this kind of row). */
+  mandoOf?: (c: Cosa) => ReactNode;
+  /** PLA-I80-2: the bar for the chosen rows (rows with El mando can be chosen); keep(keys) leaves only those chosen. */
+  barra?: (chosen: Cosa[], clear: () => void, keep: (keys: string[]) => void) => ReactNode;
   lado?: Lado;
   /** PLA-I64-5: the empty project's «Arma el plan» (null: not offered, e.g. a plan is already asked for). */
   plan?: ReactNode;
@@ -201,6 +223,27 @@ export const TodoList = ({
   const tramos = { open: tramosDe, onOpen: setTramosDe };
   const hojaDe = tramosDe ? (cosas.grupos.flatMap((g) => g.cosas).find((c) => c.key === tramosDe) ?? null) : null;
   const vista = filtrar(cosas, filtro);
+  // PLA-I80-2: the chosen rows (by key), and the last one clicked for shift+click. A chosen row that left the list
+  // (discarded, done) is dropped from the bar.
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const anchor = useRef<string | null>(null);
+  const elegibles = barra && mandoOf ? cosas.grupos.flatMap((g) => g.cosas).filter((c) => mandoOf(c) !== null) : [];
+  const order = elegibles.map((c) => c.key);
+  const chosenCosas = elegibles.filter((c) => chosen.has(c.key));
+  const pickOf = (c: Cosa): Pick | undefined =>
+    barra && order.includes(c.key)
+      ? {
+          on: chosen.has(c.key),
+          onPick: (range) => {
+            setChosen((s) => pickKeys(s, range ? rangeOf(order, anchor.current, c.key) : [c.key], range));
+            anchor.current = c.key;
+          },
+        }
+      : undefined;
+  const clear = () => {
+    setChosen(new Set());
+    anchor.current = null;
+  };
   const abiertos: ReadonlySet<Grupo> = filtro === "todo" ? open : new Set<Grupo>([filtro]);
   const paused = companyPaused || p.paused;
   // The room the list has (its scroll box), read on every resize.
@@ -278,7 +321,7 @@ export const TodoList = ({
       </div>
     );
   return (
-    <div className="cor-todo-list" ref={ref} data-todo={p.slug} data-abiertas={cosas.abiertas}>
+    <div className={cls("cor-todo-list", order.length > 0 && "elegir")} ref={ref} data-todo={p.slug} data-abiertas={cosas.abiertas}>
       <div className="cor-cosa-head" aria-hidden>
         <span className="cor-label">{w.eachThing}</span>
         <HiloHead />
@@ -303,7 +346,7 @@ export const TodoList = ({
             {k > 0 && (
               <ul>
                 {g.cosas.slice(0, k).map((c) => (
-                  <Row key={c.key} c={c} links={links} act={actOf?.(c)} lado={lado} tramos={tramos} />
+                  <Row key={c.key} c={c} links={links} act={actOf?.(c)} mando={mandoOf?.(c)} pick={pickOf(c)} lado={lado} tramos={tramos} />
                 ))}
               </ul>
             )}
@@ -351,6 +394,7 @@ export const TodoList = ({
         </section>
       )}
       {hojaDe && links.paso && <TramosHoja c={hojaDe} paso={links.paso} onClose={() => setTramosDe(null)} />}
+      {barra?.(chosenCosas, clear, (keys) => setChosen(new Set(keys)))}
     </div>
   );
 };
@@ -363,6 +407,8 @@ export const Todo = ({
   timeZone,
   companyPaused,
   actOf,
+  mandoOf,
+  barra,
   top,
   bottom,
   plan,
@@ -375,6 +421,8 @@ export const Todo = ({
   timeZone?: string;
   companyPaused: boolean;
   actOf?: (c: Cosa, cosas: Cosas) => ReactNode;
+  mandoOf?: (c: Cosa) => ReactNode;
+  barra?: (chosen: Cosa[], clear: () => void, keep: (keys: string[]) => void) => ReactNode;
   top?: (cosas: Cosas) => ReactNode;
   bottom?: (cosas: Cosas) => ReactNode;
   plan?: ReactNode;
@@ -395,7 +443,7 @@ export const Todo = ({
               <ReadError what={w.readWhat} onRetry={() => void f.refetch()} />
             </div>
           ) : null}
-          {f.isLoading ? <div className="cor-skel" role="status" style={{ height: 320, margin: "8px 0" }} aria-busy="true" aria-label={w.reading} /> : <TodoList p={p} cosas={cosas} links={links} timeZone={timeZone} companyPaused={companyPaused} actOf={actOf ? (c) => actOf(c, cosas) : undefined} plan={plan} lado={lado} />}
+          {f.isLoading ? <div className="cor-skel" role="status" style={{ height: 320, margin: "8px 0" }} aria-busy="true" aria-label={w.reading} /> : <TodoList p={p} cosas={cosas} links={links} timeZone={timeZone} companyPaused={companyPaused} actOf={actOf ? (c) => actOf(c, cosas) : undefined} mandoOf={mandoOf} barra={barra} plan={plan} lado={lado} />}
         </div>
         {panel?.(cosas)}
       </div>
@@ -404,92 +452,15 @@ export const Todo = ({
   );
 };
 
-// ---- PLA-I64-3: the sentence and the pulse (board A1, A2). PLA-I3-2: the meta line sits above the sentence, the
-// sentence takes the page's title size, Reanudar sits under it while the project is paused, and the pulse's count is
-// a figure beside the bars.
+// The owner asked for the pulse (steps done in 14 days) to go: the head holds only the nudge.
 
-export const FraseView = ({ f }: { f: Frase }) => (
-  <div className="cor-frase" data-frase>
-    <h2 className="cor-frase-h cor-h1">
-      <span>{f.mueve}</span>
-      {f.toca && (
-        <span className="amber" data-frase-toca>
-          {f.toca}
-        </span>
-      )}
-      {f.sub && <span className="sub">{f.sub}</span>}
-    </h2>
-    {/* PLA-I3-2: paused, the same line sits beside Reanudar; it is not said twice. */}
-    {f.falta !== reanudarLine() && <p className="cor-frase-falta">{f.falta}</p>}
-  </div>
-);
-
-const shortDay = (iso: string) => new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${iso}T12:00:00Z`)).replace(".", "").toUpperCase();
-
-/** Steps done per day, the last 14 days; today lit. Read-only; the numbers are said in words for screen readers. */
-export const PulsoView = ({ pulso }: { pulso: Pulso | null }) => {
-  const w = words(TODO_WORDS);
-  if (!pulso) return <div className="cor-pulso" aria-hidden />;
-  const max = Math.max(1, ...pulso.days.map((d) => d.n));
-  const first = pulso.days[0]?.day;
-  return (
-    <figure className="cor-pulso" data-pulso={pulso.total}>
-      <figcaption className="cor-pulso-n">
-        <b className="cor-figure">{pulso.total}</b>
-        <span className="cor-label">{pulsoLabel(pulso.days.length)}</span>
-      </figcaption>
-      <div className="cor-pulso-chart">
-        <div className="cor-pulso-bars" role="img" aria-label={w.pulseAria(pulso.days.map((d) => `${shortDay(d.day)} ${d.n}`).join(", "))}>
-          {pulso.days.map((d, i) => (
-            <i key={d.day} className={cls(d.n === 0 && "z", i === pulso.days.length - 1 && "hoy")} style={{ height: d.n === 0 ? 2 : Math.max(4, Math.round((d.n / max) * 44)) }} />
-          ))}
-        </div>
-        <div className="cor-pulso-ends" aria-hidden>
-          <span>{first ? shortDay(first) : ""}</span>
-          <span>{w.today}</span>
-        </div>
-      </div>
-      {/* PLA-I3-7: a phone shows this line instead of the figure and the bars. */}
-      <p className="cor-pulso-line" data-pulso-line>
-        {pulsoLine(pulso.total, pulso.days.length)}
-      </p>
-    </figure>
-  );
-};
-
-export const usePulso = (slug: string) => useQuery({ queryKey: ["pulso", slug], queryFn: () => api.pulso(slug), staleTime: 60_000, refetchInterval: 120_000, retry: 1 });
-
-/** The meta line above the sentence: «Meta · Sin meta todavía · Fijar meta». */
-export const MetaView = ({ m, href }: { m: MetaLine; href: string }) => (
-  <div className="cor-pmeta" data-pmeta>
-    <span className="cor-label">Meta</span>
-    <span className="cor-pmeta-tx">{m.text}</span>
-    <Link to={href} className="cor-btn link" data-control="fijar">
-      {m.link}
-    </Link>
-  </div>
-);
-
-/** PLA-I3-2: the paused project's one white button, under its sentence. */
-export const ReanudarView = ({ title, href }: { title: string; href: string }) => (
-  <div className="cor-reanudar" data-reanudar>
-    <Link className="cor-btn primary" to={href} data-control="reanudar">
-      {reanudarLabel(title)}
-    </Link>
-    <span className="cor-text">{reanudarLine()}</span>
-  </div>
-);
-
-export const Cabeza = ({ f, slug, nudge, meta, reanudar }: { f: Frase; slug: string; nudge?: ReactNode; meta?: { m: MetaLine; href: string }; reanudar?: { title: string; href: string } }) => {
-  const q = usePulso(slug);
+// PLA-I77-6: no Reanudar here; the project bar resumes a paused project.
+export const Cabeza = ({ nudge }: { slug: string; nudge?: ReactNode }) => {
   return (
     <div className="cor-cabeza" data-cabeza>
       <div className="cor-cabeza-l">
-        {meta && <MetaView m={meta.m} href={meta.href} />}
-        <FraseView f={f} />
-        {reanudar ? <ReanudarView title={reanudar.title} href={reanudar.href} /> : nudge && <div className="cor-nudge">{nudge}</div>}
+        {nudge && <div className="cor-nudge">{nudge}</div>}
       </div>
-      <PulsoView pulso={q.data ?? null} />
     </div>
   );
 };

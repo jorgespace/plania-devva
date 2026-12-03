@@ -131,7 +131,8 @@ test("I52-4 helpers: what a frame shows, where the viewer opens, the state line 
   assert.deepEqual(pb.frameOf(apa, "desktop", "despues"), { kind: "none", why: "pidió entrar otra vez" });
   assert.equal(pb.frameOf(apa, "phone", "antes").kind, "none");
   assert.equal(pb.frameOf(enc, "desktop", "despues").ratio, 1.6);
-  assert.equal(pb.firstVista(PROB), "sucursales", "a new screen first");
+  assert.equal(pb.firstVista(PROB), "apagada", "PLA-I82-30: a photo that did not come out first");
+  assert.equal(pb.firstVista({ ...PROB, vistas: PROB.vistas.slice(0, 2) }), "sucursales", "then a new screen");
   // PLA-76: a crashed después says so as the heading and opens first.
   const roto = { ...apa, key: "roto", kind: "error", desktop: { ...apa.desktop, despues: side(null, { error: "/panel muestra un error: Runtime Error: x" }) } };
   assert.deepEqual(pb.frameOf(roto, "desktop", "despues"), { kind: "none", why: "/panel muestra un error: Runtime Error: x", error: true });
@@ -149,6 +150,34 @@ test("I52-4 helpers: what a frame shows, where the viewer opens, the state line 
   assert.equal(pb.tomandoLine({ ...PROB, state: { ...PROB.state, state: "tomando" } }, "Aparecen aquí en cuanto estén."), "Aparecen aquí en cuanto estén.");
   assert.match(pb.siAceptas(null, "MIA-28")[0], /^Pasa a tu copia de prueba; lo publicado no cambia\. A producción solo llega cuando tú lances\./);
   assert.equal(pb.siAceptas(null, "MIA-28")[1], "Si no: MIA-28 espera a esta.");
+});
+
+test("PLA-I82-30: a photo that did not come out shows first, with «Volver a tomar las fotos» beside it", async () => {
+  const ok = (id: string) => ({ antes: side(still(`${id}-a`)), despues: side(still(`${id}-d`)), diff: null });
+  // Guided test 4: the desktop photo was the same, the phone one timed out; the card read «igual · Ninguna vista cambió».
+  const mitad: Json = { key: "ficha", label: "Ficha", path: "/panel/novias/n1", estado: null, kind: "igual", desktop: ok("m"), phone: { antes: side(still("m-ap")), despues: side(null, { error: "opening /panel/novias/n1: no answer after 30 s" }), diff: null } };
+  const igual: Json = { key: "lista", label: "Lista", path: "/panel", estado: null, kind: "igual", desktop: ok("l"), phone: ok("lp") };
+  const r: Json = { ...PROB, vistas: [igual, mitad], state: { ...PROB.state, error: "1 de 4 fotos no salieron (opening /panel/novias/n1: no answer after 30 s)" } };
+  assert.equal(pb.photoTrouble(r), "Faltan fotos: 1 de 4 fotos no salieron (opening /panel/novias/n1: no answer after 30 s)");
+  assert.equal(pb.isBlind(r), false, "not «Ninguna vista cambió»: photos are missing");
+  assert.equal(pb.firstVista(r), "ficha", "the viewer opens on the failed photo");
+  assert.equal(pb.tabWord(mitad), "sin foto");
+  assert.equal(pb.tabWord(igual), "igual");
+  // Without the state's error, the view's own reason is said.
+  assert.equal(pb.photoTrouble({ ...r, state: { ...r.state, error: null } }), "Faltan fotos: Ficha: opening /panel/novias/n1: no answer after 30 s");
+  assert.equal(pb.photoTrouble({ ...r, state: { ...r.state, state: "fallo", error: "No salió ninguna foto" } }), "No salieron las fotos: No salió ninguna foto");
+  assert.equal(pb.photoTrouble({ ...r, state: { ...r.state, state: "tomando" } }), null);
+  const todo = { ...r, vistas: [igual], state: { ...r.state, error: null } };
+  assert.equal(pb.photoTrouble(todo), null);
+  assert.equal(pb.isBlind(todo), true, "every photo came out the same: still a blind sample");
+  // The card: the failure leads, above the stage, with the retake beside it (not only under «Más»).
+  const entrega = readFileSync(new URL("../ui/src/components/corriente/entrega.tsx", import.meta.url), "utf8");
+  const lead = entrega.indexOf("data-photo-fail");
+  const stage = entrega.indexOf('className="cor-stage"');
+  const retake = entrega.indexOf('data-control="tomar-aqui"');
+  assert.ok(lead > 0 && lead < stage, "the failure is said before the photos");
+  assert.ok(retake > lead && retake < stage, "the retake sits beside it");
+  assert.match(entrega, /const blind = isBlind\(r\);/);
 });
 
 

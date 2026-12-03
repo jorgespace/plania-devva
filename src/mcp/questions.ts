@@ -1,16 +1,16 @@
 import type { Db } from "../db/client.js";
 import { LEGACY_ASK_FIELD } from "../db/legacy-names.js";
 import type { decisions, delegatedAnswers, questions, Actor, Task } from "../db/schema.js";
-import { LIVE } from "../runner/admission.js";
-import { runPrefixOf } from "../runner/run-session.js";
 import { readerOf, uowOf } from "../store/port.js";
 import type { Reader, UnitOfWork } from "../store/types.js";
 import { decisionShape } from "./decisions.js";
 import { isUuidText } from "./docs.js";
 import { ToolError } from "./errors.js";
 import { TERMINAL, assertTransition } from "./lifecycle.js";
-import { findProject, liveOwner, requireTask, writeReply } from "./queries.js";
+import { deadRunOwner, findProject, liveOwner, requireTask, writeReply } from "./queries.js";
 import { WEB_ACTOR, isScreenActor, iso, writeTx, type Ctx, type Emit, type Q } from "./tx.js";
+import { ST } from "../state/status.js";
+import { TECHNICAL_HINT, answeredRepeat, operatorCard, technicalTerms } from "./ask-guard.js";
 
 // Evidence answer_delegated already checked. The stored actor on the question stays the owner.
 export type AnswerDelegation = { messageId: string; quote: string; actor: Actor };
@@ -103,9 +103,30 @@ export async function ask(
   const legacy = input[LEGACY_ASK_FIELD];
   const ignoredLegacy = legacy !== undefined && legacy !== null;
   const p = await findProject(db, input.project);
+  // PLA-I82-10: an agent's technical question never reaches the owner; it becomes the operator's card.
+  if (!ctx.human) {
+    const terms = technicalTerms([input.question, ...(input.options ?? [])].join("\n"));
+    if (terms.length) {
+      const t = await requireTask(db, p.id, input.key);
+      const card = await operatorCard(db, p, t, input.question, terms).catch(() => null);
+      throw new ToolError("OWNER_QUESTION_TECHNICAL", { terms, operator_card: card, hint: card ? TECHNICAL_HINT : `${TECHNICAL_HINT} No card could be filed: say it in your result.` });
+    }
+  }
   return writeTx(db, p, ctx, async (tx, emit) => {
     const uow = uowOf(tx);
     const t = await requireTask(tx, p.id, input.key);
+    // PLA-I82-11: the owner answered this already on this ticket.
+    if (!ctx.human) {
+      const done = await answeredRepeat(tx, t, input.question);
+      if (done)
+        throw new ToolError("QUESTION_ALREADY_ANSWERED", {
+          question_id: done.id,
+          question: done.question,
+          answer: done.answer,
+          answered_at: iso(done.answeredAt),
+          hint: "apply the owner's answer; if something changed since, ask about the new fact itself",
+        });
+    }
     // blocks: other keys this answer holds up; each must exist (canonical keys are stored).
     const blocks: string[] = [];
     for (const k of input.blocks ?? []) {
@@ -150,9 +171,15 @@ export async function ask(
 
 // The screen path. A human_only question needs the session cookie.
 // answer_delegated does not call this: it uses answerInTx inside its own transaction.
+// PLA-197: the stored answer of a question the owner dismissed from the screen («Descartar»). It reads as no choice,
+// wakes nobody (the event carries dismissed: true, src/runner/events.ts) and parks a ticket that would go back to Ready
+// in Backlog. Only the screen sets it: answerInTx refuses this text without the dismissed flag, and no MCP tool
+// passes that flag.
+export const DISMISSED_ANSWER = "Dismissed by the owner: no option was chosen. Do not ask this again unless something has changed.";
+
 export async function answer(
   db: Db,
-  input: { project: string; question_id: string; answer: string; decision_text?: string },
+  input: { project: string; question_id: string; answer: string; decision_text?: string; dismissed?: boolean },
   ctx: Ctx,
 ) {
   if (!input.answer.trim()) throw new ToolError("INVALID_QUESTION", { field: "answer" });
@@ -164,10 +191,13 @@ export async function answerInTx(
   tx: Q,
   emit: Emit,
   p: { id: string },
-  input: { question_id: string; answer: string; decision_text?: string },
+  input: { question_id: string; answer: string; decision_text?: string; dismissed?: boolean },
   ctx: Ctx,
   delegation?: AnswerDelegation,
 ) {
+  const dismissed = input.dismissed === true;
+  if (dismissed !== (input.answer === DISMISSED_ANSWER)) throw new ToolError("INVALID_QUESTION", { field: "answer" });
+  if (dismissed && (delegation || !ctx.human || !isScreenActor(ctx.actor))) throw new ToolError("HUMAN_ONLY", { hint: "only the owner's screen dismisses a question" });
   const uow = uowOf(tx);
   const q = isUuidText(input.question_id) ? await uow.get("questions", { projectId: p.id, id: input.question_id }) : undefined;
   const t = q ? await uow.get("tasks", { id: q.taskId }) : undefined;
@@ -219,7 +249,7 @@ export async function answerInTx(
     { answer: input.answer, answeredBy: by, answeredAt: uow.now, decisionId: d?.id ?? null },
   );
   const evidence = stamp ? { delegated: stamp } : {};
-  await emit("question.answered", t, { question_id: q.id, answer: input.answer, decision_id: d?.id ?? null, ...evidence }, by);
+  await emit("question.answered", t, { question_id: q.id, answer: input.answer, decision_id: d?.id ?? null, ...evidence, ...(dismissed ? { dismissed: true } : {}) }, by);
   if (d) await emit("decision.added", t, { decision_id: d.id, text: d.line, tags: ["answer"] }, by);
 
   // Back to where it was once nothing is left open. In progress without a live lease is Ready.
@@ -241,6 +271,8 @@ export async function answerInTx(
       changed.push("claim");
     }
     if (to === "In progress" && !owner) to = "Ready";
+    // PLA-197: a dismissed question leaves its ticket parked, not queued for a run that would ask again.
+    if (dismissed && to === ST.ready) to = ST.backlog;
     assertTransition(t.kind, t.status, to, { via: "answer" });
     await moveStatus(uow, t.id, to);
     await emit("task.status", t, { from: t.status, to });
@@ -251,14 +283,4 @@ export async function answerInTx(
     question: questionShape(answered!, t.key, stamp),
     decision: d ? decisionShape(d, t.key) : null,
   });
-}
-
-// PLA-160: a claim held by a runner session whose run is no longer starting or running. Unknown runs stay held.
-async function deadRunOwner(tx: Q, owner: Actor): Promise<boolean> {
-  const prefix = runPrefixOf(owner.session_id);
-  if (!prefix) return false;
-  // The newest run whose id (dashes removed) starts with the prefix.
-  const runs = await readerOf(tx).find("agentRuns", {}, { orderBy: [{ column: "queuedAt", desc: true }] });
-  const run = runs.find((r) => r.id.replace(/-/g, "").startsWith(prefix));
-  return !!run && !(LIVE as readonly string[]).includes(run.status);
 }

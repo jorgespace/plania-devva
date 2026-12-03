@@ -25,21 +25,32 @@ export const LANDING = /^\/[^\s?#]*$/;
 export const LANDING_HINT = "a path that starts with / (no query): :name matches one segment, a final * matches the rest";
 
 /** The path a page's photo must be on: its url, else its path (without the query), else, with a follow that is a path,
- * anything under that prefix. A follow by CSS selector declares nothing unless url says it: null (no check). */
+ * anything under that prefix.
+ * PLA-I82-3 (guided test 4): a view with a follow opens a record from a list, so it lands under its path: a follow by
+ * CSS selector accepts the path or anything under it (it used to check nothing, and an exact url beside it bounced
+ * /x/<id> against /x/), and so does a plain url given with a follow. A url with :name or * keeps its own rule; a view
+ * without follow still checks its exact path. */
 export function landingOf(pg: { path: string; follow?: string; url?: string }): string | null {
-  if (pg.url) return pg.url;
-  if (pg.follow) return pg.follow.startsWith("/") ? `${pg.follow.replace(/\*$/, "")}*` : null;
+  const under = (p: string) => `${trim(p.split(/[?#]/)[0] || "/").replace(/\/$/, "")}/**`;
+  if (pg.url) return pg.follow && !/[*:]/.test(pg.url) ? under(pg.url) : pg.url;
+  if (pg.follow) return pg.follow.startsWith("/") ? `${pg.follow.replace(/\*$/, "")}*` : under(pg.path);
   return pg.path.split(/[?#]/)[0] || "/";
 }
 
 const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
-/** Whether the page the browser is on (a full URL or a path) is the declared one. */
+/** Whether the page the browser is on (a full URL or a path) is the declared one. A final «/**» is the path itself or
+ * anything under it (PLA-I82-3). */
 export function landsOn(pattern: string, at: string): boolean {
   let pathname: string;
   try {
     pathname = decodeURIComponent(new URL(at, "http://x").pathname);
   } catch {
     return false;
+  }
+  if (pattern.endsWith("/**")) {
+    const base = trim(pattern.slice(0, -3) || "/");
+    const got = trim(pathname);
+    return base === "/" || got === base || got.startsWith(`${base}/`);
   }
   const star = pattern.endsWith("*");
   const want = trim(star ? pattern.slice(0, -1) : pattern).split("/");

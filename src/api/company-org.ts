@@ -25,6 +25,7 @@ import { TEAM_TEMPLATES, TEMPLATE_ROWS, ensureMember, isTeamTemplate, teamOf, te
 import { actionsFor, companyThread, projectThread, threadSummary } from "../runner/threads.js";
 import { companyState, type CompanyState, type RunView } from "../runner/company.js";
 import { autoAcceptOf, type AutoAccept } from "./auto-accept.js";
+import { velocidadOf } from "../runner/velocidad.js";
 import { decisionsRead, inboxByProject, type Decision } from "./company-decisions.js";
 import { ordersOf, type Order } from "./company-orders.js";
 import { pedidosOf, type Pedido } from "./company-pedidos.js";
@@ -165,6 +166,8 @@ export type TeamMember = {
   name: string;
   reports_to: string | null;
   lessons: { active: number; proposed: number };
+  // PLA-I75: how many connections beyond Plania the seat has (agent_connections), for the chart's «N con.» tag.
+  connections: number;
   // PLA-I71-3: when the owner paused this seat (it starts no run), and a role of the owner's own's title (null: a
   // factory role, named by its role).
   paused_at: string | null;
@@ -340,6 +343,7 @@ async function memberView(db: Db, a: Agent, ctx: { paused: boolean; threadId: st
     name: a.name,
     reports_to: null,
     lessons: { active: 0, proposed: 0 },
+    connections: 0,
     paused_at: a.pausedAt ? a.pausedAt.toISOString() : null,
     puesto: a.role && a.roleTemplate && a.role !== a.roleTemplate && !isRunnerRole(a.role) ? a.title || a.role : null,
   };
@@ -486,9 +490,13 @@ async function teamView(db: Db, p: Project, ctx: { paused: boolean; threadId: st
   const slugOf = new Map(bosses.length ? (await r.find("agents", { id: bosses })).map((a) => [a.id, a.slug]) : []);
   const ids = seats.map((a) => a.id);
   const own = ids.length ? await r.find("lessons", { agentId: ids, state: ["active", "proposed"] }) : [];
+  // PLA-I75: connections per seat, in one read.
+  const cableCount = new Map<string, number>();
+  if (ids.length) for (const c of await r.find("agentConnections", { agentId: ids })) cableCount.set(c.agentId, (cableCount.get(c.agentId) ?? 0) + 1);
   seats.forEach((a, i) => {
     out[i]!.reports_to = a.reportsTo ? (slugOf.get(a.reportsTo) ?? null) : null;
     for (const l of own) if (l.agentId === a.id) out[i]!.lessons[l.state as "active" | "proposed"] += 1;
+    out[i]!.connections = cableCount.get(a.id) ?? 0;
   });
   return out;
 }
@@ -694,7 +702,7 @@ export async function companyRead(db: Db, now = new Date(), prof?: ReadProfile):
       thread: threadLine(thread),
       plan,
       route,
-      auto_accept: { on: !!p.settings.auto_accept, hold: null, ...(p.settings.auto_accept_invisible ? { invisible: true } : {}) },
+      auto_accept: { on: !!p.settings.auto_accept, hold: null, ...(p.settings.auto_accept_invisible ? { invisible: true } : {}), ...(velocidadOf(p.settings).revision === "por_modulo" ? { modulo: true } : {}) },
       latest,
       stale_requests: stale,
       this_week: thisWeek,
@@ -725,7 +733,7 @@ export async function companyRead(db: Db, now = new Date(), prof?: ReadProfile):
     }
   }
   await Promise.all(cards.map(async (c) => {
-    if (c.auto_accept.on || c.auto_accept.invisible) c.auto_accept = await t("auto_accept", autoAcceptOf(db, all.find((p) => p.slug === c.slug)!, decisions));
+    if (c.auto_accept.on || c.auto_accept.invisible || c.auto_accept.modulo) c.auto_accept = await t("auto_accept", autoAcceptOf(db, all.find((p) => p.slug === c.slug)!, decisions));
   }));
   for (const c of cards) c.next_move = nextMove(c, decisions, { companyPaused: settings.companyPaused });
   const quiet = await t("quiet_home", quietHomeSlug(db));

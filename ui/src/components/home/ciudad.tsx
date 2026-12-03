@@ -137,11 +137,13 @@ function Legend() {
   );
 }
 
-/** The «i» in a city's top right corner; it opens what each window color and mark means. Escape closes it. */
+// PLA-31, PLA-I77-2: the legend opens from an «i» in the sky's top-right corner; Esc, a second click or a click
+// outside closes it and focus goes back to the «i». Inicio and Compañía's Oficina share it.
 function LegendButton({ id }: { id: string }) {
   const w = words(HOME_CITY);
   const [open, setOpen] = useState(false);
   const iRef = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -150,11 +152,19 @@ function LegendButton({ id }: { id: string }) {
       setOpen(false);
       iRef.current?.focus();
     };
+    // A click anywhere outside the «i» and its card closes it too.
+    const onDown = (e: PointerEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointerdown", onDown, true);
+    };
   }, [open]);
   return (
-    <div className="relative flex-none">
+    <div ref={boxRef} className="pointer-events-auto relative flex-none">
       <button
         ref={iRef}
         type="button"
@@ -162,6 +172,7 @@ function LegendButton({ id }: { id: string }) {
         aria-expanded={open}
         aria-controls={id}
         aria-label={w.legendButton}
+        title={w.legendButton}
         onClick={() => setOpen((x) => !x)}
         data-control="city-legend"
       >
@@ -198,7 +209,7 @@ export function Ciudad({ districts, loose, envLines }: {
           {loose.length > 0 && (
             <Link
               to="/inbox"
-              className="inline-flex min-h-8 items-center gap-2 rounded-full border border-status-owner/45 bg-status-owner/12 px-3 text-xs font-semibold text-ink-owner transition hover:bg-status-owner/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="inline-flex min-h-9 items-center gap-2 rounded-full border border-status-owner/45 bg-status-owner/12 px-3 text-xs font-semibold text-ink-owner transition-[background-color,scale] active:scale-[0.97] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-status-owner/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               {w.loose(loose.length)}
             </Link>

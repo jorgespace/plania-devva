@@ -5,8 +5,11 @@
 //   Merge. The lesson becomes one line of a skill under «Lessons from the owner» (a new skill version through
 //   editSkill; a factory skill gets the owner's copy), or a skill of its own; the lesson is retired.
 //   Budget. The text a run always carries (role prompt, «tu manera», the skill list, lessons, reference notes) has a
-//   hard cap of ALWAYS_ON_WORDS words. Lessons fill what is left, newest confirmed first, and a run never carries more;
-//   when the active lessons want more room than that, the page proposes consolidating them into a skill.
+//   cap of ALWAYS_ON_WORDS words. Lessons fill what is left, newest confirmed first; when the active lessons want more
+//   room than that, the page proposes consolidating them into a skill.
+//   PLA-I82-26 (guided test 4, owner's call 2026-12-01): a role prompt near the cap left lessons no room at all (the
+//   PO's prompt is ~1,240 words; a build seat carried 1.4 of its 4 approved lessons on average), so an approved
+//   lesson silently stopped reaching runs. Lessons now always keep LESSON_FLOOR_WORDS of room, even past the cap.
 //   Expiry. An active lesson not carried, confirmed or kept in EXPIRY_DAYS is proposed for retirement; nothing is
 //   removed without the owner.
 //   History. One list per agent of what changed, when and by whom, read from the rows that already record it.
@@ -17,6 +20,7 @@ import type { Agent, Lesson } from "../db/schema.js";
 import { ToolError } from "../mcp/errors.js";
 import type { Q } from "../mcp/tx.js";
 import { readerOf } from "../store/port.js";
+import { lte } from "../store/types.js";
 import { roleOf, writeVia, type RunnerRole } from "./limits.js";
 import { rolePrompt } from "./prompts.js";
 import { createSkill, editSkill, inScope, seatOf, skillCard, type ResolvedSkill } from "./skills.js";
@@ -53,6 +57,43 @@ export async function suggestRepeat(db: Db | Q, lessonId: string, fb: { id: stri
   await writeVia(db, async (uow) => {
     if (!(await uow.get("lessonRepeats", { feedbackId: fb.id }))) await uow.insert("lessonRepeats", { lessonId, feedbackId: fb.id, taskKey: fb.taskKey, words: fb.words.slice(0, 600), by: "reflector", confirmed: false });
   });
+}
+
+// PLA-I82-26 (guided test 4): the owner approved «toma la captura en una pantalla que exista» after El Probador sent a
+// delivery back for a sample page that answered 404; a later run of the same seat made the same sample and got the
+// same refusal, and nothing said a lesson was broken. When El Probador sends a delivery back, the seat's active
+// lessons born on a ticket that El Probador had refused for the same mistake (same page and status, or the same
+// words) are reported: a repeat suggestion the owner confirms on the lesson's page (like the reflector's), and the
+// lessons' words for the note that goes back to the seat.
+export function mistakeSignature(error: string): string {
+  // A page and its HTTP status, whatever verb the install's language puts between them («/x respondió 404»).
+  const page = /(\/[^\s\u00ab\u00bb"',;]*)\s+\S+\s+([1-5]\d{2})\b/.exec(error);
+  if (page) return `${page[2]} ${page[1]!.replace(/\/[0-9a-f-]{8,}(?=\/|$)/gi, "/:id")}`;
+  return error
+    .toLowerCase()
+    .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/g, ":id")
+    .replace(/\d+/g, "n")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 160);
+}
+
+export async function lessonsBrokenBy(db: Db, p: { id: string }, seat: string | null, t: { key: string }, error: string): Promise<{ id: string; text: string }[]> {
+  if (!seat) return [];
+  const sign = mistakeSignature(error);
+  const r = readerOf(db);
+  const active = await r.find("lessons", { agentId: seat, state: "active" });
+  const out: { id: string; text: string }[] = [];
+  for (const l of active) {
+    if (!l.taskKey) continue;
+    const before = (await r.find("events", { projectId: p.id, taskKey: l.taskKey, type: "probador.returned", createdAt: lte(l.createdAt) })).map((e) => ({
+      error: typeof e.payload?.error === "string" ? e.payload.error : null,
+    }));
+    if (!before.some((x) => x.error && mistakeSignature(x.error) === sign)) continue;
+    await writeVia(db, (uow) => uow.insert("lessonRepeats", { lessonId: l.id, taskKey: t.key, words: `El Probador: ${error}`.slice(0, 600), by: "reflector", confirmed: false }));
+    out.push({ id: l.id, text: l.text });
+  }
+  return out;
 }
 
 export async function confirmRepeat(db: Db, repeatId: string, yes: boolean, by: Decider, now: Date = new Date()): Promise<void> {
@@ -142,8 +183,9 @@ export async function fixedWords(db: Db, a: Agent, skillsCarried: Pick<ResolvedS
   return { role: wordsIn(prompt?.markdown), manner: wordsIn(a.manner), skills: skillsCarried.reduce((n, s) => n + skillLineWords(s), 0), references: refs.reduce((n, r) => n + wordsIn(`${r.title} ${r.note}`) + 4, 0) };
 }
 
+export const LESSON_FLOOR_WORDS = 300;
 export const lessonRoomOf = (fixed: { role: number; manner: number; skills: number; references: number }, budget = ALWAYS_ON_WORDS): number =>
-  Math.max(0, budget - fixed.role - fixed.manner - fixed.skills - fixed.references);
+  Math.max(LESSON_FLOOR_WORDS, budget - fixed.role - fixed.manner - fixed.skills - fixed.references);
 
 export function budgetOf(fixed: { role: number; manner: number; skills: number; references: number }, carriedLessons: { text: string; applies_when: string | null }[], wantedLessons: { text: string; applies_when: string | null }[], budget = ALWAYS_ON_WORDS): Budget {
   const lessonsUsed = carriedLessons.reduce((n, l) => n + lessonLineWords(l), 0);

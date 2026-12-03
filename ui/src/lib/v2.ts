@@ -113,8 +113,11 @@ export function stateText(s: DecisionState, language: Language = getLanguage()):
       return w.youChange;
     case "cancelar":
       return w.canceled;
+    case "descartar":
+      return w.dismissed;
     case "cambios":
-      return w.changesAsked;
+      // PLA-I82-27: Plania sent it back because its PR clashed with what was accepted before.
+      return r.conflict ? w.conflictBack : w.changesAsked;
     default:
       return w.done;
   }
@@ -333,9 +336,14 @@ export function evidenceText(d: Pick<Decision, "evidence" | "files">, language: 
   const e = d.evidence;
   const parts: string[] = [];
   if (e) {
-    if (e.pass != null) parts.push(w.pass(e.pass));
-    if (e.fail != null) parts.push(w.fail(e.fail));
-    if (e.pass == null && e.fail == null) parts.push(e.verdict === "pass" ? w.green : e.verdict === "fail" ? w.failed : w.warnings);
+    // PLA-I82-14 (guided test 4): counts of 0 and 0 said «0 pasan · 0 fallan», nothing to judge by: the verdict is
+    // said instead. The counts carry what ran (the result's own line), so the owner knows what passed.
+    const counted = (e.pass ?? 0) + (e.fail ?? 0) > 0;
+    if (counted && e.pass != null) parts.push(w.pass(e.pass));
+    if (counted && e.fail != null) parts.push(w.fail(e.fail));
+    if (!counted) parts.push(e.verdict === "pass" ? w.green : e.verdict === "fail" ? w.failed : w.warnings);
+    const ran = (e.cite ?? "").replace(/\s+/g, " ").trim();
+    if (ran) parts[parts.length - 1] += ` (${ran.length > 60 ? `${ran.slice(0, 59).trimEnd()}…` : ran})`;
   }
   if (d.files != null) parts.push(w.files(d.files));
   if (parts.length === 0) return null;

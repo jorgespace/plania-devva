@@ -31,6 +31,7 @@ export const RUN_WORDS = defineWords({
     leaves: (follow: string) => `${follow} lleva fuera de la copia de prueba`,
     noClick: (path: string, click: string) => `En ${path} no encontré «${click}»`,
     noFill: (path: string, fill: string) => `En ${path} no hay ${fill}`,
+    noScroll: (path: string, target: string) => `En ${path} no está ${target} para bajar hasta ahí`,
     noOption: (path: string, fill: string, value: string) => `En ${path}, ${fill} no tiene la opción «${value}»`,
     crash: (path: string, crash: string) => `${path} muestra un error: ${crash}`,
     noUserCode: (code: number | null) => `No se pudo preparar el usuario de prueba (código ${code})`,
@@ -55,6 +56,7 @@ export const RUN_WORDS = defineWords({
     leaves: (follow: string) => `${follow} leads outside the test copy`,
     noClick: (path: string, click: string) => `On ${path} I did not find «${click}»`,
     noFill: (path: string, fill: string) => `On ${path} there is no ${fill}`,
+    noScroll: (path: string, target: string) => `On ${path} there is no ${target} to scroll to`,
     noOption: (path: string, fill: string, value: string) => `On ${path}, ${fill} has no option «${value}»`,
     crash: (path: string, crash: string) => `${path} shows an error: ${crash}`,
     noUserCode: (code: number | null) => `Could not prepare the test user (code ${code})`,
@@ -120,10 +122,15 @@ export type CaptureInput = {
   actor: Actor;
   // PLA-75: extra variables for commands run in the checkout (the delivery copy's own database URL).
   env?: Record<string, string>;
+  // PLA-I82-2 (guided test 4): a retake on a slow copy. nav_ms is how long each page may take to load (default 30 s);
+  // warm asks every page once (and the login) before Chrome opens, so a dev server compiles them first.
+  nav_ms?: number;
+  warm?: boolean;
 };
 
 // A muestra's view as a page to shoot: the page fields plus what to do on it before the still.
-export type ViewPage = CapturePage & { acciones?: ({ click: string } | { fill: string; value: string })[] };
+// PLA-I82-4: scroll, a CSS selector of the part to bring into view before the photo.
+export type ViewPage = CapturePage & { acciones?: ({ click: string } | { fill: string; value: string })[]; scroll?: string };
 class Missing extends Error {}
 // PLA-I74-10: the photo was of another page than the one the view declares.
 class WrongPage extends Error {
@@ -257,7 +264,10 @@ async function logInOnce(page: BrowserPage, base: string, s: NonNullable<Capture
 
 // Opens one page (and its follow), checks it is the page and not an error or the login, and takes the still.
 async function shoot(page: BrowserPage, base: string, pg: ViewPage, settings: CaptureSettings, allowMissing = false): Promise<{ png: Buffer; url: string }> {
-  let nav = await page.goto(base + pg.path);
+  // PLA-I82-4 (guided test 4): a #anchor in the path is not navigated to (a view with one timed out): the page opens
+  // without it and the element is scrolled to before the photo. A hash route («#/x», «#!/x») is kept.
+  const [bare, anchor] = splitAnchor(pg.path);
+  let nav = await page.goto(base + bare);
   const check = () => {
     if (allowMissing && nav.status === 404) throw new Missing(say(RUN_WORDS).notYet(pg.path));
     if (nav.status !== null && nav.status >= 400) throw new Error(say(RUN_WORDS).answered(pg.path, nav.status));
@@ -312,6 +322,17 @@ async function shoot(page: BrowserPage, base: string, pg: ViewPage, settings: Ca
   // PLA-76 (F-24): a page that answered 200 but shows the framework's error (Next's overlay, «Application error»)
   // is not a picture of the delivery: it becomes an error with the error's first line, so the card says «error»
   // and holds Aceptar back instead of calling it «cambió».
+  // PLA-I82-4: the part the view names (or its #anchor) is brought into view; it may show after an async load.
+  const target = pg.scroll ?? (anchor ? `#${anchor}` : null);
+  if (target) {
+    let done = await page.evaluate<string>(scrollScript(target, !pg.scroll));
+    for (let waited = 0; done === "missing" && waited < ACTION_WAIT_MS; waited += ACTION_POLL_MS) {
+      await new Promise((res) => setTimeout(res, ACTION_POLL_MS));
+      done = await page.evaluate<string>(scrollScript(target, !pg.scroll));
+    }
+    if (done === "missing") throw new Error(say(RUN_WORDS).noScroll(pg.path, target));
+    await new Promise((res) => setTimeout(res, 300));
+  }
   const crash = pageError(await page.evaluate<PageText>(PAGE_TEXT_SCRIPT).catch(() => null));
   if (crash) throw new Error(say(RUN_WORDS).crash(pg.path, crash));
   // PLA-I74-10: the page the browser is on now (after the follow and the actions) must be the declared one; a photo of
@@ -439,7 +460,7 @@ export async function runCapture(db: Db, input: CaptureInput, deps: CaptureDeps 
   // Is the test copy up? If not, every page records why and keeps its last good still.
   let up: string | null = null;
   try {
-    const r = await doFetch(base + (settings.ready_path ?? "/"), { redirect: "manual", signal: AbortSignal.timeout(10_000) });
+    const r = await doFetch(base + (settings.ready_path ?? "/"), { redirect: "manual", signal: AbortSignal.timeout(input.nav_ms ?? 10_000) });
     if (r.status >= 500) up = say(RUN_WORDS).copyAnswered(r.status, base);
   } catch {
     up = say(RUN_WORDS).copyDown(base);
@@ -467,13 +488,30 @@ export async function runCapture(db: Db, input: CaptureInput, deps: CaptureDeps 
     );
   }
 
-  let browser: Awaited<ReturnType<LaunchBrowser>>;
+  // PLA-I82-2: the warm-up. Each page (and the login) asked once, its answer ignored: a dev server compiles a route on
+  // its first request, and that first compile is what ran past Chrome's wait.
+  if (input.warm) {
+    const paths = [...new Set([...(loginPath ? [loginPath] : []), ...pages.map((pg) => pg.path.split("#")[0]!)])];
+    for (const path of paths) {
+      try {
+        const r = await doFetch(base + path, { redirect: "manual", signal: AbortSignal.timeout(input.nav_ms ?? 90_000) });
+        await r.arrayBuffer?.().catch(() => undefined);
+      } catch {
+        // a page that still does not answer is tried by Chrome anyway
+      }
+    }
+  }
+
+  let opened: Awaited<ReturnType<LaunchBrowser>>;
   try {
-    browser = await launch();
+    opened = await launch();
   } catch (e) {
     await failAll(pages, say(RUN_WORDS).noChrome(short(e)));
     return finish();
   }
+  // PLA-I82-2: a retake gives every page (and the login) nav_ms to load instead of Chrome's usual 30 s.
+  const navMs = input.nav_ms;
+  const browser = navMs ? { page: longerNav(opened.page, navMs), close: () => opened.close() } : opened;
   try {
     // Behind the session: a fresh password on the seed's test user, then the login form. Never stored.
     let sessionError: string | null = null;
@@ -532,6 +570,37 @@ export const ACTION_POLL_MS = 250;
 
 /** PLA-73: «/panel/novias/» → a[href^="/panel/novias/"]; a CSS selector stays as it is. */
 export const followSelector = (follow: string): string => (follow.startsWith("/") ? `a[href^=${JSON.stringify(follow)}]` : follow);
+
+/** PLA-I82-4: «/x#bloque» → ["/x", "bloque"]; a hash route («/#/x», «/#!/x») and a path without one stay whole. */
+export function splitAnchor(path: string): [string, string | null] {
+  const i = path.indexOf("#");
+  if (i < 0) return [path, null];
+  const hash = path.slice(i + 1);
+  if (!hash || hash.startsWith("/") || hash.startsWith("!")) return [path, null];
+  return [path.slice(0, i), hash];
+}
+
+/** PLA-I82-4: scroll the element into view; byId reads target as «#id» (an anchor, any characters). */
+export const scrollScript = (target: string, byId: boolean): string => `(() => { /* __planiaScroll */
+  const raw = ${JSON.stringify(target)};
+  let el = null;
+  if (${byId}) el = document.getElementById(decodeURIComponent(raw.slice(1))) || document.getElementsByName(decodeURIComponent(raw.slice(1)))[0] || null;
+  else { try { el = document.querySelector(raw); } catch { el = null; } }
+  if (!el) return 'missing';
+  el.scrollIntoView({ block: 'start' });
+  return 'ok';
+})()`;
+
+/** PLA-I82-2: the same tab, each page given ms to load. */
+export function longerNav(page: BrowserPage, ms: number): BrowserPage {
+  return {
+    setViewport: (v) => page.setViewport(v),
+    goto: (url) => page.goto(url, ms),
+    evaluate: <T>(e: string) => page.evaluate<T>(e),
+    screenshot: (full) => page.screenshot(full),
+    ...(page.cookies ? { cookies: () => page.cookies!() } : {}),
+  };
+}
 
 /** PLA-76 (F-22): click a button, link, tab or label by its visible text (exact first), else by a CSS selector, else by
  * a text that contains it. Taller believed it needed a selector; both now work. */

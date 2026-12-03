@@ -1,5 +1,8 @@
+import { readdirSync } from "node:fs";
+import path from "node:path";
 import type { Db } from "../db/client.js";
 import type { sequenceReservations } from "../db/schema.js";
+import { repoPathOf } from "../runner/worktree.js";
 import { readerOf, uowOf } from "../store/port.js";
 import type { Reader } from "../store/types.js";
 import { ToolError, findProject, requireTask } from "./queries.js";
@@ -14,6 +17,38 @@ const DEFAULT_WIDTH = 4;
 const pad = (n: number, width: number) => String(n).padStart(width, "0");
 
 type Reservation = typeof sequenceReservations.$inferSelect;
+
+// PLA-I82-24 (guided test 4): two builds both wrote migration 0014 and renumbered by hand; the counter still said 0001
+// while the repo was at 0016, because no build reserved a number. A migration is a file under a migrations folder (or
+// drizzle/) whose name starts with its number; timestamps (more than six digits) never collide and are left out.
+export const MIGRATION_SEQUENCE = "migration";
+const MIGRATION_DIRS = ["drizzle/migrations", "drizzle", "migrations", "db/migrations", "src/db/migrations", "supabase/migrations", "prisma/migrations"];
+export function migrationNumberOf(file: string): number | null {
+  if (/\s/.test(file)) return null;
+  const parts = file.replace(/\\/g, "/").split("/");
+  const name = parts.pop() ?? "";
+  if (!parts.some((d) => d === "migrations" || d === "drizzle")) return null;
+  const m = /^(\d{1,6})[_-]/.exec(name);
+  return m ? Number(m[1]) : null;
+}
+// The highest migration number in the project's checkout (null: none found, or no checkout on this machine).
+export function highestMigrationIn(repo: string, read: (dir: string) => string[] = (d) => readdirSync(d)): number | null {
+  let top: number | null = null;
+  for (const dir of MIGRATION_DIRS) {
+    let names: string[];
+    try {
+      names = read(path.join(repo, dir));
+    } catch {
+      continue;
+    }
+    for (const n of names) {
+      const v = migrationNumberOf(`${dir}/${n}`);
+      if (v !== null && (top === null || v > top)) top = v;
+    }
+  }
+  return top;
+}
+export type SequenceDeps = { repoHighest?: (name: string) => number | null };
 
 function shape(r: Reservation, taskKey: string | null, width: number, existing: boolean) {
   return {
@@ -45,6 +80,7 @@ export async function reserveSequence(
     additional?: boolean;
   },
   ctx: Ctx,
+  deps: SequenceDeps = {},
 ) {
   if (!NAME.test(input.name)) throw new ToolError("INVALID_SEQUENCE", { pattern: NAME.source });
   for (const [field, n] of [["at_least", input.at_least], ["value", input.value], ["width", input.width]] as const) {
@@ -81,7 +117,9 @@ export async function reserveSequence(
         const [mine] = await uow.find("sequenceReservations", { ...at, taskId: task.id }, { orderBy: [{ column: "value" }], limit: 1 });
         if (mine) return shape(mine, task.key, width, true);
       }
-      value = Math.max(counter.nextValue, input.at_least ?? 0);
+      // PLA-I82-24: the migration counter starts after the highest migration file already in the repo.
+      const inRepo = input.name === MIGRATION_SEQUENCE ? (deps.repoHighest ?? (() => highestMigrationIn(repoPathOf(p.slug, p.settings ?? null))))(input.name) : null;
+      value = Math.max(counter.nextValue, input.at_least ?? 0, inRepo !== null ? inRepo + 1 : 0);
       while (await held(value)) value++;
     }
 

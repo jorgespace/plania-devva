@@ -12,8 +12,10 @@ import { isMap, isScalar, isSeq, parseDocument, Pair, Scalar, YAMLMap, YAMLSeq, 
 import { defineWords, getLanguage, words, type Language } from "./i18n.js";
 
 const TO_STRING = { flowCollectionPadding: false, lineWidth: 0 } as const;
-export type Step = { i: number; name: string | null; uses: string | null; run: string | null; off: boolean; cont: boolean };
-export type Job = { id: string; name: string; timeout: number | null; matrix: string[] | null; cont: boolean; needs: string[]; steps: Step[]; env: string | null; ok: boolean };
+/** PLA-I78-8: note is the comment written right above the step in the YAML. */
+export type Step = { i: number; name: string | null; uses: string | null; run: string | null; off: boolean; cont: boolean; note?: string | null };
+/** PLA-I78-8: services are the job's side containers (postgres, redis…). */
+export type Job = { id: string; name: string; timeout: number | null; matrix: string[] | null; cont: boolean; needs: string[]; steps: Step[]; env: string | null; ok: boolean; services?: string[] };
 export type Workflow = {
   path: string;
   name: string;
@@ -71,7 +73,8 @@ export function readWorkflow(path: string, text: string): Workflow {
       needs: arr(j?.needs),
       env: str(j?.environment) ?? str(j?.environment?.name),
       ok: id === "ci-ok",
-      steps: ((j?.steps ?? []) as any[]).map((s, i) => ({ i, name: str(s?.name), uses: str(s?.uses), run: str(s?.run), off: s?.if === false || s?.if === "${{ false }}" || s?.if === "false" || String(s?.if ?? "").includes(PAUSED), cont: s?.["continue-on-error"] === true })),
+      services: j?.services && typeof j.services === "object" ? Object.keys(j.services) : [],
+      steps: ((j?.steps ?? []) as any[]).map((s, i) => ({ i, name: str(s?.name), uses: str(s?.uses), run: str(s?.run), off: s?.if === false || s?.if === "${{ false }}" || s?.if === "false" || String(s?.if ?? "").includes(PAUSED), cont: s?.["continue-on-error"] === true, note: stepNote(doc, id, i) })),
     };
   });
   const uses = jobs.flatMap((j) => j.steps.map((s) => s.uses).filter((u): u is string => !!u && !u.startsWith("./") && !u.startsWith("docker://")));
@@ -95,6 +98,17 @@ export function readWorkflow(path: string, text: string): Workflow {
     checkNames: jobs.flatMap((j) => (j.matrix ? j.matrix.map((v) => matrixName(j.name, v)) : [j.name])),
     error: null,
   };
+}
+
+/** PLA-I78-8: the comment right above a step (not Plania's own pause note), as one line. */
+function stepNote(doc: Document.Parsed, job: string, i: number): string | null {
+  const seq = doc.getIn(["jobs", job, "steps"], true);
+  if (!isSeq(seq)) return null;
+  const item = (seq as YAMLSeq).items[i] as { commentBefore?: string | null } | undefined;
+  const raw = item?.commentBefore ?? (i === 0 ? (seq as YAMLSeq).commentBefore : null) ?? null;
+  if (!raw || raw.includes(PAUSE_NOTE_MARK)) return null;
+  const t = raw.split("\n").map((l) => l.trim()).filter(Boolean).join(" ").trim();
+  return t ? t.slice(0, 240) : null;
 }
 
 // ---- edits (each returns the new text; untouched lines stay as they were)
@@ -339,7 +353,7 @@ export function flaky(runs: RunRow[]): Set<number> {
 export const minutesOf = (runs: RunRow[]): number => Math.round(runs.reduce((a, r) => a + Math.max(0, new Date(r.updated_at).getTime() - new Date(r.created_at).getTime()), 0) / 60000);
 
 // ---- the dependency bot
-export type DepsForm = { on: boolean; interval: "daily" | "weekly" | "monthly"; target: string | null; group: boolean; auto_patch: boolean };
+export type DepsForm = { on: boolean; interval: "daily" | "weekly" | "monthly"; target: string | null; group: boolean; auto_patch: boolean; actions?: boolean };
 export function dependabotYml(f: DepsForm, ecosystems: string[]): string {
   const lines = ["# Proposed by Plania (Despliegue › Tests › Updates).", "version: 2", "updates:"];
   for (const eco of ecosystems) {
@@ -350,6 +364,41 @@ export function dependabotYml(f: DepsForm, ecosystems: string[]): string {
   lines.push("");
   return lines.join("\n");
 }
+/** PLA-I78-3: what .github/dependabot.yml really says, entry by entry. No target-branch means the default branch, no
+ * groups means none, and open-pull-requests-limit 0 turns version updates off for that ecosystem. */
+export type DepEntry = { ecosystem: string; directory: string; interval: string | null; target: string | null; groups: boolean; limit: number | null };
+export type DepFile = { entries: DepEntry[]; error: string | null };
+export function readDependabot(text: string): DepFile {
+  const doc = parseDocument(text);
+  if (doc.errors.length) return { entries: [], error: doc.errors[0]!.message.split("\n")[0]! };
+  const js = (doc.toJS() ?? {}) as { updates?: any[] };
+  const entries = (Array.isArray(js.updates) ? js.updates : []).map((u) => ({
+    ecosystem: String(u?.["package-ecosystem"] ?? ""),
+    directory: String(u?.directory ?? u?.directories?.[0] ?? "/"),
+    interval: str(u?.schedule?.interval),
+    target: str(u?.["target-branch"]),
+    groups: !!u?.groups && typeof u.groups === "object" && Object.keys(u.groups).length > 0,
+    limit: typeof u?.["open-pull-requests-limit"] === "number" ? u["open-pull-requests-limit"] : null,
+  }));
+  return { entries, error: null };
+}
+/** Version updates are on when some entry may open PRs (GitHub's default limit is 5). */
+export const versionUpdatesOn = (f: DepFile): boolean => f.entries.some((e) => e.limit !== 0);
+/** The form's starting values from the real file, never from a recommendation. */
+export function depsFormOf(f: DepFile | null, defaultBranch: string): DepsForm {
+  const live = f?.entries.filter((e) => e.limit !== 0) ?? [];
+  const first = live[0] ?? f?.entries[0];
+  const iv = first?.interval;
+  return {
+    on: !!f && versionUpdatesOn(f),
+    interval: iv === "daily" || iv === "weekly" || iv === "monthly" ? iv : "weekly",
+    target: first?.target ?? defaultBranch,
+    group: !!first?.groups,
+    auto_patch: false,
+    actions: !!f?.entries.some((e) => e.ecosystem === "github-actions" && e.limit !== 0),
+  };
+}
+
 /** Merges patch PRs from the dependency bot once the required checks pass (auto-merge waits for them). No third-party action. */
 export const AUTO_PATCH_YML = [
   "name: Dependabot patch auto-merge",

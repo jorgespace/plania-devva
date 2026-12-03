@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router";
 import { GoalCard } from "@/components/goals/goal-card";
 import { GoalDialog } from "@/components/goals/goal-dialog";
 import type { Goal } from "@/components/goals/model";
@@ -47,13 +46,9 @@ function GoalList({
 
 function GoalsBlock({
   project,
-  compact = false,
-  companyOnly = false,
   heading,
 }: {
   project?: string;
-  compact?: boolean;
-  companyOnly?: boolean;
   heading: "section" | "none";
 }) {
   const w = words(GOALS_WORDS);
@@ -90,11 +85,6 @@ function GoalsBlock({
           </div>
         ) : null}
         <div className="ml-auto flex items-center gap-2">
-          {compact && (
-            <Link to="/goals" className="inline-flex min-h-9 items-center text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-              {w.seeGoals}
-            </Link>
-          )}
           <Button type="button" onClick={handleCreate}>{w.newGoal}</Button>
         </div>
       </div>
@@ -104,9 +94,8 @@ function GoalsBlock({
         <Skeleton className="h-28 rounded-[20px]" />
       ) : (
         <GoalList
-          goals={companyOnly ? list.data.goals.filter((goal) => goal.project === null) : list.data.goals}
+          goals={list.data.goals}
           names={names}
-          compact={compact}
           onEdit={handleEdit}
         />
       )}

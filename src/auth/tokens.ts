@@ -38,8 +38,10 @@ export function tokenShape(t: TokenRow) {
 }
 
 // Live tokens first, then revoked ones, newest first within each.
+// PLA-I76-1: a run's own token (run:<id>, src/auth/run-tokens.ts) lives as long as its run; the screen lists the
+// tokens the owner issued.
 export async function listTokens(db: Q) {
-  const rows = await readerOf(db).find("agentTokens", {}, { orderBy: [{ column: "createdAt", desc: true }] });
+  const rows = (await readerOf(db).find("agentTokens", {}, { orderBy: [{ column: "createdAt", desc: true }] })).filter((t) => !t.name.startsWith("run:"));
   // A stable sort keeps the store's newest-first order inside each group.
   rows.sort((a, b) => Number(a.revokedAt !== null) - Number(b.revokedAt !== null));
   return rows.map(tokenShape);
@@ -85,6 +87,8 @@ export type Identity = {
   // PLA-82 (F-12): the runner names the run it started (X-Plania-Run), so a run whose agent invents its own
   // session_id is still known as its roster agent. It grants nothing a run session in actor.session_id does not.
   runSession?: string;
+  // PLA-I76-1: the run a run token belongs to (its name is run:<id>).
+  runId?: string;
 };
 
 // The live token behind a secret, or null. last_used_at moves at most once a minute.
@@ -95,5 +99,6 @@ export async function findToken(db: Db, secret: string): Promise<Identity | null
   if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > 60_000) {
     await writeVia(db, (uow) => uow.update("agentTokens", { id: row.id }, { lastUsedAt: uow.now }));
   }
-  return { tokenId: row.id, agent: row.agent, machine: row.machine, scopes: row.scopes as TokenScope[] };
+  const runId = row.name.startsWith("run:") ? row.name.slice(4) : null;
+  return { tokenId: row.id, agent: row.agent, machine: row.machine, scopes: row.scopes as TokenScope[], ...(runId ? { runId } : {}) };
 }

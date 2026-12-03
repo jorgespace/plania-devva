@@ -25,7 +25,8 @@ import { defaultGit, isInside, repoPathOf, worktreeRoot, type GitFn } from "../r
 import { readerOf } from "../store/port.js";
 import { checkoutEnv, runCapture, shellExec, type CaptureInput, type CaptureSummary, type Exec } from "./run.js";
 import type { CaptureSettings } from "./settings.js";
-import { ENV_FILES, scrub as scrubLine, secretValues as secretValuesOf, type MaquinasSettings } from "../maquinas/env.js";
+import { ENV_FILES, parseEnv, scrub as scrubLine, secretValues as secretValuesOf, type MaquinasSettings } from "../maquinas/env.js";
+import { scrubText } from "../lib/scan/delivery.js";
 import { pgSearchPath } from "../lib/pg-bin.js";
 import { readPg, type PgReading } from "../lib/pg-connect.js";
 import { supported } from "../lib/system-support.js";
@@ -74,6 +75,7 @@ export const PRUEBA_WORDS = defineWords({
     migrateFailed: (cmd: string) => `Las migraciones de la entrega fallaron (${cmd})`,
     dbTest: (slug: string) => `Base de la copia de prueba de ${slug} (copia de la de la app, con las migraciones de sandbox)`,
     dbDelivery: (slug: string) => `Base de la copia de la entrega de ${slug} (copia de la de la app, con las migraciones de la rama), para El Probador`,
+    dbQa: (slug: string) => `Base de las fotos de QA de ${slug} (copia de la de la app, con las migraciones de la rama); se borra al terminar`,
     copyOff: "la copia no está encendida",
     noOwnDb: "la copia no tiene base propia (settings.capture.database); los datos nunca van a la base de la app",
     otherDatos: "la copia ya tiene los datos de otra muestra",
@@ -122,6 +124,7 @@ export const PRUEBA_WORDS = defineWords({
     migrateFailed: (cmd: string) => `The delivery's migrations failed (${cmd})`,
     dbTest: (slug: string) => `Database of ${slug}'s test copy (a copy of the app's, with the test branch's migrations)`,
     dbDelivery: (slug: string) => `Database of ${slug}'s delivery copy (a copy of the app's, with the branch's migrations), for El Probador`,
+    dbQa: (slug: string) => `Database of ${slug}'s QA photos (a copy of the app's, with the branch's migrations); dropped when they end`,
     copyOff: "the copy is not on",
     noOwnDb: "the copy has no database of its own (settings.capture.database); the data never goes to the app's database",
     otherDatos: "the copy already holds another preview's data",
@@ -264,6 +267,21 @@ export function resetPrueba(): void {
   sweeper = null;
 }
 
+// PLA-206: a start outlives the call that began it: encender answers while the copy's start is still running, and a
+// test can end while that start is writing its server footprint. The starts and failures still running are kept
+// here so a test can wait for them before it cleans up: a footprint written after the cleanup made the next
+// test's start skip that port.
+const background = new Set<Promise<unknown>>();
+function inBackground(work: Promise<unknown>): void {
+  const p: Promise<unknown> = work.catch(() => undefined).finally(() => background.delete(p));
+  background.add(p);
+}
+/** Tests: resolves once no start or failure is still running. Call it after resetPrueba: the start of a forgotten
+ * copy ends at its next step, and releases the footprint it was writing. */
+export async function pruebaSettled(): Promise<void> {
+  while (background.size) await Promise.all([...background]);
+}
+
 const now = () => (deps.now ?? Date.now)();
 const env = () => deps.env ?? process.env;
 const git = () => deps.git ?? defaultGit;
@@ -318,9 +336,22 @@ function read(c: Copy): PruebaRead {
     port: c.port,
     url: c.port ? urlOf(c.port) : null,
     started_at: new Date(c.startedAt).toISOString(),
-    error: c.error,
-    detail: c.tail.length ? c.tail.slice(-DETAIL_LINES).join("\n") : null,
+    // PLA-I76-4: the same scrub as the copy's log (Plania's env, the copy's base, its env file), plus token shapes.
+    detail: c.tail.length ? scrubText(c.tail.slice(-DETAIL_LINES).map((l) => scrubLine(l, copySecrets(c))).join("\n")) : null,
+    error: c.error ? scrubText(scrubLine(c.error, copySecrets(c))) : null,
   });
+}
+
+// PLA-I76-4: the values a copy's output may echo: Plania's own, its base's address, and its env file's.
+function copySecrets(c: Copy): string[] {
+  const file = c.worktree ? ENV_FILES.map((f) => path.join(c.worktree!, f)).find((f) => existsSync(f)) : undefined;
+  let app: Map<string, string> = new Map();
+  try {
+    if (file) app = parseEnv(readFileSync(file, "utf8"));
+  } catch {
+    // unreadable: Plania's own and the base's still apply
+  }
+  return secretValuesOf(env(), c.dbEnv ?? {}, app);
 }
 
 async function settingsOf(db: Db, slug: string): Promise<{ p: Project; s: CaptureSettings }> {
@@ -367,7 +398,7 @@ export async function encender(db: Db, slug: string, opts: { stills?: boolean } 
   c.stills = opts.stills !== false && supported("stills");
   copies.set(c.id, c);
   hook();
-  void start(db, c, p, s).catch((e) => fail(db, c, say(PRUEBA_WORDS).noStart(short(e))));
+  inBackground(start(db, c, p, s).catch((e) => fail(db, c, say(PRUEBA_WORDS).noStart(short(e)))));
   return read(c);
 }
 
@@ -513,7 +544,7 @@ async function start(db: Db, c: Copy, p: Project, s: CaptureSettings): Promise<v
     exited = signal ? w.signal(signal) : w.code(code);
     c.pid = null;
     if (copies.get(c.id) !== c || c.stopping) return;
-    void fail(db, c, c.phase === "starting" ? w.closedAtStart(what, exited) : w.wentOff(what, exited));
+    inBackground(fail(db, c, c.phase === "starting" ? w.closedAtStart(what, exited) : w.wentOff(what, exited)));
   });
   if (deps.footprints !== false) {
     c.registering = registerFootprint(
@@ -641,7 +672,7 @@ export function pruebaLog(slug: string, secrets: string[] = []): string[] {
   const c = copies.get(slug);
   if (!c) return [];
   const own = secretValuesOf(env());
-  return c.tail.slice(-TAIL_LINES).map((l) => scrubLine(l, [...own, ...secrets]));
+  return c.tail.slice(-TAIL_LINES).map((l) => scrubText(scrubLine(l, [...own, ...secrets])));
 }
 
 // Reiniciar: Apagar, then Encenderla, with the same port rule (the first free port from settings.capture.port up).
@@ -732,7 +763,7 @@ export async function encenderEntrega(db: Db, slug: string, delivery: { key: str
   const c = newCopy(slug, "entrega", branch, delivery.key, "starting", true);
   copies.set(id, c);
   hook();
-  void start(db, c, p, s).catch((e) => fail(db, c, say(PRUEBA_WORDS).noStart(short(e))));
+  inBackground(start(db, c, p, s).catch((e) => fail(db, c, say(PRUEBA_WORDS).noStart(short(e)))));
   return readEntrega(c);
 }
 
@@ -872,7 +903,7 @@ export function envValue(text: string, name: string): string | null {
 }
 
 /** The delivery database's URL: the app's URL with its database name + _entrega. Null for anything unexpected. */
-export function entregaUrl(base: string, suffix: CopySuffix | "_taller" | "_plantilla" | "_revision" = "_entrega"): { url: string; name: string } | null {
+export function entregaUrl(base: string, suffix: CopySuffix | "_taller" | "_plantilla" | "_revision" | "_qa" = "_entrega"): { url: string; name: string } | null {
   let u: URL;
   try {
     u = new URL(base);
@@ -938,6 +969,53 @@ export async function plantillaOf(
 }
 export const resetPlantillasForTests = (): void => plantillas.clear();
 
+/** A throwaway copy of the app's database for a checkout: a copy of the database the app's env file names (local
+ * Postgres only), migrated to the checkout's branch, registered as a footprint. PLA-191: El Probador's copies and
+ * QA's photo pass share it. The URLs go in the environment, never in a command line. */
+export type CopyDb = { ok: true; env: Record<string, string>; name: string; drop: () => Promise<void> } | { ok: false; error: string; tail: string[] };
+export async function makeCopyDatabase(
+  db: Db,
+  input: { slug: string; wt: string; envFile: string | null; cfg: { env_var: string; migrate_command: string }; suffix: "_entrega" | "_prueba" | "_qa"; purpose: string; footprints?: boolean },
+): Promise<CopyDb> {
+  const { slug, wt, envFile, cfg, suffix } = input;
+  const w = say(PRUEBA_WORDS);
+  const file = envFile ? path.join(wt, envFile) : null;
+  const base = file && existsSync(file) ? envValue(readFileSync(file, "utf8"), cfg.env_var) : null;
+  if (!base) return { ok: false, error: w.noVar(cfg.env_var), tail: [] };
+  const target = entregaUrl(base, suffix);
+  if (!target) return { ok: false, error: w.notLocal(cfg.env_var), tail: [] };
+  const exec = deps.exec ?? shellExec;
+  const pgPath = await pgPathFor(base);
+  const dumpCmd = `psql "$PLANIA_BASE_URL" -v ON_ERROR_STOP=1 -q -c 'drop database if exists ${target.name} with (force)' -c 'create database ${target.name}' && pg_dump --no-owner --no-privileges "$PLANIA_BASE_URL" | psql -v ON_ERROR_STOP=1 -q "$PLANIA_NEW_URL"`;
+  // PLA-I73-4: a template of the app's database, refreshed every few hours, makes each copy a file copy
+  // (CREATE DATABASE … TEMPLATE) instead of a dump and restore. Any trouble falls back to the dump.
+  const tpl = await plantillaOf(exec, wt, pgPath, base);
+  const tplCmd = tpl ? `psql "$PLANIA_BASE_URL" -v ON_ERROR_STOP=1 -q -c 'drop database if exists ${target.name} with (force)' -c 'create database ${target.name} template ${tpl}'` : null;
+  const env = checkoutEnv({ PATH: pgPath, PLANIA_BASE_URL: base, PLANIA_NEW_URL: target.url });
+  const u = new URL(target.url);
+  const host = u.hostname || "localhost";
+  const port = u.port || "5432";
+  const locator = `${target.name}@${u.hostname || "127.0.0.1"}:${port}`;
+  const footprints = input.footprints ?? deps.footprints !== false;
+  const drop = async () => {
+    await exec(`psql "$PLANIA_BASE_URL" -X -q -c 'drop database if exists ${target.name} with (force)'`, { cwd: wt, timeoutMs: 60_000, env }).catch(() => null);
+    if (footprints) await releaseFootprint(db, { project: slug, kind: "database", locator }, ctx()).catch(() => undefined);
+  };
+  let copied = tplCmd ? await exec(tplCmd, { cwd: wt, timeoutMs: 120_000, env }) : null;
+  if (!copied || copied.code !== 0) copied = await exec(dumpCmd, { cwd: wt, timeoutMs: 300_000, env });
+  if (copied.code !== 0) {
+    await drop();
+    return { ok: false, error: w.noCopyDb(target.name), tail: tailOf(copied.stderr || copied.stdout) };
+  }
+  if (footprints) await registerFootprint(db, { project: slug, kind: "database", locator, purpose: input.purpose, teardown: `dropdb --if-exists -h ${host} -p ${port} ${target.name}` }, ctx()).catch(() => undefined);
+  const migrated = await exec(cfg.migrate_command, { cwd: wt, timeoutMs: 300_000, env: checkoutEnv({ [cfg.env_var]: target.url }) });
+  if (migrated.code !== 0) {
+    await drop();
+    return { ok: false, error: w.migrateFailed(cfg.migrate_command), tail: tailOf(migrated.stderr || migrated.stdout) };
+  }
+  return { ok: true, env: { [cfg.env_var]: target.url }, name: target.name, drop };
+}
+
 async function entregaDatabase(
   db: Db,
   c: Copy,
@@ -948,41 +1026,13 @@ async function entregaDatabase(
   suffix: "_entrega" | "_prueba" = "_entrega",
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const w = say(PRUEBA_WORDS);
-  const file = envFile ? path.join(wt, envFile) : null;
-  const base = file && existsSync(file) ? envValue(readFileSync(file, "utf8"), cfg.env_var) : null;
-  if (!base) return { ok: false, error: w.noVar(cfg.env_var) };
-  const target = entregaUrl(base, suffix);
-  if (!target) return { ok: false, error: w.notLocal(cfg.env_var) };
-  const exec = deps.exec ?? shellExec;
-  const pgPath = await pgPathFor(base);
-  // The URLs go in the environment, never in the command line.
-  const dumpCmd = `psql "$PLANIA_BASE_URL" -v ON_ERROR_STOP=1 -q -c 'drop database if exists ${target.name} with (force)' -c 'create database ${target.name}' && pg_dump --no-owner --no-privileges "$PLANIA_BASE_URL" | psql -v ON_ERROR_STOP=1 -q "$PLANIA_NEW_URL"`;
-  // PLA-I73-4: a template of the app's database, refreshed every few hours, makes each copy a file copy
-  // (CREATE DATABASE … TEMPLATE) instead of a dump and restore. Any trouble falls back to the dump.
-  const tpl = await plantillaOf(exec, wt, pgPath, base);
-  const tplCmd = tpl ? `psql "$PLANIA_BASE_URL" -v ON_ERROR_STOP=1 -q -c 'drop database if exists ${target.name} with (force)' -c 'create database ${target.name} template ${tpl}'` : null;
-  const env = checkoutEnv({ PATH: pgPath, PLANIA_BASE_URL: base, PLANIA_NEW_URL: target.url });
-  let copied = tplCmd ? await exec(tplCmd, { cwd: wt, timeoutMs: 120_000, env }) : null;
-  if (!copied || copied.code !== 0) copied = await exec(dumpCmd, { cwd: wt, timeoutMs: 300_000, env });
-  if (copied.code !== 0) {
-    c.tail = tailOf(copied.stderr || copied.stdout);
-    return { ok: false, error: w.noCopyDb(target.name) };
+  const made = await makeCopyDatabase(db, { slug, wt, envFile, cfg, suffix, purpose: suffix === "_prueba" ? w.dbTest(slug) : w.dbDelivery(slug) });
+  if (!made.ok) {
+    if (made.tail.length) c.tail = made.tail;
+    return { ok: false, error: made.error };
   }
-  const migrated = await exec(cfg.migrate_command, { cwd: wt, timeoutMs: 300_000, env: checkoutEnv({ [cfg.env_var]: target.url }) });
-  if (migrated.code !== 0) {
-    c.tail = tailOf(migrated.stderr || migrated.stdout);
-    return { ok: false, error: w.migrateFailed(cfg.migrate_command) };
-  }
-  c.dbEnv = { [cfg.env_var]: target.url };
-  c.database = target.name;
-  if (deps.footprints !== false) {
-    const u = new URL(target.url);
-    await registerFootprint(
-      db,
-      { project: slug, kind: "database", locator: `${target.name}@${u.hostname || "127.0.0.1"}:${u.port || "5432"}`, purpose: suffix === "_prueba" ? w.dbTest(slug) : w.dbDelivery(slug), teardown: `dropdb --if-exists -h ${u.hostname || "localhost"} -p ${u.port || "5432"} ${target.name}` },
-      ctx(),
-    ).catch(() => undefined);
-  }
+  c.dbEnv = made.env;
+  c.database = made.name;
   return { ok: true };
 }
 
@@ -1115,7 +1165,7 @@ export async function encenderIni(db: Db, slug: string, ini: { key: string; bran
   c.keep = !!ini.keep;
   copies.set(id, c);
   hook();
-  void start(db, c, p, s).catch((e) => fail(db, c, say(PRUEBA_WORDS).noStart(short(e))));
+  inBackground(start(db, c, p, s).catch((e) => fail(db, c, say(PRUEBA_WORDS).noStart(short(e)))));
   return readIni(c);
 }
 

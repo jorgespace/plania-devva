@@ -10,6 +10,7 @@
 //                                             route makes a Ready PO ticket instead, which wakes the PO
 //   ticket → Merged, Released or Done          wakes Taller, on the first Ready ticket it was blocking (PLA-15)
 //   a runner run's lease expired (reaper)      wakes Taller (or the PO that owns it), on that ticket (PLA-16)
+//   a run moving its own ticket to Ready        wakes nobody: it handed it back (PLA-188, src/state/turn.ts)
 // A run that ended in fail holding its ticket is not an event: src/runner/failed.ts sweeps it each tick.
 // The hook runs inside writeTx, in the same transaction as the write, and only queues: it inserts an
 // agent_runs row with status queued. The heartbeat job's drainQueue starts it through every runner
@@ -34,6 +35,39 @@ import { buildReason } from "../api/company-pedido.js";
 export const EVENT_SUMMARY = "queued: event";
 const RUNNER_ADAPTER = "claude_code";
 const TALLER_WORK = new Set(["code", "bug", "debt", "ops"]);
+// PLA-211: the work a PO never does itself (ops stays: a PO may own docs and plan work).
+const TALLER_CODE = new Set(["code", "bug", "debt"]);
+
+// PLA-211: the PO has already worked this ticket (a run of its on the key that is live or ended well).
+async function poRanOn(tx: Q, po: Agent, key: string): Promise<boolean> {
+  return !!(await readerOf(tx).get("agentRuns", { agentId: po.id, taskKey: key, status: ["running", "ok"] }));
+}
+
+// PLA-211: give a PO's scoped code ticket to the project's Taller, logged as task.assigned like an assign.
+async function handToTaller(tx: Q, project: ProjectRef, task: { id: string; key: string }, po: Agent): Promise<Agent | null> {
+  const taller = await serviceAgent(tx, "taller", project);
+  if (!taller) return null;
+  // Inside the caller's write; a caller outside any write (a PO run that just ended) gets one write for both.
+  const moved = await writeVia(
+    tx,
+    async (uow) => {
+      const cur = await uow.get("tasks", { id: task.id });
+      if (!cur) return false;
+      await uow.update("tasks", { id: task.id }, { ownerAgent: taller.id, version: cur.version + 1, updatedAt: uow.now });
+      await uow.insert("events", {
+        projectId: project.id,
+        taskId: task.id,
+        taskKey: task.key,
+        type: "task.assigned",
+        actor: { agent: "plania", session_id: "system" },
+        payload: { from_agent: po.slug, to_agent: taller.slug, reason: "scoped by the PO as code" },
+      });
+      return true;
+    },
+    project.id,
+  );
+  return moved ? taller : null;
+}
 const PRIORITY = ["P0", "P1", "P2", "P3"];
 
 // PLA-I2-2: wakesOn is PLANIA_JOBS=1, or PLANIA_JOBS unset on an install made by the first-start screen.
@@ -213,6 +247,7 @@ async function targetOf(
   type: string,
   task: TaskRef,
   payload: Record<string, unknown>,
+  actor?: Actor | null,
 ): Promise<{ agent: Agent | null; taskKey: string | null; reason: string } | null> {
   if (type === "project.runs_resumed") return { agent: await poOf(tx, project), taskKey: null, reason: "project resumed" };
   if (type === "thread.message") {
@@ -266,7 +301,15 @@ async function targetOf(
     const blocked = !(await workableRule(r, [t])).unblocked(t);
     if (t.ownerAgent) {
       const owner = await r.get("agents", { id: t.ownerAgent });
-      if (owner && roleOf(owner) === "product-owner") return { agent: owner, taskKey: task.key, reason: "ticket ready" };
+      if (owner && roleOf(owner) === "product-owner") {
+        // PLA-211 (guided test 4): a «Hacerlo ya» the PO scoped as code and put back in Ready, still its own, woke the PO
+        // again and never reached Taller. Once the PO has run on it, Taller work goes to Taller.
+        if (t.workType && TALLER_CODE.has(t.workType) && (await poRanOn(tx, owner, task.key))) {
+          const taller = await handToTaller(tx, project, task, owner);
+          if (taller) return { agent: taller, taskKey: task.key, reason: "ticket ready" };
+        }
+        return { agent: owner, taskKey: task.key, reason: "ticket ready" };
+      }
     }
     // PLA-103 (guided test PLA-86, F-29): a standalone ticket created Ready and given to Taller (the PO splits a «Hacerlo
     // ya» into one) waited forever: Taller woke on a move only and the cadence never came; MIA-38 sat Ready 80 minutes.
@@ -277,7 +320,19 @@ async function targetOf(
     // PLA-164: or under one built from an idea the owner said «Constrúyelo» to (not On hold).
     const parentRow = type === "task.created" && t.parentId && !blocked ? await r.get("tasks", { id: t.parentId }) : undefined;
     const parentActive = !!parentRow && (parentRow.status === ST.active || (parentRow.status !== ST.onHold && (await initiativeBuiltByOwner(tx, project, parentRow.key))));
-    if (type === "task.created" && !parentActive && !(t.ownerAgent && t.ownerAgent === taller?.id && !t.parentId && !blocked)) return null;
+    // PLA-I82-35 (guided test 4): a PO run that splits a «Hacerlo ya» into a standalone code ticket, Ready and unowned,
+    // waited ~3.5 min for the watchdog. A PO run creating it is the hand-off: Taller wakes on creation. Unowned tickets
+    // made by anyone else still wait for their move; the watchdog stays the fallback.
+    const poMade =
+      type === "task.created" &&
+      !t.ownerAgent &&
+      !t.parentId &&
+      !blocked &&
+      !!t.workType &&
+      TALLER_CODE.has(t.workType) &&
+      isRunSession(actor?.session_id) &&
+      (await agentOfActor(tx, actor).then((a) => !!a && roleOf(a) === "product-owner"));
+    if (type === "task.created" && !parentActive && !poMade && !(t.ownerAgent && t.ownerAgent === taller?.id && !t.parentId && !blocked)) return null;
     if (t.ownerAgent && t.ownerAgent !== taller?.id) return null;
     if (!t.ownerAgent && !(t.workType && TALLER_WORK.has(t.workType))) return null;
     // PLA-54: a chain step the server moved to Ready says which landing freed it.
@@ -304,7 +359,8 @@ async function targetOf(
   }
   if (type === "question.answered") {
     const id = typeof payload.question_id === "string" ? payload.question_id : null;
-    if (!id) return null;
+    // PLA-197: the owner dismissed it («Descartar»): nobody wakes to act on a non-answer.
+    if (!id || payload.dismissed === true) return null;
     const q = await r.get("questions", { id });
     return { agent: await agentOfActor(tx, q?.askedBy), taskKey: task.key, reason: "question answered" };
   }
@@ -337,13 +393,17 @@ export async function onWriteEvent(
   task: TaskRef,
   payload: Record<string, unknown>,
   env: NodeJS.ProcessEnv = process.env,
+  actor?: Actor | null,
 ): Promise<EventWake | null> {
   if (!WATCHED.has(type) || !eventWakesEnabled(env)) return null;
   // PLA-I49-6: a project's runs coming back also wake the Artist or Research who own a Ready request of the owner's
   // there (origin owner: a sketch asked from the brief while the project was paused), once each. The PO wakes as before.
   if (type === "project.runs_resumed") await wakeReadyOwners(tx, project);
-  const target = await targetOf(tx, project, type, task, payload);
+  const target = await targetOf(tx, project, type, task, payload, actor);
   if (!target) return null;
+  // PLA-188: a run that sets its own step back to Ready handed it back unsolved; waking the same agent on it again
+  // changes nothing (twice on one step, seen 2026-11-29). The owner's card for it comes from the watchdog.
+  if (type === "task.status" && payload.to === ST.ready && target.agent && isRunSession(actor?.session_id) && (await agentOfActor(tx, actor))?.id === target.agent.id) return null;
   return queueWake(tx, project, task, target, type);
 }
 
@@ -401,6 +461,14 @@ export async function wakePoIfWaiting(tx: Q, agent: Agent, project: ProjectRef, 
   const byAge = { orderBy: [{ column: "createdAt" as const }] };
   // The oldest workable ticket of this PO, other than the one it just ran (PLA-165, PLA-I74-4: the one workable rule).
   const rows = await workable(r, await r.find("tasks", { projectId: project.id, ownerAgent: agent.id }, byAge));
+  // PLA-211: code the PO already scoped (it left the ticket Ready, still its own) is Taller's. The ticket this run was
+  // on goes first: it is the one the PO just finished with.
+  const scoped = rows.filter((t) => !t.title.includes("[PRUEBA]") && t.workType && TALLER_CODE.has(t.workType));
+  for (const t of [...scoped.filter((x) => x.key === justRan), ...scoped.filter((x) => x.key !== justRan)]) {
+    if (t.key !== justRan && !(await poRanOn(tx, agent, t.key))) continue;
+    const taller = await handToTaller(tx, project, t, agent);
+    if (taller) return queueWake(tx, project, { id: t.id, key: t.key }, { agent: taller, taskKey: t.key, reason: "ticket ready" }, "run.ended");
+  }
   const next = rows.find((t) => t.key !== justRan && !t.title.includes("[PRUEBA]"));
   if (next) return queueWake(tx, project, { id: next.id, key: next.key }, { agent, taskKey: next.key, reason: "request waiting" }, "run.ended");
   const ideas = (await r.find("tasks", { projectId: project.id, kind: "idea", origin: "owner", status: ST.open, ownerAgent: agent.id, promotedTo: null }, byAge)).filter((t) => t.key !== (justRan ?? ""));

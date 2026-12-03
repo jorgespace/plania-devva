@@ -74,7 +74,7 @@ export async function writeTx<T>(
           payload,
         });
         // PLA-I31-1: an event that should wake a role queues it in this same transaction.
-        await onWriteEvent(tx, project, type, task, payload);
+        await onWriteEvent(tx, project, type, task, payload, process.env, actor);
       };
       return fn(tx, emit);
     });

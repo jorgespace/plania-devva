@@ -384,6 +384,12 @@ const FOREIGN_KEYS: { [T in TableName]: ForeignKey<T>[] } = {
     { column: "projectId", references: "projects", onDelete: "cascade" },
     { column: "initiativeId", references: "tasks", onDelete: "set null" },
   ],
+  // PLA-I75: Conexiones.
+  agentConnections: [{ column: "agentId", references: "agents", onDelete: "cascade" }],
+  connectionRequests: [
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "agentId", references: "agents", onDelete: "cascade" },
+  ],
 };
 
 type AnyKey = { column: string; references: TableName; onDelete: "cascade" | "set null" };

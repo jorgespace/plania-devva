@@ -8,6 +8,7 @@
 //                   and the fix as request text when there is something to fix.
 //   listConsultas   the project's questions for the side page, each with its state and what the PO read so far
 //                   (from the run's stream log).
+import { runActor } from "../runner/run-actor.js";
 import { readFileSync } from "node:fs";
 import { defineWords, ownerIn, say } from "../words.js";
 import { installLanguage } from "../language.js";
@@ -25,6 +26,11 @@ export const CONSULTA_WORDS = defineWords({
     where: (s: string) => `Dónde: ${s}`,
     readOn: (b: string, c: string | null) => `Leído en ${b}${c ? ` @ ${c}` : ""}.`,
     reason: (owner: string) => `${owner} pregunta algo del proyecto; contesta con answer_consulta`,
+    // PLA-I82-9: a data question Preguntar could not count.
+    calculate: "¿Quieres que lo calcule? Pídelo como pedido.",
+    calculateRequest: (q: string) => `Calcula y dime: ${q}`,
+    // Words that make a question ask for a number from the data (both languages always apply).
+    dataQuestion: ["cuántos", "cuántas", "cuantos", "cuantas", "qué porcentaje", "que porcentaje", "promedio", "en total", "total de", "suma de"],
   },
   en: {
     opened: (f: string) => `Opened ${f}`,
@@ -37,6 +43,9 @@ export const CONSULTA_WORDS = defineWords({
     where: (s: string) => `Where: ${s}`,
     readOn: (b: string, c: string | null) => `Read on ${b}${c ? ` @ ${c}` : ""}.`,
     reason: (owner: string) => `${owner} asks something about the project; answer with answer_consulta`,
+    calculate: "Want it calculated? Ask for it as a request.",
+    calculateRequest: (q: string) => `Calculate and tell me: ${q}`,
+    dataQuestion: ["how many", "how much", "what percentage", "average", "in total", "total of", "sum of"],
   },
 });
 import { ownerLanguage } from "../runner/owner-language.js";
@@ -114,13 +123,37 @@ export function consultaPrompt(input: {
     `«${input.consulta.text}»`,
     where,
     "First see which branch is checked out and its commit (git rev-parse --abbrev-ref HEAD; git rev-parse --short HEAD). If what they ask about is not on that branch, look for it on the open branches (git for-each-ref refs/heads refs/remotes, then git show <branch>:<path>) and say which branch you read.",
-    "Answer in the language of their question, in plain words: one short answer (two sentences at most), then the reasons (up to four, one or two sentences each). Name every file you rely on with its line. Say whether you saw it in the code or are guessing, and that you did not try it live. If knowing for sure needs running the app, say so instead of guessing.",
+    "Answer in the language of their question, in plain words: one short answer (two sentences at most), then the reasons (up to four, one or two sentences each). They are not a programmer: short and why carry no file paths, code, SQL or column types; every file you rely on goes in sources with its line. Say whether you saw it in the code or are guessing, and that you did not try it live. If knowing for sure needs running the app, say so instead of guessing.",
+    // PLA-I82-9: the safe option. Preguntar queries no database, so a number from the data is a request, not a guess.
+    "If they ask for a number from the app's data (how many, totals, averages), you cannot query any database: say in one plain sentence what the app records that would give it, and leave the number out. Plania adds the next step for them.",
     `If there is something to fix, write it as a request they could send to the team (fix: one or two sentences in ${ownerLanguage()}, naming the branch when it is not main). Otherwise leave fix out. Never start the fix.`,
-    `Finish with exactly one call: answer_consulta {project: "${input.project.slug}", id: "${input.consulta.id}", short, why, sources [{path, line}], branch, commit, sure ("seen" or "guess"), fix?} with actor session_id ${input.sessionId}. Paths are relative to the repo root; a file you looked for that does not exist goes in sources with missing true. Then stop.`,
+    `Finish with exactly one call: answer_consulta {project: "${input.project.slug}", id: "${input.consulta.id}", short, why, sources [{path, line}], branch, commit, sure ("seen" or "guess"), fix?} with ${runActor(input.sessionId)}. Paths are relative to the repo root; a file you looked for that does not exist goes in sources with missing true. Then stop.`,
   ].join("\n");
 }
 
 const clean = (s: unknown, max: number): string => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+
+// PLA-I82-9 (guided test 4): «¿Cuántas … se registraron en noviembre por sucursal?» came back with no number, file
+// paths, DISTINCT and timestamptz. Preguntar reads code only (the safe option: no query on any database), so a data
+// question it cannot count gets a plain next step and a ready request to calculate it; the owner's text keeps no file
+// paths, code or SQL words (where it read stays in sources, behind the trail).
+const DATA_QUESTION = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:${[...CONSULTA_WORDS.es.dataQuestion, ...CONSULTA_WORDS.en.dataQuestion].map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\p{N}])`,
+  "iu",
+);
+export const isDataQuestion = (text: string): boolean => DATA_QUESTION.test(text);
+const PATH = /(?:\.{0,2}\/)?(?:[\w@.-]+\/)+[\w@.[\]-]+\.\w{1,5}(?::\d+(?:-\d+)?)?|(?:\.{0,2}\/)?(?:[\w@.-]+\/){2,}[\w@.[\]-]+|\b[\w-]+\.(?:tsx?|jsx?|mjs|sql|json|md|py|prisma|css|ya?ml)(?::\d+(?:-\d+)?)?\b/g;
+const SQL_WORDS = /\b(?:SELECT|DISTINCT|COUNT\(\*?\)|GROUP BY|ORDER BY|WHERE|JOIN|timestamptz|timestamp|varchar|jsonb|uuid|bigint|null)\b/g;
+export function ownerText(s: string): string {
+  return s
+    .replace(/`([^`]*)`/g, (_, inner: string) => (/^[\p{L}\s]{1,40}$/u.test(inner) ? inner : ""))
+    .replace(PATH, "")
+    .replace(SQL_WORDS, "")
+    .replace(/\(\s*[,;:]?\s*\)/g, "")
+    .replace(/\s+([,.;:])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
 
 export type AnswerInput = {
   project: string;
@@ -147,11 +180,17 @@ export async function answerConsulta(db: Db, input: AnswerInput, who: { agent: s
   const po = c.agentId ? await r.get("agents", { id: c.agentId }) : undefined;
   const ownRun = !!c.runId && isSessionOf(who.session_id, c.runId);
   if (!po || !(ownRun || po.slug === agentSlug || po.name === agentSlug)) throw new ToolError("CONSULTA_FORBIDDEN", { consulta: input.id, agent: agentSlug });
-  const short = clean(input.short, 600);
+  let short = ownerText(clean(input.short, 600));
   if (!short) throw new ToolError("INVALID_FILTER", { field: "short", hint: "the answer is empty" });
+  // PLA-I82-9: a data question answered without a number ends with a plain next step and a request to calculate it.
+  const words = say(CONSULTA_WORDS, installLanguage());
+  const counted = isDataQuestion(c.text) && !/\d/.test(short);
+  if (counted) short = `${short.replace(/[.\s]*$/, ".")} ${words.calculate}`;
+  let fix = ownerText(clean(input.fix, 1200)) || null;
+  if (counted && !fix) fix = words.calculateRequest(c.text.trim().slice(0, 600));
   const answer: ConsultaAnswer = {
     short,
-    why: (input.why ?? []).map((w) => String(w ?? "").trim().slice(0, 700)).filter(Boolean).slice(0, 6),
+    why: (input.why ?? []).map((w) => ownerText(String(w ?? "").trim().slice(0, 700))).filter(Boolean).slice(0, 6),
     sources: (input.sources ?? [])
       .map((s) => ({ path: clean(s.path, 200), line: typeof s.line === "number" && s.line > 0 ? Math.floor(s.line) : null, missing: s.missing === true }))
       .filter((s) => s.path)
@@ -160,7 +199,7 @@ export async function answerConsulta(db: Db, input: AnswerInput, who: { agent: s
     commit: clean(input.commit, 40) || null,
     sure: input.sure === "seen" ? "seen" : "guess",
     tried: false,
-    fix: clean(input.fix, 1200) || null,
+    fix,
     by: po.slug,
   };
   const at = await writeVia(

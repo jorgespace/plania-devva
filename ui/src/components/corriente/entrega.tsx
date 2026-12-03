@@ -8,10 +8,10 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as R
 import { Link } from "react-router";
 import { api, type Decision, type Marca, type OrgProject, type ParVista, type ProbadorQA, type VivoRead } from "@/lib/api";
 import { acceptWords, evidenceView, MARK_MAX } from "@/lib/evidencia";
-import { firstVista, kindWord, probadorWords, frameOf, sideFor, siAceptas, stateLine, tomandoLine, type Side, type Width } from "@/lib/probador";
+import { firstVista, isBlind, photoTrouble, probadorWords, frameOf, sideFor, siAceptas, stateLine, tabWord, tomandoLine, type Side, type Width } from "@/lib/probador";
 import type { CorrienteActs } from "./acts";
 import { Ajuste } from "./ajuste";
-import { Btn, Key, Label, Opt, ReadError, You } from "./parts";
+import { Btn, Label, Opt, ReadError, You } from "./parts";
 import { AutoSwitches } from "./pendiente";
 import { useProbadorRead, useQaRead } from "./reads";
 import { useQuery } from "@tanstack/react-query";
@@ -139,7 +139,7 @@ export const Entrega = ({ p, d, acts, back }: { p: OrgProject; d: Decision; acts
   const imgs = useQuery({ queryKey: ["probador-imagenes", p.slug, d.ref], queryFn: () => api.probadorImagenes(p.slug, d.ref!), enabled: !!d.ref, staleTime: 30_000 });
   const files = imgs.data?.files ?? [];
   const imgUrl = (lado: "antes" | "despues", path: string) => `/api/projects/${encodeURIComponent(p.slug)}/probador/${encodeURIComponent(d.ref!)}/imagen?lado=${lado}&path=${encodeURIComponent(path)}`;
-  const blind = !!r && r.vistas.length > 0 && r.vistas.every((x) => x.kind === "igual");
+  const blind = isBlind(r);
   // PLA-79: a held delivery (missing photos, a red check…) looked acceptable: a white «Aceptar» that did nothing. The
   // hold now leads like a blind sample: «Pedir ajuste» first, the reason said as a reason.
   const held = !!d.hold;
@@ -197,6 +197,15 @@ export const Entrega = ({ p, d, acts, back }: { p: OrgProject; d: Decision; acts
   const busy = acts.decisions.busy?.id === d.id;
   const error = acts.decisions.errors[d.id];
   const state = r ? stateLine(r) : null;
+  // PLA-I82-30 (guided test 4): a photo that did not come out leads the card, with the retake beside it.
+  const trouble = photoTrouble(r);
+  const canRetake = !!d.ref && r?.state?.state !== "tomando";
+  const retake = async () => {
+    setMore(false);
+    setRetaking(true);
+    await api.probadorTomar(p.slug, d.ref!).catch(() => null);
+    void read.refetch();
+  };
   const single = shownSide !== "comparar";
   const slide = !!v && v[width].antes.still !== null && v[width].despues.still !== null;
   const pinsHere: Pin[] = pins.map((m, i) => ({ ...m, n: i + 1 })).filter((m) => v && m.vista === v.key && m.width === width && m.side === shownSide);
@@ -323,7 +332,7 @@ export const Entrega = ({ p, d, acts, back }: { p: OrgProject; d: Decision; acts
             {w.back}
           </Link>
           <You />
-          {d.ref && <Key>{d.ref}</Key>}
+          {/* PLA-I82-8: no ticket key in the owner's heading. */}
           <h2 className="cor-ellipsis" title={d.title}>
             {d.title}
           </h2>
@@ -334,7 +343,7 @@ export const Entrega = ({ p, d, acts, back }: { p: OrgProject; d: Decision; acts
               {r.vistas.map((x) => (
                 <button key={x.key} type="button" role="tab" aria-selected={x.key === v.key} className="cor-tab" onClick={() => (setKey(x.key), setSide(null))} data-vista={x.key}>
                   {x.label}
-                  <em>{kindWord(x.kind)}</em>
+                  <em>{tabWord(x)}</em>
                 </button>
               ))}
             </div>
@@ -356,7 +365,16 @@ export const Entrega = ({ p, d, acts, back }: { p: OrgProject; d: Decision; acts
             </span>
           </div>
         )}
-        {state && r?.muestra && (
+        {trouble && r?.muestra ? (
+          <div className="cor-photo-fail" role="alert" data-photo-fail={r.state?.state}>
+            <span className="cor-state bad">{trouble}</span>
+            {canRetake && (
+              <Btn kind="primary" small disabled={retaking} onClick={() => void retake()} data-control="tomar-aqui">
+                {retaking ? w.taking : W.tomar}
+              </Btn>
+            )}
+          </div>
+        ) : state && r?.muestra && (
           <p className={`cor-cap ${r.state?.state === "fallo" ? "cor-state bad" : ""}`} role="status" data-photo-state={r.state?.state}>
             {state}
           </p>
@@ -406,19 +424,8 @@ export const Entrega = ({ p, d, acts, back }: { p: OrgProject; d: Decision; acts
                     {starting || live?.phase === "starting" ? W.encendiendo : `${W.vivo}: ${W.encender.toLowerCase()}`}
                   </Btn>
                 )}
-                {d.ref && r?.state?.state !== "tomando" && (
-                  <Btn
-                    kind="quiet"
-                    role="menuitem"
-                    disabled={retaking}
-                    onClick={async () => {
-                      setMore(false);
-                      setRetaking(true);
-                      await api.probadorTomar(p.slug, d.ref!).catch(() => null);
-                      void read.refetch();
-                    }}
-                    data-control="tomar"
-                  >
+                {canRetake && (
+                  <Btn kind="quiet" role="menuitem" disabled={retaking} onClick={() => void retake()} data-control="tomar">
                     {retaking ? w.taking : W.tomar}
                   </Btn>
                 )}

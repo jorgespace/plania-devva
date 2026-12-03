@@ -26,6 +26,7 @@ let closeDb: () => Promise<void>;
 let pid = "";
 let taller = "";
 
+const questionsOf = async (key: string) => store.find("questions", { taskId: (await store.get("tasks", { key }))!.id });
 const ticket = async (title: string) => ((await writes.createTask(db, { project: "micasa", title, scope: "s", checks: ["c"], status: "Ready" } as never, A)) as { key: string }).key;
 const turnOfKey = async (key: string, now = new Date()) => (await projectEtapas(db, await findProject(db, "micasa"), now)).byTicket.get(key)!;
 // A Taller run that claimed the step and ended (ok) without freeing it: the PLA-167 hold.
@@ -168,4 +169,131 @@ test("with wakes off the watchdog does nothing", async () => {
   const s = await sweepTurns(db, new Date(t0.getTime() + 5 * MIN), {});
   assert.deepEqual(s, { projects: 0, items: 0, nobody: 0, healed: 0, cards: 0 });
   assert.equal(await store.count("events", { type: "turn.healed", taskKey: key }), 0);
+});
+
+// PLA-188: a Taller run claimed the step, could not finish, wrote a warn result and set it back to Ready itself.
+async function handedBack(key: string, opts: { cite?: string; citeBy?: string } = {}) {
+  const id = randomUUID();
+  const session = runSession(id);
+  await store.fix(async (uow) => {
+    const ago = (min: number) => new Date(uow.now.getTime() - min * MIN);
+    await uow.insert("agentRuns", {
+      id, agentId: taller, projectId: pid, role: "taller", status: "ok", summary: "ok: success, 9 turns", taskKey: key, workKey: `task:${key}`, trigger: "event", startedAt: ago(10), endedAt: ago(1),
+    });
+    await uow.update("tasks", { key }, { status: "Ready", owner: null, leaseUntil: null, statusChangedAt: ago(2) });
+  });
+  await moveToReady(key, session, 2 * MIN);
+  if (opts.cite !== undefined) {
+    const cite = opts.cite;
+    await store.fix(async (uow) => {
+      const t = (await uow.get("tasks", { key }))!;
+      await uow.insert("results", { taskId: t.id, kind: "verify", verdict: "warn", cite, actor: { agent: "taller-micasa", session_id: opts.citeBy ?? session }, createdAt: new Date(uow.now.getTime() - 3 * MIN) });
+    });
+  }
+  return session;
+}
+// A task.status event moving the step to Ready, written `agoMs` before now by `session`.
+const moveToReady = (key: string, session: string, agoMs: number) =>
+  store.fix(async (uow) => {
+    const t = (await uow.get("tasks", { key }))!;
+    await uow.insert("events", {
+      projectId: t.projectId, taskId: t.id, taskKey: t.key, type: "task.status", actor: { agent: "x", session_id: session }, payload: { from: "In progress", to: "Ready" }, createdAt: new Date(uow.now.getTime() - agoMs),
+    });
+  });
+
+test("a step a run handed back with a reason is not «nobody took it»: no second wake, and the card quotes the run (PLA-188)", async () => {
+  const key = await ticket("Arreglar la construcción");
+  await handedBack(key, { cite: "No pude reproducir el fallo: sin acceso al log del build del host (MIC-12)." });
+  const row = await turnOfKey(key);
+  assert.equal(row.turn?.turn === "nobody" && row.turn.why, "handed_back");
+  assert.equal(row.turn?.turn === "nobody" && row.turn.heal.kind, "none");
+
+  const t0 = new Date();
+  await sweepTurns(db, t0, ON);
+  let s = await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON);
+  assert.equal(s.healed, 1);
+  const healed = (await store.find("events", { type: "turn.healed", taskKey: key })) as { payload: Record<string, any> }[];
+  assert.deepEqual([healed[0]!.payload.reason, healed[0]!.payload.heal, healed[0]!.payload.woke], ["handed_back", "none", false]);
+  assert.equal(await store.count("agentRuns", { status: "queued" }), 0, "the same agent is not woken again");
+
+  s = await sweepTurns(db, new Date(t0.getTime() + 6 * MIN), ON);
+  assert.equal(s.cards, 1);
+  const q = await questionsOf(key);
+  assert.equal(q.length, 1);
+  assert.match(q[0]!.question, /^.+ tomó «Arreglar la construcción» y lo devolvió sin terminar\. Dijo: «No pude reproducir el fallo: sin acceso al log del build del host\.»/);
+  assert.doesNotMatch(q[0]!.question, /nadie lo tomó|despertó/);
+  assert.doesNotMatch(q[0]!.question, /MIC-|[A-Z]{2,}-\d/, "no ticket key in the owner's words");
+});
+
+test("only the run's own move and its own result count: a later move by someone else is woken as before (PLA-188)", async () => {
+  // A warn written by another session is not what this run said; the runner's summary is not either.
+  const other = await ticket("Con un aviso ajeno");
+  await handedBack(other, { cite: "aviso de otra sesión", citeBy: "s-other" });
+  const t1 = (await turnOfKey(other)).turn;
+  assert.deepEqual(t1?.turn === "nobody" && [t1.why, t1.detail], ["handed_back", null]);
+  // The owner (or a heal) moved it to Ready after the run: the newest move is not a hand-back.
+  const later = await ticket("Listo más tarde");
+  await handedBack(later, { cite: "algo" });
+  await moveToReady(later, "s-owner", 30_000);
+  const t2 = (await turnOfKey(later)).turn;
+  assert.equal(t2?.turn === "nobody" && t2.why, "not_woken");
+  // Handed back once, taken again, and the second hold's lease ran out: the reaper's Ready is not the old hand-back.
+  const reaped = await ticket("Reservado otra vez");
+  await handedBack(reaped, { cite: "la primera vez" });
+  await store.fix(async (uow) => {
+    const t = (await uow.get("tasks", { key: reaped }))!;
+    await uow.update("tasks", { key: reaped }, { statusChangedAt: uow.now });
+    await uow.insert("events", { projectId: t.projectId, taskId: t.id, taskKey: t.key, type: "claim.expired", actor: { agent: "plania", session_id: "system" }, payload: { from: "In progress", to: "Ready" } });
+  });
+  const t3 = (await turnOfKey(reaped)).turn;
+  assert.equal(t3?.turn === "nobody" && t3.why, "not_woken");
+  // A PO's run making a Taller step Ready is the PO's job, not a hand-back: Taller is still woken for it.
+  const poId = (await store.find("agents", { role: "product-owner" }, { limit: 1 }))[0]?.id;
+  assert.ok(poId, "the seed has a product owner");
+  const byPo = await ticket("Listo por el PO");
+  const runId = randomUUID();
+  await store.fix(async (uow) => {
+    await uow.insert("agentRuns", { id: runId, agentId: poId!, projectId: pid, role: "product-owner", status: "ok", taskKey: byPo, workKey: `task:${byPo}`, trigger: "event", startedAt: uow.now, endedAt: uow.now });
+    await uow.update("tasks", { key: byPo }, { statusChangedAt: uow.now });
+  });
+  await moveToReady(byPo, runSession(runId), 0);
+  const t4 = (await turnOfKey(byPo)).turn;
+  assert.equal(t4?.turn === "nobody" && t4.why, "not_woken");
+  // With nothing said, the card still names the hand-back, with no quote and no «despertó».
+  const t0 = new Date();
+  await sweepTurns(db, t0, ON);
+  await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON);
+  await sweepTurns(db, new Date(t0.getTime() + 6 * MIN), ON);
+  const q = await questionsOf(other);
+  assert.equal(q.length, 1);
+  assert.match(q[0]!.question, /tomó «Con un aviso ajeno» y lo devolvió sin terminar\. Plania no lo vuelve/);
+});
+
+test("Taller setting its own step back to Ready does not queue a wake for Taller; another session's move does (PLA-188)", async () => {
+  const { setTask } = writes as unknown as { setTask: (...a: unknown[]) => Promise<unknown> };
+  const before = process.env.PLANIA_EVENT_WAKES;
+  process.env.PLANIA_EVENT_WAKES = "1";
+  try {
+    const moveBack = async (title: string, actor: { agent: string; session_id: string }) => {
+      const key = await ticket(title);
+      const [moved] = await store.fix((uow) => uow.update("tasks", { key }, { status: "In progress", owner: actor, leaseUntil: new Date(uow.now.getTime() + 20 * MIN) }));
+      const v = moved!.version;
+      await setTask(db, { project: "micasa", key, status: "Ready", version: v } as never, { actor });
+      return key;
+    };
+    const wakes = async (key: string) => store.count("events", { type: "wake.queued", taskKey: key });
+    // The run is over by the time its write lands (as in a run's last calls): nothing coalesces the wake away.
+    const id = randomUUID();
+    await store.fix((uow) =>
+      uow.insert("agentRuns", { id, agentId: taller, projectId: pid, role: "taller", status: "ok", taskKey: "x", workKey: "task:x", trigger: "event", startedAt: uow.now, endedAt: uow.now }),
+    );
+    const own = await moveBack("Devuelto por su run", { agent: "taller-micasa", session_id: runSession(id) });
+    assert.equal(await wakes(own), 0, "no wake for the agent that handed it back");
+    assert.equal(((await turnOfKey(own)).turn as { why?: string }).why, "handed_back");
+    const others = await moveBack("Devuelto por otra sesión", A.actor);
+    assert.equal(await wakes(others), 1, "a move by another session still wakes Taller");
+  } finally {
+    if (before === undefined) delete process.env.PLANIA_EVENT_WAKES;
+    else process.env.PLANIA_EVENT_WAKES = before;
+  }
 });

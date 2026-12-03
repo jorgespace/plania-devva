@@ -8,9 +8,11 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api } from "@/lib/api";
-import { caminoWords, catalog, serviceName } from "@/lib/camino";
-import { entornosWords, envChanges, envFocus, KINDS, LISTABLE, MIGRATE_WHEN, newEnv, prodRecommended, rollbackOf, rolesSql, varsDiff, whoMigrates } from "@/lib/camino-entornos";
-import type { CaminoEnv, CaminoRead, EnvKind, ProviderId } from "@/lib/camino-types";
+import { caminoWords, catalog, findings, serviceName } from "@/lib/camino";
+import { envOpen, envPath, fichaFix, fichaRows, fichaWords, isProblem, proposals, proposeWords, type FichaRow } from "@/lib/camino-ficha";
+import { DATA_OPTS, notLiveYet, varsTable, dbOptions, detectedOf, healthSuggestion, isPath, pageChoices, detectedWhen, momentsFor, entornosWords, envChanges, envFocus, envSources, evidenceLine, KINDS, LISTABLE, newEnv, acceptableId, acceptedNow, acceptFp, prodRecommended, rollbackOf, touch, whoMigrates, type ValueSource } from "@/lib/camino-entornos";
+import { dayOf as fmtDay } from "@/lib/cuarto";
+import type { CaminoEnv, CaminoRead, EnvKind, MigrateWhen, ProviderId } from "@/lib/camino-types";
 import { Btn } from "./parts";
 import { Blk, Ed, Experto, Recom, type CaminoLinks } from "./camino";
 import { Tg } from "./camino-cambios";
@@ -35,6 +37,19 @@ export function useSetEnvs(r: CaminoRead, cambios: Cambios) {
     cambios.stage({ key: "envs", change: { kind: "config", label: w.label(what), patch: { envs: next } }, dest: "plania", from, to: to === from ? `${to} · ${w.edited}` : to, lines: envChanges(r.config.envs, next, undefined, (id) => serviceName(id as ProviderId)) });
   };
 }
+
+/** PLA-I79-1: where a value comes from. Supuesto is drawn grey and dashed: it is Plania's guess, never a fact. */
+export const SrcTag = ({ s }: { s: ValueSource | undefined }) => {
+  if (!s) return null;
+  const w = entornosWords().src;
+  const from = s.kind === "elegido" && s.at ? `${s.from ?? ""} · ${fmtDay(s.at)}` : s.from;
+  return (
+    <span className={cls("cam-vsrc", s.kind)} title={from ?? undefined} data-fuente={s.kind}>
+      {w[s.kind]}
+      {from ? <span className="cam-vsrc-f"> · {from}</span> : null}
+    </span>
+  );
+};
 
 const Picker = ({ r, provider, value, onPick, project, label, links }: { r: CaminoRead; provider: ProviderId; value: string | null; onPick: (v: string, url?: string | null) => void; project?: string; label: string; links: CaminoLinks }) => {
   const w = entornosWords();
@@ -199,9 +214,6 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
   const g = r.discovery?.github.ok ? r.discovery.github : null;
   const mac = r.discovery?.mac;
   const cat = catalog();
-  const [count, setCount] = useState<number | null>(null);
-  const [present, setPresent] = useState<string[] | null>(null);
-  useEffect(() => setCount(null), [id]);
   // PLA-158 (F-25): a link that names a part of this environment (#env-<id>-base, -cuando: «Decir quién migra», a
   // finding's fix) opens Modo experto and lands on that field.
   const location = useLocation();
@@ -219,32 +231,73 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
     if (h === envFocus(id, "base") || h === envFocus(id, "cuando")) land(h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.hash, id]);
+  // PLA-I79-8: the Vercel project is the environment's own, else the one the deploy poller reads (settings.vercel).
+  const vercelProject = e?.server.provider === "vercel" ? (e.server.project ?? r.settings.vercel_config?.project_id ?? null) : null;
   const vars = useQuery({
-    queryKey: ["camino-vars", r.slug, e?.server.provider ?? "", e?.server.project ?? ""],
-    queryFn: () => api.caminoProviderVars(r.slug, e!.server.provider!, e!.server.project!, e!.kind === "produccion" ? "production" : "preview"),
-    enabled: !!e?.server.provider && !!e.server.project && e.server.provider === "vercel",
+    queryKey: ["camino-vars", r.slug, e?.server.provider ?? "", vercelProject ?? ""],
+    queryFn: () => api.caminoProviderVars(r.slug, "vercel", vercelProject!, e!.kind === "produccion" ? "production" : "preview"),
+    enabled: !!vercelProject,
     staleTime: 60_000,
   });
+  const localDb = e?.database?.provider === "local_postgres" && e.database.name ? e.database : null;
+  // PLA-I79-1: what the local database shows about its data, counts only.
+  const evidence = useQuery({
+    queryKey: ["camino-evidence", r.slug, localDb?.name ?? "", (localDb as { port?: number | null } | null)?.port ?? null],
+    queryFn: () => api.caminoDataEvidence(r.slug, localDb!.name!, (localDb as { port?: number | null }).port ?? null),
+    enabled: !!localDb,
+    staleTime: 5 * 60_000,
+  });
   if (!e) return null;
-  const set = (patch: Partial<CaminoEnv>) => setEnvs(envs.map((x) => (x.id === id ? { ...x, ...patch } : x)), e.name);
-  const setDb = (patch: Partial<NonNullable<CaminoEnv["database"]>>) => set({ database: { ...(e.database ?? { provider: null, name: null, data: "falsos", roles_split: false, migrate_when: "llegar", lock: false, sql_review: false, approve_destructive: false, backup: "ninguna" }), ...patch } });
+  // PLA-I79-1: an edit makes the fields it changed the owner's (they leave the assumed list).
+  const set = (patch: Partial<CaminoEnv>) => setEnvs(envs.map((x) => (x.id === id ? touch(x, { ...x, ...patch }) : x)), e.name);
+  const setDb = (patch: Partial<NonNullable<CaminoEnv["database"]>>) => set({ database: { ...(e.database ?? { provider: null, name: null, data: "sin_confirmar", roles_split: false, migrate_when: "llegar", lock: false, sql_review: false, approve_destructive: false, backup: "ninguna" }), ...patch } });
+  const src = envSources(e, r, detectedOf(e, r));
   const prod = e.kind === "produccion";
   const branches = g?.branches.map((b) => b.name).filter((n) => !/^(dependabot|renovate)\//.test(n)) ?? [r.config.branches.published];
   const server = e.server.provider ? cat.find((s) => s.id === e.server.provider) : null;
   const dbInfo = e.database?.provider ? cat.find((s) => s.id === e.database!.provider) : null;
   const saved = (p: ProviderId | null) => !!p && !!r.config.connections[p];
-  const example = mac?.env_example ?? [];
-  const have = vars.data?.connected ? vars.data.names : (present ?? e.vars);
-  const diff = varsDiff(example, have);
-  const pages = ["/", ...(r.settings.capture_pages ?? [])];
   const who = whoMigrates(e);
-  const tool = mac?.migrations;
   // PLA-158 (F-25): a database service with a saved key counts as known for production's recommendation.
   const knownDb = (Object.keys(r.config.connections) as ProviderId[]).find((p) => cat.find((s) => s.id === p)?.kind === "db") ?? null;
-  const rec = e.database ? prodRecommended(e.database, knownDb) : null;
+  // PLA-I79-2: the moment the branch's code shows, if any, with its file.
+  const seenWhen = detectedWhen(e, r);
+  const rec = e.database ? prodRecommended(e.database, knownDb, seenWhen) : null;
   // PLA-132: «Fusionar desde Plania» (settings.release.mode), moved here from Ajustes.
   const release = r.settings.release;
   const merge = ((cambios.staged("release_mode") as { mode: "command" | "merge" } | undefined)?.mode ?? release?.mode ?? "command") === "merge";
+  // PLA-I79-10: production with no server: only «elige dónde vivirá». Database, checks and copy wait for a server.
+  if (notLiveYet(e, r.plania.envs))
+    return (
+      <Ed id={`env-${e.id}`} title={e.name} lead={w.notLiveLead} right={<span className="cam-chip dim" data-aun-no-publicada>{w.notLive}</span>}>
+        <EnvPath r={r} links={links} current={e.id} />
+        <Blk cap={w.notLivePick}>
+          <div className="cam-chips" role="group" aria-label={w.server}>
+            {cat
+              .filter((s) => s.kind === "server")
+              .map((s) => (
+                <button key={s.id} type="button" className="cam-pill" aria-pressed={false} onClick={() => set({ server: { provider: s.id, project: null, note: null } })} data-servidor={s.id}>
+                  {s.name}
+                  {s.paid ? ` · ${w.paid}` : ""}
+                </button>
+              ))}
+          </div>
+        </Blk>
+        <div className="cam-acts">
+          <Btn
+            kind="quiet"
+            small
+            onClick={() => {
+              setEnvs(envs.filter((x) => x.id !== id), e.name);
+              navigate(links.hrefOf("resumen"));
+            }}
+            data-control="quitar-entorno"
+          >
+            {w.remove}
+          </Btn>
+        </div>
+      </Ed>
+    );
   return (
     <Ed id={`env-${e.id}`} title={e.name} lead={`${w.leadKind[e.kind]}${e.record ? ` · ${w.record(e.record)}` : ""}`} right={<span className={cls("cam-chip", prod && "warn")}>{w.kinds[e.kind]}</span>}>
       <div className="cam-grid3">
@@ -258,7 +311,7 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
             {KINDS.map((k) => (
               <button key={k} type="button" className="cam-pill" aria-pressed={e.kind === k} onClick={() =>
                 // PLA-I70-18: the migration moment follows the kind: production has no «al llegar a la rama», the others no «dentro del build».
-                set({ kind: k, ...(e.database ? { database: { ...e.database, migrate_when: k === "produccion" && e.database.migrate_when === "llegar" ? "paso" : k !== "produccion" && e.database.migrate_when === "build" ? "llegar" : e.database.migrate_when } } : {}) })
+                set({ kind: k, ...(e.database ? { database: { ...e.database, migrate_when: momentsFor(e).includes(e.database.migrate_when) ? e.database.migrate_when : momentsFor(e)[0]! } } : {}) })
               }>
                 {w.kinds[k]}
               </button>
@@ -267,9 +320,11 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
         </div>
       </div>
 
+      <EnvPath r={r} links={links} current={e.id} />
+      {expert !== true && <Ficha rows={fichaRows(e, r, new Date())} e={e} onFix={(next) => setEnvs(envs.map((x) => (x.id === id ? next : x)), e.name)} />}
       {prod && e.database && rec && (
         <Recom
-          lines={[...(rec.missing ? [xe.pickDb(e.name)] : []), xe.sql, xe.approve, xe.backup, xe.when]}
+          lines={rec.lines}
           done={rec.done}
           onUse={() => {
             setDb(rec.patch);
@@ -279,7 +334,7 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
         />
       )}
       <Experto id={`env-${e.id}`} open={expert} onToggle={setExpert}>
-      <Blk cap={w.runs}>
+      <Blk cap={w.runs} hint={<SrcTag s={src.runs} />}>
         <div className="cam-grid3">
           <label className="cam-field">
             <span className="cam-lab">{w.runs}</span>
@@ -333,7 +388,7 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
         {e.runs.kind === "promote" && <p className="cam-hint">{w.promoteNote}</p>}
       </Blk>
 
-      <Blk cap={w.server} hint={server ? <span className={cls("cam-bdg", server.badge)}>{cw.conn.badge[server.badge]}</span> : undefined}>
+      <Blk cap={w.server} hint={<>{server && <span className={cls("cam-bdg", server.badge)}>{cw.conn.badge[server.badge]}</span>} <SrcTag s={src.server} /></>}>
         <div className="cam-chips" role="group" aria-label={w.server}>
           <button type="button" className="cam-pill" aria-pressed={!e.server.provider} onClick={() => set({ server: { provider: null, project: null, note: null } })}>
             {w.none}
@@ -424,14 +479,14 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
         )}
         <label className="cam-field">
           <span className="cam-lab">
-            {w.url} <i>{w.urlHint}</i>
+            {w.url} <i>{w.urlHint}</i> <SrcTag s={src.url} />
           </span>
           <input className="cor-input cor-mono" defaultValue={e.url ?? ""} key={`${e.url ?? ""}-${cambios.epoch}`} onBlur={(ev) => (ev.target.value.trim() || null) !== e.url && set({ url: ev.target.value.trim() || null })} placeholder="https://" data-campo="url-entorno" />
         </label>
       </Blk>
 
       {e.kind !== "versiones" && (
-        <Blk id={envFocus(e.id, "base")} tabIndex={-1} cap={w.db} hint={dbInfo ? <span className={cls("cam-bdg", dbInfo.badge)}>{cw.conn.badge[dbInfo.badge]}</span> : undefined}>
+        <Blk id={envFocus(e.id, "base")} tabIndex={-1} cap={w.db} hint={<>{dbInfo && <span className={cls("cam-bdg", dbInfo.badge)}>{cw.conn.badge[dbInfo.badge]}</span>} <SrcTag s={src.db} /></>}>
           <div className="cam-chips" role="group" aria-label={w.db}>
             <button type="button" className="cam-pill" aria-pressed={!e.database} onClick={() => set({ database: null })}>
               {w.noneDb}
@@ -439,7 +494,7 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
             {cat
               .filter((s) => s.kind === "db")
               .map((s) => (
-                <button key={s.id} type="button" className="cam-pill" aria-pressed={e.database?.provider === s.id} onClick={() => setDb({ provider: s.id, name: null })} data-base={s.id}>
+                <button key={s.id} type="button" className="cam-pill" aria-pressed={e.database?.provider === s.id} onClick={() => setDb({ provider: s.id, name: null, port: null })} data-base={s.id}>
                   {s.name}
                   {s.paid ? ` · ${w.paid}` : ""}
                 </button>
@@ -456,77 +511,127 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
                   <dd>{rollbackOf(dbInfo.id)!.window}</dd>
                 </dl>
               )}
-              {e.database.provider === "local_postgres" && (
-                <label className="cam-field">
-                  <span className="cam-lab">
-                    {w.dbName} <i>{w.dbNameHint}</i>
-                  </span>
-                  <select className="cor-input cor-mono" value={e.database.name ?? ""} onChange={(ev) => setDb({ name: ev.target.value || null })} data-campo="base-local">
-                    <option value="">—</option>
-                    {/* PLA-158 (F-26): Plania's own test and copy bases are gone from the list; the project's own leads it. */}
-                    {[...new Set([...(mac?.postgres?.databases ?? []), ...(e.database.name ? [e.database.name] : [])])].map((d) => (
-                      <option key={d} value={d}>
-                        {d === mac?.postgres?.own ? `${d} · ${w.ownDb}` : d}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+              {e.database.provider === "local_postgres" &&
+                (() => {
+                  // PLA-I79-6: every local server by host:port; this project's bases first, the rest under «Otras bases».
+                  const o = dbOptions(r, e.database);
+                  const pg = mac?.postgres;
+                  return (
+                    <label className="cam-field">
+                      <span className="cam-lab">
+                        {w.dbName} <i>{w.dbNameHint}</i>
+                      </span>
+                      <select
+                        className="cor-input cor-mono"
+                        value={o.current}
+                        onChange={(ev) => {
+                          const pick = [...o.mine, ...o.others].find((x) => x.value === ev.target.value);
+                          setDb({ name: pick?.name ?? null, port: pick?.port ?? null });
+                        }}
+                        data-campo="base-local"
+                      >
+                        <option value="">—</option>
+                        {o.mine.length > 0 && (
+                          <optgroup label={w.dbMine}>
+                            {o.mine.map((d) => (
+                              <option key={d.value} value={d.value}>
+                                {d.name === pg?.own ? `${d.label} · ${w.ownDb}` : d.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {o.others.length > 0 && (
+                          <optgroup label={w.dbOthers}>
+                            {o.others.map((d) => (
+                              <option key={d.value} value={d.value}>
+                                {d.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                      {pg?.own_at && !pg.own_at.local && <span className="cam-hint" data-base-remota>{w.dbRemote(pg.own_at.host)}</span>}
+                      {pg?.servers?.filter((x) => !x.ok).map((x) => (
+                        <span key={x.port} className="cam-hint warn-t">
+                          {w.dbDown(`${x.host}:${x.port}`)}
+                        </span>
+                      ))}
+                    </label>
+                  );
+                })()}
               {e.database.provider === "neon" &&
                 (saved("neon") ? <Picker r={r} provider="neon" value={e.database.name} onPick={(v) => setDb({ name: v || null })} label={w.project} links={links} /> : <p className="cam-hint">{w.connectToPick("Neon")}</p>)}
-              <div className="cam-field">
-                <span className="cam-lab">{w.data}</span>
+              <div className="cam-field" data-datos={e.database.data}>
+                <span className="cam-lab">
+                  {w.data} <SrcTag s={src.data} />
+                </span>
                 <div className="cam-chips" role="group" aria-label={w.data}>
-                  {(["falsos", "copia", "real"] as const).map((v) => (
-                    <button key={v} type="button" className="cam-pill" aria-pressed={e.database!.data === v} onClick={() => setDb({ data: v })}>
+                  {DATA_OPTS.map((v) => (
+                    <button key={v} type="button" className="cam-pill" aria-pressed={e.database!.data === v} onClick={() => setDb({ data: v })} data-dato={v}>
                       {w.dataOpts[v]}
                     </button>
                   ))}
                 </div>
+                {localDb &&
+                  (evidence.isPending ? (
+                    <span className="cam-hint">{w.evidence.reading}</span>
+                  ) : evidence.data ? (
+                    (() => {
+                      const l = evidenceLine(evidence.data, e.database.data);
+                      return (
+                        <span className={cls("cam-hint", l.tone === "warn" && "warn-t")} data-evidencia={evidence.data.ok ? evidence.data.other : "none"}>
+                          {l.text} <i>{w.evidence.privacy}</i>
+                        </span>
+                      );
+                    })()
+                  ) : null)}
                 {e.database.data === "real" && <span className="cam-hint">{w.realNote}</span>}
+                {e.database.data === "copia_real" && <span className="cam-hint warn-t">{w.copiaRealNote}</span>}
               </div>
-              {tool && (
-                <p className="cam-line">
-                  <span className="cor-mono">{w.tool(tool.tool ?? "SQL", tool.dir)}</span> <span className="cam-src">{w.detected}</span>
-                  {e.database.provider === "local_postgres" && e.database.name && tool.tool && (
-                    <>
-                      {count !== null ? (
-                        <span className={count < tool.count ? "warn-t" : "ok-t"}>{w.history(count, tool.count)}</span>
-                      ) : (
-                        <Btn kind="link" small onClick={() => api.caminoMigrations(r.slug, e.database!.name!, tool.tool!).then((x) => setCount(x.count))} data-control="leer-migraciones">
-                          {w.historyRead}
-                        </Btn>
-                      )}
-                    </>
-                  )}
-                </p>
-              )}
-              <Tg on={e.database.roles_split} title={w.roles} sub={w.rolesSub} onClick={() => setDb({ roles_split: !e.database!.roles_split })} />
-              {e.database.roles_split && <pre className="cam-preview">{rolesSql(e.database.name ?? e.id)}</pre>}
+              <Migraciones r={r} e={e} />
               <div className="cam-field" id={envFocus(e.id, "cuando")} tabIndex={-1}>
-                <span className="cam-lab">{w.when}</span>
+                <span className="cam-lab">
+                  {w.when} <SrcTag s={src.when} />
+                </span>
                 <div className="cam-grid3" role="group" aria-label={w.when}>
-                  {MIGRATE_WHEN.filter((k) => (prod ? k !== "llegar" : k !== "build")).map((k) => (
-                    <button key={k} type="button" className="cam-choice" aria-pressed={e.database!.migrate_when === k} disabled={k === "nunca"} onClick={() => setDb({ migrate_when: k })} data-migrar={k}>
+                  {/* PLA-I79-2: only the moments this server has; the one the code shows is the recommended one. */}
+                  {[...new Set([...momentsFor(e), ...(momentsFor(e).includes(e.database.migrate_when) ? [] : [e.database.migrate_when])])].map((k) => (
+                    <button key={k} type="button" className="cam-choice" aria-pressed={e.database!.migrate_when === k} onClick={() => setDb({ migrate_when: k })} data-migrar={k}>
                       <b>
                         {w.whenOpts[k].name}
-                        {k === "paso" && prod && <span className="cam-bdg rec">{w.recommended}</span>}
+                        {seenWhen?.value === k && <span className="cam-bdg rec">{w.recommended}</span>}
                         {orig?.database?.migrate_when === k && <span className="cam-bdg">{w.today}</span>}
                       </b>
                       <span>{w.whenOpts[k].sub}</span>
                     </button>
                   ))}
                 </div>
-                {e.database.migrate_when === "build" && <Tg on={e.database.lock} title={w.lock} sub={w.lockSub} onClick={() => setDb({ lock: !e.database!.lock })} />}
+                {seenWhen ? (
+                  <span className={cls("cam-hint", seenWhen.value !== e.database.migrate_when && "warn-t")} data-migra-visto={seenWhen.value}>
+                    {seenWhen.value !== e.database.migrate_when && seenWhen.file
+                      ? w.whenDiffers(w.whenOpts[e.database.migrate_when].name, w.whenOpts[seenWhen.value].name, seenWhen.file)
+                      : seenWhen.file
+                        ? w.whenSeen(seenWhen.file, seenWhen.line ?? "")
+                        : w.whenPlania}
+                    {seenWhen.value !== e.database.migrate_when && seenWhen.file && seenWhen.line ? <code className="cor-mono"> {seenWhen.line}</code> : null}
+                  </span>
+                ) : (
+                  r.discovery?.repo && e.runs.kind === "branch" && r.discovery.repo[e.runs.branch]?.ok && <span className="cam-hint">{w.whenNone}</span>
+                )}
+                {prod && e.database.provider && (e.database.migrate_when === "build" || e.database.migrate_when === "mano") && (
+                  <Accept r={r} cambios={cambios} kind={e.database.migrate_when === "build" ? "build-lock" : "by-hand"} env={e} envs={envs} seen={seenWhen?.value ?? null} />
+                )}
               </div>
               {prod && (
                 <>
                   <div className="cam-grid2">
-                    <Tg on={e.database.sql_review} title={w.sqlReview} sub={w.sqlReviewSub} onClick={() => setDb({ sql_review: !e.database!.sql_review })} data-control="revisar-sql" />
-                    <Tg on={e.database.approve_destructive} title={w.approve} sub={w.approveSub} onClick={() => setDb({ approve_destructive: !e.database!.approve_destructive })} data-control="aprobar-borrado" />
+                    <Tg on={e.database.sql_review} title={<>{w.sqlReview} <SrcTag s={src.sql} /></>} sub={w.sqlReviewSub} onClick={() => setDb({ sql_review: !e.database!.sql_review })} data-control="revisar-sql" />
+                    <Tg on={e.database.approve_destructive} title={<>{w.approve} <SrcTag s={src.approve} /></>} sub={w.approveSub} onClick={() => setDb({ approve_destructive: !e.database!.approve_destructive })} data-control="aprobar-borrado" />
                   </div>
                   <label className="cam-field">
-                    <span className="cam-lab">{w.backup}</span>
+                    <span className="cam-lab">
+                      {w.backup} <SrcTag s={src.backup} />
+                    </span>
                     <select className="cor-input" value={e.database.backup} onChange={(ev) => setDb({ backup: ev.target.value as NonNullable<CaminoEnv["database"]>["backup"] })} data-campo="copia">
                       {(["proveedor", "dump", "ninguna"] as const).map((v) => (
                         <option key={v} value={v}>
@@ -535,6 +640,16 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
                       ))}
                     </select>
                   </label>
+                  {dbInfo && rollbackOf(dbInfo.id) && <p className="cam-hint" data-historia-servicio>{w.provHistory(rollbackOf(dbInfo.id)!.window, !dbInfo.paid)}</p>}
+                  {(e.database.backup === "dump" || e.assumed?.includes("backup")) && (
+                    <div className="cam-box info" data-copia-mac>
+                      <p>{w.dumpWhere(r.settings.backup_dir ?? "~/plania-backups")}</p>
+                      <p>
+                        <b>{w.dumpPrivacy}</b> {w.dumpKeep} {w.dumpDelete(r.settings.backup_dir ?? "~/plania-backups")}
+                      </p>
+                      <p>{w.dumpFail}</p>
+                    </div>
+                  )}
                   <div className="cam-box info">{w.restoreNote}</div>
                 </>
               )}
@@ -548,63 +663,9 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
         </Blk>
       )}
 
-      <Blk cap={w.vars} hint={w.varsHint}>
-        {example.length === 0 ? (
-          <p className="cam-hint">{w.varsNone}</p>
-        ) : (
-          <>
-            {!vars.data?.connected && <p className="cam-hint">{w.varsNoKey}</p>}
-            <div className="cam-chips" data-variables={diff.missing.length}>
-              {example.map((n) => {
-                const ok = diff.ok.includes(n);
-                return vars.data?.connected ? (
-                  <span key={n} className={cls("cam-chip", ok ? "ok" : "warn")}>
-                    {ok ? `✓ ${n}` : w.missing(n)}
-                  </span>
-                ) : (
-                  <button
-                    key={n}
-                    type="button"
-                    className="cam-pill"
-                    aria-pressed={ok}
-                    onClick={() => {
-                      const next = ok ? have.filter((x) => x !== n) : [...have, n];
-                      setPresent(next);
-                      set({ vars: next });
-                    }}
-                  >
-                    {n}
-                  </button>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </Blk>
+      <Variables r={r} e={e} set={set} src={src} service={vars.data?.connected && !vars.data.refused ? vars.data.names : null} connected={!!vars.data?.connected} />
 
-      {e.kind !== "versiones" && (
-        <Blk cap={w.health}>
-          <label className="cam-field">
-            <span className="cam-lab">
-              {w.healthUrl} <i>{w.healthHint}</i>
-            </span>
-            <input key={`h-${cambios.epoch}`} className="cor-input cor-mono" defaultValue={e.health.url ?? ""} onBlur={(ev) => (ev.target.value.trim() || null) !== e.health.url && set({ health: { ...e.health, url: ev.target.value.trim() || null } })} placeholder="/api/salud" data-campo="salud" />
-          </label>
-          <div className="cam-field">
-            <span className="cam-lab">
-              {w.pages} <i>{w.pagesHint}</i>
-            </span>
-            <div className="cam-chips" role="group" aria-label={w.pages}>
-              {[...new Set([...pages, ...e.health.pages])].map((pg) => (
-                <button key={pg} type="button" className="cam-pill" aria-pressed={e.health.pages.includes(pg)} onClick={() => set({ health: { ...e.health, pages: e.health.pages.includes(pg) ? e.health.pages.filter((x) => x !== pg) : [...e.health.pages, pg] } })}>
-                  {pg}
-                </button>
-              ))}
-            </div>
-          </div>
-          {prod && <Tg on={e.freeze} title={w.freeze} sub={w.freezeSub} onClick={() => set({ freeze: !e.freeze })} data-control="congelar" />}
-        </Blk>
-      )}
+      {e.kind !== "versiones" && <Salud r={r} e={e} set={set} prod={prod} src={src} />}
 
       <Blk cap={w.whoPublishes}>
         <p className="cam-line">{w.onlyYou}</p>
@@ -634,6 +695,374 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
   );
 };
 
+/** PLA-I79-11: the environment as the owner reads it: one row per question, its verdict and the evidence under it.
+ * «Corregir» lists every write it would make; nothing is staged until the owner says so, and the change review still
+ * comes before saving. */
+const Ficha = ({ rows, e, onFix }: { rows: FichaRow[]; e: CaminoEnv; onFix: (next: CaminoEnv) => void }) => {
+  const w = fichaWords();
+  const [asking, setAsking] = useState(false);
+  const fix = fichaFix(e, rows, undefined, (id) => serviceName(id as ProviderId));
+  const open = rows.filter((x) => isProblem(x.verdict)).length;
+  const accepted = rows.filter((x) => x.verdict === "aceptado").length;
+  return (
+    <section className="cam-ficha" aria-label={w.title} data-ficha={e.id}>
+      <p className="cam-hint">{w.lead}</p>
+      <ul className="cam-ficha-rows">
+        {rows.map((x) => (
+          <li key={x.key} className="cam-ficha-row" data-fila={x.key} data-veredicto={x.verdict}>
+            <span className="cam-ficha-k">{x.label}</span>
+            <span className="cam-ficha-v">
+              <span>{x.value}</span>
+              {x.evidence && <span className="cam-ficha-ev">{x.evidence}</span>}
+            </span>
+            <span className={cls("cam-verdict", x.verdict)}>{w.verdict[x.verdict]}</span>
+          </li>
+        ))}
+      </ul>
+      {(open > 0 || accepted > 0) && (
+        <div className="cam-ficha-foot">
+          <span className="cam-hint">{w.open(open, accepted)}</span>
+          {fix.lines.length > 0 && !asking && (
+            <Btn kind="secondary" small onClick={() => setAsking(true)} data-control="corregir">
+              {w.fixN(fix.lines.length)}
+            </Btn>
+          )}
+        </div>
+      )}
+      {asking && (
+        <div className="cam-box info" data-corregir={fix.lines.length}>
+          <b>{w.fixTitle}</b>
+          <ul className="cam-verbs">
+            {fix.lines.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+          <p className="cam-hint">{w.fixLead}</p>
+          <div className="cam-acts">
+            <Btn kind="primary" small onClick={() => (onFix(fix.next), setAsking(false))} data-control="corregir-preparar">
+              {w.fixDo}
+            </Btn>
+            <Btn kind="quiet" small onClick={() => setAsking(false)}>
+              {w.fixCancel}
+            </Btn>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
+
+/** PLA-I79-11: the whole path on the Entornos group: branch → environment → branch → production, each with its server,
+ * database and one status, and the environments' open items underneath, failing first. */
+const EnvPath = ({ r, links, current }: { r: CaminoRead; links: CaminoLinks; current: string }) => {
+  const w = fichaWords();
+  const F = findings(r, new Date());
+  const nodes = envPath(r, F);
+  const open = envOpen(F);
+  if (!nodes.some((n) => n.kind === "env")) return null;
+  return (
+    <div className="cam-path" aria-label={w.pathTitle} data-camino-entornos>
+      <span className="cam-cap">{w.pathTitle}</span>
+      <ol className="cam-path-nodes">
+        {nodes.map((n) =>
+          n.kind === "branch" ? (
+            <li key={`b-${n.name}`} className="cam-path-branch" data-rama={n.name}>
+              <span className="cor-mono">{n.name}</span>
+              <small>
+                {w.pathBranch}
+                {n.protected ? " · 🔒" : ""}
+              </small>
+            </li>
+          ) : (
+            <li key={n.id} className={cls("cam-path-env", n.id === current && "here", n.notLive && "off")}>
+              <Link to={links.hrefOf(`env:${n.id}`)} data-entorno={n.id}>
+                <b>
+                  <span className={cls("cam-path-dot", n.dot)} aria-hidden />
+                  {n.name}
+                </b>
+                <small>{n.where}</small>
+                {n.db && <small className="cor-mono">{n.db}</small>}
+              </Link>
+            </li>
+          ),
+        )}
+      </ol>
+      {open.length ? (
+        <ul className="cam-path-open" aria-label={w.pathOpen}>
+          {open.slice(0, 5).map((f) => (
+            <li key={f.id} data-sev={f.sev}>
+              <span className={cls("cam-path-dot", f.sev === "info" ? "ok" : f.sev)} aria-hidden />
+              <Link to={links.hrefOf(f.sec)}>{f.title}</Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="cam-hint">{w.pathNothing}</p>
+      )}
+    </div>
+  );
+};
+
+/** PLA-I79-8: the names the code reads, with .env.example's, against the service when it is connected. Test-only,
+ * platform and optional names never read «falta». Without a service, the owner ticks the ones already set. */
+const Variables = ({ r, e, set, src, service, connected }: { r: CaminoRead; e: CaminoEnv; set: (p: Partial<CaminoEnv>) => void; src: ReturnType<typeof envSources>; service: string[] | null; connected: boolean }) => {
+  const w = entornosWords();
+  const rows = varsTable(e, r, service);
+  const facts = e.runs.kind === "branch" ? r.discovery?.repo?.[e.runs.branch] : null;
+  const vercelKey = !!r.config.connections.vercel;
+  const missing = rows.filter((x) => x.kind === "needed" && x.present === false).length;
+  return (
+    <Blk cap={w.vars} hint={<>{w.varsHint} <SrcTag s={src.vars} /></>}>
+      {rows.length === 0 ? (
+        <p className="cam-hint">{w.varsNone}</p>
+      ) : (
+        <>
+          {!service && (e.server.provider === "vercel" && vercelKey && !connected ? <p className="cam-hint">{w.varPickProject}</p> : !service && <p className="cam-hint">{w.varsNoKey}</p>)}
+          {facts?.ok && e.runs.kind === "branch" && (
+            <p className="cam-hint">
+              {w.varsCode(facts.vars.length, e.runs.branch)} · {w.varScanned(facts.scanned.read, facts.scanned.total)}
+            </p>
+          )}
+          <div className="cam-chips" data-variables={missing}>
+            {rows.map((x) => {
+              const label = `${x.name}${x.kind !== "needed" ? ` · ${w.varKind[x.kind]}` : ""}${!x.in_code ? ` · ${w.varOnlyExample}` : ""}`;
+              if (service)
+                return (
+                  <span key={x.name} className={cls("cam-chip", x.kind !== "needed" ? "dim" : x.present ? "ok" : "warn")} title={x.files.join(", ") || undefined} data-variable={x.name} data-estado={x.kind !== "needed" ? x.kind : x.present ? "ok" : "falta"}>
+                    {x.kind !== "needed" ? label : x.present ? `✓ ${label}` : w.missing(label)}
+                  </span>
+                );
+              const ok = e.vars.includes(x.name);
+              return x.kind !== "needed" ? (
+                <span key={x.name} className="cam-chip dim" data-variable={x.name} data-estado={x.kind}>
+                  {label}
+                </span>
+              ) : (
+                <button key={x.name} type="button" className="cam-pill" aria-pressed={ok} title={x.files.join(", ") || undefined} onClick={() => set({ vars: ok ? e.vars.filter((n) => n !== x.name) : [...e.vars, x.name] })} data-variable={x.name}>
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </Blk>
+  );
+};
+
+/** PLA-I79-7: the health route (the one the code serves is suggested, never a made-up one), the pages to open (typed
+ * paths too; the ones that need a session are marked and production does not offer them), and «Comprobar ahora». */
+const Salud = ({ r, e, set, prod, src }: { r: CaminoRead; e: CaminoEnv; set: (p: Partial<CaminoEnv>) => void; prod: boolean; src: ReturnType<typeof envSources> }) => {
+  const w = entornosWords();
+  const seen = healthSuggestion(e, r);
+  const [path, setPath] = useState("");
+  const [bad, setBad] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [out, setOut] = useState<Awaited<ReturnType<typeof api.caminoCheck>> | null>(null);
+  useEffect(() => setOut(null), [e.id]);
+  const facts = e.runs.kind === "branch" ? r.discovery?.repo?.[e.runs.branch] : null;
+  const choices = pageChoices(e, r);
+  const togglePage = (pg: string) => set({ health: { ...e.health, pages: e.health.pages.includes(pg) ? e.health.pages.filter((x) => x !== pg) : [...e.health.pages, pg] } });
+  return (
+    <Blk cap={w.health}>
+      <label className="cam-field">
+        <span className="cam-lab">
+          {w.healthUrl} <i>{w.healthHint}</i> <SrcTag s={src.health} />
+        </span>
+        <input key={`h-${e.health.url ?? ""}`} className="cor-input cor-mono" defaultValue={e.health.url ?? ""} onBlur={(ev) => (ev.target.value.trim() || null) !== e.health.url && set({ health: { ...e.health, url: ev.target.value.trim() || null } })} placeholder={seen ?? ""} data-campo="salud" />
+        {seen && seen !== e.health.url ? (
+          <Btn kind="link" small onClick={() => set({ health: { ...e.health, url: seen } })} data-control="usar-salud">
+            {w.healthSeen(seen)}
+          </Btn>
+        ) : !seen && facts?.ok ? (
+          <span className="cam-hint">{w.healthNone}</span>
+        ) : null}
+      </label>
+      <div className="cam-field">
+        <span className="cam-lab">
+          {w.pages} <i>{w.pagesHint}</i> <SrcTag s={src.pages} />
+        </span>
+        <div className="cam-chips" role="group" aria-label={w.pages}>
+          {choices
+            .filter((c) => c.offered)
+            .map((c) => (
+              <button key={c.path} type="button" className="cam-pill" aria-pressed={e.health.pages.includes(c.path)} onClick={() => togglePage(c.path)} data-pagina={c.path}>
+                {c.path}
+                {c.session ? ` · ${w.pageSession}` : ""}
+              </button>
+            ))}
+        </div>
+        {prod && choices.some((c) => c.session) && <span className="cam-hint">{w.pageSessionProd}</span>}
+        <form
+          className="cam-add-form"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            const v = path.trim();
+            if (!isPath(v)) return setBad(true);
+            setBad(false);
+            setPath("");
+            if (!e.health.pages.includes(v)) togglePage(v);
+          }}
+        >
+          <input className="cor-input cor-mono" value={path} onChange={(ev) => setPath(ev.target.value)} placeholder={w.pagePath} aria-label={w.pagePath} data-campo="pagina-libre" />
+          <Btn kind="secondary" small type="submit" disabled={!path.trim()} data-control="agregar-pagina">
+            {w.pageAdd}
+          </Btn>
+        </form>
+        {bad && <span className="cam-hint bad-t" role="alert">{w.pageBad}</span>}
+      </div>
+      <div className="cam-field" data-comprobar>
+        <div className="cam-acts">
+          <Btn kind="secondary" small disabled={busy || !e.url} onClick={() => (setBusy(true), api.caminoCheck(r.slug, e.id).then(setOut).finally(() => setBusy(false)))} data-control="comprobar-ahora">
+            {busy ? w.checking : w.check}
+          </Btn>
+          <span className="cam-hint">{e.url ? w.checkNote : w.checkNoUrl}</span>
+        </div>
+        {out && (
+          <>
+            <ul className="cam-verbs" data-comprobado={out.items.length}>
+              {out.items.map((it) => (
+                <li key={`${it.what}-${it.url}`} data-resultado={it.result}>
+                  <span className={it.result === "ok" ? "ok-t" : "warn-t"} aria-hidden>{it.result === "ok" ? "✓" : "!"}</span>
+                  {w.checkWhat[it.what]} <span className="cor-mono">{it.url.replace(/^https?:\/\//, "")}</span> · {it.status ?? "—"} · {w.checkResult[it.result]}
+                  {it.ms !== null ? ` · ${it.ms} ms` : ""}
+                  {it.location && it.result !== "ok" ? <span className="cam-hint"> → {it.location.replace(/^https?:\/\//, "")}</span> : null}
+                </li>
+              ))}
+            </ul>
+            <span className="cam-hint">{w.checkAt(new Date(out.at).toLocaleTimeString())}</span>
+            {out.suggestion && (
+              <p className="cam-hint warn-t" data-alias>
+                {w.checkAlias(out.suggestion)}{" "}
+                <Btn kind="link" small onClick={() => set({ url: out.suggestion })} data-control="usar-alias">
+                  {w.useAlias}
+                </Btn>
+              </p>
+            )}
+          </>
+        )}
+      </div>
+      {prod && <Tg on={e.freeze} title={<>{w.freeze} <SrcTag s={src.freeze} /></>} sub={w.freezeSub} onClick={() => set({ freeze: !e.freeze })} data-control="congelar" />}
+    </Blk>
+  );
+};
+
+/** PLA-I79-5: the migrations, counted where they are true: the files on the environment's branch on GitHub (the local
+ * folder may be behind, and says so), and the ones applied read from the database itself; otherwise the record's
+ * number, labelled as the record's. */
+const Migraciones = ({ r, e }: { r: CaminoRead; e: CaminoEnv }) => {
+  const w = entornosWords();
+  const [applied, setApplied] = useState<Awaited<ReturnType<typeof api.caminoApplied>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setApplied(null), [e.id]);
+  const branch = e.runs.kind === "branch" ? e.runs.branch : null;
+  const facts = branch ? r.discovery?.repo?.[branch] : null;
+  const code = facts?.ok ? facts.migrations : null;
+  const local = r.discovery?.mac.migrations;
+  const head = r.discovery?.mac.folder?.head;
+  const total = code?.count ?? (facts?.ok ? null : (local?.count ?? null));
+  const rec = e.record ? r.plania.envs.find((x) => x.env === e.record) : null;
+  const tool = code?.tool ?? local?.tool ?? null;
+  if (!code && !local && !rec) return null;
+  return (
+    <div className="cam-field" data-migraciones>
+      {code && branch ? (
+        <p className="cam-line">
+          <span className="cor-mono">{w.codeCount(code.count, branch, code.tool ?? "SQL")}</span> <span className="cam-vsrc detectado">{w.src.detectado}</span>
+        </p>
+      ) : local ? (
+        <p className="cam-line">
+          <span className="cor-mono">{w.codeLocal(local.count, local.tool ?? "SQL")}</span>
+        </p>
+      ) : null}
+      {head && branch && head.branch === branch && (head.behind ?? 0) > 0 && <span className="cam-hint warn-t" data-carpeta-atras={head.behind}>{w.folderBehind(head.behind!, branch)}</span>}
+      {head && branch && head.branch === branch && head.behind == null && head.remote_sha && head.remote_sha !== head.sha && <span className="cam-hint warn-t">{w.folderOther(branch)}</span>}
+      <p className="cam-line" data-aplicadas={applied?.ok ? applied.source : rec?.migrations_applied != null ? "registro" : "no"}>
+        {applied?.ok ? (
+          <span className={total !== null && applied.count < total ? "warn-t" : "ok-t"}>{w.appliedRead(applied.count, total, applied.where)}</span>
+        ) : applied && !applied.ok ? (
+          <span className="cam-hint">{w.appliedNot[applied.reason] ?? w.appliedNot.unreachable}</span>
+        ) : rec?.migrations_applied != null ? (
+          <span>{w.appliedRecord(rec.migrations_applied, total)}</span>
+        ) : null}{" "}
+        {tool && (e.database?.provider === "local_postgres" || e.database?.provider === "neon") && e.database.name && !applied?.ok && (
+          <Btn kind="link" small disabled={busy} onClick={() => (setBusy(true), api.caminoApplied(r.slug, e.id).then(setApplied).finally(() => setBusy(false)))} data-control="leer-migraciones">
+            {busy ? w.loading : w.historyRead}
+          </Btn>
+        )}
+      </p>
+      {e.database?.provider === "neon" && <span className="cam-hint">{w.appliedNeon}</span>}
+    </div>
+  );
+};
+
+/** PLA-I79-3: «Aceptar con razón» for a deliberate choice (migrating in the build with no lock, by hand). Staged like any
+ * change of the page; the server stamps the date and the 90 days. Only the owner's screen can save it. */
+const Accept = ({ r, cambios, kind, env, envs, seen }: { r: CaminoRead; cambios: Cambios; kind: "build-lock" | "by-hand"; env: CaminoEnv; envs: CaminoEnv[]; seen: MigrateWhen | null }) => {
+  const w = entornosWords().accept;
+  const id = acceptableId(kind, env.id);
+  const fp = acceptFp(kind, env, envs, seen);
+  const read = r.config.accepted ?? {};
+  const cur = (cambios.staged("accepted") as { patch: { accepted: typeof read } } | undefined)?.patch.accepted ?? read;
+  const live = acceptedNow(cur, id, fp, new Date());
+  const pending = cur[id] && !read[id];
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const say = (m: typeof read) => Object.keys(m).length ? Object.values(m).map((a) => a.reason).join(" · ") : "—";
+  const put = (next: typeof read) =>
+    JSON.stringify(next) === JSON.stringify(read) ? cambios.drop("accepted") : cambios.stage({ key: "accepted", change: { kind: "config", label: w.label, patch: { accepted: next } }, dest: "plania", from: say(read), to: say(next) });
+  const drop = () => {
+    const { [id]: _gone, ...rest } = cur;
+    put(rest);
+  };
+  if (live || pending)
+    return (
+      <p className="cam-hint" data-aceptado={id}>
+        {pending ? w.line(cur[id]!.reason, "—") : w.line(live!.reason, fmtDay(live!.until))}{" "}
+        <Btn kind="quiet" small onClick={drop} data-control={`quitar-aceptado-${kind}`}>
+          {w.remove}
+        </Btn>
+      </p>
+    );
+  if (!open)
+    return (
+      <Btn kind="link" small onClick={() => setOpen(true)} data-control={`aceptar-${kind}`}>
+        {w.open}
+      </Btn>
+    );
+  return (
+    <div className="cam-field" data-aceptar={kind}>
+      <span className="cam-lab">
+        {w.title} <i>{w.lead}</i>
+      </span>
+      <label className="cam-field">
+        <span className="cam-lab">{w.reasonLabel}</span>
+        <textarea className="cor-input cam-ta" value={reason} maxLength={300} onChange={(ev) => setReason(ev.target.value)} data-campo={`razon-${kind}`} />
+      </label>
+      <div className="cam-acts">
+        <Btn
+          kind="secondary"
+          small
+          disabled={!reason.trim()}
+          onClick={() => {
+            // at/until are placeholders: the server stamps both with its own clock.
+            const now = new Date().toISOString();
+            put({ ...cur, [id]: { reason: reason.trim(), fp, by: "owner", at: now, until: now } });
+            setOpen(false);
+            setReason("");
+          }}
+          data-control={`guardar-aceptado-${kind}`}
+        >
+          {w.save}
+        </Btn>
+        <Btn kind="quiet" small onClick={() => (setOpen(false), setReason(""))}>
+          {w.cancel}
+        </Btn>
+      </div>
+    </div>
+  );
+};
+
 /** «+ Agregar entorno»: a name and a kind, staged; the new environment opens. */
 export const AddEnv = ({ r, cambios, onAdded }: { r: CaminoRead; cambios: Cambios; onAdded: (id: string) => void }) => {
   const w = entornosWords();
@@ -641,6 +1070,18 @@ export const AddEnv = ({ r, cambios, onAdded }: { r: CaminoRead; cambios: Cambio
   const [name, setName] = useState("");
   const [kind, setKind] = useState<EnvKind>("permanente");
   const setEnvs = useSetEnvs(r, cambios);
+  const pw = proposeWords();
+  // PLA-I79-12: what the saved keys open, to match the repo's project on Vercel and Neon (names and addresses only).
+  const vercel = useQuery({ queryKey: ["camino-list", r.slug, "vercel", ""], queryFn: () => api.caminoProviderList(r.slug, "vercel"), enabled: open && !!r.config.connections.vercel, staleTime: 60_000 });
+  const neon = useQuery({ queryKey: ["camino-list", r.slug, "neon", ""], queryFn: () => api.caminoProviderList(r.slug, "neon"), enabled: open && !!r.config.connections.neon, staleTime: 60_000 });
+  const found = open ? proposals(r, envsOf(r, cambios), { vercel: vercel.data?.items, neon: neon.data?.items }) : [];
+  const add = (e: CaminoEnv) => {
+    const envs = envsOf(r, cambios);
+    setEnvs([...envs, e], e.name);
+    setOpen(false);
+    setName("");
+    onAdded(e.id);
+  };
   useEffect(() => {
     const on = () => setOpen(true);
     window.addEventListener("camino:add-env", on);
@@ -654,6 +1095,34 @@ export const AddEnv = ({ r, cambios, onAdded }: { r: CaminoRead; cambios: Cambio
       </button>
     );
   return (
+    <div className="cam-add" data-agregar>
+      {found.length > 0 && (
+        <div className="cam-add-props" data-propuestas={found.length}>
+          <span className="cam-cap">{pw.title}</span>
+          <ul className="cam-list">
+            {found.map((p) => (
+              <li key={p.id} className="cam-add-prop" data-propuesta={p.id}>
+                <div>
+                  <b>{p.title}</b>
+                  <ul className="cam-verbs">
+                    {p.evidence.map((x) => (
+                      <li key={x}>
+                        <span className="ok-t" aria-hidden>✓</span>
+                        {x}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <Btn kind="secondary" small onClick={() => add(p.env)} data-control={`agregar-${p.id}`}>
+                  {pw.add}
+                </Btn>
+              </li>
+            ))}
+          </ul>
+          <p className="cam-hint">{pw.onlyPlania}</p>
+          <span className="cam-cap">{pw.blank}</span>
+        </div>
+      )}
     <form
       className="cam-add-form"
       aria-label={w.addTitle}
@@ -668,12 +1137,7 @@ export const AddEnv = ({ r, cambios, onAdded }: { r: CaminoRead; cambios: Cambio
       onSubmit={(ev) => {
         ev.preventDefault();
         if (!name.trim()) return;
-        const envs = envsOf(r, cambios);
-        const e = newEnv(envs, kind, name.trim(), kind === "produccion" ? r.config.branches.published : (r.config.branches.integration ?? r.config.branches.published));
-        setEnvs([...envs, e], e.name);
-        setOpen(false);
-        setName("");
-        onAdded(e.id);
+        add(newEnv(envsOf(r, cambios), kind, name.trim(), kind === "produccion" ? r.config.branches.published : (r.config.branches.integration ?? r.config.branches.published)));
       }}
     >
       <input className="cor-input" value={name} onChange={(ev) => setName(ev.target.value)} placeholder={w.addName} aria-label={w.addName} autoFocus data-campo="nuevo-entorno" />
@@ -691,5 +1155,7 @@ export const AddEnv = ({ r, cambios, onAdded }: { r: CaminoRead; cambios: Cambio
         {w.addCancel}
       </Btn>
     </form>
+    {found.length === 0 && <p className="cam-hint">{pw.onlyPlania}</p>}
+    </div>
   );
 };

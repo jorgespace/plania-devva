@@ -12,6 +12,7 @@ import { createMcpServer } from "./mcp/register.js";
 import { api } from "./api/routes.js";
 import { bot } from "./api/bot.js";
 import { exporter } from "./web/export.js";
+import { mcpConexion } from "./api/mcp-conexion.js";
 
 export const app = new Hono<{ Variables: { auth: Auth } }>();
 
@@ -96,6 +97,8 @@ app.post("/mcp", async (c) => {
 
 app.on(["GET", "DELETE"], "/mcp", (c) => c.json({ error: "METHOD_NOT_ALLOWED" }, 405));
 
+// PLA-I76-1: a run's remote connections, through Plania so their keys stay here. Its own run-token check.
+app.route("/", mcpConexion);
 app.route("/", hooks);
 app.route("/", exporter);
 app.route("/api", api);

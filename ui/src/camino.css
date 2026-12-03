@@ -210,6 +210,12 @@
 .cam-wf-h { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; }
 .cam-wf-h b { font-size: 15px; }
 .cam-tg-inline { width: auto; }
+/* PLA-I79-1: a value's source. Supuesto is grey and dashed: Plania's guess, never a fact. */
+.cam-vsrc { display: inline-flex; align-items: baseline; gap: 0; font: 10.5px var(--cor-mono); letter-spacing: 0.04em; padding: 0 6px; border-radius: 5px; border: 1px solid var(--cor-line-strong); color: var(--cor-muted); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; font-style: normal; text-transform: none; }
+.cam-vsrc.detectado { border-color: rgba(94, 200, 255, 0.4); color: #9fdcff; }
+.cam-vsrc.elegido { border-color: rgba(196, 181, 253, 0.45); color: var(--cor-violet-4); }
+.cam-vsrc.supuesto { border-style: dashed; color: var(--cor-muted); opacity: 0.85; }
+.cam-vsrc-f { color: var(--cor-muted); overflow: hidden; text-overflow: ellipsis; }
 .cam-src { font: 10.5px var(--cor-mono); color: var(--cor-muted); border-bottom: 1px dotted var(--cor-line-strong); }
 .cam-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .cam-step { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 0 8px; border: 1px solid var(--cor-line); border-radius: 8px; background: var(--cor-surface); min-height: 44px; }
@@ -256,3 +262,81 @@
 @media (prefers-reduced-motion: reduce) {
   .cam-arw path { animation: none; }
 }
+
+/* PLA-I78: Pruebas that tells the truth (doors per branch, security rows, plain-language workflow cards). */
+.cam-door, .cam-sec { border: 1px solid var(--cor-line-strong); border-radius: 12px; background: #09090d; padding: 13px; display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.cam-door-h { margin: 0; font-size: 15px; color: var(--cor-text); }
+.cam-door-l .cam-find { background: transparent; }
+.cam-find.dim { opacity: 0.72; }
+.cam-find.dim .cam-find-t { color: var(--cor-muted); }
+.cam-find.accepted { border-style: dashed; }
+.cam-door .cam-check { font-size: 14px; }
+.cam-sec-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--cor-line); }
+.cam-sec-row:first-of-type { border-top: 0; }
+.cam-sec-row .cam-find-s { grid-column: 1; }
+.cam-sec-v { font-size: 14px; }
+.cam-sevs { display: flex; flex-wrap: wrap; gap: 6px; }
+.cam-strip { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; border: 1px solid var(--cor-line); border-radius: 10px; overflow: hidden; }
+.cam-strip > div { flex: 1 1 140px; padding: 8px 10px; border-right: 1px solid var(--cor-line); min-width: 0; }
+.cam-strip > div:last-child { border-right: 0; }
+.cam-strip small { display: block; font-size: 11.5px; color: var(--cor-muted); }
+.cam-strip span { font: 12.5px var(--cor-mono); color: var(--cor-body); overflow-wrap: anywhere; }
+.cam-chiprow { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 6px 10px; align-items: start; }
+.cam-chiprow > small { font-size: 12px; color: var(--cor-muted); padding-top: 4px; }
+.cam-meaning { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 2px 10px; padding: 7px 0; border-top: 1px solid var(--cor-line); }
+.cam-meaning:first-child { border-top: 0; }
+.cam-meaning .cam-step-n { grid-row: 1 / span 2; }
+.cam-meaning small { grid-column: 2; font-size: 12px; color: var(--cor-muted); }
+.cam-meaning .cam-acts { grid-row: 1 / span 2; grid-column: 3; }
+.cam-health { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 13px; color: var(--cor-body); }
+.cam-spark { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; }
+.cam-spark i { width: 4px; height: 14px; border-radius: 1px; background: var(--cor-line-strong); }
+.cam-spark i.ok { background: var(--cor-green); }
+.cam-spark i.bad { background: var(--cor-red); }
+@media (max-width: 640px) {
+  .cam-chiprow { grid-template-columns: minmax(0, 1fr); }
+  .cam-chiprow > small { padding-top: 0; }
+}
+.cam-sec-v .cam-chip { margin-left: 8px; }
+/* PLA-I79-11: the ficha (read view) and the path on the Entornos group. */
+.cam-ficha { display: flex; flex-direction: column; gap: 8px; }
+.cam-ficha-rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--cor-line); border-radius: 10px; background: var(--cor-surface); }
+.cam-ficha-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 12px; padding: 10px 12px; border-bottom: 1px solid var(--cor-line); align-items: start; }
+.cam-ficha-row:last-child { border-bottom: 0; }
+.cam-ficha-k { color: var(--cor-muted); font-size: 13px; }
+.cam-ficha-v { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-size: 13.5px; color: var(--cor-text); }
+.cam-ficha-ev { color: var(--cor-muted); font-size: 12px; }
+.cam-ficha-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.cam-verdict { font: 10.5px var(--cor-mono); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 7px; border-radius: 5px; white-space: nowrap; border: 1px solid var(--cor-line-strong); color: var(--cor-body); }
+.cam-verdict.cierto, .cam-verdict.activo { border-color: rgba(110, 231, 160, 0.4); color: var(--cor-green); }
+.cam-verdict.revisar { border-color: rgba(255, 180, 84, 0.45); color: var(--cor-amber); }
+.cam-verdict.falta { border-color: rgba(255, 122, 122, 0.45); color: var(--cor-red); }
+.cam-verdict.supuesto { border-style: dashed; color: var(--cor-muted); }
+.cam-verdict.aceptado { border-color: rgba(196, 181, 253, 0.5); color: var(--cor-violet-4); }
+.cam-verdict.apagado { color: var(--cor-muted); }
+.cam-path { display: flex; flex-direction: column; gap: 8px; }
+.cam-path-nodes { list-style: none; margin: 0; padding: 0 0 4px; display: flex; align-items: stretch; gap: 6px; overflow-x: auto; }
+.cam-path-nodes > li { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; flex: 0 0 auto; }
+.cam-path-nodes > li + li::before { content: none; }
+.cam-path-branch { padding: 6px 10px; border: 1px dashed var(--cor-line-strong); border-radius: 8px; font-size: 12px; color: var(--cor-body); }
+.cam-path-branch small, .cam-path-env small { color: var(--cor-muted); font-size: 11.5px; }
+.cam-path-env > a { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 1px solid var(--cor-line); border-radius: 8px; background: var(--cor-surface); color: var(--cor-text); text-decoration: none; min-width: 150px; max-width: 260px; min-height: 44px; }
+.cam-path-env > a b { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.cam-path-env > a small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cam-path-env.here > a { border-color: var(--cor-violet-3); }
+.cam-path-env.off > a { opacity: 0.7; }
+.cam-path-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cor-green); flex: 0 0 auto; display: inline-block; }
+.cam-path-dot.warn { background: var(--cor-amber); }
+.cam-path-dot.bad { background: var(--cor-red); }
+.cam-path-dot.off { background: var(--cor-muted); }
+.cam-path-open { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.cam-path-open li { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+@media (max-width: 640px) {
+  .cam-ficha-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .cam-ficha-k { grid-column: 1 / -1; }
+}
+/* PLA-I79-12: «+ Agregar entorno» proposals. */
+.cam-add { display: flex; flex-direction: column; gap: 8px; }
+.cam-add-props { display: flex; flex-direction: column; gap: 6px; }
+.cam-add-prop { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--cor-line); border-radius: 8px; background: var(--cor-surface); }
+.cam-add-prop b { font-size: 13px; }

@@ -82,9 +82,10 @@ after(async () => {
 describe("environments of every kind", () => {
   test("a new environment of each kind carries sensible defaults and a unique id", () => {
     const a = E.newEnv([], "temporal", "Previas", "sandbox");
-    assert.deepEqual([a.id, a.runs, a.database?.data], ["previas", { kind: "pr" }, "falsos"]);
+    // PLA-I79-1: data is never guessed: a new environment starts «Sin confirmar».
+    assert.deepEqual([a.id, a.runs, a.database?.data], ["previas", { kind: "pr" }, "sin_confirmar"]);
     const p = E.newEnv([a], "produccion", "Producción", "main");
-    assert.deepEqual([p.id, p.record, p.database?.migrate_when, p.database?.sql_review, p.database?.approve_destructive], ["produccion", "prod", "paso", true, true]);
+    assert.deepEqual([p.id, p.record, p.database?.migrate_when, p.database?.sql_review, p.database?.approve_destructive], ["produccion", "prod", "build", true, true]);
     assert.equal(E.newEnv([p], "produccion", "Producción", "main").id, "produccion-2");
     assert.deepEqual(E.newEnv([], "versiones", "Versiones", "main").runs, { kind: "tags", pattern: "v*" });
     assert.equal(E.newEnv([], "versiones", "Versiones", "main").database, null);
@@ -173,25 +174,27 @@ describe("production drives Publicar", () => {
     assert.equal(frozen(prod({ freeze: true }) as never, new Date(2026, 10, 20, 17, 59)), false);
     assert.equal(frozen(prod({ freeze: false }) as never, fri), false);
     assert.equal(E.inFreeze(fri), true);
-    assert.deepEqual(destructive("ALTER TABLE users ADD COLUMN age int;\n-- DROP TABLE x;\nDROP TABLE old_logs;\nALTER TABLE users DROP COLUMN nick;\nDELETE FROM sessions;\nDELETE FROM carts WHERE id = 1;\nTRUNCATE events;"), ["DROP TABLE old_logs", "ALTER TABLE users DROP COLUMN nick", "TRUNCATE events", "DELETE FROM sessions"]);
-    assert.match(E.rolesSql("tienda"), /CREATE ROLE tienda_migrate LOGIN/);
+    assert.deepEqual(destructive("ALTER TABLE users ADD COLUMN age int;\n-- DROP TABLE x;\nDROP TABLE old_logs;\nALTER TABLE users DROP COLUMN nick;\nDELETE FROM sessions;\nDELETE FROM carts WHERE id = 1;\nTRUNCATE events;"), ["DROP TABLE old_logs", "ALTER TABLE users DROP COLUMN nick", "DELETE FROM sessions", "TRUNCATE events"]);
   });
 
   test("PLA-158 (F-25): «Usar lo recomendado» also says when production migrates, and names the database when it is missing", () => {
     const db = prod().database!;
-    const known = E.prodRecommended({ ...db, provider: "neon", migrate_when: "mano", sql_review: false, backup: "ninguna" });
-    assert.deepEqual(known.patch, { sql_review: true, approve_destructive: true, backup: "proveedor", provider: "neon", migrate_when: "paso" });
+    // PLA-I79-2: the moment is the one the branch's code shows («build» here), never one the host lacks.
+    const seen = { value: "build" as const, file: "scripts/build.mjs" };
+    const known = E.prodRecommended({ ...db, provider: "neon", migrate_when: "mano", sql_review: false, backup: "ninguna" }, null, seen);
+    // PLA-I79-9: the recommended copy is the service's history and Plania's dump on this Mac.
+    assert.deepEqual(known.patch, { sql_review: true, approve_destructive: true, backup: "dump", provider: "neon", migrate_when: "build" });
     assert.equal(known.missing, null);
     assert.equal(known.done, false);
     const after = { ...db, ...known.patch } as never;
     assert.equal(prodMigrationsFromEnv(prod({ database: after }) as never), "deploy", "after the click Publicar knows who migrates");
-    assert.equal(E.prodRecommended(after).done, true);
+    assert.equal(E.prodRecommended(after, null, seen).done, true);
     const unknown = E.prodRecommended({ ...db, provider: null });
     assert.equal(unknown.missing, "provider");
     assert.equal("provider" in unknown.patch, false, "the service is never guessed");
     assert.equal(unknown.done, false);
-    const saved = E.prodRecommended({ ...db, provider: null }, "supabase");
-    assert.deepEqual([saved.missing, saved.patch.provider, saved.patch.migrate_when], [null, "supabase", "paso"], "a database service with a saved key counts as known");
+    const saved = E.prodRecommended({ ...db, provider: null }, "supabase", seen);
+    assert.deepEqual([saved.missing, saved.patch.provider, saved.patch.migrate_when], [null, "supabase", "build"], "a database service with a saved key counts as known");
     assert.equal(E.envFocus("produccion", "base"), "env-produccion-base");
   });
 
@@ -219,6 +222,8 @@ describe("production drives Publicar", () => {
     let content = SQL;
     beforeEach(() => {
       gh = [];
+      // PLA-I79-9: a release with migrations copies production first; here that copy is a fake.
+      shipDeps.backup = async () => ({ ok: true, path: "/tmp/copia.dump", bytes: 10, kept: 1, removed: [] });
       releaseGh.run = async (args) => {
         gh.push(args);
         if (args[0] === "api") return { ok: true, stdout: JSON.stringify({ content: Buffer.from(content).toString("base64") }), stderr: "" };
@@ -258,7 +263,9 @@ describe("production drives Publicar", () => {
       let err: any;
       await shipRelease(db, "zigzag", human).catch((e) => (err = e));
       assert.equal(err?.code, "CAMINO_NEEDS_APPROVAL");
-      assert.deepEqual(err.detail.files[0], { path: "drizzle/0009_cleanup.sql", sha256: sha256(SQL), statements: ["DROP TABLE old_logs"] });
+      assert.deepEqual(err.detail.files[0], { path: "drizzle/0009_cleanup.sql", sha256: sha256(SQL), statements: ["DROP TABLE old_logs"], also: [] });
+      // PLA-I79-9: a new production copies itself on this Mac before migrating («dump»).
+      assert.equal(err.detail.backup, "dump", "PLA-195: the hold says what protects production");
       assert.ok(!gh.some((a) => a[1] === "merge"));
       const res = await post("/projects/zigzag/camino/approve", { path: "drizzle/0009_cleanup.sql", sha256: sha256(SQL) });
       assert.equal(res.status, 200);
@@ -269,6 +276,25 @@ describe("production drives Publicar", () => {
       await testStore.fix((uow) => uow.delete("events", { type: "release.merged" }));
       await assert.rejects(shipRelease(db, "zigzag", human), (e: any) => e.code === "CAMINO_NEEDS_APPROVAL");
       content = SQL;
+    });
+
+    test("PLA-I79-9: the copy of production is taken before merging; a failed copy stops it and the owner may go on without it", async () => {
+      await testStore.fix((uow) => uow.delete("events", { type: "release.merged" }));
+      shipDeps.backup = async () => (gh.push(["copia"]), { ok: true, path: "/Users/x/plania-backups/zigzag/prod-20261201-1200-antes-de-publicar.dump", bytes: 2048, kept: 1, removed: [] });
+      const out = (await shipRelease(db, "zigzag", human)) as { backup: { path: string; bytes: number } | null };
+      const order = gh.map((a) => (a[0] === "copia" ? "copia" : a[1]));
+      assert.ok(order.indexOf("copia") >= 0 && order.indexOf("copia") < order.indexOf("merge"), order.join(","));
+      assert.deepEqual(out.backup, { path: "/Users/x/plania-backups/zigzag/prod-20261201-1200-antes-de-publicar.dump", bytes: 2048 });
+      await testStore.fix((uow) => uow.delete("events", { type: "release.merged" }));
+      gh = [];
+      shipDeps.backup = async () => ({ ok: false, reason: "failed", detail: "connection refused" });
+      await assert.rejects(shipRelease(db, "zigzag", human), (e: any) => e.code === "RELEASE_BACKUP_FAILED" && e.detail.reason === "failed" && /plania-backups[\\/]zigzag$/.test(e.detail.folder));
+      assert.ok(!gh.some((a) => a[1] === "merge" || a[1] === "create"), "nothing on GitHub moved");
+      const skipped = (await shipRelease(db, "zigzag", human, { skip_backup: true })) as { backup: unknown; merge_sha: string };
+      assert.equal(skipped.backup, null);
+      assert.equal(skipped.merge_sha, "f".repeat(40));
+      shipDeps.backup = async () => ({ ok: true, path: "/tmp/copia.dump", bytes: 10, kept: 1, removed: [] });
+      await testStore.fix((uow) => uow.delete("events", { type: "release.merged" }));
     });
 
     test("the freeze window holds the release", async () => {

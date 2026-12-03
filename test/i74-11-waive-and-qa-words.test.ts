@@ -20,7 +20,7 @@ const { runSession } = await import("../src/runner/run-session.js");
 (globalThis as { React?: unknown }).React = React;
 const load = async (p: string) => (await import(new URL(`../ui/src/${p}`, import.meta.url).href)) as Record<string, any>;
 const waiver = await load("lib/waiver.ts");
-const tablero = await load("components/corriente/tablero.tsx");
+const pasoFicha = await load("components/corriente/paso-ficha.tsx");
 const h = React.createElement;
 
 let store: TestStore;
@@ -131,9 +131,9 @@ describe("a waived check shows who and why (check 3)", () => {
       waived: c.waivedAt ? { at: c.waivedAt.toISOString(), by: c.waivedBy, reason: c.waiveReason, approval_id: null } : null,
     }));
     const qc = new QueryClient();
-    qc.setQueryData(["task", "zigzag", key], { key, kind: "ticket", title: "Lista", checks, results: [], docs: [], log: [], parent_key: null, questions: [] });
+    qc.setQueryData(["task", "zigzag", key], { key, kind: "ticket", title: "Lista", status: "Ready", version: 1, scope: "s", checks, results: [], docs: [], log: [], log_total: 0, parent_key: null, questions: [] });
     const proj = { slug: "zigzag", title: "Zigzag", team: [], orders: [], tablero: { initiatives: [], loose: [] } };
-    const html = renderToStaticMarkup(h(QueryClientProvider, { client: qc }, h(MemoryRouter, null, h(tablero.Paso, { p: proj, k: key, links: { paso: (k: string) => `/p/${k}`, iniciativa: (k: string) => `/i/${k}`, entrega: () => "/e", sueltos: "/s", doc: (id: string) => `/d/${id}` }, back: "/b" }))));
+    const html = renderToStaticMarkup(h(QueryClientProvider, { client: qc }, h(MemoryRouter, null, h(pasoFicha.PasoFicha, { p: proj, k: key, now: Date.now(), links: { iniciativa: (k: string) => `/i/${k}`, entrega: () => "/e", doc: (id: string) => `/d/${id}` }, onClose: () => {} }))));
     assert.match(html, /Eximido<\/span>[\s\S]*La lista se ve bien a 375px[\s\S]*data-waived-by[^>]*> · Eximido por ti: No hay versión móvil/);
     assert.ok(!/No aplica/.test(html));
   });

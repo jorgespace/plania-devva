@@ -5,7 +5,8 @@ import { LOCALE } from "./locale.js";
 // readers; the screen reads tabName() and modesOf().
 //   (nothing)                 the stream, every project by stage
 //   ?v=tetoca|asistente|pedir|brief|piezas   the global pages (piezas is the internal kit page; brief is PLA-I63)
-//   ?proyecto=<slug>[&t=<door>] a project: its list (PLA-I64), or a door (hecho, equipo, motores, maquinas, ajustes)
+//   ?proyecto=<slug>[&t=<door>] a project: its Panel (PLA-I81, the entry), its list (t=todo, PLA-I64), or a door
+//                             (hecho, equipo, motores, maquinas, ajustes)
 //   &ver=<kind>:<ref>         what a tab has open (a paso, a pedido, an idea, a PR, a doc, an entrega, a teammate…)
 //   &paso=<K>                 PLA-I3-5: the step open in the side panel beside the list (the list stays); never with ver
 // The stream is the first screen; inside a project it shrinks to a strip on top.
@@ -20,17 +21,19 @@ export type View = (typeof VIEWS)[number];
 // PLA-I68-2: Camino, how the project's code reaches people (configuration only), before Ajustes; PRs live there now.
 // PLA-135: Archivo is gone (the owner saw no use in a second list of the work: that is Todo). A thing's papers open
 // from its ficha over Todo; the project's own docs live in Ajustes («Docs del proyecto»).
-export const TABS = ["todo", "hecho", "equipo", "motores", "maquinas", "marca", "camino", "ajustes"] as const;
+// PLA-I81-1: Panel, the project drawn as a circuit, is the entry; the list (todo) is one door to its right. An address
+// with no t is the Panel, unless it names a thing (ver) or a step beside the list (paso): those stay on the list.
+export const TABS = ["panel", "todo", "hecho", "equipo", "motores", "maquinas", "marca", "camino", "ajustes"] as const;
 export type Tab = (typeof TABS)[number];
 export const DOORS = ["equipo", "maquinas", "marca", "camino", "ajustes"] as const;
 export const CORRIENTE_LIB_WORDS = defineWords({
   es: {
-    tab: { todo: "Todo", hecho: "Hecho", equipo: "Equipo", motores: "Motores", maquinas: "Máquinas", marca: "Marca", camino: "Despliegue", ajustes: "Ajustes" } as Record<Tab, string>,
+    tab: { panel: "Panel", todo: "Todo", hecho: "Hecho", equipo: "Equipo", motores: "Motores", maquinas: "Máquinas", marca: "Marca", camino: "Despliegue", ajustes: "Ajustes" } as Record<Tab, string>,
     // The ask box's three modes (the same words as the building's).
     modes: {
-      forma: { name: "Darle forma", line: "Entra como idea. El PO la entiende, pregunta y la avanza. Nadie escribe código hasta que digas «Constrúyelo»." },
-      ya: { name: "Hacerlo ya", line: "Un cambio pequeño y claro. Sube directo al tablero." },
-      pregunta: { name: "Preguntar", line: "Solo quieres saber algo. El PO lee el código y te contesta. No crea idea ni paso." },
+      forma: { name: "Darle forma", line: "El PO evalúa y aclara la idea. El desarrollo inicia con «Constrúyelo»." },
+      ya: { name: "Hacerlo ya", line: "Cambios pequeños y claros que se agregan directamente al tablero." },
+      pregunta: { name: "Preguntar", line: "El PO analiza el código y responde sin generar ideas ni tareas." },
     },
     // PLA-I3-6 «Un solo Pedir»: the bar's words.
     pedir: {
@@ -54,7 +57,7 @@ export const CORRIENTE_LIB_WORDS = defineWords({
     oneFem: "Una",
   },
   en: {
-    tab: { todo: "All", hecho: "Done", equipo: "Team", motores: "Engines", maquinas: "Machines", marca: "Brand", camino: "Deploy", ajustes: "Settings" },
+    tab: { panel: "Panel", todo: "All", hecho: "Done", equipo: "Team", motores: "Engines", maquinas: "Machines", marca: "Brand", camino: "Deploy", ajustes: "Settings" },
     modes: {
       forma: { name: "Shape it", line: "It comes in as an idea. The PO understands it, asks and moves it forward. Nobody writes code until you say “Build it”." },
       ya: { name: "Do it now", line: "A small, clear change. It goes straight to the board." },
@@ -200,16 +203,22 @@ export function tabOfVer(v: Ver): Tab {
   }
 }
 
+/** PLA-I81-1: the door a project opens on. */
+export const ENTRY: Tab = "panel";
+
 export function atOf(search: string): At {
   const q = new URLSearchParams(search);
   const slug = q.get("proyecto") || null;
   const ver = verOf(q.get("ver"));
   const t = tabOf(q.get("t"));
   // An old tab whose ver lives elsewhere (t=tablero&ver=pr:3) follows the ver.
-  const tab: Tab = ver && (!t || (q.get("t") && OLD_TAB[q.get("t")!] && tabOfVer(ver) !== t)) ? tabOfVer(ver) : (t ?? "todo");
+  const step = slug && !ver ? q.get("paso")?.trim() || null : null;
+  // Sueltos and Guardadas were lines of the list: their old addresses (ver=sueltos, ver=guardadas) are the list's.
+  const listLine = /^(sueltos|guardadas)(:|$)/.test(q.get("ver") ?? "");
+  const tab: Tab = ver && (!t || (q.get("t") && OLD_TAB[q.get("t")!] && tabOfVer(ver) !== t)) ? tabOfVer(ver) : (t ?? (step || listLine ? "todo" : ENTRY));
   const v = q.get("v") as View | null;
   const view: View = slug ? "corriente" : v && (VIEWS as readonly string[]).includes(v) ? v : "corriente";
-  const paso = slug && !ver && tab === "todo" ? q.get("paso")?.trim() : null;
+  const paso = tab === "todo" ? step : null;
   return paso ? { view, slug, tab, ver, paso } : { view, slug, tab, ver };
 }
 
@@ -217,8 +226,10 @@ export function searchOf(at: Partial<At> & { extra?: Record<string, string> }): 
   const q = new URLSearchParams();
   if (at.slug) {
     q.set("proyecto", at.slug);
-    const tab = at.tab ?? (at.ver ? tabOfVer(at.ver) : "todo");
-    if (tab !== "todo") q.set("t", tab);
+    // What the address means with no t (atOf): a thing's own tab, the list for a step beside it, else the Panel.
+    const implied: Tab = at.ver ? tabOfVer(at.ver) : at.paso ? "todo" : ENTRY;
+    const tab = at.tab ?? implied;
+    if (tab !== implied || (tab !== "todo" && tab !== ENTRY)) q.set("t", tab);
     if (at.ver) q.set("ver", verParam(at.ver));
     else if (at.paso && tab === "todo") q.set("paso", at.paso);
   } else if (at.view && at.view !== "corriente") q.set("v", at.view);
@@ -345,7 +356,7 @@ export const BUILT: { views: View[]; tabs: Tab[]; vers: Ver["kind"][] } = {
 export function isBuilt(at: Partial<At>): boolean {
   if (!at.slug) return BUILT.views.includes(at.view ?? "corriente");
   if (at.ver) return BUILT.vers.includes(at.ver.kind);
-  return BUILT.tabs.includes(at.tab ?? "todo");
+  return BUILT.tabs.includes(at.tab ?? ENTRY);
 }
 /** The address for a place: La corriente's when it is drawn here, else its place in the building. */
 export const linkTo = (at: Partial<At>): string => (isBuilt(at) ? hrefOf(at) : legacyHref(at));
@@ -360,7 +371,8 @@ export const modesOf = (language: Language = getLanguage()): { id: AskMode; name
 /** The Spanish modes, kept for their readers; the screen reads modesOf(). */
 export const MODES: { id: AskMode; name: string; line: string }[] = modesOf("es");
 
-// PLA-I3-6 «Un solo Pedir»: the bar at the foot is the only Pedir. Its words and its keys, tested without a browser.
+// PLA-I3-6 «Un solo Pedir»: the bar at the foot is the Pedir inside a project (ADR 0008: the ⌘K palette, lib/paleta.ts,
+// is the Pedir for the rest of the app). Its words and its keys, tested without a browser.
 /** The input's placeholder: the selected mode's line, short enough to read inside the bar. */
 export const PEDIR_PLACEHOLDER: Record<AskMode, string> = CORRIENTE_LIB_WORDS.es.pedir.placeholder;
 export const pedirPlaceholder = (mode: AskMode, language: Language = getLanguage()): string => words(CORRIENTE_LIB_WORDS, language).pedir.placeholder[mode];
@@ -411,7 +423,8 @@ export function fromBuilding(search: string, ref: { kind: string; [k: string]: u
   if (!slug) return searchOf({ view: q.has("edificio") ? "tetoca" : "corriente", extra: keep });
   if (q.has("decision")) return searchOf({ view: "tetoca", extra: { ...keep, decision: q.get("decision")! } });
   const maquinas = q.get("nivel") === "maquinas";
-  if (!ref) return searchOf({ slug, tab: maquinas ? "maquinas" : "todo", extra: keep });
+  // PLA-I81-1: a floor of the old building is the project: it opens on its entry.
+  if (!ref) return searchOf({ slug, ...(maquinas ? { tab: "maquinas" as Tab } : {}), extra: keep });
   const s = (v: unknown) => String(v ?? "");
   switch (ref.kind) {
     case "tab":
@@ -425,7 +438,7 @@ export function fromBuilding(search: string, ref: { kind: string; [k: string]: u
     case "pedido":
       return searchOf({ slug, ver: { kind: "pedido", key: s(ref.key) }, extra: keep });
     case "guardadas":
-      return searchOf({ slug, extra: keep });
+      return searchOf({ slug, tab: "todo", extra: keep });
     case "member":
       return searchOf({ slug, ver: { kind: "miembro", agent: s(ref.agent) }, extra: keep });
     case "pr":
@@ -434,7 +447,7 @@ export function fromBuilding(search: string, ref: { kind: string; [k: string]: u
       return searchOf({ slug, ver: { kind: "doc", id: s(ref.id) }, extra: keep });
     case "lienzo":
       // PLA-135: a design lives on its idea's Diseño stop.
-      return ref.key ? searchOf({ slug, ver: { kind: "idea", key: s(ref.key) }, extra: keep }) : searchOf({ slug, extra: keep });
+      return ref.key ? searchOf({ slug, ver: { kind: "idea", key: s(ref.key) }, extra: keep }) : searchOf({ slug, tab: "todo", extra: keep });
     case "sumar":
       return searchOf({ slug, ver: { kind: "sumar" }, extra: keep });
     case "app":
@@ -445,6 +458,6 @@ export function fromBuilding(search: string, ref: { kind: string; [k: string]: u
       return searchOf({ slug, ver: { kind: "tabla", name: s(ref.name) }, extra: keep });
     default:
       // plan, sueltos: the list.
-      return searchOf({ slug, extra: keep });
+      return searchOf({ slug, tab: "todo", extra: keep });
   }
 }

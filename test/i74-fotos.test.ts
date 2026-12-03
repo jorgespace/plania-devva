@@ -87,10 +87,10 @@ after(async () => {
 });
 
 describe("each page declares the URL it must land on", () => {
-  test("the default: the path (no query); a follow path: anything under it; a CSS follow: only what url says", () => {
+  test("the default: the path (no query); a follow path: anything under it; a CSS follow: under its path (PLA-I82-3)", () => {
     assert.equal(settings.landingOf({ path: "/panel?tab=citas" }), "/panel");
     assert.equal(settings.landingOf({ path: "/panel", follow: "/panel/novias/" }), "/panel/novias/*");
-    assert.equal(settings.landingOf({ path: "/panel", follow: "a.ficha" }), null);
+    assert.equal(settings.landingOf({ path: "/panel", follow: "a.ficha" }), "/panel/**", "PLA-I82-3: a CSS follow lands under its path");
     assert.equal(settings.landingOf({ path: "/panel", follow: "a.ficha", url: "/panel/novias/:id" }), "/panel/novias/:id");
     assert.ok(settings.landsOn("/panel", "http://x/panel/?tab=1"));
     assert.ok(!settings.landsOn("/panel", "http://x/panel/ajustes"));

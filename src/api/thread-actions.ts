@@ -8,6 +8,7 @@
 //   responder answers the message's question (the screen's answer, as on Solo tú).
 // Each writes action_state {action, at, result} on the message, so the buttons go away. A refusal is 409 with
 // a reason and changes nothing; a message already acted on is 409 ALREADY_ACTED.
+import { ST } from "../state/status.js";
 import { stackHold } from "../runner/stack.js";
 import { mergeRules, missingChecks, type Rollup } from "../camino/guard.js";
 import type { Db } from "../db/client.js";
@@ -145,7 +146,7 @@ async function merge(db: Db, ref: ThreadRef, msg: ThreadMessage, t: Task, url: s
     // «No se pudo fusionar: revisa el PR», a step the owner cannot take. A conflict goes back to Taller to bring the
     // branch up to date, and the owner is told so.
     const { mergeable } = JSON.parse(await gh("view", ["pr", "view", number!, "--repo", repo!, "--json", "mergeable"])) as { mergeable?: string };
-    if (mergeable === "CONFLICTING") return conflictBack(db, t, Number(number), by);
+    if (mergeable === "CONFLICTING") return conflictBack(db, ref, msg, t, Number(number), url);
     // PLA-I68-3: Camino's rule for this branch (required checks) and how ticket PRs merge (squash once chosen there).
     const rules = await mergeRules(db, await projectOf(db, t));
     const required = rules.required(base);
@@ -158,7 +159,7 @@ async function merge(db: Db, ref: ThreadRef, msg: ThreadMessage, t: Task, url: s
       // PLA-108: right after another PR lands on sandbox GitHub answers mergeable UNKNOWN, and the merge itself is
       // what says «not mergeable: the merge commit cannot be cleanly created». That is the same conflict.
       if (e instanceof ToolError && e.code === "RELEASE_MERGE_FAILED" && NOT_MERGEABLE.test(String((e.detail as { output?: string } | undefined)?.output ?? ""))) {
-        return conflictBack(db, t, Number(number), by);
+        return conflictBack(db, ref, msg, t, Number(number), url);
       }
       throw e;
     }
@@ -186,11 +187,15 @@ async function merge(db: Db, ref: ThreadRef, msg: ThreadMessage, t: Task, url: s
 const NOT_MERGEABLE = /not mergeable|cannot be cleanly created|merge conflict/i;
 export const conflictWake = (base: string) =>
   `The PR conflicts with ${base} (work accepted after this branch was cut). Merge origin/${base} into the branch, resolve the conflict keeping both changes, run the tests, push and finish again with the same muestra.`;
-async function conflictBack(db: Db, t: Task, number: number, by: AcceptBy): Promise<ActionRefusal> {
+// PLA-I82-27 (guided test 4): the move and its note are Plania's, not the owner's (the note read as if he had written
+// it), and the delivery's card closes saying why it went back, as QA's and El Probador's returns do (action «cambios»,
+// by «plania»): the card stays in place with that line instead of vanishing with no word.
+async function conflictBack(db: Db, ref: ThreadRef, msg: ThreadMessage, t: Task, number: number, url: string): Promise<ActionRefusal> {
   const project = await projectOf(db, t);
   const base = startBranchOf(project.settings);
-  const ctx = by === "auto" ? { actor: SYSTEM_ACTOR, system: true, tool: "auto.accept" } : { ...webCtx, tool: "screen.thread_merge" };
+  const ctx = { actor: SYSTEM_ACTOR, system: true, tool: "plania.merge_conflict" };
   await setTask(db, { project: project.slug, key: t.key, status: "Ready", version: t.version, note: w().conflictNote(number) } as never, ctx);
+  await record(db, ref, msg, { action: "cambios", at: new Date().toISOString(), result: { ticket: t.key, status: ST.ready, text: w().conflict, by: "plania", conflict: true, pr: url } });
   if (t.ownerAgent) {
     const owner = await readerOf(db).get("agents", { id: t.ownerAgent });
     if (owner) await enqueueWake(db, { agent: owner, project, taskKey: t.key, reason: conflictWake(base), appendReason: true }).catch(() => undefined);

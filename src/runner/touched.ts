@@ -1,5 +1,5 @@
 // PLA-58: what a run really changes, and the files every step builds on.
-//   changedFiles   a worktree's branch diff against origin/sandbox, its uncommitted changes and its new files
+//   changedFiles   a worktree's own commits since origin/sandbox (PLA-I82-32), its uncommitted changes and its new files
 //   sweepTouched   each heartbeat tick, a live Taller run's changed files that its ticket's areas do not cover are
 //                  added to those areas (event task.areas_touched), so the clash check and readiness see them
 //   sharedAreasOf  paths no single ticket owns (shadcn's components/ui, package.json, lockfiles…): while a live code
@@ -43,7 +43,10 @@ export async function changedFiles(cwd: string, git: GitFn = defaultGit, base: s
   if (!existsSync(path.join(cwd, ".git"))) return [];
   const found = new Set<string>();
   for (const args of [
-    ["diff", "--name-only", `origin/${base}...HEAD`],
+    // PLA-I82-32 (guided test 4): the branch diff against the merge base counted files that came in by merging another
+    // branch (the test copy) as this ticket's own, and held other builds «areas» on them. Only the commits made on this
+    // branch count: first-parent, no merges, from the start branch to HEAD.
+    ["log", "--first-parent", "--no-merges", "--name-only", "--format=", `origin/${base}..HEAD`],
     ["diff", "--name-only", "HEAD"],
     ["ls-files", "--others", "--exclude-standard"],
   ]) {

@@ -2,8 +2,9 @@
 // addresses here first). Data and calls are the ones /ceo uses (GET /api/company, GET /api/projects and friends); only the
 // drawing is new. The address (lib/corriente.ts) says which screen shows.
 // Keys (inside a project): ↑ ↓ change project; E Equipo, M Máquinas (and back to the list); Esc steps out
-// (what is open, then the door, then the project back to the stream). PLA-I64-7: the list is the project's entry and
-// 1-7 (the retired tabs) do nothing.
+// (what is open, then the door, then the project back to the stream). PLA-I81-1: the Panel is the project's entry and
+// the list (Todo) one door to its right; 1-7 (the retired tabs) do nothing.
+import { refreshAfter } from "@/lib/refresco";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MigracionesPropias } from "@/components/corriente/migraciones-propias";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,14 +19,15 @@ import { TeToca } from "@/components/corriente/tetoca";
 import { Pedir } from "@/components/corriente/pedir";
 import { Asistente } from "@/components/corriente/asistente";
 import { BriefPlace, useBriefToca } from "@/components/corriente/brief";
-import { Paso, type BoardLinks } from "@/components/corriente/tablero";
+import { type BoardLinks } from "@/components/corriente/tablero";
+import { PasoFicha } from "@/components/corriente/paso-ficha";
 import { Equipo, EquipoNav, type EquipoLinks } from "@/components/corriente/equipo";
 import { fichaTabOf } from "@/components/corriente/agente";
 import { TiendaPage } from "@/components/corriente/tienda";
 import { TraerPage } from "@/components/corriente/traer";
 import { AdoptarPage, CompaniaPage, EquiposPage } from "@/components/corriente/equipos";
 import { Idea } from "@/components/corriente/idea";
-import { Prs } from "@/components/corriente/listas";
+import { Prs, useAbiertas } from "@/components/corriente/listas";
 import type { FichaLinks } from "@/components/corriente/ficha";
 import { Motores } from "@/components/corriente/motores";
 import { Maquinas } from "@/components/corriente/maquinas";
@@ -41,6 +43,7 @@ import { Piezas } from "@/components/corriente/piezas";
 import { ProjectBar } from "@/components/corriente/strip";
 import { Stream, type StreamLinks } from "@/components/corriente/stream";
 import { Cabeza, Todo, type TodoLinks } from "@/components/corriente/todo";
+import { Panel } from "@/components/corriente/panel";
 import { PasoLado } from "@/components/corriente/lado";
 import { cosaOfPaso } from "@/lib/lado";
 import { CARRIED, Palanca, type PalancaLinks } from "@/components/corriente/palanca";
@@ -50,17 +53,21 @@ import { thingVer } from "@/lib/docs-proyecto";
 import { Camino } from "@/components/corriente/camino";
 import { Ajustes } from "@/components/corriente/ajustes";
 import { Marca } from "@/components/corriente/marca";
-import { cosasOf, fraseOf } from "@/lib/cosas";
-import { metaLine, teamWord } from "@/lib/barra";
+import { cosasOf } from "@/lib/cosas";
+import { teamWord } from "@/lib/barra";
 import { nowLine } from "@/lib/edificio";
-import { rumboText } from "@/lib/v2";
 import { ApiError, api, type Decision, type OrgCompany, type OrgProject } from "@/lib/api";
-import { OLD_TAB, atOf, hrefOf, isBuilt, legacyHref, linkTo, pasoAt, tabName, verParam, type AskInput, type At, type Tab } from "@/lib/corriente";
-import { doneOf, headlineOf, lanesOf, projectOfKey, totalsOf } from "@/lib/corriente-stream";
+import { ENTRY, OLD_TAB, atOf, hrefOf, isBuilt, legacyHref, linkTo, pasoAt, tabName, verParam, type AskInput, type At, type Tab } from "@/lib/corriente";
+import { headlineOf, lanesOf, projectOfKey, totalsOf } from "@/lib/corriente-stream";
 import { pending } from "@/lib/v2";
 import { useMinute } from "@/lib/use-minute";
 import { words } from "@/lib/i18n";
 import { CORRIENTE_PAGE } from "@/lib/corriente-page-words";
+import { Mando, MandoBarra } from "@/components/corriente/mando";
+import type { Tipo } from "@/lib/cosas";
+
+// PLA-I80-1: the rows that are one item (an idea, an initiative, a loose step) carry El mando.
+const MANDO_TIPOS: ReadonlySet<Tipo> = new Set<Tipo>(["pedido", "idea", "iniciativa", "suelto"]);
 
 const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || !!t.closest("[role=dialog]"));
 
@@ -80,9 +87,9 @@ export function escFrom(at: At): Partial<At> {
   if (at.ver) return { slug: at.slug, tab: at.tab };
   // PLA-I3-5: the step's panel closes first; the list stays.
   if (at.paso) return { slug: at.slug, tab: at.tab };
-  // A door steps back to the list (Motores to Equipo, where it opens from); the list back to the stream.
+  // A door steps back to the Panel (Motores to Equipo, where it opens from); the Panel back to the stream.
   if (at.tab === "motores") return { slug: at.slug, tab: "equipo" };
-  if (at.tab !== "todo") return { slug: at.slug };
+  if (at.tab !== ENTRY) return { slug: at.slug };
   return { view: "corriente" };
 }
 
@@ -165,6 +172,8 @@ export const CorrientePage = () => {
   const listed = useMemo(() => (company ? listedProjects(company.projects) : []), [company]);
   const lanes = useMemo(() => (company ? lanesOf(listed, listedProjects(summaries.data ?? []), decisions, paused) : []), [company, listed, summaries.data, decisions, paused]);
   const project = at.slug ? (company?.projects.find((p) => p.slug === at.slug) ?? null) : null;
+  // PLA-204: the bar's count beside «Todo» is the list's and the Panel's own (things, not tickets).
+  const abiertas = useAbiertas(project, decisions, paused);
   const go = (to: Partial<At>, replace = false) => {
     const href = linkTo(to);
     if (href.startsWith("/ceo")) navigate(href, { replace });
@@ -179,8 +188,9 @@ export const CorrientePage = () => {
     const t = q.get("t");
     const v = q.get("ver");
     const oldVer = !!v && /^(pedido|lienzo|sueltos|guardadas)(:|$)/.test(v);
-    if (!(t && OLD_TAB[t]) && !oldVer && t !== "todo") return;
-    if (at.tab === "todo") q.delete("t");
+    if (!(t && OLD_TAB[t]) && !oldVer) return;
+    // PLA-I81-1: the list says its name unless a thing or a step beside it already implies it.
+    if (at.tab === "todo" && (at.ver || at.paso)) q.delete("t");
     else q.set("t", at.tab);
     if (at.ver) q.set("ver", verParam(at.ver));
     else q.delete("ver");
@@ -212,7 +222,7 @@ export const CorrientePage = () => {
       }
       const k = e.key.toLowerCase();
       const door: Tab | null = k === "e" ? "equipo" : k === "m" ? "maquinas" : null;
-      const to: Tab | null = door ? (at.tab === door && !at.ver ? "todo" : door) : null;
+      const to: Tab | null = door ? (at.tab === door && !at.ver ? ENTRY : door) : null;
       if (to) {
         e.preventDefault();
         go({ slug: at.slug, tab: to });
@@ -241,7 +251,7 @@ export const CorrientePage = () => {
     entrega: (d) => linkTo({ slug, ver: { kind: "entrega", id: d.id } }),
     tetoca: (d) => (isBuilt({ view: "tetoca" }) ? hrefOf({ view: "tetoca", extra: d ? { decision: d.id } : {} }) : d ? legacyHref({ slug, ver: { kind: "entrega", id: d.id } }) : legacyHref({ view: "tetoca" })),
     paso: (key) => linkTo({ slug, ver: { kind: "paso", key } }),
-    tablero: linkTo({ slug }),
+    tablero: linkTo({ slug, tab: "todo" }),
     equipo: linkTo({ slug, tab: "equipo" }),
     miembro: (agent) => linkTo({ slug, ver: { kind: "miembro", agent } }),
     publicar: hojaHref("publicar", slug),
@@ -276,23 +286,23 @@ export const CorrientePage = () => {
   const focusParam = new URLSearchParams(location.search).get("decision");
 
   const projectBody = (p: OrgProject) => {
-    const summary = summaries.data?.find((s) => s.slug === p.slug);
-    const totals = summary ? { open: p.work.open, done: doneOf(summary) } : null;
     if (!isBuilt({ slug: p.slug, tab: at.tab, ver: at.ver })) return <NotYet what={at.ver ? w.thisOne : w.theTab(at.tab)} to={legacyHref(at)} />;
-    // PLA-I64: opened from the list, a thing's view comes back to the list.
-    const todoHref = linkTo({ slug: p.slug, tab: "todo" });
+    // PLA-I64: opened from the list, a thing's view comes back to the list. PLA-I81-1: opened from the Panel (its
+    // address says t=panel), it comes back to the Panel.
+    const home: Tab = at.tab === ENTRY ? ENTRY : "todo";
+    const todoHref = linkTo({ slug: p.slug, tab: home });
     if (at.ver?.kind === "entrega") {
       const verId = at.ver.id;
       const d = decisions.find((x) => x.id === verId);
       if (d) seenDecisions.current.set(d.id, d);
       const was = !d ? seenDecisions.current.get(verId) : undefined;
-      if (!d && was && (was.kind === "deliverable" || was.kind === "pr") && was.ref) return <EntregaRetomando p={p} d={was} onBack={() => go({ slug: p.slug })} />;
+      if (!d && was && (was.kind === "deliverable" || was.kind === "pr") && was.ref) return <EntregaRetomando p={p} d={was} onBack={() => go({ slug: p.slug, tab: home })} />;
       if (!d)
         return (
           <div className="cor-empty">
             <p className="cor-text">{w.noLongerWaits}</p>
-            <Btn kind="secondary" onClick={() => go({ slug: p.slug })}>
-              {w.backToList}
+            <Btn kind="secondary" onClick={() => go({ slug: p.slug, tab: home })}>
+              {home === ENTRY ? w.backToPanel : w.backToList}
             </Btn>
           </div>
         );
@@ -319,8 +329,51 @@ export const CorrientePage = () => {
       publicar: hojaHref("publicar", p.slug),
       ahora: ahoraLinks(p.slug),
     };
-    if (at.ver?.kind === "idea" || at.ver?.kind === "iniciativa") return <Idea p={p} k={at.ver.key} now={now} timeZone={timeZone} acts={acts} decisions={decisions} links={fichaLinks} onClose={() => go({ slug: p.slug })} extra={carried(at.ver.key)} />;
-    if (at.ver?.kind === "paso") return <Paso p={p} k={at.ver.key} links={boardLinks} back={todoHref} backLabel={w.all(p.title)} acts={acts} decisions={decisions} />;
+    if (at.ver?.kind === "idea" || at.ver?.kind === "iniciativa") return <Idea p={p} k={at.ver.key} now={now} timeZone={timeZone} acts={acts} decisions={decisions} links={fichaLinks} onClose={() => go({ slug: p.slug, tab: home })} extra={carried(at.ver.key)} />;
+    // PLA-209: a step opens in the ficha's frame too; an initiative or an idea under this address opens in its own.
+    if (at.ver?.kind === "paso") {
+      const k = at.ver.key;
+      const close = () => go({ slug: p.slug, tab: home });
+      return <PasoFicha p={p} k={k} now={now} acts={acts} decisions={decisions} links={boardLinks} onClose={close} other={() => <Idea p={p} k={k} now={now} timeZone={timeZone} acts={acts} decisions={decisions} links={fichaLinks} onClose={close} extra={carried(k)} />} />;
+    }
+    // PLA-I81-1: the Panel, the project's entry. PLA-I81-3: its card carries the list's own levers, and what opens
+    // from it comes back to it (t=panel in the address).
+    if (at.tab === ENTRY && !at.ver) {
+      const from = { slug: p.slug, tab: ENTRY };
+      const panelLinks: PalancaLinks = {
+        entrega: (id) => linkTo({ ...from, ver: { kind: "entrega", id } }),
+        tetoca: (id) => hrefOf({ view: "tetoca", extra: { decision: id } }),
+        idea: (key) => linkTo({ ...from, ver: { kind: "idea", key } }),
+        publicar: hojaHref("publicar", p.slug),
+        ahora: ahoraLinks(p.slug),
+      };
+      return (
+        <Panel
+          p={p}
+          decisions={decisions}
+          companyPaused={paused}
+          now={now}
+          timeZone={timeZone}
+          links={{
+            door: (t) => linkTo({ slug: p.slug, tab: t }),
+            open: (c) =>
+              c.tipo === "pedido" || c.tipo === "idea"
+                ? linkTo({ ...from, ver: { kind: "idea", key: c.key } })
+                : c.tipo === "iniciativa"
+                  ? linkTo({ ...from, ver: { kind: "iniciativa", key: c.key } })
+                  : c.tipo === "suelto"
+                    ? linkTo({ ...from, ver: { kind: "paso", key: c.key } })
+                    : c.tipo === "publicar"
+                      ? hojaHref("publicar", p.slug)
+                      : hrefOf({ view: "tetoca", extra: { decision: c.decisions[0] ?? "" } }),
+          }}
+          actOf={(c, primary) => <Palanca p={p} c={c} primary={primary} acts={acts} decisions={decisions} links={panelLinks} onFijar={(x) => openHoja("meta", x.slug)} />}
+          bottom={(cosas) => (
+            <PedirBar projects={company ? listed : [p]} fixed={p} primary={!p.paused && !cosas.grupos[0]?.cosas.length} disabled={paused} onAsk={ask} pedirTo={(slug) => pedirTo(slug)} />
+          )}
+        />
+      );
+    }
     if (at.tab === "todo" && !at.ver) {
       const todoLinks: TodoLinks = {
         open: (c) =>
@@ -388,6 +441,8 @@ export const CorrientePage = () => {
           panel={panel}
           timeZone={timeZone}
           companyPaused={paused}
+          mandoOf={(c) => (MANDO_TIPOS.has(c.tipo) ? <Mando slug={p.slug} k={c.key} title={c.title} href={todoLinks.open(c)} acts={acts} /> : null)}
+          barra={(chosen, clear, keep) => <MandoBarra slug={p.slug} acts={acts} items={chosen.map((c) => ({ key: c.key, title: c.title, kind: c.tipo === "iniciativa" ? "initiative" : c.tipo === "suelto" ? "ticket" : "idea" }))} onClear={clear} onLeft={keep} />}
           actOf={(c, cosas) => <Palanca p={p} c={c} primary={!p.paused && c.grupo === "toca" && cosas.grupos[0]?.cosas[0]?.key === c.key} acts={acts} decisions={decisions} links={palancaLinks} onFijar={(x) => openHoja("meta", x.slug)} />}
           bottom={(cosas) => (
             <PedirBar projects={company ? listed : [p]} fixed={p} primary={!p.paused && !cosas.grupos[0]?.cosas.length} disabled={paused} onAsk={ask} pedirTo={(slug) => pedirTo(slug)} />
@@ -411,15 +466,11 @@ export const CorrientePage = () => {
                   {reason.action.label}
                 </Link>
               ) : null;
-            const r = rumboText(p);
-            // PLA-I3-2: the meta line above the sentence; a paused project's Reanudar under it (the bar shows the state only).
+            // PLA-I77-5, -6: the nudge beside the pulse; none while the project is paused (the bar resumes it).
             return (
               <Cabeza
                 slug={p.slug}
-                f={fraseOf(p, cosas, line, { now, companyPaused: paused, totals })}
-                nudge={nudge}
-                meta={{ m: metaLine(r.goal, r.date, r.missing), href: hojaHref("meta", p.slug) }}
-                reanudar={pausaDe(paused, p.paused) === "proyecto" ? { title: p.title, href: hojaHref("reanudar", p.slug) } : undefined}
+                nudge={pausaDe(paused, p.paused) === "proyecto" ? undefined : nudge}
               />
             );
           }}
@@ -521,7 +572,8 @@ export const CorrientePage = () => {
           timeZone={timeZone}
           onSave={async (save) => {
             const out = await api.saveMotores(save);
-            void client.invalidateQueries({ queryKey: ["company"] });
+            // PLA-I82-20 (guided test 4): the view reads the saved motors before it says «Guardado».
+            await refreshAfter(client, "motores", p.slug);
             return out;
           }}
         />
@@ -608,7 +660,7 @@ export const CorrientePage = () => {
         />
       );
     if (at.view === "pedir")
-      return <Pedir projects={listedProjects(company.projects, new URLSearchParams(location.search).get("p"))} initial={new URLSearchParams(location.search).get("p")} initialText={new URLSearchParams(location.search).get("texto")} initialQuestion={new URLSearchParams(location.search).get("pregunta")} disabled={paused} onAsk={ask} onPictures={refresh} asistenteTo={hrefOf({ view: "asistente" })} pedidosTo={(slug) => linkTo({ slug })} />;
+      return <Pedir projects={listedProjects(company.projects, new URLSearchParams(location.search).get("p"))} initial={new URLSearchParams(location.search).get("p")} initialText={new URLSearchParams(location.search).get("texto")} initialQuestion={new URLSearchParams(location.search).get("pregunta")} disabled={paused} onAsk={ask} onPictures={refresh} asistenteTo={hrefOf({ view: "asistente" })} pedidosTo={(slug) => linkTo({ slug, tab: "todo" })} />;
     if (at.view === "asistente")
       return (
         <Asistente
@@ -639,9 +691,10 @@ export const CorrientePage = () => {
       projectHref={(slug) => linkTo({ slug, tab: at.tab })}
       back={hrefOf({ view: "corriente" })}
       team={teamWord(project.team.length)}
-      open={project.work.open}
+      open={abiertas}
       paused={project.paused}
       pauseHref={hojaHref("pausar", project.slug)}
+      resumeHref={pausaDe(paused, project.paused) === "proyecto" ? hojaHref("reanudar", project.slug) : undefined}
     />
   ) : null;
 

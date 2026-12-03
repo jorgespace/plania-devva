@@ -15,6 +15,7 @@ await useOwnerCode();
 process.env.PLANIA_HOME_PROJECT = "zigzag";
 process.env.PLANIA_PROMPTS_PROJECT = "micasa";
 const { makeDb } = await import("../src/db/client.js");
+const { weekBounds } = await import("../src/runner/limits.js");
 const { app } = await import("../src/app.js");
 const { createSession, SESSION_COOKIE } = await import("../src/auth/session.js");
 const { seedOrg } = await import("../scripts/seed-org.js");
@@ -67,6 +68,8 @@ before(async () => {
   await say("research-micasa", "research", "https://github.com/fake/micasa/pull/99", "Fix typo in README");
 
   const research = (await store.get("agents", { slug: "research-micasa" }))!;
+  // Kept inside this week, so the run counts in the week's usage even just after Monday 00:00.
+  const weekStart = (await weekBounds(db, new Date())).startsAt.getTime();
   await store.fix((uow) =>
     uow.insert("agentRuns", {
       agentId: research.id,
@@ -74,8 +77,8 @@ before(async () => {
       taskKey: "MIC-I1-4",
       role: "research",
       status: "ok",
-      startedAt: new Date(uow.now.getTime() - 60 * 60_000),
-      endedAt: new Date(uow.now.getTime() - 50 * 60_000),
+      startedAt: new Date(Math.max(uow.now.getTime() - 60 * 60_000, weekStart)),
+      endedAt: new Date(Math.max(uow.now.getTime() - 50 * 60_000, weekStart)),
       inputTokens: RUN.input,
       outputTokens: RUN.output,
       cacheReadTokens: RUN.cache_read,

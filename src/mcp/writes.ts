@@ -8,14 +8,15 @@ import {
   claimShape,
   findProject,
   findTask,
-  liveOwner,
+  heldBy,
   prRowOf,
   requireTask,
   writeReply,
   type WriteWarning,
 } from "./queries.js";
 import { stackedOn } from "../runner/stack.js";
-import { planDefaults } from "./plan-step.js";
+import { branchRoles } from "../camino/roles.js";
+import { linkPlanSteps, planDefaults } from "./plan-step.js";
 import { defineWords, say } from "../words.js";
 import { parseBlockers, promoteUnblocked, replaceBlockers, resolveTaskBlockers, unsatisfiedBlockers, type BlockerInput } from "./blockers.js";
 import { LEGACY_APPROVAL_HINT, assertDelegationHourlyCap, delegationEnabled, parseDelegationEvidence } from "./delegate.js";
@@ -24,7 +25,7 @@ import { assertChecksClosed, replaceChecks, tickDerived, type CheckInput } from 
 import { hasDoc } from "./docs.js";
 import { liveTaskFootprint } from "./footprint-read.js";
 import { assertReviewEvidence } from "./evidence.js";
-import { syncOwnerLines, withdrawParsedBlocker, type ParsedField } from "./owner-lines.js";
+import { syncOwnerLines, withdrawParsedBlocker, writtenByRun, type ParsedField } from "./owner-lines.js";
 import { readOldSpellings } from "../owner.js";
 import { resolveInitiativeGoal } from "./goals.js";
 import { assertForwardStage, assertStageMove, assertStageOwner } from "./ideas.js";
@@ -104,8 +105,8 @@ async function findTaskById(tx: Q, id: string): Promise<Task> {
 const NO_LEASE = { owner: null, claimedAt: null, leaseUntil: null } as const;
 
 // While another session holds a live lease, only its owner (or the owner on screen) changes the task.
-function checkOwner(t: Task, ctx: Ctx): void {
-  const owner = liveOwner(t);
+async function checkOwner(tx: Q, t: Task, ctx: Ctx): Promise<void> {
+  const owner = await heldBy(tx, t);
   if (owner && owner.session_id !== ctx.actor.session_id && !ctx.human) {
     throw new ToolError("NOT_OWNER", { owner, lease_until: iso(t.leaseUntil) });
   }
@@ -131,7 +132,7 @@ function rejectFields(kind: string, input: Record<string, unknown>, fields: stri
   }
 }
 
-const TICKET_ONLY = ["parent_key", "priority", "origin", "work_type", "phase", "severity", "found_in", "introduced_by", "regression", "cost_note"];
+const TICKET_ONLY = ["parent_key", "wait_for", "priority", "origin", "work_type", "phase", "severity", "found_in", "introduced_by", "regression", "cost_note"];
 const IDEA_ONLY = ["stage", "promoted_to"];
 // A ticket is born Backlog or Ready; anything else is reached through the state machine.
 const CREATE_STATUSES = ["Backlog", "Ready"];
@@ -292,7 +293,9 @@ export async function createTaskInTx(tx: Q, emit: Emit, p: Project, input: Creat
     kind === "initiative"
       ? {
           ...common,
-          baseBranch: input.base_branch ?? "main",
+          // PLA-213: without a base, an initiative starts where the project's work collects (its integration branch,
+          // e.g. sandbox), not on main: a step under main never starts.
+          baseBranch: input.base_branch ?? (await branchRoles(tx, p)).integration ?? "main",
           nextAction: input.next_action ?? "",
           branch: integrationBranch ?? null,
           stateNote: input.state_note ?? "",
@@ -318,10 +321,12 @@ export async function createTaskInTx(tx: Q, emit: Emit, p: Project, input: Creat
   if (await uow.get("tasks", { projectId: p.id, key: assigned.key })) throw new ToolError("KEY_EXISTS");
   const t = await uow.insert("tasks", values);
   await replaceBlockers(tx, t.id, blockerIds, blockedBy.typed);
-  warnings.push(...(await syncOwnerLines(tx, emit, t, parsedTexts(t))));
+  warnings.push(...(await syncOwnerLines(tx, emit, t, parsedTexts(t), { fromRun: writtenByRun(ctx) })));
   await replaceChecks(tx, t.id, (input.checks ?? []).map((text) => ({ text })));
   if (integrationBranch) await registerIntegrationBranch(tx, emit, p, t, integrationBranch, input);
   await emit("task.created", t, { kind, status, parent_key: parent?.key ?? null, key_assigned: assigned.assigned });
+  // PLA-I82-5: a step filed after the ones that depend on it links them now (and itself, when the PO gave no links).
+  if (kind === "ticket" && parent && input.phase && !input.blocked_by?.length) await linkPlanSteps(tx, emit, p.id, parent);
   return writeReply(tx, t, ctx, ["created"], { kind, parent_key: parent?.key ?? null }, warnings);
 }
 
@@ -349,6 +354,7 @@ const FIELD_NAMES: Partial<Record<keyof Task, string>> = {
   branch: "branch",
   prUrl: "pr_url",
   summary: "summary",
+  title: "title",
   scope: "scope",
   phase: "phase",
   baseBranch: "base_branch",
@@ -446,6 +452,11 @@ export type SetTaskInput = {
    * the owner's own words in it, as fields on the note event, so the trail never reads the note's sentence back. */
   note_kind?: string;
   note_words?: string;
+  /** PLA-I80-3: the screen only (its PATCH route): a new name. Agents keep the title they were given. */
+  title?: string;
+  /** PLA-I80-3: the screen only: the tasks this one waits for, replacing only those; env, time, metric and human
+   *  blockers stay as they are (blocked_by replaces the whole list). */
+  wait_for?: string[];
   stage?: string;
   promoted_to?: string | null;
   owner_agent?: string | null;
@@ -524,7 +535,7 @@ export async function setTaskInTx(tx: Q, emit: Emit, p: Project, raw: SetTaskInp
     delegated = parseDelegationEvidence(input.delegated_by_owner);
     await assertDelegationHourlyCap(tx);
   }
-  if (!noteOnly && !ctx.system && !delegated) checkOwner(t, ctx);
+  if (!noteOnly && !ctx.system && !delegated) await checkOwner(tx, t, ctx);
   const patch: TaskPatch = {};
   let logged = false;
   const changes: Record<string, [unknown, unknown]> = {};
@@ -650,10 +661,13 @@ export async function setTaskInTx(tx: Q, emit: Emit, p: Project, raw: SetTaskInp
   }
 
   const blockerIds = blockedBy ? await resolveTaskBlockers(tx, p.id, blockedBy.keys, t.key) : undefined;
+  // PLA-I80-3: the waits the screen sets (tasks only), resolved before anything is written.
+  const waitIds = input.wait_for !== undefined ? await resolveTaskBlockers(tx, p.id, [...new Set(input.wait_for)], t.key) : undefined;
 
   if (input.branch !== undefined && t.kind === "ticket") patch.branch = input.branch;
   if (input.pr_url !== undefined) patch.prUrl = input.pr_url;
   if (input.summary !== undefined) patch.summary = input.summary;
+  if (input.title !== undefined && input.title.trim()) patch.title = input.title.trim();
   if (input.scope !== undefined) patch.scope = input.scope;
   if (input.phase !== undefined) patch.phase = input.phase;
   if (input.base_branch !== undefined) patch.baseBranch = input.base_branch;
@@ -676,9 +690,20 @@ export async function setTaskInTx(tx: Q, emit: Emit, p: Project, raw: SetTaskInp
 
   const u = await updateTask(tx, t, patch, !noteOnly);
   if (rekey) await addAlias(tx, p.id, t.id, rekey[0]);
+  // PLA-I82-5: the idea now names its initiative, so the plan is reachable: link the steps the PO already filed.
+  if (typeof patch.promotedTo === "string" && patch.promotedTo !== t.promotedTo) {
+    const target = await requireTask(tx, p.id, patch.promotedTo);
+    if (target.kind === "initiative") await linkPlanSteps(tx, emit, p.id, target);
+  }
   if (blockedBy && blockerIds) {
     await replaceBlockers(tx, t.id, blockerIds, blockedBy.typed);
     changes.blocked_by = [null, [...blockedBy.keys.sort(), ...blockedBy.typed]];
+  }
+  if (waitIds && input.wait_for) {
+    const uow = uowOf(tx);
+    await uow.delete("taskBlockers", { taskId: t.id });
+    for (const blockerId of new Set(waitIds)) await uow.insert("taskBlockers", { taskId: t.id, blockerId });
+    changes.blocked_by = [null, [...new Set(input.wait_for)].sort()];
   }
   if (input.checks !== undefined) {
     const changed = await replaceChecks(tx, t.id, input.checks);
@@ -686,7 +711,7 @@ export async function setTaskInTx(tx: Q, emit: Emit, p: Project, raw: SetTaskInp
   }
   if (input.withdraw_blocker) await withdrawParsedBlocker(tx, emit, u, input.withdraw_blocker, ctx);
   // A parsed line never moves the task (only blocked_note's lines hold a Blocked ticket, like any blocker).
-  const parsed = await syncOwnerLines(tx, emit, u, parsedTexts(u, input.status !== "Blocked" ? input.note : undefined));
+  const parsed = await syncOwnerLines(tx, emit, u, parsedTexts(u, input.status !== "Blocked" ? input.note : undefined), { fromRun: writtenByRun(ctx), changed: new Set(Object.keys(input)) });
   warnings.push(...parsed);
 
   const changedNames: string[] = [];
@@ -758,7 +783,7 @@ export async function handoff(
   const p = await findProject(db, input.project);
   return writeTx(db, p, ctx, async (tx, emit) => {
     const t = await requireTask(tx, p.id, input.key);
-    const owner = liveOwner(t);
+    const owner = await heldBy(tx, t);
     if (owner && owner.session_id !== ctx.actor.session_id && !ctx.human) throw new ToolError("NOT_OWNER", { owner, lease_until: iso(t.leaseUntil) });
     const now = uowOf(tx).now;
     const until = new Date(now.getTime() + HANDOFF_HOLD_MIN * 60_000);
@@ -840,7 +865,8 @@ export async function claimInTx(tx: Q, emit: Emit, p: Project, input: ClaimInput
   const minutes = ttlMinutes(input.ttl_minutes);
   const t = await requireTask(tx, p.id, input.key);
   if (t.kind !== "ticket") throw new ToolError("NOT_CLAIMABLE", { reason: t.kind === "idea" ? "ideas are not claimed" : "initiatives are not claimed" });
-  const owner = liveOwner(t);
+  // PLA-198: a lease an ended run left is free to claim (heldBy).
+  const owner = await heldBy(tx, t);
   const mine = owner?.session_id === ctx.actor.session_id;
   const held = () => new ToolError("CLAIM_HELD", { owner, lease_until: iso(t.leaseUntil), workspace: t.workspace });
   let workspace = input.workspace ? { machine: ctx.actor.machine, ...input.workspace } : undefined;

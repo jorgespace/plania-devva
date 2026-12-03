@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { refuseSecretText } from "./secret-text.js";
 import { branchRoles } from "../camino/roles.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -7,7 +8,7 @@ import type { Identity } from "../auth/tokens.js";
 import type { Db } from "../db/client.js";
 import { AGENT_ORIGINS, KINDS } from "../db/schema.js";
 import { FOOTPRINT_KINDS } from "../jobs/machine/infer.js";
-import { inbox } from "./inbox.js";
+import { inboxWithTurns } from "./inbox-turns.js";
 import { waiveCheck } from "./checks.js";
 import { addDecision, retireDecision } from "./decisions.js";
 import { choreFor } from "./orden.js";
@@ -28,6 +29,7 @@ import {
   taskWithChildren,
 } from "./queries.js";
 import { resumeDigest } from "./resume.js";
+import { openPr } from "./open-pr.js";
 import { projectSequences, reserveSequence } from "./sequences.js";
 import { nextKeys } from "./keys.js";
 import { runBatch } from "./batch.js";
@@ -64,6 +66,7 @@ import { registerHeartbeatTools } from "./heartbeat.js";
 import { closingLine, questionLine, registerThreadTools } from "./threads.js";
 import { registerConsultaTools } from "./consultas.js";
 import { registerSeatTools } from "./seats.js";
+import { registerConnectionTools } from "./connections.js";
 import { registerMarksTools } from "./marks.js";
 import { registerProposalTools } from "./proposals.js";
 import { registerStageTools } from "./stage-docs.js";
@@ -158,6 +161,8 @@ type WriteInput = { actor: z.infer<typeof actor>; request_id?: string; verbose?:
 // agent and machine and refuses values that disagree) and the idempotency key.
 function writeCtx(tool: string, input: WriteInput, identity: Identity | undefined): Ctx {
   checkSizes(input);
+  // PLA-I76-5: no secret in an agent's words (set_env has its own check, SECRET_LIKE_VALUE).
+  if (tool !== "set_env") refuseSecretText(input);
   let { agent, machine } = input.actor;
   if (identity) {
     if (agent !== undefined && agent !== identity.agent) throw new ToolError("ACTOR_MISMATCH", { field: "agent", expected: identity.agent });
@@ -336,6 +341,23 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
     const register = server.registerTool.bind(server);
     server.registerTool = ((name: string, config: { description?: string }, cb: never) =>
       register(name, (config.description ? { ...config, description: personalize(config.description) } : config) as never, cb)) as typeof server.registerTool;
+  }
+
+  // PLA-I76-5: every write tool, whichever module registers it, refuses an agent's text that holds a secret before its
+  // handler runs (writeCtx checks again; the first one to see it answers).
+  {
+    const register = server.registerTool.bind(server);
+    server.registerTool = ((name: string, config: { annotations?: { readOnlyHint?: boolean } }, cb: (input: unknown, extra: unknown) => unknown) =>
+      register(name, config as never, (config.annotations?.readOnlyHint || name === "set_env"
+        ? cb
+        : (input: unknown, extra: unknown) => {
+            try {
+              refuseSecretText(input);
+            } catch (e) {
+              return fail(e);
+            }
+            return cb(input, extra);
+          }) as never)) as typeof server.registerTool;
   }
 
   // Tools the token may not use are dropped as soon as they are registered, so they never show
@@ -669,6 +691,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         "Every check must be done or waived: CHECKS_OPEN lists each open one with its n and text (tick them with result.check_ns, set_check, or waive_check with a reason).",
         "The result must be a pass of a kind the work_type accepts, at the branch head: EVIDENCE_STALE says the head the poller sees and the commit your pass named.",
         "version: the one you read (STALE_VERSION if it moved); omit it to take the current one. note: the initiative's new next_action, when it changed.",
+        "A branch that adds a numbered migration file must hold that number (reserve_sequence name 'migration'): MIGRATION_NOT_RESERVED, or MIGRATION_NUMBER_TAKEN when another ticket holds it.",
         "muestra: a delivery whose diff touches the screen, on a project Plania photographs (settings.capture), needs one: MUESTRA_REQUIRED lists the screen files. Plania shows the owner those views before asking; nobody approves what they cannot see.",
       ].join(" "),
       inputSchema: {
@@ -686,7 +709,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         muestra: muestraSchema
           .optional()
           .describe(
-            "What the owner will be shown (El Probador): frase (one sentence on what changes for the app's users), vistas (the views it touched: key, label, path, estado?, session?, follow?, acciones? [{click: a button's visible text or a CSS selector} | {fill: a CSS selector, value}]; plain CSS only: Playwright forms such as :has-text( or >> are MUESTRA_SELECTOR, PLA-158), pasos (three ways to try it). Each view must land on the screen that changed: a record page reached from a list (one client, one ticket) needs follow: the href prefix of the link to open (e.g. /panel/novias/) or a CSS selector of that link; a view whose before and after are the same shows the owner nothing (PLA-70); a page that shows the framework's error overlay or a 5xx is marked error and holds Aceptar back (PLA-76). url: the path the photo must land on (default: path; with a follow path, anything under it; :name matches one segment, a final * the rest); a photo taken on another URL is marked wrong and holds Aceptar back (PLA-I74-10). Empty-state frames Artist put on the idea become extra views, photographed before datos loads. datos: when a view needs rows the app's dev data lacks (an appointment today, a client at some stage), the SQL that inserts fake ones (example.com, times from now()); Plania runs it on both throwaway copies' databases, never the app's own, in one transaction before the pictures (PLA-78). The views run in order on that one database, every view on desktop and then every view on phone, so acciones may open, pick and fill but never press a button that saves, cancels or sends: a later view would find the data changed. Show a state after a save (a moved appointment, its history) by seeding it in datos and opening it with path or follow (PLA-107). The rows of the initiative's earlier accepted steps are loaded after yours, statement by statement, skipping what your datos already made (PLA-97): seed only what this step needs. Derive every fake id, link token and other unique value in datos from the ticket key (e.g. the key in lowercase as a prefix), never a fixed one another step could reuse: steps that shared a token showed impossible states (PLA-158). Required when the diff touches the screen on a project with settings.capture (MUESTRA_REQUIRED)",
+            "What the owner will be shown (El Probador): frase (one sentence on what changes for the app's users), vistas (the views it touched: key, label, path, estado?, session?, follow?, acciones? [{click: a button's visible text or a CSS selector} | {fill: a CSS selector, value}], scroll? (a CSS selector of the part the change is in, scrolled into view; every view is photographed as a whole page, and a #anchor in path is scrolled to, PLA-I82-4); plain CSS only: Playwright forms such as :has-text( or >> are MUESTRA_SELECTOR, PLA-158), pasos (three ways to try it). Each view must land on the screen that changed: a record page reached from a list (one client, one ticket) needs follow: the href prefix of the link to open (e.g. /panel/novias/) or a CSS selector of that link; a view whose before and after are the same shows the owner nothing (PLA-70); a page that shows the framework's error overlay or a 5xx is marked error and holds Aceptar back (PLA-76). url: the path the photo must land on (default: path; with a follow, anything under the follow path, or under path for a CSS follow; a plain url beside a follow also means anything under it; :name matches one segment, a final * the rest); a photo taken on another URL is marked wrong and holds Aceptar back (PLA-I74-10). Empty-state frames Artist put on the idea become extra views, photographed before datos loads. datos: when a view needs rows the app's dev data lacks (an appointment today, a client at some stage), the SQL that inserts fake ones (example.com, times from now()); Plania runs it on both throwaway copies' databases, never the app's own, in one transaction before the pictures (PLA-78). The views run in order on that one database, every view on desktop and then every view on phone, so acciones may open, pick and fill but never press a button that saves, cancels or sends: a later view would find the data changed. Show a state after a save (a moved appointment, its history) by seeding it in datos and opening it with path or follow (PLA-107). The rows of the initiative's earlier accepted steps are loaded after yours, statement by statement, skipping what your datos already made (PLA-97): seed only what this step needs. Derive every fake id, link token and other unique value in datos from the ticket key (e.g. the key in lowercase as a prefix), never a fixed one another step could reuse: steps that shared a token showed impossible states (PLA-158). Required when the diff touches the screen on a project with settings.capture (MUESTRA_REQUIRED)",
           ),
       },
       annotations: write,
@@ -889,6 +912,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         "Retrying for the same ticket returns the number it already holds (existing: true); pass additional to get another.",
         "value takes a specific number: SEQUENCE_TAKEN if another ticket holds it, unless that ticket is Won't do. at_least skips ahead.",
         "width (digits, default 4) is fixed by the first reservation of a name. get_project lists every reservation.",
+        "'migration' never hands out a number at or below the highest migration file already in the project's repo.",
       ].join(" "),
       inputSchema: {
         project,
@@ -904,6 +928,29 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
       annotations: write,
     },
     writeHandler("reserve_sequence", (input, ctx) => reserveSequence(db, input, ctx)),
+  );
+
+  // PLA-212: the server opens a build's PR, so the agent's own gh (refused at times by its permission classifier) is not needed.
+  server.registerTool(
+    "open_pr",
+    {
+      description: [
+        "Open the pull request for a ticket you hold, from the server: use it instead of gh pr create.",
+        "head is the ticket's own work branch (push it first), base is the project's start branch; the body gets «Plania: KEY» and the ticket's pr_url is recorded.",
+        "An open PR from the same branch is returned (created: false).",
+        "OPEN_PR_REFUSED (detail reason): not_your_ticket, protected_head, protected_base, branch_of_other_ticket, not_pushed, not_ahead, no_repo, no_title. OPEN_PR_FAILED: gh failed (step, output).",
+      ].join(" "),
+      inputSchema: {
+        project,
+        actor,
+        request_id,
+        key,
+        title: z.string().min(1).max(200).describe("The PR title: the outcome in plain words, with the ticket key"),
+        body: z.string().max(20_000).optional().describe("What changed, evidence, risk and how to undo it (kit skill pr)"),
+      },
+      annotations: write,
+    },
+    writeHandler("open_pr", (input, ctx) => openPr(db, input, ctx)),
   );
 
   server.registerTool(
@@ -1077,14 +1124,14 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
     "get_inbox",
     {
       description: [
-        "Everything waiting on the owner, oldest first per kind, each item with its group: decisiones (open questions), pasos (human actions a task waits on, the project's release) and limpieza (what agents left on the machine).",
+        "Everything waiting on the owner, oldest first per kind, each item with its group: decisiones (open questions), pasos (human actions a task waits on, the project's release, deliveries waiting for their go-ahead as Te toca shows them, steps that could not start) and limpieza (what agents left on the machine).",
         "count and by_project count decisiones and pasos; chores counts limpieza. Each item says why it waits, how long (wait_s), the latest passing evidence and the PR. project: a slug, or 'all'. count 0 means nothing needs them.",
         "delegated lists answers plania-bot recorded and Won't do or reopen moves an agent logged (quote, message id, time), so they can review them.",
       ].join(" "),
       inputSchema: { project: z.string().min(1).describe("Project slug, or all") },
       annotations: readOnly,
     },
-    ({ project }) => run(async () => inbox(db, project === "all" ? "all" : await findProject(db, project))),
+    ({ project }) => run(async () => inboxWithTurns(db, project === "all" ? "all" : await findProject(db, project))),
   );
 
   server.registerTool(
@@ -1262,6 +1309,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
   registerConsultaTools(server, { db, identity, actor, request_id, run, write });
   // PLA-I71-3: the PO proposes a seat; the owner decides it on the screen.
   registerSeatTools(server, { db, identity, actor, request_id, run, write });
+  registerConnectionTools(server, { db, identity, actor, request_id, run, write });
   registerMarksTools(server, { db, identity, actor, request_id, run, write });
   registerProposalTools(server, { db, identity, writeCtx, actor, request_id, run, write });
   // AUDIT-8: deliver_stage, an idea stage as data with content checks (src/mcp/stage-docs.ts).

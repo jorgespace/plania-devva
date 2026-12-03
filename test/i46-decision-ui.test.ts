@@ -118,7 +118,7 @@ const floorOf = (s: string) => s.slice(s.indexOf('data-floor="demo"'), s.indexOf
 test("I46-10: without a QA read the card says what it has (the ticket's own tests) and that there was no separate review", () => {
   const d = delivery();
   const v = ev.evidenceView(null, d);
-  assert.deepEqual(v.tests, { value: "14 de 14", ok: true, sub: "según la última prueba del ticket" });
+  assert.deepEqual(v.tests, { value: "14 de 14", ok: true, sub: "QA pasa" }, "PLA-I82-14: what ran, with the counts");
   assert.deepEqual(v.review, { value: "Sin revisión aparte", ok: null, sub: "no hay QA en este equipo" });
   assert.equal(v.checklist.title, "Check list del PO");
   assert.equal(ev.evidenceView(undefined, d).loading, true);

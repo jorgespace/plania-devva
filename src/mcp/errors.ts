@@ -15,6 +15,8 @@ export const ERRORS = {
   INVALID_SEVERITY: [400, "a bug needs severity S1, S2, S3 or S4; found_in, introduced_by, regression and cost_note belong to bugs and debt"],
   BRANCH_NAME_INVALID: [400, "the branch name does not match the project's branch_pattern (detail: pattern)"],
   DEPLOY_SOURCE_REQUIRED: [400, "set_env deployed needs a source {provider, deployment_id, url}: the server stores where the time came from"],
+  // PLA-I76-5: an agent's write whose text holds a secret (detail: field, rule; never the value).
+  SECRET_IN_TEXT: [400, "a write's text holds a secret (a token, a private key, a real password in a URL, or one of Plania's own secret values; detail: field, rule): write it again naming the variable, never its value"],
   SECRET_LIKE_VALUE: [400, "an env flag looks like a secret (a key name, a token prefix, or 20+ random characters); flags record whether something is configured, never the value"],
   MARKS_INVALID: [400, "deliver_marks: no mark was usable after cleaning and checking (detail: reasons)"],
   INVALID_FILTER: [400, "a list filter is malformed (detail: field), e.g. updated_since is not an ISO-8601 time"],
@@ -34,6 +36,10 @@ export const ERRORS = {
   REPO_GITHUB_NOT_FOUND: [400, "GitHub: no repository with that owner/name for this gh login"],
   REPO_GITHUB_NO_WRITE: [400, "GitHub: this gh login cannot write to the repository"],
   REPO_GITHUB_FAILED: [400, "GitHub: gh failed (detail: step)"],
+  // The guide's «Abrir un proyecto existente», SSH choice (src/runner/open-project.ts): git over ssh in batch mode.
+  REPO_SSH_DENIED: [400, "open over SSH: the repository's server refused this machine's SSH keys (or no key is loaded in the agent)"],
+  REPO_SSH_HOST_UNKNOWN: [400, "open over SSH: this machine has never accepted the server's host key (known_hosts); Plania never accepts one for the owner"],
+  REPO_SSH_NOT_FOUND: [400, "open over SSH: no repository at that URL for these keys"],
   // PLA-I67-2: skills the owner writes on screen (src/runner/skills.ts).
   SKILL_INVALID: [400, "a skill does not fit the Agent Skills format: slug, name, description (1-1024, no angle brackets), body (1-500 lines) or a supporting file's path or size (detail: field, hint)"],
   SKILL_NOT_ALLOWED: [400, "a skill carries something other than text: a script or executable file, hooks, an allowed-tools grant, or a command run at load time (detail: field, hint)"],
@@ -47,6 +53,8 @@ export const ERRORS = {
   INVALID_PHASE: [400, "phase is not an integer 0..999"],
   INVALID_PRIORITY: [400, "priority is not P0, P1, P2 or P3"],
   INVALID_QUESTION: [400, "ask with an empty question, or answer with an empty answer"],
+  OWNER_QUESTION_TECHNICAL: [400, "ask: the question names a command, an env variable, a branch or a check number; the owner is not a programmer. A technical blocker goes to whoever runs Plania (detail: terms, operator_card, hint)"],
+  QUESTION_ALREADY_ANSWERED: [409, "ask: the owner already answered this question on this ticket; apply the answer (detail: question_id, question, answer, answered_at)"],
   DELEGATION_EVIDENCE: [400, "a delegated answer or a Won't do / reopen move needs delegated_by_owner.message_id (8 to 200 characters) and a quote of 8 to 280 characters; empty or short evidence is refused"],
   INVALID_RESULT: [400, "add_result kind, verdict or cite is not valid, or check_ns with a verdict other than pass"],
   INVALID_SEQUENCE: [400, "sequence name is not lowercase [a-z][a-z0-9_-]*, or a number is out of range"],
@@ -73,8 +81,12 @@ export const ERRORS = {
   // PLA-I71-3: seats.
   PUESTO_INVALID: [400, "a role of the owner's own needs a title (1-60 characters), a line (up to 200) and a base role from the catalog (detail: field)"],
   MANAGER_NOT_ON_TEAM: [400, "a seat can report only to the owner or to a seat of the same project's team"],
+  // PLA-I75: Conexiones.
+  CONNECTION_INVALID: [400, "a connection field is wrong: a key name (A-Z, digits, _, not one of Plania's own variables), a write tool the entry does not have, a reason of 3-600 characters, or a custom server that is not an npm package at an exact version (detail: field)"],
   // 403: only the owner may do this.
   SEAT_PROPOSAL_NOT_PO: [403, "propose_seat: only the project's product owner proposes a seat; runs never create, change or retire seats"],
+  CONNECTION_REQUEST_NO_SEAT: [403, "request_connection: only a run of a seat on that project asks for a connection, for itself; runs never connect, accept or turn on a tool"],
+  CONNECTION_TOOL_NEVER: [403, "that tool is never allowed on a connection (merging, shipping, deleting what the agent did not make)"],
   ACTOR_MISMATCH: [403, "actor.agent or actor.machine disagrees with the agent token's (detail: expected)"],
   HUMAN_ONLY: [403, "Won't do or reopening a closed task: the owner's call, on screen with a reason, or by an agent with a reason and delegated_by_owner {message_id, quote}. Also a human_only question: only the screen can answer it, by a click; bots are refused. answer_delegated is a different tool and only actor agent plania-bot may call it"],
   THREAD_FORBIDDEN: [403, "thread_post or thread_read on a thread that is not yours: Asistente may use every thread, a team member only its own project's (detail: thread, agent)"],
@@ -86,6 +98,9 @@ export const ERRORS = {
   LESSON_OWNER_ONLY: [403, "only the owner's screen approves, edits, rejects or retires a lesson; the reflector and agents only propose (detail: lesson)"],
   // 404: something named does not exist.
   PROPOSAL_NOT_FOUND: [404, "no seat proposal with that id in this project"],
+  CONNECTION_UNKNOWN: [404, "no catalog entry with that name (detail: known)"],
+  CONNECTION_NOT_FOUND: [404, "this seat has no connection to that server"],
+  CONNECTION_REQUEST_NOT_FOUND: [404, "no connection request with that id for this seat"],
   PUESTO_NOT_FOUND: [404, "no role of the owner's own with that slug (factory roles cannot be deleted)"],
   TEAM_NOT_FOUND: [404, "no team with that slug in the catalog; deleting also needs it to be one the owner saved or brought, not a factory team"],
   MARKS_NOT_FOUND: [404, "deliver_marks on an id that is not an open marks request of this project (detail: id)"],
@@ -112,10 +127,16 @@ export const ERRORS = {
   SEAT_REQUIRED: [409, "the product owner cannot be retired: every project keeps one"],
   SEAT_TAKEN: [409, "that role already has a seat on this team, or a role of the owner's own with that name exists"],
   PROPOSAL_DECIDED: [409, "the seat proposal was already accepted or declined"],
+  CONNECTION_EXISTS: [409, "this seat already has a connection with that name"],
+  CONNECTION_REQUEST_DECIDED: [409, "the connection request was already accepted or declined"],
+  CONNECTION_NEEDS_LOGIN: [409, "that server needs an interactive sign-in, so an unattended run cannot use it"],
+  CONNECTION_REQUEST_DECLINED: [409, "the owner declined this connection for this seat less than 30 days ago; the same request waits until then (detail: until)"],
   ALREADY_SUPERSEDED: [409, "the decision named in supersedes was already reversed (detail: superseded_by)"],
   BLOCKER_NOT_WITHDRAWABLE: [409, "set_task withdraw_blocker: not a pending blocker parsed from a note on this task, or another session's note (detail: reason)"],
   BRANCH_IN_USE: [409, "the branch belongs to another live initiative (detail: owner_key); pass share_branch: true with a reason to share it"],
   CHECKS_OPEN: [409, "In review, Merged, Released or Done while a check is neither done nor waived (detail: open, the check numbers)"],
+  // PLA-I76-2: a delivery that carries a secret never leaves.
+  SECRET_IN_DIFF: [409, "finish: the branch's diff holds a secret (a token, a private key, a password in a URL, an env file, or a value Plania holds; detail: findings [{file, line, rule}], never the value): take it out of the code and the history, then call finish again"],
   VERIFY_FAILED: [409, "finish: one of the project's checks (settings.qa.verify) fails in the ticket's workspace (detail: failed {name, command, exit_code, tail}, hint): fix it there and call finish again"],
   EVIDENCE_STALE: [409, "In review needs a pass recorded against the branch's current head; the passes found are for older commits (detail: head, results)"],
   QUOTA_EXCEEDED: [409, "consume would pass the daily quota (detail: limit, used, remaining)"],
@@ -147,6 +168,10 @@ export const ERRORS = {
   LEG_POSTPONED: [409, "propose: a plan for a leg that is On hold, postponed on purpose; planning is not permission to start it (detail: key, status)"],
   REQUEST_ID_REUSED: [409, "request_id was already used by a different tool in this project"],
   RELEASE_NOT_READY: [409, "release/ship: the step cannot ship now (detail: reason mode_command | no_repo | no_release | no_github_data | nothing_to_ship | before_steps | open_checks | merged | freeze: Despliegue's production environment is in its freeze window | prod_migration_unhandled: the release adds migrations and neither settings.release.prod_migrations nor Despliegue's production environment names who migrates)"],
+  RELEASE_BACKUP_FAILED: [409, "release/ship: Plania could not copy production before a release with migrations (detail: reason no_access | no_key | failed, output, folder); nothing was merged; the owner may publish without the copy"],
+  // PLA-212: open_pr, the server opening a build's PR (src/mcp/open-pr.ts).
+  OPEN_PR_REFUSED: [409, "open_pr: the server will not open this PR (detail: reason no_title | no_repo | not_your_ticket | protected_head | protected_base | branch_of_other_ticket | not_pushed | not_ahead, head, base)"],
+  OPEN_PR_FAILED: [409, "open_pr: a gh call failed (detail: step list | create, output); nothing was recorded"],
   RELEASE_MERGE_FAILED: [409, "release/ship: a gh call failed (detail: step token | list | edit | create | merge | view, output); nothing was recorded"],
   NOT_OWNER: [409, "another session holds a live lease on this task (detail: owner, lease_until)"],
   HOP_CAP: [409, "assign would pass 3 hops (detail: hops, cap). The owner stays and a limpieza inbox item is posted"],
@@ -156,6 +181,9 @@ export const ERRORS = {
   SKILL_EXISTS: [409, "a live skill already has that slug (detail: slug)"],
   SKILL_IMPORT_CHANGED: [409, "the content at the link is no longer the one the owner saw and confirmed: look at it again (detail: source_hash)"],
   SEQUENCE_TAKEN: [409, "the requested sequence value is held by another live ticket"],
+  // PLA-I82-24: two builds took the same migration number because neither reserved it.
+  MIGRATION_NOT_RESERVED: [409, "finish: the branch adds a migration whose number this ticket has not reserved (detail: files, numbers, hint): reserve it with reserve_sequence name 'migration' (value: the number), or renumber the file to the one it gives, then call finish again"],
+  MIGRATION_NUMBER_TAKEN: [409, "finish: the branch adds a migration whose number another ticket holds (detail: files, held_by, hint): reserve a new number with reserve_sequence name 'migration', rename the file, then call finish again"],
   STALE_VERSION: [409, "the task (or doc) changed since you read it (detail: current_version)"],
   // PLA-I67-4: the server's own fetch of an address (src/lib/safe-fetch.ts) and an agent's references
   // (src/references/store.ts). A refused fetch keeps the link with its code; the owner may retry it.

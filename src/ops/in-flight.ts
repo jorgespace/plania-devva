@@ -14,6 +14,12 @@ export const IN_FLIGHT_WORDS = defineWords({
     fotos: (key: string) => `El Probador toma las fotos de ${key}`,
     entrega: (key: string) => `${key} se acaba de entregar: sus fotos están por empezar`,
     pruebas: (slug: string) => `Máquinas corre las pruebas de ${slug}`,
+    // PLA-I82-17 (guided test 4): what a restart really does. Runs are detached (PLA-I60-3): they keep working and the
+    // new server adopts them. QA, El Probador's photos and Máquinas' tests live in the server process and are cut.
+    runsSurvive: "Las corridas no se cortan: siguen trabajando durante el reinicio y el servidor nuevo las retoma.",
+    othersCut: (n: number) => (n === 1 ? "Lo demás de la lista se corta con el reinicio." : `Lo demás de la lista (${n}) se corta con el reinicio.`),
+    refusedRuns: "No se reinició porque hay corridas en curso. Espera a que terminen, o usa --force: siguen y el servidor nuevo las retoma.",
+    refusedCut: "No se reinició: un reinicio corta lo que no es una corrida. Espera a que termine, o usa --force.",
   },
   en: {
     run: (slug: string, key: string | null, since: string | null) => `${slug} is working${key ? ` on ${key}` : ""}${since ? ` since ${since}Z` : ""}`,
@@ -21,6 +27,10 @@ export const IN_FLIGHT_WORDS = defineWords({
     fotos: (key: string) => `El Probador is taking the stills of ${key}`,
     entrega: (key: string) => `${key} was just delivered: its stills are about to start`,
     pruebas: (slug: string) => `Máquinas is running the tests of ${slug}`,
+    runsSurvive: "Runs are not cut: they keep working through the restart and the new server picks them up.",
+    othersCut: (n: number) => (n === 1 ? "The rest of the list is cut by the restart." : `The rest of the list (${n}) is cut by the restart.`),
+    refusedRuns: "Not restarted because runs are in flight. Wait for them to finish, or use --force: they keep going and the new server picks them up.",
+    refusedCut: "Not restarted: a restart cuts what is not a run. Wait for it to finish, or use --force.",
   },
 });
 
@@ -67,6 +77,16 @@ export async function inFlight(db: Db, now = new Date()): Promise<InFlight[]> {
     if (Number.isInteger(pid) && pid > 1 && alive(pid)) out.push({ kind: "pruebas", text: w.pruebas(m.key.split(":")[2] ?? "") });
   }
   return out;
+}
+
+/** PLA-I82-17: the lines `pnpm server:restart` prints about what is in flight, true to what a restart does: runs
+ *  survive it (they are detached and adopted), the rest is cut. `refused` is the last line when it does not restart. */
+export function restartSays(found: Pick<InFlight, "kind">[]): { notes: string[]; refused: string } {
+  const w = say(IN_FLIGHT_WORDS);
+  const runs = found.filter((f) => f.kind === "run").length;
+  const rest = found.length - runs;
+  const notes = [...(runs ? [w.runsSurvive] : []), ...(rest ? [w.othersCut(rest)] : [])];
+  return { notes, refused: rest ? w.refusedCut : w.refusedRuns };
 }
 
 const alive = (pid: number) => {

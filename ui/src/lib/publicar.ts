@@ -30,6 +30,12 @@ export const PUBLICAR_WORDS = defineWords({
     } as Record<ProdMigrations, { label: string; hint: string }>,
     unsetOption: "Sin decir (Publicar espera si lleva migraciones)",
     field: "Quién migra la base de producción",
+    // PLA-I82-29 (guided test 4): a project that releases by branch has no production deploy.
+    branch: (into: string) => `Este proyecto no se despliega: publicar pone los cambios en ${into} y ahí queda publicado.`,
+    branchMigrate: {
+      auto: "Las migraciones corren en la base de esta computadora: Plania la respalda y la migra al publicar.",
+      manual: "Las migraciones corren donde corras la app: córrelas ahí después de publicar.",
+    } as Record<"auto" | "manual", string>,
   },
   en: {
     andMore: (shown: string, more: number) => `${shown} and ${more} more`,
@@ -53,6 +59,11 @@ export const PUBLICAR_WORDS = defineWords({
     } as Record<ProdMigrations, { label: string; hint: string }>,
     unsetOption: "Not said (Release waits if it carries migrations)",
     field: "Who migrates the production database",
+    branch: (into: string) => `This project does not deploy: releasing puts the changes on ${into}, and that is the release.`,
+    branchMigrate: {
+      auto: "The migrations run on this computer's database: Plania backs it up and migrates it on release.",
+      manual: "The migrations run wherever you run the app: run them there after releasing.",
+    },
   },
 });
 
@@ -74,10 +85,12 @@ export function prodFixLink(r: { prod_fix?: { env: string; name: string; missing
 
 /** What the sheet says about the database: what the release carries, the local test copy (only when Plania has one),
  * and production, always on its own line of meaning. Never says production is migrated when only the copy is. */
-export function migrationLine(files: string[], how: "auto" | "manual" | null, title: string, language: Language = getLanguage(), prod: ProdMigrations | null = null): string {
+export function migrationLine(files: string[], how: "auto" | "manual" | null, title: string, language: Language = getLanguage(), prod: ProdMigrations | null = null, byBranch = false): string {
   const w = words(PUBLICAR_WORDS, language);
   const list = files.length > 3 ? w.andMore(files.slice(0, 3).join(", "), files.length - 3) : files.join(", ");
   const parts = [w.carries(files.length, list)];
+  // PLA-I82-29: no production to speak of: where the migrations run, in plain words.
+  if (byBranch) return [...parts, w.branchMigrate[how === "auto" ? "auto" : "manual"]].join(" ");
   if (how === "auto") parts.push(w.copy(title));
   parts.push(prod ? w.prod[prod] : w.prodUnset(title));
   return parts.join(" ");

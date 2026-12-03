@@ -184,6 +184,8 @@ export type ReleasePlan = {
   mode: "command" | "merge";
   merged: { sha: string; pr_url: string; at: string } | null;
   ship: { ready: boolean; reason: ShipBlock | null };
+  // PLA-I78-6: open critical/high security alerts (null: none, off or unread). Publicar warns and asks.
+  alerts?: { critical: number; high: number; url: string } | null;
 };
 
 export type ShipBlock = "mode_command" | "no_repo" | "no_github_data" | "nothing_to_ship" | "before_steps" | "open_checks" | "merged";
@@ -191,6 +193,8 @@ export type ShipBlock = "mode_command" | "no_repo" | "no_github_data" | "nothing
 // POST /api/projects/:slug/release/ship: what was merged.
 export type ShipResult = {
   merged: true;
+  /** PLA-I79-9: the copy of production taken before merging, when the release added migrations. */
+  backup?: { path: string; bytes: number } | null;
   pr: { number: number; url: string };
   merge_sha: string;
   tickets: string[];
@@ -200,6 +204,8 @@ export type ShipResult = {
   migrate?: "auto" | "manual" | null;
   // PLA-I68-1: who migrates production.
   prod_migrations?: "deploy" | "owner" | "none" | null;
+  // PLA-I82-29: the project releases by branch (nothing deploys).
+  by_branch?: boolean;
 };
 
 // 2.11 Orden (GET /api/projects/:slug/audit): the last audit run, with what each finding offers.
@@ -451,4 +457,3 @@ export type MachineTotals = { servers: number; databases: number; worktree_kb: n
 export type MachineFinding = { code: string; key: string | null; detail: string; fix_hint: string };
 export type MachineBackup = { at: string | null; path: string | null; bytes: number | null; error: string | null; attempted_at: string | null };
 export type Machine = { machine: string; totals: MachineTotals; backup?: MachineBackup; findings: MachineFinding[]; items: FootprintItem[] };
-

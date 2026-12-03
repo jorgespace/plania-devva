@@ -6,9 +6,10 @@
 import { commitHooks, commitInstructions } from "../camino/commits.js";
 import { workPatternOf } from "../camino/store.js";
 import { canvasesRoot } from "../pedidos/frames.js";
-import { resolveMotor } from "./motor.js";
+import { isLargeStep, resolveMotor, turnsFor } from "./motor.js";
 import { execFile } from "node:child_process";
-import { projectEnvNames } from "./run-env.js";
+import { projectEnvNames, testEnvOf } from "./run-env.js";
+import { ENV_FILES, parseEnv } from "../maquinas/env.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, tmpdir } from "node:os";
@@ -22,12 +23,18 @@ import { registerFootprint, releaseFootprint } from "../mcp/footprint.js";
 import { SYSTEM_ACTOR, WEB_ACTOR, type Ctx, type Q } from "../mcp/tx.js";
 import { reportTokens, type ReportTokensInput } from "../mcp/usage.js";
 import { storeOf, readerOf } from "../store/port.js";
-import { lte, ne, notNull } from "../store/types.js";
+import { lt, lte, ne, notNull } from "../store/types.js";
 import type { UnitOfWork } from "../store/types.js";
-import { CONSULTA_DENY_RULES, QA_DENY_RULES, TRIAL_DENY_RULES, afterEditHooks, denySettings, selfRules } from "./deny.js";
-import { isSelfProject, liveStorePrefix, selfRunProblem, serverRoot } from "../self/plania-self.js";
+import { CONSULTA_DENY_RULES, PROTECTED_BRANCHES, QA_DENY_RULES, TRIAL_DENY_RULES, afterEditHooks, denySettings, selfRules } from "./deny.js";
+import { isSelfProject, liveDatabaseName, liveStorePrefix, selfRunProblem, serverRoot } from "../self/plania-self.js";
+import { RESERVED_SERVERS, catalogEntry, connectionHook, type McpServerConfig } from "./conexiones.js";
+import { runConnections, runModes, sealConnections } from "./conexiones-store.js";
+import { issueRunToken, revokeRunToken, sweepRunTokens } from "../auth/run-tokens.js";
+import { deliveryHook, knownSecrets, scrubText } from "../lib/scan/delivery.js";
+import { appEnvOf } from "../maquinas/machines.js";
 import { kitLines, skillVersion, writeKitPlugin, type KitWritten } from "./kit.js";
 import { rolePrompt } from "./prompts.js";
+import { runActor } from "./run-actor.js";
 import { mannerBlock, mannerVersion, resolvedKit } from "./skills.js";
 import { lessonBlock, lessonsForRun, recordKnowledge } from "./lessons.js";
 import { voiceBlock } from "../brand/voz.js";
@@ -37,11 +44,15 @@ import { consultaById, consultaPrompt } from "../pedidos/consultas.js";
 import { marksPrompt, marksRequestOfRun } from "../brand/marks.js";
 import { uploadDir } from "../brand/upload.js";
 import { ACTIVE_STATUSES, activeRunOn, consultaIdOfRun, insertRun, notifyQueue, setQueueKick, workKeyOf } from "./queue.js";
-import { runSession } from "./run-session.js";
+import { runSession, sessionsOf } from "./run-session.js";
 import {
   agentCapOf,
   availableMemoryMb,
   bump,
+  memoryRoom,
+  runFootprintMb,
+  runShareMb,
+  livePidsOn,
   freeDiskGb,
   lockKeysOf,
   planWeight,
@@ -105,7 +116,7 @@ import { velocidadOf } from "./velocidad.js";
 import { cloneModules } from "../lib/clone-modules.js";
 import { heavyEnv } from "./heavy.js";
 import { planStepFor } from "../mcp/plan-step.js";
-import { branchFor, checkBase, defaultGit, ensureReadCopy, ensureWorktree, removeWorktree, repoPathOf, scratchPathFor, worktreePathFor, worktreeRoot, carefulGit, resetGitThrottleForTests, type GitFn } from "./worktree.js";
+import { branchFor, checkBase, defaultGit, ensureReadCopy, ensureWorktree, repoPathOf, scratchPathFor, worktreePathFor, worktreeRoot, carefulGit, resetGitThrottleForTests, type GitFn } from "./worktree.js";
 import { taskImagePaths } from "../pedidos/images.js";
 import { carryReferences, markOpened, referenceLines, type ReferenceLine } from "./references.js";
 import { personalize } from "../owner.js";
@@ -150,6 +161,8 @@ export type RunnerDeps = {
   footprints?: boolean;
   // PLA-I60-2: free memory and disk (tests pass fixed numbers).
   machine?: () => Promise<MachineFacts> | MachineFacts;
+  // PLA-I82-25: a build's test variables (tests pass a fake project env).
+  testEnv?: (project: Project, cwd: string) => Record<string, string>;
   // PLA-I60-3: start runs through wrapper.mjs (default when spawn is not injected), and how to spawn it.
   detached?: boolean;
   spawnDetached?: DetachedSpawn;
@@ -202,16 +215,30 @@ export function reserveSlot(label: string): boolean {
   const holder = `${workerId()}:${reservation.since.getTime()}`;
   reservationHolder = holder;
   const row = { label: reservation.label, slots: 1, holder, expiresAt: new Date(Date.now() + 3 * 60 * MINUTE) };
-  backgroundWrite((uow) => uow.insert("runnerReservations", row));
+  void queueReservationWrite(() => storeOf(makeDb().db).write(COMPANY, {}, (uow) => uow.insert("runnerReservations", row)));
   return true;
 }
 
+// PLA-202: the row's insert and delete were fire-and-forget on separate pool clients. A drain right after a release
+// could still read the row (reserved 1, so a ceiling of 1 admitted nothing), and a slow insert could land after its
+// delete and hold a slot for 3 hours. The writes now run one after another, and admission waits for them.
+let reservationWrites: Promise<void> = Promise.resolve();
+function queueReservationWrite(write: () => Promise<unknown>): Promise<void> {
+  reservationWrites = reservationWrites.then(write).then(
+    () => undefined,
+    () => undefined,
+  );
+  return reservationWrites;
+}
+
 let reservationHolder: string | null = null;
-export function releaseReservation(): void {
+// Resolves once the row is gone; callers may ignore it, since admission waits for pending reservation writes.
+export function releaseReservation(): Promise<void> {
   reservation = null;
   const holder = reservationHolder;
   reservationHolder = null;
-  if (holder) backgroundWrite((uow) => uow.delete("runnerReservations", { holder }));
+  if (!holder) return reservationWrites;
+  return queueReservationWrite(() => storeOf(makeDb().db).write(COMPANY, {}, (uow) => uow.delete("runnerReservations", { holder })));
 }
 
 export const slotReservation = (): { label: string; since: Date } | null => (reservation ? { ...reservation } : null);
@@ -287,7 +314,11 @@ async function taskBranchInfo(db: Q, projectId: string, key: string): Promise<{ 
   const t = await r.get("tasks", { projectId, key });
   if (!t) return { id: null, branch: null, base: null };
   const parent = t.parentId ? await r.get("tasks", { id: t.parentId }) : undefined;
-  return { id: t.id, branch: t.branch, base: t.baseBranch ?? parent?.baseBranch ?? null };
+  // PLA-213 (guided test 4): an initiative made without a base got «main» by default, and every step under it failed
+  // «base not allowed» before it started, with nothing to tell the owner. A protected base a step only inherits is
+  // that old default: the step starts from the project's start branch. A base set on the step itself still counts.
+  const inherited = parent?.baseBranch && (PROTECTED_BRANCHES as readonly string[]).includes(parent.baseBranch.replace(/^origin\//, "")) ? null : (parent?.baseBranch ?? null);
+  return { id: t.id, branch: t.branch, base: t.baseBranch ?? inherited };
 }
 
 // PLA-89: Research and Artist are woken for an idea's stage (research, design). A wake queued for a stage the idea
@@ -549,22 +580,27 @@ const priorityRank = (p: string | null): number => {
   return i === -1 ? 9 : i + 1;
 };
 
-async function machineFacts(deps: RunnerDeps, env: NodeJS.ProcessEnv): Promise<MachineFacts> {
+async function machineFacts(db: Db, deps: RunnerDeps, env: NodeJS.ProcessEnv): Promise<MachineFacts> {
   if (deps.machine) return deps.machine();
   // Tests turn the real memory and disk reading off (helpers.ts); a test that needs it passes deps.machine.
   if (process.env.PLANIA_MACHINE_CHECK === "0") return { freeMb: Number.POSITIVE_INFINITY, freeDiskGb: Number.POSITIVE_INFINITY };
-  return { freeMb: await availableMemoryMb(), freeDiskGb: await freeDiskGb(rootOf(deps, env)) };
+  // PLA-I82-1 follow-up: a run's share is what this worker's live runs take now.
+  const pids = await livePidsOn(db, workerId(env));
+  const runMb = await runFootprintMb(pids);
+  return { freeMb: await availableMemoryMb(), freeDiskGb: await freeDiskGb(rootOf(deps, env)), ...(runMb ? { runMb } : {}) };
 }
 
 export async function admit(db: Db, now: Date, deps: RunnerDeps = {}, opts: AdmitOptions = {}): Promise<AdmitResult> {
   const env = deps.env ?? process.env;
   const result: AdmitResult = { started: 0, dropped: 0, outcomes: new Map() };
+  // PLA-202: a reservation taken or released in this process is in runner_reservations before the counters read it.
+  await reservationWrites;
   const settings = await loadSettings(db);
   // The free /usage probe runs outside the write.
   // PLA-144: probe whenever the last reading is stale, also with the override on (state "ok" there), so the screen's
   // meter gets a fresh figure without waiting for a run to start.
   if (readingStale(await lastReading(db), now)) await probeIfUnknown(db, deps, now);
-  const machine = await machineFacts(deps, env);
+  const machine = await machineFacts(db, deps, env);
   const worker = workerId(env);
   const capacity = workerCapacity(env);
   const minFreeMb = env.PLANIA_MIN_FREE_MB !== undefined ? Number(env.PLANIA_MIN_FREE_MB) : settings.minFreeMb;
@@ -586,6 +622,8 @@ export async function admit(db: Db, now: Date, deps: RunnerDeps = {}, opts: Admi
     await reapLostWorkers(tx, worker, now);
     await uow.delete("runnerReservations", { expiresAt: lte(now) });
     const c = await readCounters(tx, now, reservation ? 1 : 0);
+    // PLA-I82-1 follow-up: runs this pass started have not taken their memory yet; each counts its share.
+    let startedHere = 0;
     const reading = await lastReading(tx);
 
     // Queued runs (one, with `only`) whose not_before has passed, of a project that exists, with their ticket's
@@ -728,8 +766,10 @@ export async function admit(db: Db, now: Date, deps: RunnerDeps = {}, opts: Admi
       }
 
       const onWorker = c.byWorker.get(worker) ?? 0;
-      if (onWorker >= capacity || (onWorker > 0 && (machine.freeMb < minFreeMb || machine.freeDiskGb < settings.minFreeDiskGb))) {
-        await holdRest(n, "machine", { free_mb: Math.round(machine.freeMb), free_disk_gb: Math.round(machine.freeDiskGb), running: onWorker, capacity });
+      // PLA-I82-1 follow-up (owner's call, 2026-12-01): with a run live, one more starts only if, after it and the
+      // ones this pass already started take their measured share, the floor is still free.
+      if (onWorker >= capacity || (onWorker > 0 && (!memoryRoom(machine, minFreeMb, startedHere) || machine.freeDiskGb < settings.minFreeDiskGb))) {
+        await holdRest(n, "machine", { free_mb: Math.round(machine.freeMb), run_mb: Math.round(runShareMb(machine)), free_disk_gb: Math.round(machine.freeDiskGb), running: onWorker, capacity });
         break;
       }
       if (c.startsLastMinute >= settings.maxStartsPerMinute) {
@@ -777,6 +817,7 @@ export async function admit(db: Db, now: Date, deps: RunnerDeps = {}, opts: Admi
         continue;
       }
       bump(c, { projectId: run.projectId, lane: run.lane, agentId: agent.id, team, weight }, worker, now);
+      startedHere += 1;
       out.push({ run: updated, ctx });
       lastAdmitted = q.slug;
     }
@@ -912,6 +953,8 @@ async function endWithoutProcess(db: Q, run: AgentRun, status: "skipped" | "fail
   await runWrite(db, run, async (uow) => {
     await uow.update("agentRuns", { id: run.id }, { status, summary: summary.slice(0, 500), endedAt: now, heldCode: null });
     await releaseLocks(uow.sql, run.id);
+    // PLA-I76-1: a run that ends before its process (or never had one) gives its token back too.
+    await revokeRunToken(uow.sql, run.id);
     // PLA-I67-6: a trial that never started says why (the plan guard, a paused project, its copy could not be made).
     const trialId = trialIdOfRun(run);
     if (trialId) await setTrial(uow.sql, trialId, { status: trialStatusOf(status), summary, finishedAt: now });
@@ -951,6 +994,21 @@ export async function ownerChangesOf(db: Db, projectId: string, taskKey: string)
   return text ? text.trim().slice(0, 1500) || null : null;
 }
 
+// PLA-I82-11 (guided test 4): a re-run asked the owner the same question again minutes after they answered it. The
+// owner's answers on the ticket (newest first, at most ANSWERS_IN_PROMPT) ride in every run on it.
+export const ANSWERS_IN_PROMPT = 6;
+export async function ownerAnswersOf(db: Db, projectId: string, taskKey: string): Promise<{ question: string; answer: string }[]> {
+  const r = readerOf(db);
+  const t = await r.get("tasks", { projectId, key: taskKey });
+  if (!t) return [];
+  const rows = (await r.find("questions", { projectId, taskId: t.id, answeredAt: notNull(), answer: notNull() }, { orderBy: [{ column: "answeredAt", desc: true }], limit: ANSWERS_IN_PROMPT })).map((q) => ({
+    question: q.question,
+    answer: q.answer,
+  }));
+  const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+  return rows.map((r) => ({ question: clip(r.question.replace(/\s+/g, " ").trim(), 300), answer: clip(String(r.answer).replace(/\s+/g, " ").trim(), 500) }));
+}
+
 export function userPrompt(input: {
   agent: string;
   role: string;
@@ -977,6 +1035,8 @@ export function userPrompt(input: {
   references?: ReferenceLine[];
   // PLA-I73-2: the delivered step this one is stacked on (its branch is this worktree's starting point).
   stackedOn?: { key: string; title: string; branch: string } | null;
+  // PLA-I82-11: the owner's answers to questions on this ticket, newest first.
+  answers?: { question: string; answer: string }[];
 }): string {
   const company = input.role === "asistente";
   const startBranch = input.project.startBranch ?? DEFAULT_START_BRANCH;
@@ -988,6 +1048,7 @@ export function userPrompt(input: {
     input.task ? `Ticket: ${input.task.key}: ${input.task.title}` : "Ticket: none. Read the project in Plania (get_resume) and take the next step toward the goal.",
   ];
   if (company) lines.splice(1, 2, input.task ? `Ticket: ${input.task.key}: ${input.task.title}` : "Ticket: none. Read the company thread (thread_read company) first.");
+  lines.push(`Every Plania write takes ${runActor(input.sessionId)}.`); // PLA-183
   if (input.reason) lines.push(`Why you woke: ${input.reason}.`);
   // PLA-71: a delivery the owner sent back. Without this line a fresh session saw only «ticket ready», took the work
   // for unfinished, re-ran the checks and delivered the same thing again.
@@ -995,6 +1056,12 @@ export function userPrompt(input: {
     lines.push(
       `The owner sent your last delivery of this ticket back. Their words: «${input.changes}». Do exactly that before you call finish again; re-running the checks alone does not answer them. If what they ask is in your muestra (the views Plania shows them), fix the muestra.`,
     );
+  if (input.answers?.length) {
+    lines.push(
+      "The owner already answered these questions on this ticket. Apply the answers; do not ask them again (ask refuses a repeat):",
+      ...input.answers.map((a) => `- «${a.question}» → «${a.answer}»`),
+    );
+  }
   // PLA-I32-3/5: the conversation is where the owner reads you.
   lines.push(
     company
@@ -1179,8 +1246,11 @@ export type McpStdio = { command: string; args: string[] };
 // and commit a delivery the run was told had failed. The per-server timeout lifts that for Plania alone.
 // PLA-82 (F-12): X-Plania-Run names the run, so its writes are its roster agent's even when it invents a session_id.
 export const PLANIA_TOOL_TIMEOUT_MS = 30 * 60_000;
-export const mcpConfig = (url: string, browser: McpStdio | null = null, run: string | null = null) => ({
+// PLA-I75: connections are the seat's catalog servers (src/runner/conexiones-store.ts); Plania and the QA browser
+// keep their names whatever a connection is called.
+export const mcpConfig = (url: string, browser: McpStdio | null = null, run: string | null = null, connections: Record<string, McpServerConfig> = {}) => ({
   mcpServers: {
+    ...Object.fromEntries(Object.entries(connections).filter(([name]) => !RESERVED_SERVERS.has(name))),
     plania: {
       type: "http",
       url,
@@ -1192,9 +1262,11 @@ export const mcpConfig = (url: string, browser: McpStdio | null = null, run: str
 });
 
 // The browser tools a QA walk-through uses: Playwright's MCP server, headless, with a profile it throws away.
+// PLA-I75: pinned like every connection (it was @latest and changed version unseen): the catalog's Playwright version.
 // PLANIA_BROWSER_MCP replaces the command (the first word is the program, the rest its arguments).
+export const QA_BROWSER_VERSION = catalogEntry("playwright")!.version;
 export function browserServer(env: NodeJS.ProcessEnv): McpStdio {
-  const words = (env.PLANIA_BROWSER_MCP?.trim() || "npx -y @playwright/mcp@latest --headless --isolated").split(/\s+/);
+  const words = (env.PLANIA_BROWSER_MCP?.trim() || `npx -y @playwright/mcp@${QA_BROWSER_VERSION} --headless --isolated`).split(/\s+/);
   return { command: words[0]!, args: words.slice(1) };
 }
 
@@ -1367,18 +1439,45 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
   // PLA-I68-4: Camino's commit rules, checked before a builder's run pushes or opens a PR (and after each commit when
   // the owner asked); only once the owner chose them in Camino.
   const commitHook = !readOnly && role === "taller" ? await commitHooks(db, project, tmp, startBranchOf(project.settings)).catch(() => null) : null;
+  // PLA-I75 (Conexiones): the seat's own tools from the catalog, pinned, reading only unless the owner turned a write
+  // tool on (a read-only run gets none). PLA-I76-1: keys never reach the run (sealConnections, below). A trial
+  // carries none. A read that fails leaves the run with Plania alone, and the run's events say so.
+  const conn = trial
+    ? null
+    : await runConnections(db, ctx.agent, { project, env, readOnly, planiaDb: liveDatabaseName(env.DATABASE_URL), qaBrowser: !!qa?.browser }).catch((e: unknown) => {
+        console.warn(`[runner] run ${run.id}: connections not read, Plania only (${e instanceof Error ? e.message : String(e)})`);
+        return { servers: {}, deny: [], allow: {}, env: {}, skipped: [{ server: "*", why: "unknown" as const }] };
+      });
+  // PLA-I75 review: deny rules can only name tools Plania knows; this hook refuses every other tool of a connected server.
+  const allowFile = path.join(tmp, "conexiones-allow.json");
+  const connHook = conn && Object.keys(conn.servers).length ? connectionHook(Object.keys(conn.servers), allowFile) : null;
+  if (connHook) writeFileSync(allowFile, JSON.stringify({ servers: conn!.allow }), { mode: 0o600 });
+  if (conn?.skipped.length) {
+    await runWrite(db, run, (uow) =>
+      uow.insert("events", { projectId: project.id, taskKey: run.taskKey, type: "run.connections_skipped", actor: { agent: "plania", session_id: "plania-runner" }, payload: { run_id: run.id, agent: ctx.agent.slug, skipped: conn.skipped } }),
+    ).catch(() => undefined);
+  }
+  // PLA-I76-2: a run that can write checks every commit, push and PR for secrets before it leaves (patterns, plus every
+  // secret value Plania holds, passed as salted hashes only).
+  const secretHook = readOnly ? null : deliveryHook(tmp, startBranchOf(project.settings), knownSecrets(env, appValuesOf(project)));
+  const pre = [...(secretHook ? [secretHook] : []), ...(commitHook?.PreToolUse ?? []), ...(connHook ? [connHook] : [])];
   const hooks =
-    editHooks || commitHook
-      ? { ...(commitHook?.PreToolUse ? { PreToolUse: commitHook.PreToolUse } : {}), ...(editHooks?.PostToolUse || commitHook?.PostToolUse ? { PostToolUse: [...(editHooks?.PostToolUse ?? []), ...(commitHook?.PostToolUse ?? [])] } : {}) }
+    editHooks || commitHook || connHook || secretHook
+      ? { ...(pre.length ? { PreToolUse: pre } : {}), ...(editHooks?.PostToolUse || commitHook?.PostToolUse ? { PostToolUse: [...(editHooks?.PostToolUse ?? []), ...(commitHook?.PostToolUse ?? [])] } : {}) }
       : undefined;
   // PLA-I2-9: a run of Plania itself also may not reach the live database or apply a migration. On this branch the live
   // data is a devva store: the rules name the live store's prefix and the engine's token file.
   const self = isSelfProject(repoPathOf(project.slug, project.settings, env), deps.serverRoot ?? serverRoot());
   const laneRules = consulta ? CONSULTA_DENY_RULES : trial ? TRIAL_DENY_RULES : marksReq ? QA_DENY_RULES : role === "qa" || asks ? QA_DENY_RULES : [];
-  writeFileSync(settingsPath, JSON.stringify({ ...denySettings(self ? [...laneRules, ...selfRules(liveStorePrefix(env), env.DEVVA_TOKEN_FILE)] : laneRules), ...(hooks ? { hooks } : {}) }), { mode: 0o600 });
+  const connDeny = conn?.deny ?? [];
+  writeFileSync(settingsPath, JSON.stringify({ ...denySettings([...(self ? [...laneRules, ...selfRules(liveStorePrefix(env), env.DEVVA_TOKEN_FILE)] : laneRules), ...connDeny]), ...(hooks ? { hooks } : {}) }), { mode: 0o600 });
   const mcpConfigPath = path.join(tmp, "mcp.json");
   // PLA-I67-6: a trial reaches no Plania server at all, so it cannot write to the delivery's ticket.
-  writeFileSync(mcpConfigPath, JSON.stringify(trial ? { mcpServers: {} } : mcpConfig(env.PLANIA_MCP_URL || "http://127.0.0.1:3737/mcp", qa?.browser ? browserServer(env) : null, runSession(run.id))), { mode: 0o600 });
+  // PLA-I76-1: keyed servers start through the key launcher (local) or Plania's proxy (remote); no value in the config.
+  const planiaMcpUrl = env.PLANIA_MCP_URL || "http://127.0.0.1:3737/mcp";
+  const sealed = conn ? sealConnections(conn.servers, conn.env, { tmp, planiaMcpUrl }) : {};
+  runModes.set(run.id, readOnly);
+  writeFileSync(mcpConfigPath, JSON.stringify(trial ? { mcpServers: {} } : mcpConfig(planiaMcpUrl, qa?.browser ? browserServer(env) : null, runSession(run.id), sealed)), { mode: 0o600 });
 
   // PLA-I46-12: only this role's packs, written fresh (whatever an earlier run left is cleared first).
   // AUDIT-3: by default they go in a plugin in the run's temp folder, loaded with --plugin-dir, and the worktree is
@@ -1421,6 +1520,7 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
     verify,
     handoff,
     changes: ctx.task ? await ownerChangesOf(db, project.id, ctx.task.key).catch(() => null) : null,
+    answers: ctx.task ? await ownerAnswersOf(db, project.id, ctx.task.key).catch(() => []) : [],
     images: ctx.task ? await taskImagePaths(db, project.id, ctx.task.key).catch(() => []) : [],
     references,
   });
@@ -1433,7 +1533,8 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
   // PLA-I59-1: the motor this run asks for (QA lane > the seat, or its Preguntar values > the company > none).
   // PLA-I73-6: a Taller step's own effort from the plan.
   const stepRow = role === "taller" && ctx.taskRow?.id ? ((await readerOf(db).get("tasks", { id: ctx.taskRow.id })) ?? null) : null;
-  const stepEffort = stepRow ? ((await planStepFor(db, stepRow).catch(() => null))?.effort ?? null) : null;
+  const planStep = stepRow ? await planStepFor(db, stepRow).catch(() => null) : null;
+  const stepEffort = planStep?.effort ?? null;
   const motor = resolveMotor({
     stepEffort,
     qaModel: qa?.model ?? null,
@@ -1446,7 +1547,8 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
     settingsPath,
     mcpConfigPath,
     systemPromptPath,
-    maxTurns: consulta ? Math.min(settings.maxTurns, 40) : settings.maxTurns,
+    // PLA-I82-34: a Haiku build or a large step gets more turns.
+    maxTurns: turnsFor({ base: settings.maxTurns, consulta: !!consulta, model: motor.model, large: role === "taller" && isLargeStep(planStep) }),
     resume,
     model: motor.model,
     effort: motor.effort,
@@ -1479,9 +1581,15 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
     if (made && !made.ok) return fail(`fail: no taller database (${made.error})`);
     if (made) tallerEnv = made.env;
   }
+  // PLA-I82-25: a build gets the project's test variables from the app's env as Plania keeps it, never by reading the
+  // main checkout itself; the worktree's own env files win, and the taller database above wins over both.
+  const testEnv = role === "taller" && run.lane === "work" && !trial && !readOnly && !self ? (deps.testEnv ?? ((p: Project, dir: string) => buildTestEnv(p, dir)))(project, cwd) : {};
   // PLA-I73-5: Taller's heavy commands take turns through the heavy-work queue.
   const heavy = role === "taller" && run.lane === "work" && !trial && !readOnly ? heavyEnv(root, env) : {};
-  const runEnvValue = childEnv(env, { ...tallerEnv, ...heavy, PLANIA_RUNNER_TOKEN: token, ...(env.MCP_TOOL_TIMEOUT ? {} : { MCP_TOOL_TIMEOUT: String(30 * MINUTE) }) }, projectEnvNames(project.settings));
+  // PLA-I76-1: the run's own token, revoked when it ends; never the runner's long-lived one. Connection keys are not
+  // here either: sealConnections put them in one-shot key files and Plania's proxy.
+  const runToken = await issueRunToken(db, run.id);
+  const runEnvValue = childEnv(env, { ...testEnv, ...tallerEnv, ...heavy, PLANIA_RUNNER_TOKEN: runToken, ...(env.MCP_TOOL_TIMEOUT ? {} : { MCP_TOOL_TIMEOUT: String(30 * MINUTE) }) }, projectEnvNames(project.settings));
   // PLA-I2-9: the check behind the deny rules: a run of Plania itself never starts pointed at the live database (here,
   // the live store).
   const selfProblem = self ? selfRunProblem(runEnvValue, cwd, env) : null;
@@ -1547,6 +1655,31 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
   return { kind: "started", runId: run.id, summary: `started${resume ? " (resumed)" : ""}`, taskKey };
 }
 
+// PLA-I76-2: the app env file's values (for the delivery hook's hashed list); none when the app is not on this machine.
+function appValuesOf(project: Project): Map<string, string> {
+  try {
+    return appEnvOf(project).env.values;
+  } catch {
+    return new Map();
+  }
+}
+
+// PLA-I82-25: the project's test variables for a build in cwd (src/runner/run-env.ts testEnvOf), from the app's env as
+// Plania keeps it; names the worktree's own env files set are left out. Nothing is written into the checkout.
+export function buildTestEnv(project: Project, cwd: string, app: Map<string, string> = appValuesOf(project)): Record<string, string> {
+  if (!app.size) return {};
+  const own = new Set<string>();
+  for (const f of ENV_FILES) {
+    try {
+      const full = path.join(cwd, f);
+      if (existsSync(full)) for (const k of parseEnv(readFileSync(full, "utf8")).keys()) own.add(k);
+    } catch {
+      // unreadable: the app's value goes in
+    }
+  }
+  return testEnvOf(app, project.settings, own);
+}
+
 // ---- Finish
 
 type FinishInput = {
@@ -1571,8 +1704,18 @@ export async function askHeadCheck(runId: string, cwd: string, git: GitFn): Prom
 }
 export const markAskHead = (runId: string, head: string | null) => askHeads.set(runId, head);
 
+// Plania's own calls are counted elsewhere; null when the run used no other server.
+const mcpCallsOf = (reader: StreamReader) => {
+  const t = reader.mcpTally();
+  delete t.plania;
+  return Object.keys(t).length ? t : null;
+};
+
 export async function finishRun(db: Db, input: FinishInput, deps: RunnerDeps = {}): Promise<void> {
   const { run, agent, project, reader, exit } = input;
+  // PLA-I76-1: the run is over; its token stops working before anything else is recorded.
+  runModes.delete(run.id);
+  await revokeRunToken(db, run.id).catch(() => undefined);
   const heads = await askHeadCheck(run.id, input.cwd, deps.git ?? defaultGit);
   if (heads?.moved) {
     await runWrite(db, run, (uow) =>
@@ -1681,6 +1824,8 @@ export async function finishRun(db: Db, input: FinishInput, deps: RunnerDeps = {
         // AUDIT-2 / AUDIT-7: the skills the stream showed it using, and how much context its last turn carried.
         skillsUsed: [...reader.skillsUsed].sort().slice(0, 40),
         contextTokens: reader.contextTokens,
+        // PLA-I75: each mcp__ call the stream showed, ran, failed or blocked (Conexiones reads it).
+        mcpCalls: mcpCallsOf(reader),
       },
     );
     if (rows.length === 0) return rows;
@@ -1711,7 +1856,7 @@ export async function finishRun(db: Db, input: FinishInput, deps: RunnerDeps = {
   if (trialId) {
     const git = deps.git ?? defaultGit;
     const diff = await trialResult(git, repoPathOf(project.slug, project.settings, deps.env ?? process.env), input.cwd).catch(() => null);
-    await setTrial(db, trialId, { status: trialStatusOf(status), summary, afterOutput: result?.resultText?.trim().slice(0, 6000) || null, afterDiff: diff, finishedAt: endedAt });
+    await setTrial(db, trialId, { status: trialStatusOf(status), summary, afterOutput: result?.resultText?.trim() ? scrubText(result.resultText.trim(), knownSecrets(deps.env ?? process.env)).slice(0, 6000) : null, afterDiff: diff ? scrubText(diff, knownSecrets(deps.env ?? process.env)) : diff, finishedAt: endedAt });
     await notifyQueue(db);
     return;
   }
@@ -1910,6 +2055,8 @@ export async function sweepOrphans(db: Db, deps: RunnerDeps = {}): Promise<numbe
     if (ended.length === 0) continue;
     n += 1;
   }
+  // PLA-I76-1: a run token whose run is over (a restart, a path that did not revoke it) stops working here.
+  await sweepRunTokens(db).catch(() => undefined);
   return n;
 }
 
@@ -1950,6 +2097,37 @@ export async function renewWorker(db: Db, env: NodeJS.ProcessEnv = process.env):
     const ids = [...live.keys()];
     if (ids.length) await uow.update("agentRuns", { id: ids, status: ["starting", "running"] }, { leaseUntil: new Date(uow.now.getTime() + 2 * MINUTE), workerId: me });
   });
+  await keepRunClaims(db, [...live.keys()]).catch(() => undefined);
+}
+
+// PLA-I82-6 (guided test 4): a Taller run claimed its ticket for the default lease and worked past it; the lease ran out,
+// the ticket went back to Ready with nobody on it and the run's later writes risked NOT_OWNER. While this worker
+// supervises a live run, the tickets that run's session holds (still In progress, not yet reaped) keep a lease of at
+// least CLAIM_KEEP from `now`. A run that died is not in `runIds`, so its claim expires as before.
+export const CLAIM_KEEP_MS = 10 * MINUTE;
+export async function keepRunClaims(db: Db, runIds: string[], now: Date = new Date()): Promise<string[]> {
+  if (!runIds.length) return [];
+  const alive = await readerOf(db).find("agentRuns", { id: runIds, status: ["starting", "running"] });
+  const sessions = new Set(alive.flatMap((r) => sessionsOf(r.id)));
+  if (!sessions.size) return [];
+  const until = new Date(now.getTime() + CLAIM_KEEP_MS);
+  const held = (await readerOf(db).find("tasks", { status: ST.inProgress, owner: notNull(), leaseUntil: lt(until) })).filter((t) => {
+    const session = (t.owner as { session_id?: unknown } | null)?.session_id;
+    return typeof session === "string" && sessions.has(session);
+  });
+  if (!held.length) return [];
+  // Each ticket's own project write; the lease is checked again inside it (a reaper or a release may have come first).
+  const kept: string[] = [];
+  for (const t of held) {
+    const rows = await storeOf(db).write(t.projectId, {}, async (uow) => {
+      const cur = await uow.get("tasks", { id: t.id });
+      const session = (cur?.owner as { session_id?: unknown } | null)?.session_id;
+      if (!cur || cur.status !== ST.inProgress || !cur.leaseUntil || cur.leaseUntil.getTime() >= until.getTime() || typeof session !== "string" || !sessions.has(session)) return [];
+      return uow.update("tasks", { id: t.id }, { leaseUntil: until, lastSeenAt: now, expiringWarnedAt: null });
+    });
+    kept.push(...rows.map((r) => r.key));
+  }
+  return kept;
 }
 
 export async function actOnStopRequests(db: Db): Promise<number> {
@@ -1992,17 +2170,35 @@ export async function cleanupWorktrees(db: Db, deps: RunnerDeps = {}): Promise<n
     // PLA-I60-2: under the repo's git lock, and never while a run holds this folder.
     const removed = await withRepoLock(db, repo, async () => {
       const held = await readerOf(db).get("runLocks", { lockKey: `cwd:${row.path}` });
-      return held ? false : removeWorktree({ repo, path: row.path }, carefulGit(deps.git ?? defaultGit));
+      return held ? false : removeBuildFolder({ repo, path: row.path, root: rootOf(deps, env) }, carefulGit(deps.git ?? defaultGit));
     });
     if (!removed) continue;
     if (deps.footprints !== false) {
-      await releaseFootprint(db, { project: row.slug, kind: "worktree", locator: row.path }, { ...sysCtx("runner.worktree"), actor: { ...sysCtx("runner.worktree").actor, session_id: `runner-cleanup` } }).catch(
+      // PLA-I82-31: the runner registered it as runner-<seat>; releasing as anyone else was FOOTPRINT_HELD and the row
+      // stayed live. It is released as the session that holds it.
+      const fp = await readerOf(db).get("footprints", { kind: "worktree", locator: row.path, releasedAt: null });
+      const session = fp?.holder?.session_id ?? "runner-cleanup";
+      await releaseFootprint(db, { project: row.slug, kind: "worktree", locator: row.path }, { ...sysCtx("runner.worktree"), actor: { ...sysCtx("runner.worktree").actor, session_id: session } }).catch(
         () => undefined,
       );
     }
     n += 1;
   }
   return n;
+}
+
+// PLA-I82-31 (guided test 4): free disk fell from 35 GB to 12 GB in two hours of builds: merged tickets' worktrees stayed,
+// because `git worktree remove` refuses a folder with changes or untracked files (a build's leftovers). The ticket has
+// landed, so the folder goes: forced, and when git still refuses (or no longer knows it), removed from disk if it is
+// inside the runner's worktree root, then pruned from git's list.
+export async function removeBuildFolder(input: { repo: string; path: string; root: string }, git: GitFn): Promise<boolean> {
+  const out = await git(["worktree", "remove", "--force", "--force", input.path], input.repo).catch(() => null);
+  if (out?.code === 0 && !existsSync(input.path)) return true;
+  const inside = path.resolve(input.path).startsWith(path.resolve(input.root) + path.sep);
+  if (!inside) return out?.code === 0;
+  rmSync(input.path, { recursive: true, force: true });
+  await git(["worktree", "prune"], input.repo).catch(() => null);
+  return !existsSync(input.path);
 }
 
 // ---- PLA-I60-6: run logs (and their exit files) older than 14 days go, except the newest 500.

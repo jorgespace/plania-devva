@@ -5,6 +5,7 @@ import type { Db } from "../db/client.js";
 import { GOAL_STATUSES, type Goal, type Task } from "../db/schema.js";
 import { bus } from "../events.js";
 import { COMPANY } from "../runner/limits.js";
+import { ST } from "../state/status.js";
 import { storeOf, readerOf, uowOf } from "../store/port.js";
 import { ToolError } from "./errors.js";
 import { writeTx, type Ctx, type Q } from "./tx.js";
@@ -110,10 +111,13 @@ async function loadBoard(db: Q): Promise<GoalView[]> {
   const rows = await r.find("goals");
   const slugs = new Map((await r.find("projects")).map((p) => [p.id, p.slug]));
   const inits = (await r.find("tasks", { kind: "initiative" })).filter((i) => i.goalId !== null);
-  // Progress: the tickets under each linked initiative, Done over all, per goal.
-  const goalOfInitiative = new Map(inits.map((i) => [i.id, i.goalId!]));
+  // Progress is Done over the work still meant to happen: a Won't do ticket, and every ticket of a Won't do initiative,
+  // count in neither. Counted in the total, a goal with one dropped ticket could never reach 100% (Inicio's Metas card
+  // drew the dropped initiative out of its segments while its tickets still held the share down).
+  const goalOfInitiative = new Map(inits.filter((i) => i.status !== ST.wontDo).map((i) => [i.id, i.goalId!]));
   const progress = new Map<string, GoalProgress>();
   for (const c of await r.find("tasks", { kind: "ticket", parentId: [...goalOfInitiative.keys()] })) {
+    if (c.status === ST.wontDo) continue;
     const goalId = goalOfInitiative.get(c.parentId!)!;
     const p = progress.get(goalId) ?? { done: 0, total: 0 };
     p.total += 1;
@@ -339,7 +343,7 @@ export function registerGoalTools(server: McpServer, db: Db, hooks: Hooks): void
     {
       description: [
         "Company goals and the project goals under them. Without project: company goals, each with its project goals in children.",
-        "With project: only that project's goals. progress is {done, total} of the linked initiatives' tickets (status Done over every ticket); a company goal adds its children's progress.",
+        "With project: only that project's goals. progress is {done, total} of the linked initiatives' tickets (status Done over every ticket; Won't do tickets, and the tickets of a Won't do initiative, count in neither); a company goal adds its children's progress.",
         "initiatives lists the initiatives whose goal_id is this goal. target_on is stored and never enforced. Dropped goals stay in the list.",
       ].join(" "),
       inputSchema: {

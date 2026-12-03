@@ -3,6 +3,7 @@
 // with every step's before and after (the release reel). A step that carries a risk still stops for the owner:
 // a migration that removes or rewrites data, login and session code, or payment code.
 import type { GitFn } from "../runner/worktree.js";
+import { sqlChanges } from "../camino/prod.js";
 import { defineWords, say } from "../words.js";
 
 export const RIESGO_WORDS = defineWords({
@@ -23,8 +24,9 @@ export const RIESGO_WORDS = defineWords({
 const AUTH = /(^|[\/._-])(auth|login|logout|session|sesion|password|contrase|token|oauth|signin|signup|middleware)([\/._-]|$)/i;
 const MONEY = /(^|[\/._-])(pay|payment|pago|pagos|cobro|cobros|stripe|checkout|billing|factura|invoice|refund|reembolso)([\/._-]|$)/i;
 const SQL_FILE = /\.sql$/i;
-// Statements that lose or rewrite rows; adding tables, columns or indexes is not among them.
-const DESTRUCTIVE = /\b(drop\s+(table|column|schema|type|view)|truncate\b|delete\s+from\b|update\s+\S+\s+set\b|alter\s+table\s+\S+\s+(drop|rename|alter\s+column\s+\S+\s+type))/i;
+// Statements that lose or rewrite rows; adding tables, columns or indexes is not among them. PLA-195: Camino's reading
+// (sqlChanges) plus row rewrites; a constraint dropped and added back in the same file is a replaced rule, not a risk.
+const REWRITES = /\b(delete\s+from|update\s+\S+\s+set)\b/i;
 
 export type Riesgo = { reason: string } | null;
 
@@ -39,7 +41,7 @@ export async function riesgoOf(files: string[], read: (file: string) => Promise<
     const text = await read(f);
     if (text === null) return { reason: w.unknown };
     const body = text.replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
-    if (DESTRUCTIVE.test(body)) return { reason: w.destructive(f) };
+    if (sqlChanges(body).length > 0 || REWRITES.test(body)) return { reason: w.destructive(f) };
   }
   return null;
 }

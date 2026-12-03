@@ -229,6 +229,10 @@ beforeEach(async () => {
     await uow.delete("planReadings", {});
     await uow.insert("planReadings", { at: uow.now, source: "stream", status: "allowed", fiveHourPct: 10, fiveHourResetsAt: new Date(uow.now.getTime() + 3 * 3_600_000) });
     await uow.delete("agentRuns", {});
+    // PLA-182: each test drives its own delivery. A lane an earlier test left open would share the sweep's single
+    // checking slot with this test's lane: whichever loses that race stays queued with an empty verify list after
+    // one tick (seen on a slow macOS runner). Close them so a test's tick only runs its own lane.
+    await uow.update("qaLanes", { status: ["queued", "checking", "reviewing"] }, { status: "error", hold: "closed between tests", endedAt: uow.now });
   });
   execCalls.length = 0;
   repo.calls.length = 0;
@@ -546,4 +550,102 @@ test("PLA-I74-9: a checkout with a build script gets the host's build as the las
   const p2 = await findProject(db, "zigzag");
   const { no_build: _drop, ...rest } = p2.settings.qa!;
   await setProject(db, { project: "zigzag", version: p2.version, settings: { qa: rest } } as never, A);
+});
+
+// PLA-191: with capture.database, QA's photos run on a throwaway copy of the app's database: the app and the photo
+// step (where the test-user command runs) get its address, and it is dropped when the photos end, even on failure.
+// The copy maker is faked: no database is made here.
+async function withCaptureDb<T>(fn: (key: string) => Promise<T>, title: string): Promise<T> {
+  const key = await newTicket(title);
+  const db0 = { env_var: "DATABASE_URL", migrate_command: "npm run db:migrate" };
+  const projectId = (await store.get("tasks", { key }))!.projectId;
+  const setCaptureDb = (database: typeof db0 | null) =>
+    store.fix(async (uow) => {
+      const p = (await uow.get("projects", { id: projectId }))!;
+      const { database: _old, ...kept } = (p.settings.capture ?? {}) as Record<string, unknown>;
+      await uow.update("projects", { id: projectId }, { settings: { ...p.settings, capture: database ? { ...kept, database } : kept } as never });
+    });
+  await setCaptureDb(db0);
+  try {
+    return await fn(key);
+  } finally {
+    await setCaptureDb(null);
+  }
+}
+const COPY_URL = "postgres://localhost:5432/app_qa";
+function copyFake(result: "ok" | "fail") {
+  const calls: Json[] = [];
+  let drops = 0;
+  const fn = async (_db: Db, input: Json) => {
+    calls.push(input);
+    return result === "ok"
+      ? { ok: true as const, env: { DATABASE_URL: COPY_URL }, name: "app_qa", drop: async () => void drops++ }
+      : { ok: false as const, error: "No se pudo copiar la base de la app (app_qa)", tail: [] };
+  };
+  return { fn, calls, drops: () => drops };
+}
+async function tickWith(over: Json) {
+  const out = await qa.sweepQa(db, new Date(), { ...(qaDeps() as Json), ...over } as never);
+  await qa.waitForQa();
+  return out;
+}
+
+test("PLA-191 #1: QA's app and photo step get the throwaway database, which is dropped after the photos", async () => {
+  await withCaptureDb(async (key) => {
+    await deliver(key, SHA1, 31);
+    const copy = copyFake("ok");
+    const starts: Json[] = [];
+    const caps: Json[] = [];
+    await tickWith({
+      copyDatabase: copy.fn,
+      startApp: async (i: Json) => (starts.push(i), { ok: true, error: null, stop: async () => undefined }),
+      capture: async (d: Db, i: Json) => (caps.push(i), capture(d, i as never)),
+    });
+    const l = await lane(key);
+    assert.equal(copy.calls.length, 1);
+    assert.equal(copy.calls[0]!.suffix, "_qa");
+    assert.equal(copy.calls[0]!.wt, worktreePathFor(ROOT, copy.calls[0]!.slug, key), "in the delivery's own checkout");
+    assert.deepEqual(copy.calls[0]!.cfg, { env_var: "DATABASE_URL", migrate_command: "npm run db:migrate" });
+    assert.deepEqual(starts[0]!.env, { DATABASE_URL: COPY_URL }, "the app runs on the copy");
+    assert.deepEqual(caps[0]!.env, { DATABASE_URL: COPY_URL }, "the test-user command gets the copy");
+    assert.equal(copy.drops(), 1, "dropped when the photos end");
+    assert.equal(l.capture!.still_ids.length, 2);
+  }, "Fotos con base propia");
+});
+
+test("PLA-191 #1: the copy is dropped even when the photos fail", async () => {
+  await withCaptureDb(async (key) => {
+    await deliver(key, SHA1, 32);
+    const copy = copyFake("ok");
+    await tickWith({
+      copyDatabase: copy.fn,
+      capture: async () => {
+        throw new Error("Chrome se cerró");
+      },
+    });
+    const l = await lane(key);
+    assert.match(l.capture!.error ?? "", /Chrome se cerró/);
+    assert.equal(copy.drops(), 1);
+  }, "Fotos que fallan");
+});
+
+test("PLA-191 #2 #3: a copy that cannot be made is the photo step's error; without capture.database no copy is asked", async () => {
+  await withCaptureDb(async (key) => {
+    await deliver(key, SHA1, 33);
+    const copy = copyFake("fail");
+    const starts: Json[] = [];
+    await tickWith({ copyDatabase: copy.fn, startApp: async (i: Json) => (starts.push(i), { ok: true, error: null, stop: async () => undefined }) });
+    const l = await lane(key);
+    assert.equal(l.capture!.error, "No se pudo copiar la base de la app (app_qa)");
+    assert.deepEqual([l.capture!.ok, l.capture!.failed], [0, 0]);
+    assert.equal(starts.length, 0, "the app is not started without its database");
+  }, "Sin copia posible");
+  const key = await newTicket("Sin base en los ajustes");
+  await deliver(key, SHA1, 34);
+  const copy = copyFake("ok");
+  const caps: Json[] = [];
+  await tickWith({ copyDatabase: copy.fn, capture: async (d: Db, i: Json) => (caps.push(i), capture(d, i as never)) });
+  assert.equal(copy.calls.length, 0);
+  assert.deepEqual(caps[0]!.env, {});
+  assert.equal((await lane(key)).capture!.still_ids.length, 2);
 });

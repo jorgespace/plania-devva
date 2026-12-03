@@ -16,6 +16,10 @@ const ALLOWED: Record<string, string> = {
   "src/maquinas/numeros.ts": "a pg client that reads the sizes of a project's own test-copy databases (not plania's data)",
   "src/camino/store.ts": "a pg client on a project's own local Postgres, for Camino's environments (not plania's data)",
   "src/lib/pg-connect.ts": "what a project's own Postgres address answers, for its test copies (not plania's data)",
+  "src/camino/applied.ts": "PLA-I79-5: the migration count an environment's own database applied (not plania's data)",
+  "src/camino/evidence.ts": "PLA-I79-1: account counts in a project's own local database (not plania's data)",
+  "src/camino/local-db.ts": "PLA-I79-6: the Postgres servers a project's environments point at (not plania's data)",
+  "scripts/devva-from-postgres.ts": "the one-time copy of an old Postgres Plania into the devva store; reads that database",
   "src/runner/delete-project.ts": "reads the schema's foreign keys (getTableConfig) to delete a project's rows through the store, which has none",
 };
 

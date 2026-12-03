@@ -30,6 +30,7 @@ export const PROBADOR_ALL = defineWords({
       nueva: "Pantalla nueva: en la copia de prueba esta dirección no existe.",
       sinFoto: "Sin foto",
       conError: "La página dio error",
+      sinFotoTab: "sin foto",
     },
     altBefore: "antes",
     altAfter: "después",
@@ -65,6 +66,7 @@ export const PROBADOR_ALL = defineWords({
       nueva: "New screen: this address does not exist on the test copy.",
       sinFoto: "No picture",
       conError: "The page showed an error",
+      sinFotoTab: "no picture",
     },
     altBefore: "before",
     altAfter: "after",
@@ -102,10 +104,39 @@ export function frameOf(v: ParVista, width: Width, side: "antes" | "despues", la
   return { kind: "none", why: s.error ?? (side === "antes" ? w.noStillBefore : w.noStillAfter) };
 }
 
-// Where the viewer opens: on a crashed page first (PLA-76), then on a new screen (that is what the delivery is about), else the first change.
+// PLA-I82-30 (guided test 4): a view one of whose después photos did not come out (at either width).
+const despuesFailed = (v: ParVista): boolean => !!(v.desktop.despues.error || v.phone.despues.error);
+
+// Where the viewer opens: on a crashed page first (PLA-76), then on a photo that did not come out (PLA-I82-30), then on
+// a new screen (that is what the delivery is about), else the first change.
 export function firstVista(r: ProbadorRead): string | null {
-  return (r.vistas.find((v) => v.kind === "error") ?? r.vistas.find((v) => v.kind === "nueva") ?? r.vistas.find((v) => v.kind === "cambio") ?? r.vistas[0])?.key ?? null;
+  return (r.vistas.find((v) => v.kind === "error") ?? r.vistas.find(despuesFailed) ?? r.vistas.find((v) => v.kind === "nueva") ?? r.vistas.find((v) => v.kind === "cambio") ?? r.vistas[0])?.key ?? null;
 }
+
+/** PLA-I82-30: the word on a view's tab. A view whose después photo is missing at one width read «igual» from the
+ * other width's photo; it says «sin foto» instead. */
+export function tabWord(v: ParVista, language: Language = getLanguage()): string {
+  const w = words(PROBADOR_ALL, language);
+  return v.kind !== "error" && despuesFailed(v) ? w.card.sinFotoTab : w.kind[v.kind];
+}
+
+/** PLA-I82-30 (guided test 4): why photos are missing, said first on the card with «Volver a tomar las fotos» beside it.
+ * The card led with «igual · Ninguna vista cambió» and the reason sat behind «Después», the retake under «Más». Null
+ * while the pass works or when every photo came out. */
+export function photoTrouble(r: ProbadorRead | null | undefined, language: Language = getLanguage()): string | null {
+  if (!r?.state || r.state.state === "tomando") return null;
+  const w = words(PROBADOR_ALL, language);
+  const screen = (e: string) => e.replace(/copia de sandbox/g, w.testCopy).replace(/\bsandbox\b/g, w.testCopy);
+  if (r.state.state === "fallo") return w.failed(screen(r.state.error ?? w.noDetail));
+  if (r.state.error) return w.missing(screen(r.state.error));
+  const v = r.vistas.find((x) => x.kind !== "error" && despuesFailed(x));
+  const e = v ? (v.desktop.despues.error ?? v.phone.despues.error) : null;
+  return e ? w.missing(`${v!.label}: ${screen(e)}`) : null;
+}
+
+/** PLA-70 and PLA-I82-30: every view came back the same, so the sample shows nothing of the change. Not when photos
+ * are missing: that is said first, as the reason. */
+export const isBlind = (r: ProbadorRead | null | undefined): boolean => !!r && r.vistas.length > 0 && r.vistas.every((x) => x.kind === "igual") && !photoTrouble(r);
 
 // The default side: a new screen shows después; a change opens on Comparar.
 export const sideFor = (v: ParVista | undefined): Side => (v && v.kind === "cambio" ? "comparar" : "despues");

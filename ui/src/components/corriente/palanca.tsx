@@ -36,6 +36,8 @@ export function busyKey(slug: string, a: PalancaT): string | null {
       return `${slug}:request`;
     case "detener":
       return `stop-${a.run}`;
+    case "entregar":
+      return `entregar-${a.key}`;
     case "primero":
       return a.key ? `next-${a.key}` : `aplazar-${a.aplazar.key}`;
     case "lista":
@@ -83,6 +85,8 @@ export const Palanca = ({ p, c, primary, acts, decisions, links, onFijar }: { p:
           </>
         );
       case "entregas":
+        // PLA-194: never a link to an Entrega with no id.
+        if (a.ids.length === 0) return null;
         if (a.ids.length > 1) return link(w.seeDeliveries, links.entrega(a.ids[0]!), "ver-entregas");
         return (
           <>
@@ -123,6 +127,8 @@ export const Palanca = ({ p, c, primary, acts, decisions, links, onFijar }: { p:
         return link(a.label, linkTo({ slug: p.slug, tab: "camino", ...(a.sec === "resumen" ? {} : { ver: { kind: "camino", sec: a.sec } }) }), "ir-despliegue");
       case "detener":
         return btn(w.stop, () => acts.stopRun(a.run), "detener", w.stopping, "secondary");
+      case "entregar":
+        return btn(w.entregar, () => acts.entregar(p.slug, a.key), "entregar-asi", w.entregando);
       case "primero": {
         // PLA-63: En fila can hold many rows; their «Hacer primero» stays quiet (no border) so the list is not a wall of buttons.
         // PLA-161: Aplazar beside it, quiet too, with its own busy state.

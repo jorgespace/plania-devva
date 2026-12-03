@@ -185,9 +185,10 @@ export function evidenceView(read: QaRead | null | undefined, d: Pick<Decision, 
   let tests: Tile;
   if (r && r.tests.total > 0) tests = { value: w.of(r.tests.pass, r.tests.total), ok: r.tests.verdict === "pass", sub: r.tests.verdict === "pass" ? w.testsPassSub : w.testsNotAllSub };
   else if (r && r.tests.items.length > 0) tests = { value: r.tests.verdict === "pass" ? w.pass : w.fail, ok: r.tests.verdict === "pass", sub: r.tests.items.map((i) => i.name).join(", ") };
-  else if (d.evidence && d.evidence.pass != null) {
+  else if (d.evidence && d.evidence.pass != null && d.evidence.pass + (d.evidence.fail ?? 0) > 0) {
+    // PLA-I82-14 (guided test 4): what ran is said with the counts; counts of 0 and 0 fall to the verdict below.
     const total = d.evidence.pass + (d.evidence.fail ?? 0);
-    tests = { value: w.of(d.evidence.pass, total), ok: d.evidence.verdict === "pass" && !d.evidence.fail, sub: w.ticketTestSub };
+    tests = { value: w.of(d.evidence.pass, total), ok: d.evidence.verdict === "pass" && !d.evidence.fail, sub: clip(d.evidence.cite, 60) || w.ticketTestSub };
   } else if (d.evidence) tests = { value: d.evidence.verdict === "pass" ? w.pass : w.fail, ok: d.evidence.verdict === "pass", sub: clip(d.evidence.cite, 60) };
   else tests = { value: w.noTests, ok: null, sub: w.noTestsSub };
 
