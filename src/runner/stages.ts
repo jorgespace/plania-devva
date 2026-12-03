@@ -1,9 +1,7 @@
-// PLA-I60-4: who owns each idea stage, and the sweep that keeps an idea from sitting in a stage nobody works on.
-//   idea → PO (darle forma), research → Research, design → Artist, planning → PO (pasos y tamaño), ready → nobody
-//   (it waits for the owner's «Constrúyelo»). PLA-I3-5: the loop's idea-stage rule wants the stage's owner while it
-//   has had no run on the idea since the stage last changed (src/runner/loop/); the table and the sweep that did it
-//   are gone.
-import type { RunnerRole } from "./limits.js";
+// PLA-I60-4: the words a run woken for an idea stage carries. Who owns each stage (idea → PO, research → Research,
+//   design → Artist, planning → PO, ready → nobody: it waits for the owner's «Constrúyelo») is the loop's idea-stage rule
+//   now (src/runner/loop/model.ts); PLA-I3-5 removed the table and the sweep that did it here, and PLA-I3-20 the
+//   STAGE_OWNER and stageOwner they left behind.
 import { ownerEs } from "../owner.js";
 import { defineWords, ownersEn, say } from "../words.js";
 
@@ -22,14 +20,6 @@ export const STAGE_WORDS = defineWords({
 
 export type IdeaStage = "idea" | "research" | "design" | "planning" | "ready";
 
-export const STAGE_OWNER: Record<IdeaStage, RunnerRole | null> = {
-  idea: "product-owner",
-  research: "research",
-  design: "artist",
-  planning: "product-owner",
-  ready: null,
-};
-
 // AUDIT-8: each owner is told to deliver its stage as data (deliver_stage writes the doc), then to move the idea.
 // The first words stay as they were: the queue's summaries and the prompts are matched on them.
 export const STAGE_REASON: Record<IdeaStage, string> = {
@@ -42,5 +32,3 @@ export const STAGE_REASON: Record<IdeaStage, string> = {
   planning: "idea stage planning: deliver it with deliver_stage (stage planning: steps with done_when and try_it, risks, size) and move the idea to ready",
   ready: "",
 };
-
-export const stageOwner = (stage: string | null | undefined): RunnerRole | null => (stage && stage in STAGE_OWNER ? STAGE_OWNER[stage as IdeaStage] : null);
