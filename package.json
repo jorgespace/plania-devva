@@ -21,6 +21,7 @@
     "rekey": "tsx --env-file=.env scripts/rekey-v3.ts",
     "error-catalog": "tsx scripts/error-catalog.ts",
     "mcp-table": "tsx scripts/mcp-table.ts",
+    "mcp-contract": "tsx scripts/mcp-contract.ts",
     "hash-password": "tsx scripts/hash-password.ts",
     "vapid": "tsx scripts/vapid.ts",
     "scan:diff": "tsx scripts/scan-diff.ts",

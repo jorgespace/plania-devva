@@ -48,3 +48,43 @@ pnpm scan:diff --json <repo-path> --base main --head HEAD
 ```
 
 It prints `file:line` and a rule id. It does not print the matched value. Exit 0 when there are no findings, 1 when there is at least one, 2 when the scan does not finish (usage, git, or gitleaks). The allowlist is `~/.config/plania/scan-allowlist` or `PLANIA_SCAN_ALLOWLIST`: a literal value, `/regex/`, or `path:` entry per line.
+
+## Plania 2: worktrees, a dev instance of its own, pull requests into `plania2`
+
+Plania 2 (initiative `PLA-I3`) is built on the long-lived branch `plania2` while Plania 1 keeps running from `main`
+in the main checkout, as the service the owner uses every day. Every Plania 2 ticket follows these rules (PLA-I3-1).
+
+- **One git worktree per ticket**, outside the main checkout (for example under `.claude/worktrees/`), on a branch
+  cut from `plania2`, or from the branches of the tickets it builds on. Never check out `plania2` in the main
+  checkout, and never install, restart or update anything there: the service deploys from it.
+
+  ```bash
+  git fetch origin
+  git worktree add ../plania-<ticket> -b jl/<ticket> origin/plania2
+  ```
+
+- **Its own install.** Run `pnpm install --frozen-lockfile` inside the worktree before any other `pnpm` command.
+  Never point `node_modules` at another checkout's with a junction, a symlink or a copy: a lockfile change on
+  `plania2` would then run against Plania 1's packages, and an install in the worktree would rewrite them.
+- **Its own `.env`**, written from `.env.example`, never copied from the main checkout's. Two values must differ
+  from Plania 1's:
+  - `PLANIA_DEVVA_PREFIX`: a lobe prefix of the worktree's own (for example `p2_<ticket>`), never `plania`, so the
+    dev instance never reads or writes the owner's store. Tests need no prefix: they use `t_*` lobes of their own.
+  - The port: the service holds 3738 on this machine, so never start a dev instance there. Start the API on a port
+    of its own instead of `pnpm dev` (whose `dev:api` and Vite proxy are fixed to 3738):
+
+    ```bash
+    pnpm build
+    node scripts/with-env.mjs PLANIA_JOBS=0 tsx --env-file=.env scripts/dev.ts --port 3748
+    ```
+
+    It serves the API, `/mcp` and the built screen on `http://127.0.0.1:3748`. Pick a port no other worktree uses.
+- **Pull requests into `plania2`**, one per ticket, with `Plania: <KEY>` in the body. Nothing goes to `main`
+  directly, and nobody but the owner merges. Only the owner merges `plania2` into `main`.
+- **`plania2` takes `main` in by merge**, never by rebase or a push: on a branch cut from `plania2`, run
+  `git merge origin/main`, then open a pull request from that branch into `plania2`.
+- **The MCP contract holds.** `test/mcp-contract.test.ts` compares the MCP surface with the committed snapshot
+  `test/mcp-contract.json`: every tool name, each tool's input fields with which are required, and every error code.
+  It fails when one disappears or when an optional field becomes required. An addition fails too until
+  `pnpm mcp-contract --add` writes it into the snapshot, so it shows up as a deliberate line in the diff.
+  `pnpm mcp-contract` alone prints what differs and changes nothing; the script never removes an entry.
