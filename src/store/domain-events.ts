@@ -12,6 +12,7 @@
 // The types with no writer yet (change.approved, run.wanted, scenario.*) are in the list so readers can be written
 // against it; nothing emits them until the step that owns them does.
 import type { DomainEventRow } from "../db/schema.js";
+import { ST } from "../state/status.js";
 import { gt } from "./types.js";
 import type { Change, Reader, UnitOfWork } from "./types.js";
 
@@ -81,8 +82,8 @@ export function deriveDomainEvents(changes: readonly Change[], before: (table: C
       }
     } else if (was && was.status !== now.status) {
       const base = { projectId: (now.projectId as string | null) ?? null, taskKey: (now.key as string | null) ?? null };
-      if (now.status === "In review") out.push({ ...base, type: "change.delivered", payload: { from: was.status, pr_url: now.prUrl ?? null, branch: now.branch ?? null } });
-      if (now.status === "Merged") out.push({ ...base, type: "change.landed", payload: { from: was.status, pr_url: now.prUrl ?? null } });
+      if (now.status === ST.inReview) out.push({ ...base, type: "change.delivered", payload: { from: was.status, pr_url: now.prUrl ?? null, branch: now.branch ?? null } });
+      if (now.status === ST.merged) out.push({ ...base, type: "change.landed", payload: { from: was.status, pr_url: now.prUrl ?? null } });
     }
   }
   return out;
