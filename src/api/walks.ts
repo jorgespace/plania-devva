@@ -51,7 +51,7 @@ const startBody = z.object({ behaviour_id: z.string().min(1) });
 
 walkRoutes.post("/:slug/world/:key/walks", async (c) => {
   const body = startBody.safeParse(await c.req.json().catch(() => undefined));
-  if (!body.success) return c.json({ error: "INVALID_BODY", hint: "behaviour_id: el comportamiento que vas a recorrer" }, 400);
+  if (!body.success) return c.json({ error: "INVALID_BODY", hint: "behaviour_id: the behaviour this walk is for" }, 400);
   const slug = c.req.param("slug");
   const key = c.req.param("key");
   const target = previewPort(slug, key);
@@ -76,7 +76,7 @@ const eventsBody = z.object({ events: z.array(z.unknown()).max(WALK_EVENTS_PER_P
 
 walkRoutes.post("/:slug/world/:key/walks/:id/events", async (c) => {
   const body = eventsBody.safeParse(await c.req.json().catch(() => undefined));
-  if (!body.success) return c.json({ error: "INVALID_BODY", hint: "events: lo que viste y pulsaste" }, 400);
+  if (!body.success) return c.json({ error: "INVALID_BODY", hint: "events: what you saw and pressed" }, 400);
   try {
     return c.json(await withDb((db) => appendWalkEvents(db, { project: c.req.param("slug"), key: c.req.param("key"), walk_id: c.req.param("id"), events: body.data.events }, webCtx)));
   } catch (e) {
