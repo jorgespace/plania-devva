@@ -990,6 +990,12 @@ The plan and the rules live in Plania: the server's `instructions` carry the pro
 
 The screen speaks the install's language, Spanish or English, chosen at first start and changed in Plomería; the morning brief follows it. Where words live and how to add one: [docs/screen-words.md](docs/screen-words.md).
 
+**The new screen (Plania 2).** One switch in the «…» menu («Pantalla nueva», stored on the owner's profile, off by
+default) makes the home Te toca instead of Inicio, with three places in the nav, Te toca, Pedir and Producto, and
+Compañía one click away; Bandeja and Máquina move into the «…» menu. Its header holds «Parar todo», the plan's use for
+the window and the week, and whether anything is stuck. With the switch off every page renders as before. See
+[docs/screen.md](docs/screen.md).
+
 `http://localhost:3737`, password login. React 19, Tailwind 4 and shadcn/ui. Dark ("Noche") by default, with light and
 system themes. Times arrive as UTC and show in the browser's local time.
 
@@ -1131,6 +1137,7 @@ the UI refetches what changed.
 | Route | Purpose |
 |---|---|
 | `POST /api/login`, `POST /api/logout`, `GET /api/session` | Session |
+| `GET` / `PUT /api/screen/setting`, `GET /api/screen`, `POST /api/screen/stop`, `POST /api/screen/delete/:id` | The new screen: its switch, the header and Te toca's cards, «Parar todo», and Borrar with the name and code (docs/screen.md) |
 | `GET /api/projects` | Projects with their generated line (the headline), the next step (`next_line`), read-only `readiness` (`state`, `reasons`, `line`; same object as `get_resume`), Orden's count, open question count, and all tasks without scope |
 | `GET /api/projects/:slug` | Generated resume, decisions, and all tasks without scope (with version, lease, `branch`, `base_branch`, `waits_on`, `held` and `created_at` on each task) |
 | `GET /api/projects/:slug/tasks/:key` | One task, in the `get_task` shape; each result with `stale_for_head` and `ticked_checks` (the sheet's evidence timeline) |

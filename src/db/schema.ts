@@ -1805,6 +1805,9 @@ export const ownerProfile = pgTable(
   {
     id: integer("id").primaryKey().default(1),
     displayName: text("display_name"),
+    // PLA-I3-17: which screen the owner's home is, "compania" (the default, and what null means) or "nueva" (Pedir,
+    // Te toca, Producto; docs/screen.md). Only his screen writes it (src/screen/setting.ts). A store written before has none.
+    screen: text("screen").$type<"compania" | "nueva">(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [check("owner_profile_singleton", sql`${t.id} = 1`), check("owner_profile_name_check", sql`${t.displayName} is null or char_length(${t.displayName}) between 1 and 80`)],

@@ -11,6 +11,8 @@
 @import "./camino.css";
 @import "./panel.css";
 @import "./equipo.css";
+/* PLA-I3-17: the owner's new screen, inside .cor. */
+@import "./pantalla.css";
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
