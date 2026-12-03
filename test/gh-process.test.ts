@@ -1,10 +1,10 @@
-// PLA-I14: gh runs detached, and a timeout kills the process group. Release-ship uses the same helper.
+// PLA-I14: gh runs detached (not on Windows), and a timeout kills the process group. Release-ship uses the same helper.
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, test } from "node:test";
-import { runInGroup } from "../src/jobs/gh-process.js";
+import { groupSpawnOptions, runInGroup } from "../src/jobs/gh-process.js";
 import { resetTokenFileCache } from "../src/jobs/gh-token.js";
 import { ToolError } from "../src/mcp/errors.js";
 import { RELEASE_GH_TIMEOUT_MS, runReleaseGh } from "../src/mcp/release-ship.js";
@@ -78,6 +78,12 @@ setInterval(() => {}, 1e9);
       }
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("Windows gets a hidden console instead of none, so gh's own children open no window", () => {
+    assert.deepEqual(groupSpawnOptions("win32"), { detached: false, shell: false, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    assert.equal(groupSpawnOptions("darwin").detached, true);
+    assert.equal(groupSpawnOptions("linux").detached, true);
   });
 
   test("a missing binary is missing", async () => {
