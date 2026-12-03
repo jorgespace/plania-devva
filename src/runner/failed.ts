@@ -127,7 +127,10 @@ async function hold(db: Db, p: Project, agent: Agent, row: Held): Promise<boolea
 async function heldByRuns(db: Db, status: "fail" | "stopped"): Promise<(Held & { stop_reason: string | null; run: AgentRun })[]> {
   const r = readerOf(db);
   const pairs: { t: Task; run: AgentRun }[] = [];
+  // PLA-I3-14: a ticket a night mission is working is the mission's: its next run takes it (src/runner/night/).
+  const inMission = new Set((await r.find("nightMissions", { state: ["working", "verifying"] })).map((m) => m.taskId));
   for (const t of await r.find("tasks", { kind: "ticket", status: ST.inProgress })) {
+    if (inMission.has(t.id)) continue;
     for (const run of await r.find("agentRuns", { projectId: t.projectId, taskKey: t.key, status })) {
       if (sessionsOf(run.id).includes(t.owner?.session_id ?? "")) pairs.push({ t, run });
     }

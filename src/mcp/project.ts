@@ -9,6 +9,7 @@ import { checkReleaseSettings } from "./release-plan.js";
 import { parseCaptureSettings } from "../captures/settings.js";
 import { parseQaSettings } from "../runner/qa-settings.js";
 import { parseSealedSettings } from "../runner/sealed.js";
+import { parseNightSettings } from "../runner/night/settings.js"; // PLA-I3-14
 import { parseWorldSettings } from "../world/settings.js";
 import { parseAskingSettings } from "../asking/levels.js";
 import { CREWS, onFunctions } from "../runner/functions.js";
@@ -77,6 +78,12 @@ function mergeSettings(current: ProjectSettings, patch: Record<string, unknown>,
     const q = parseQaSettings(next.qa);
     if (!q.ok) throw new ToolError("INVALID_FILTER", { field: q.field, hint: q.hint });
     next.qa = q.settings;
+  }
+  // PLA-I3-14: El turno de noche (src/runner/night/settings.ts).
+  if (next.night !== undefined) {
+    const nt = parseNightSettings(next.night);
+    if (!nt.ok) throw new ToolError("INVALID_FILTER", { field: nt.field, hint: nt.hint });
+    next.night = nt.settings as never;
   }
   // PLA-I3-7: runs in a container (src/runner/sealed.ts).
   if (next.sealed !== undefined) {
@@ -484,6 +491,11 @@ const FOREIGN_KEYS: { [T in TableName]: ForeignKey<T>[] } = {
   ],
   deliberationRuns: [
     { column: "deliberationId", references: "deliberations", onDelete: "cascade" },
+    { column: "projectId", references: "projects", onDelete: "cascade" },
+    { column: "taskId", references: "tasks", onDelete: "cascade" },
+  ],
+  // PLA-I3-14: a project's night missions go with it and with their ticket.
+  nightMissions: [
     { column: "projectId", references: "projects", onDelete: "cascade" },
     { column: "taskId", references: "tasks", onDelete: "cascade" },
   ],

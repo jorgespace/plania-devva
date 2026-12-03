@@ -19,6 +19,7 @@ import { storeOf, readerOf } from "../store/port.js";
 import type { NewRow } from "../store/types.js";
 import type { Job } from "./index.js";
 import { sweepProbador } from "../captures/probador.js";
+import { nightTick } from "../runner/night/index.js"; // PLA-I3-14
 
 // PLA-I26: on each agent's cadence, pick Ready work and wake them through their adapter.
 // Stuck agents stay on sweepStuck (src/jobs/stuck.ts). A second wake inside the cadence writes nothing.
@@ -290,6 +291,8 @@ export const listHeartbeatRuns = async (db: Db, filter: { agent?: string; limit?
 export const runHeartbeat = async (db: Db, now = new Date(), deps?: HeartbeatDeps): Promise<Record<string, number>> => {
   // PLA-I29: switches stop live runs first, then queued runs take free slots.
   const stopped = await enforceLive(db, now);
+  // PLA-I3-14: night missions take their next step, before the failed-run sweep could take a mission's ticket.
+  await nightTick(db, now).catch((e) => console.log(`[jobs] heartbeat: night failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`));
   // PLA-16: a run that failed holding its ticket is retried once (queued here, started by the drain below),
   // or its ticket is handed to the owner after a second failure in a row.
   const failed = await sweepFailedRuns(db);
