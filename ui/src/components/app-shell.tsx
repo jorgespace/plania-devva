@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { forgetReads } from "@/lib/last-read";
-import { BellIcon, CloudOffIcon, EllipsisIcon, GaugeIcon, KeyRoundIcon, LogOutIcon } from "lucide-react";
+import { BellIcon, CloudOffIcon, CpuIcon, EllipsisIcon, GaugeIcon, InboxIcon, KeyRoundIcon, LogOutIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -14,7 +14,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { HeaderNav, Logo, TabBar } from "@/components/main-nav";
+import { HeaderNav, Logo, ScreenHeaderNav, ScreenTabBar, TabBar } from "@/components/main-nav";
+import { ScreenSwitch, useScreenSetting } from "@/components/pantalla/setting";
+import { screenNav } from "@/lib/pantalla";
 import { Paleta, PaletaBoton, useAtajoPaleta } from "@/components/paleta/paleta";
 import { navItems } from "@/lib/compania";
 import { paletaWords } from "@/lib/paleta";
@@ -110,7 +112,7 @@ function PushSwitch() {
 
 // PLA-I30-2: everything that is not one of the three destinations lives in this menu, on every width:
 // agent tokens (the old key icon), push, theme and logout.
-function MoreMenu({ onLogout }: { onLogout: () => void }) {
+function MoreMenu({ onLogout, newScreen }: { onLogout: () => void; newScreen: boolean }) {
   const navigate = useNavigate();
   const w = words(SHELL);
   return (
@@ -128,7 +130,20 @@ function MoreMenu({ onLogout }: { onLogout: () => void }) {
         <DropdownMenuItem onSelect={() => navigate("/tokens")}>
           <KeyRoundIcon /> {w.tokens}
         </DropdownMenuItem>
+        {/* PLA-I3-17: with the new screen on, Bandeja and Máquina leave the nav for this menu. */}
+        {newScreen && (
+          <>
+            {navItems()
+              .filter((n) => n.to !== "/ceo")
+              .map((n) => (
+                <DropdownMenuItem key={n.to} onSelect={() => navigate(n.to)}>
+                  {n.to === "/inbox" ? <InboxIcon /> : <CpuIcon />} {n.label}
+                </DropdownMenuItem>
+              ))}
+          </>
+        )}
         <PushSwitch />
+        <ScreenSwitch />
         <DropdownMenuSeparator />
         <DropdownMenuLabel>{w.theme}</DropdownMenuLabel>
         <ThemeChoices />
@@ -147,7 +162,11 @@ export function AppShell() {
   // PLA-29: Compañía (/ceo) is the building itself: it runs edge to edge under the header, with no gutter or
   // max width around it. The phone keeps room for the tab bar.
   // PLA-I62: La corriente (Compañía) and Plomería (/machine) too.
-  const fullBleed = ["/ceo", "/machine"].includes(useLocation().pathname);
+  // PLA-I3-17: the new screen (setting on) brings its own nav and runs edge to edge on its three places.
+  const screen = useScreenSetting();
+  const screenItems = screenNav(screen ?? "compania");
+  const pathname = useLocation().pathname;
+  const fullBleed = ["/ceo", "/machine"].includes(pathname) || (!!screenItems && ["/", "/pedir", "/producto"].includes(pathname));
   // The Bandeja badge and Máquina's quiet Limpieza count; live changes refresh them.
   const inbox = useQuery({ queryKey: ["inbox"], queryFn: () => api.inbox(), staleTime: 15_000 });
   const counts = { inbox: inbox.data?.count ?? 0, chores: inbox.data?.chores ?? 0 };
@@ -181,12 +200,12 @@ export function AppShell() {
           <div className="mx-auto flex h-12 max-w-[1480px] items-center justify-between gap-2 gutter">
             <Logo />
             <div className="flex min-w-0 items-center gap-1 sm:gap-2">
-              <HeaderNav counts={counts} />
+              {screenItems ? <ScreenHeaderNav items={screenItems} /> : <HeaderNav counts={counts} />}
               {hayPaleta ? <PaletaBoton onAbrir={abrirPaleta} /> : null}
               {/* PLA-31: a page may put its own control here (Compañía's Asistente on Oficina). */}
               <div id="shell-actions" className="flex items-center empty:hidden" />
               <LiveIndicator />
-              <MoreMenu onLogout={logout} />
+              <MoreMenu onLogout={logout} newScreen={!!screenItems} />
             </div>
           </div>
           <OfflineBanner />
@@ -201,7 +220,7 @@ export function AppShell() {
         >
           <Outlet />
         </main>
-        <TabBar counts={counts} />
+        {screenItems ? <ScreenTabBar items={screenItems} /> : <TabBar counts={counts} />}
         {hayPaleta ? <Paleta abierta={paleta} onAbierta={setPaleta} proyectos={proyectos} pantallas={pantallas} /> : null}
       </div>
     </LiveProvider>

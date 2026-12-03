@@ -89,6 +89,16 @@ export const resetTurnWatchForTests = () => firstSeen.clear();
 
 export type TurnSweep = { projects: number; items: number; nobody: number; healed: number; cards: number; merged?: number };
 
+// PLA-I3-17: the last pass, for the new screen's «Nada atascado · revisado hace N s»: when it ran and which steps were
+// nobody's then (project, title and the agent the step waits on, as a slug). In memory: after a restart it is null
+// until the first pass, and the screen says it is checking.
+export type TurnPass = { at: Date; nobody: { projectId: string; title: string; agent: string | null }[] };
+let lastPass: TurnPass | null = null;
+export const lastTurnPass = (): TurnPass | null => lastPass;
+export const setLastTurnPassForTests = (p: TurnPass | null): void => {
+  lastPass = p;
+};
+
 async function lastOf(db: Db, taskId: string, type: string, since: Date): Promise<{ at: Date } | null> {
   const [e] = await readerOf(db).find("events", { taskId, type, createdAt: gte(since) }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 });
   return e ? { at: e.createdAt } : null;
@@ -104,6 +114,7 @@ export async function sweepTurns(db: Db, now = new Date(), env: NodeJS.ProcessEn
   if (!eventWakesEnabled(env) || (await loadSettings(db)).companyPaused) return out;
   const all = await readerOf(db).find("projects", { runsPaused: false });
   const seen = new Set<string>();
+  const nobody: TurnPass["nobody"] = [];
   for (const p of all) {
     out.projects += 1;
     const etapas = await projectEtapas(db, p, now);
@@ -112,6 +123,7 @@ export async function sweepTurns(db: Db, now = new Date(), env: NodeJS.ProcessEn
       out.items += 1;
       if (row.turn.turn !== "nobody") continue;
       out.nobody += 1;
+      nobody.push({ projectId: p.id, title: row.title, agent: row.turn.agent });
       const mark = `${p.id}:${row.key}:${row.status}`;
       seen.add(mark);
       const first = firstSeen.get(mark) ?? now.getTime();
@@ -124,6 +136,7 @@ export async function sweepTurns(db: Db, now = new Date(), env: NodeJS.ProcessEn
     }
   }
   for (const k of [...firstSeen.keys()]) if (!seen.has(k)) firstSeen.delete(k);
+  lastPass = { at: now, nobody };
   return out;
 }
 

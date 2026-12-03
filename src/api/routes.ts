@@ -64,6 +64,7 @@ import { sketchRoutes } from "./sketches.js";
 import { nightRoutes } from "./night.js"; // PLA-I3-14
 import { walkRoutes } from "./walks.js";
 import { pensarloRoutes } from "./pensarlo.js";
+import { screenRoutes } from "./screen.js";
 import { briefApi } from "./brief.js";
 import { scoreboardRoutes } from "./scoreboard.js";
 import { isOwnerAgent } from "../owner.js";
@@ -222,6 +223,8 @@ api.route("/company", oficioRefRoutes);
 // PLA-I66-3: the Marca door's writes (src/api/marca.ts), cookie only, the same way.
 api.route("/company", marcaRoutes);
 api.route("/company", companyRoutes);
+// PLA-I3-17: the owner's new screen and «Parar todo» (src/api/screen.ts), cookie only, the same way.
+api.route("/screen", screenRoutes);
 // PLA-I32-3: the threads, the same way (src/api/threads.ts).
 api.route("/threads", threadRoutes);
 

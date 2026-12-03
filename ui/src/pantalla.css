@@ -1,0 +1,62 @@
+/* PLA-I3-17: the owner's new screen (Pedir, Te toca, Producto), inside .cor with its tokens (corriente.css): near
+   black, amber only for what waits on the owner, violet for live work. Mobile first: one column, 16px gutters, 44px
+   targets; wider screens only widen the column. */
+.pan { overflow-y: auto; }
+.pan-col { width: 100%; max-width: 760px; margin: 0 auto; padding: 16px 16px 32px; display: flex; flex-direction: column; gap: 16px; }
+@media (min-width: 640px) { .pan-col { padding: 24px 24px 48px; gap: 20px; } }
+
+/* The header: Parar todo, the plan, nothing stuck. */
+.pan-head { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
+.pan-head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.pan-head-lines { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pan-line { font-size: 13px; color: var(--cor-body); }
+.pan-line.warn { color: var(--cor-amber); }
+.pan-line.stop { color: var(--cor-red); }
+.pan-line.idle, .pan-line.muted { color: var(--cor-muted); }
+.pan-stopped { border-color: rgba(255, 122, 122, 0.35); }
+.pan-stop-list { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px solid var(--cor-line); }
+.pan-confirm { display: flex; flex-direction: column; gap: 10px; }
+.pan-confirm-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* A place's title. */
+.pan-title { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+.pan-sub { color: var(--cor-muted); font-size: 14px; }
+
+/* Te toca. */
+.pan-group { display: flex; flex-direction: column; gap: 10px; }
+.pan-card { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.pan-card-head { display: flex; flex-direction: column; gap: 2px; }
+.pan-card-title { font-size: 16px; font-weight: 600; color: var(--cor-text); }
+.pan-card-project { font-size: 12px; color: var(--cor-muted); }
+.pan-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.pan-acts > * { flex: 1 1 auto; }
+@media (min-width: 640px) { .pan-acts > * { flex: 0 0 auto; } }
+.pan-behaviours { display: flex; flex-direction: column; gap: 10px; }
+.pan-behaviour { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--cor-line); background: var(--cor-raised); }
+.pan-behaviour q { quotes: "«" "»"; color: var(--cor-text); }
+.pan-section { display: flex; flex-direction: column; gap: 6px; }
+.pan-warn { color: var(--cor-amber); font-size: 14px; }
+.pan-ok { color: var(--cor-green); font-size: 14px; }
+.pan-bad { color: var(--cor-red); font-size: 14px; }
+.pan-form { display: flex; flex-direction: column; gap: 8px; }
+.pan-form .cor-input, .pan-form .cor-textarea { width: 100%; }
+.pan-form .cor-textarea { padding: 10px 14px; min-height: 72px; resize: vertical; }
+.pan-code { font-family: var(--cor-mono); letter-spacing: 0.18em; color: var(--cor-amber); }
+.pan-options { display: flex; flex-direction: column; gap: 10px; }
+.pan-option { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--cor-line); display: flex; flex-direction: column; gap: 6px; }
+.pan-option.picked { border-color: rgba(167, 139, 250, 0.45); }
+.pan-sketches { display: grid; grid-template-columns: 1fr; gap: 8px; }
+@media (min-width: 640px) { .pan-sketches { grid-template-columns: repeat(3, 1fr); } }
+
+/* Pedir: the screenshot and its pins. */
+.pan-shot { position: relative; border-radius: 10px; overflow: hidden; border: 1px solid var(--cor-line-strong); touch-action: manipulation; }
+.pan-shot img { display: block; width: 100%; height: auto; cursor: crosshair; }
+.pan-pin { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 999px; background: var(--cor-amber); color: var(--cor-bg); font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; border: 2px solid var(--cor-bg); pointer-events: none; }
+.pan-pins { display: flex; flex-direction: column; gap: 8px; }
+.pan-pin-row { display: flex; gap: 8px; align-items: center; }
+.pan-pin-row .cor-input { flex: 1; min-width: 0; }
+.pan-pin-n { flex: 0 0 auto; width: 24px; text-align: center; font-weight: 700; color: var(--cor-amber); }
+.pan-file { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+/* Producto, for now. */
+.pan-empty { padding: 28px 16px; text-align: center; display: flex; flex-direction: column; gap: 6px; align-items: center; }

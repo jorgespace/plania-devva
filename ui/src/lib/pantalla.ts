@@ -4,7 +4,7 @@
 // Never a ticket key, branch name or command in an output: titles pass through ownerLine, and the builders never read
 // the branch fields a fact carries. test/screen-words.test.ts feeds them data full of keys and branches.
 // No "@/" imports: node tests read this file directly.
-import { defineWords, getLanguage, words, type Language } from "./i18n.js";
+import { getLanguage, words, type Language } from "./i18n.js";
 import { PANTALLA_WORDS, type FixedKindWord } from "./pantalla-words.js";
 import { PENSARLO_WORDS, type PensarloOption } from "./pensarlo.js";
 import { sketchTitle, whatHappensSections, type RoundRead, type WhatHappensRead } from "./borradores.js";
@@ -111,6 +111,7 @@ export function stoppedLine(s: StoppedFacts | null | undefined, language: Langua
 export type StoppedItem =
   | { kind: "run" | "queued"; who: string | null; what: string | null; project: string }
   | { kind: "container"; name: string }
+  | { kind: "mission"; what: string; project: string }
   | { kind: "finishing"; what: string; project: string };
 export type StopResult = { paused: true; stopped: StoppedItem[]; already: boolean };
 
@@ -120,7 +121,8 @@ export function stopLines(r: Pick<StopResult, "stopped">, language?: Language): 
   const people = r.stopped.filter((x): x is Extract<StoppedItem, { kind: "run" | "queued" }> => x.kind === "run" || x.kind === "queued");
   const containers = r.stopped.filter((x) => x.kind === "container").length;
   const finishing = r.stopped.filter((x): x is Extract<StoppedItem, { kind: "finishing" }> => x.kind === "finishing");
-  const counted = people.length + containers;
+  const missions = r.stopped.filter((x): x is Extract<StoppedItem, { kind: "mission" }> => x.kind === "mission");
+  const counted = people.length + containers + missions.length;
   if (counted === 0 && finishing.length === 0) return [w.stopNothing];
   const lines = counted ? [w.stopDone(counted)] : [];
   for (const x of people) {
@@ -130,6 +132,7 @@ export function stopLines(r: Pick<StopResult, "stopped">, language?: Language): 
     if (x.kind === "run") lines.push(what ? w.stopRun(who, what, project) : w.stopRunNoTask(who, project));
     else lines.push(what ? w.stopQueued(who, what, project) : w.stopQueuedNoTask(who, project));
   }
+  for (const m of missions) lines.push(w.stopMission(ownerLine(m.what), ownerLine(m.project)));
   if (containers) lines.push(w.stopContainer(containers));
   for (const f of finishing) lines.push(w.stopFinishing(ownerLine(f.what), ownerLine(f.project)));
   return lines;
@@ -145,7 +148,8 @@ export type CardFacts =
   | { kind: "siempre"; id: string; project: string; project_title: string; key: string; title: string; fixed: FixedKindWord[]; actions: string[]; branch?: string | null }
   | { kind: "publicar"; id: string; project: string; project_title: string; steps: number; undo: UndoFacts; from?: string; into?: string; env_name?: string }
   | { kind: "deshacer"; id: string; project: string; project_title: string; at: string; undo: UndoFacts }
-  | { kind: "pensarlo"; id: string; project: string; project_title: string; key: string; question: string; options: PensarloOption[]; pick: number; why: string };
+  | { kind: "pensarlo"; id: string; project: string; project_title: string; key: string; question: string; options: PensarloOption[]; pick: number; why: string }
+  | { kind: "pregunta"; id: string; project: string; project_title: string; key: string; question: string; options: { n: number; label: string }[] };
 
 export type Place = "antes" | "listo" | "siempre";
 export const placeOf = (c: CardFacts): Place => (c.kind === "antes" ? "antes" : c.kind === "listo" ? "listo" : "siempre");
@@ -198,7 +202,7 @@ export function antesCard(c: Extract<CardFacts, { kind: "antes" }>, language?: L
     title: ownerLine(c.title),
     project: ownerLine(c.project_title),
     lead: w.antesLead,
-    behaviours: shown.map((b) => ({ id: b.id, text: b.text, state: b.state, status: b.state === "approved" ? w.approved : null })),
+    behaviours: shown.map((b) => ({ id: b.id, text: ownerLine(b.text), state: b.state, status: b.state === "approved" ? w.approved : null })),
     more: extra ? w.moreProposed(extra) : null,
     controls,
     whatHappens: c.what_happens ? { title: w.whatHappens, sections: whatHappensSections(c.what_happens, language).map((s) => ({ title: s.title, text: ownerLine(s.text) })) } : null,
@@ -313,6 +317,12 @@ export function pensarloCard(c: Extract<CardFacts, { kind: "pensarlo" }>, langua
   };
 }
 
+/** Any other question that waits for him (a night mission that failed raises one): its options, or his own words. */
+export function preguntaCard(c: Extract<CardFacts, { kind: "pregunta" }>, language?: Language): { title: string; project: string; options: { n: number; label: string }[]; placeholder: string; send: string } {
+  const w = W(language);
+  return { title: ownerLine(c.question), project: ownerLine(c.project_title), options: c.options.map((o) => ({ n: o.n, label: ownerLine(o.label) })), placeholder: w.sendBackPlaceholder, send: w.sendBackSave };
+}
+
 // ---- Pedir: pins on a screenshot
 
 export const PINS_MAX = 6;
@@ -339,6 +349,3 @@ export function requestWithPins(text: string, pins: Pin[], max: number, language
   const room = Math.max(0, max - block.length - 2);
   return `${text.trim().slice(0, room)}\n\n${block}`;
 }
-
-// The guard's words for a test that wants them (the language test checks every module's keys).
-export const PANTALLA_LIB_WORDS = defineWords({ es: { none: "" }, en: { none: "" } });

@@ -110,7 +110,11 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Inicio | The home screen: every project at a glance, what waits on the owner, what the Mac is running. |
 | Compañía | The company screen: Corriente, Te toca, Asistente, Brief and Pedir in its header, and each project's tabs. |
 | Corriente | Compañía's first view: every project's work as a stream, by stage. Older text calls it La corriente. |
-| Te toca | What waits on the owner: questions, proposals and steps only he can take. |
+| Te toca | What waits on the owner: questions, proposals and steps only he can take. With the new screen on, it is also his home, in three kinds of card. See docs/screen.md. |
+| Parar todo | The new screen's one button that stops every run, queued step, night mission and container, pauses the company and lists what it stopped. |
+| Antes de empezar | Te toca's card before work starts: at most three behaviours, each decided on its own, with «Qué va a pasar» and the sketches. |
+| Listo para ver | Te toca's card for a finished change: its proof clip, Aceptar and Pedir cambios. |
+| Siempre me pregunta | Te toca's card for what always waits on him: payments, deleting data, sign-in and releases (Publicar, Deshacer, Borrar), and «Pensarlo mejor»'s questions. |
 | Piso (floor) | One project's level in the company view. |
 | Lane | One row of the board per open initiative, always with the same five columns. |
 | Sueltos | The lane for tickets that belong to no initiative. |

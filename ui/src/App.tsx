@@ -20,6 +20,8 @@ import { ProjectPage } from "@/pages/project";
 import { TokensPage } from "@/pages/tokens";
 import { CeoPage, CorrienteRedirect } from "@/pages/ceo";
 import { CalidadPage } from "@/pages/calidad";
+import { PedirPage, ProductoPage, TeTocaPage } from "@/pages/pantalla";
+import { useScreenSetting } from "@/components/pantalla/setting";
 import { LEGACY_REDIRECTS } from "@/lib/compania";
 import { oldProjectHref } from "@/lib/corriente";
 
@@ -63,6 +65,20 @@ function RequireSession({ children }: { children: React.ReactNode }) {
 }
 
 // PLA-113: /p/<slug> opens La corriente unless Ajustes asked for the old page (?pagina). PLA-135: it was Archivo.
+// PLA-I3-17: the screen setting picks the home. Off (the default) it is HomePage exactly as before; on, Te toca.
+function Home() {
+  const screen = useScreenSetting();
+  if (screen === null) return null;
+  return screen === "nueva" ? <TeTocaPage /> : <HomePage />;
+}
+
+// PLA-I3-17: Pedir and Producto exist only with the new screen on; with it off they go home, like any unknown path.
+function OnNewScreen({ children }: { children: React.ReactNode }) {
+  const screen = useScreenSetting();
+  if (screen === null) return null;
+  return screen === "nueva" ? <>{children}</> : <Navigate to="/" replace />;
+}
+
 function ProjectRoute() {
   const { slug = "" } = useParams();
   const location = useLocation();
@@ -80,7 +96,10 @@ export function App() {
       <Route path="/primer-arranque" element={<PrimerArranquePage />} />
       <Route path="/primer-arranque/falta" element={<PrimerArranqueFaltaPage />} />
       <Route element={<RequireSession><AppShell /></RequireSession>}>
-        <Route index element={<HomePage />} />
+        <Route index element={<Home />} />
+        <Route path="/pedir" element={<OnNewScreen><PedirPage /></OnNewScreen>} />
+        <Route path="/producto" element={<OnNewScreen><ProductoPage /></OnNewScreen>} />
+        <Route path="/te-toca" element={<Navigate to="/" replace />} />
         <Route path="/p/:slug" element={<ProjectRoute />} />
         <Route path="/inbox" element={<InboxPage />} />
         <Route path="/machine" element={<MachinePage />} />
