@@ -14,7 +14,7 @@ links.
 | 4, 5 | The loop and fencing ([loop.md](loop.md)) | `PLANIA_LOOP` (default on) |
 | 6, 7 | El motor and sealed runs ([sealed-runs.md](sealed-runs.md)) | `PLANIA_MOTOR_DIR`, `settings.sealed` |
 | 8, 9, 10 | El mundo, walks, proof clips ([world.md](world.md)) | `settings.world` |
-| 11 | **Not built**: twins of outside services | none |
+| 11 | **Dropped by the owner, not built**: twins of outside services | none |
 | 12 | The four functions ([functions.md](functions.md)) | `settings.crew` |
 | 13 | Tres borradores, «Qué va a pasar» ([sketches.md](sketches.md)) | none: a button |
 | 14 | El turno de noche ([night-shift.md](night-shift.md)) | `settings.night` |
@@ -271,7 +271,7 @@ into a checkout of `main` as it is (with `scripts/baseline.ts`) to take `main`'s
 
 ## Not done
 
-- Step 11, twins of outside services: the owner has not named the first service.
+- Step 11, twins of outside services: dropped by the owner on 2026-12-03 (no twin for payments or for email sending).
 - The owner's real Plania 1 numbers (above).
 - `test/canary.test.ts` was not rerun after the loop replaced the wake table.
 - No page of the new screen or of Producto has been looked at in a browser; El motor's Windows code path has never
