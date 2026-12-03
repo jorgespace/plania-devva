@@ -95,8 +95,10 @@ async function firstOk(git: GitFn, cwd: string, tries: string[][]): Promise<stri
   return null;
 }
 
-// The delivery's work as it is: its diff from the commit it started from. Read only (fetch, rev-parse, merge-base, diff).
-export async function deliveryDiff(git: GitFn, repo: string, branch: string, start: string): Promise<{ ref: string; base: string; diff: string } | null> {
+// A change's two versions: ref, the head of its branch (origin's when fetched), and base, the commit it branched from
+// (the merge base with the start branch). Read only (fetch, rev-parse, merge-base). PLA-I3-8: the world's "old" and
+// "new" versions are these two commits.
+export async function changeRefs(git: GitFn, repo: string, branch: string, start: string): Promise<{ ref: string; base: string } | null> {
   await git(["fetch", "origin", start, branch], repo).catch(() => null);
   const ref = await firstOk(git, repo, [
     ["rev-parse", "--verify", "--quiet", `origin/${branch}^{commit}`],
@@ -107,7 +109,14 @@ export async function deliveryDiff(git: GitFn, repo: string, branch: string, sta
     ["merge-base", `origin/${start}`, ref],
     ["merge-base", start, ref],
   ]);
-  if (!base) return null;
+  return base ? { ref, base } : null;
+}
+
+// The delivery's work as it is: its diff from the commit it started from. Read only (fetch, rev-parse, merge-base, diff).
+export async function deliveryDiff(git: GitFn, repo: string, branch: string, start: string): Promise<{ ref: string; base: string; diff: string } | null> {
+  const refs = await changeRefs(git, repo, branch, start);
+  if (!refs) return null;
+  const { ref, base } = refs;
   const stat = await git(["diff", "--stat", base, ref], repo).catch(() => null);
   const full = await git(["diff", base, ref], repo).catch(() => null);
   const diff = [stat?.code === 0 ? stat.stdout.trim() : "", full?.code === 0 ? full.stdout.trim() : ""].filter(Boolean).join("\n\n");

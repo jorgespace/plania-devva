@@ -25,6 +25,7 @@ import { assertChecksClosed, replaceChecks, tickDerived, type CheckInput } from 
 import { hasDoc } from "./docs.js";
 import { liveTaskFootprint } from "./footprint-read.js";
 import { assertReviewEvidence } from "./evidence.js";
+import { assertScenarioProof } from "../world/records.js";
 import { syncOwnerLines, withdrawParsedBlocker, writtenByRun, type ParsedField } from "./owner-lines.js";
 import { readOldSpellings } from "../owner.js";
 import { resolveInitiativeGoal } from "./goals.js";
@@ -551,6 +552,8 @@ export async function setTaskInTx(tx: Q, emit: Emit, p: Project, raw: SetTaskInp
     });
     if (input.status === "In review" && t.kind === "ticket" && t.status !== "In review" && !ctx.human && !ctx.system) {
       await assertReviewEvidence(tx, t, hasDoc);
+      // PLA-I3-8: with the world on, each approved behaviour needs a proven hidden scenario (src/world/records.ts).
+      await assertScenarioProof(tx, p, t);
     }
     // The pollers move on what GitHub and the deploys say (reality wins); the audit flags open checks.
     if ((GATED_STATUSES as readonly string[]).includes(input.status) && input.status !== t.status && !ctx.system) await assertChecksClosed(tx, t);

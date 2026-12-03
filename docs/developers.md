@@ -106,6 +106,28 @@ into WSL2; [ADR 0011](adr/0011-sealed-runs-are-containers-the-motor-starts.md) t
 uses a fake motor, and one real container from the local `rust:1-slim-bookworm` image (skipped when Docker or that
 image is absent; never pulled). `PLANIA_MOTOR_TEST_PREFIX` names the container `pnpm motor:test` makes.
 
+### El mundo (PLA-I3-8)
+
+`settings.world` (owner-only, off by default) gives each change a preview, a data copy of invented people, and hidden
+scenarios that a verifier writes from the owner's approved behaviours before any worker starts.
+[world.md](world.md) covers the records, who may write what, the proof gate, the template format and how hiding is
+enforced. `test/world.test.ts` uses a fake git and shell, plus one real data copy on the local Postgres (skipped when
+none answers).
+
+### Video de prueba (PLA-I3-10)
+
+With the world on, the verifier records a clip under 30 seconds per behaviour (`record_clip`), shown on the delivery
+card: paired PNG frames (old | new) with timings, stored in the capture folder, because no video encoder is on the
+machine. [world.md](world.md) "Video de prueba" covers the format, who may record it, and how it is checked.
+`test/world-clip.test.ts` builds frames from bytes (no browser); `test/video-prueba-ui.test.ts` covers the card's block.
+### Tu uso es la ley: walks (PLA-I3-9)
+
+With the world on, the owner walks through a change's preview opened through Plania: a loopback proxy per walk
+(`src/world/walk-proxy.ts`) injects the recorder (`src/world/recorder.ts`) and stores what he does as intent steps.
+«Así está bien» makes the walk the behaviour's scenario; a verifier replays and repairs it. [world.md](world.md)
+"Walks" covers the records, the secret-field rules, «sin revisar» and repairs. `test/walks.test.ts` runs the
+recorder's own script in `node:vm` with fake elements and a fake preview on a loopback port; no browser.
+
 ### The loop (PLA-I3-4, PLA-I3-5)
 
 `src/runner/loop/` works out the runs that should exist from the plan's state and queues the ones no run meets

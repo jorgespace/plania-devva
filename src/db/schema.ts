@@ -848,6 +848,9 @@ export type ProjectSettings = {
   // PLA-I3-7 (Corridas selladas): runs in a container through El motor: {runs off|verifiers|all, image,
   // scenarios_volume, network} (src/runner/sealed.ts). Unset: off, every run as before; no stored row needs it.
   sealed?: import("../runner/sealed.js").SealedSettings;
+  // PLA-I3-8 (El mundo): a preview and a data copy per change, behaviours and hidden scenarios: {on, real_data, people,
+  // seed, template} (src/world/settings.ts). Unset: off, every ticket flows as before; no stored row needs it.
+  world?: import("../world/settings.js").WorldSettings;
 };
 
 // 2.13: mode "command" (default) shows the command the owner runs; "merge" lets him ship from the screen
@@ -2315,3 +2318,230 @@ export const maquinaCopias = pgTable(
   (t) => [index("maquina_copias_project_idx").on(t.projectId, t.deletedAt)],
 );
 export type MaquinaCopia = typeof maquinaCopias.$inferSelect;
+
+// PLA-I3-8 (El mundo): behaviours, hidden scenarios and their results, each hanging from the ticket it belongs to
+// (src/world/records.ts, docs/world.md). A store written before PLA-I3-8 has none of these rows and needs none: a
+// project without settings.world.on, and a ticket without approved behaviours, flows as before.
+//
+// A behaviour is the owner's own words for what the change must do («Cuando yo… veo…»). Only the owner's screen
+// approves one; an agent may record the owner's words (proposed) and never approve them.
+export const BEHAVIOUR_STATES = ["proposed", "approved", "retired"] as const;
+export type BehaviourState = (typeof BEHAVIOUR_STATES)[number];
+export const behaviours = pgTable(
+  "behaviours",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    state: text("state").$type<BehaviourState>().notNull().default("proposed"),
+    // Who wrote it down: the screen, or the agent that recorded the owner's words.
+    recordedBy: jsonb("recorded_by").$type<Actor>().notNull(),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("behaviours_task_idx").on(t.taskId, t.state)],
+);
+export type BehaviourRow = typeof behaviours.$inferSelect;
+
+// A hidden scenario: written by a verifier run from one approved behaviour, before any worker starts. steps (the
+// intent, in plain lines) and check (one fixed command that exits 0 when the behaviour holds) are hidden: they leave the
+// server only to a verifier run and the owner's screen. Never changed once written: a better scenario is a new one.
+export const scenarios = pgTable(
+  "scenarios",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    behaviourId: uuid("behaviour_id")
+      .notNull()
+      .references(() => behaviours.id, { onDelete: "cascade" }),
+    steps: jsonb("steps").$type<string[]>().notNull().default([]),
+    check: text("check").notNull(),
+    // The verifier run that wrote it.
+    runId: uuid("run_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("scenarios_task_idx").on(t.taskId), index("scenarios_behaviour_idx").on(t.behaviourId)],
+);
+export type ScenarioRow = typeof scenarios.$inferSelect;
+
+// One run of a scenario's check against one version of the change: old (the commit the change branched from) or new
+// (the head of the ticket's branch). Written only by a verifier run, with the scenario.passed / scenario.failed domain
+// event in the same write. note is the verifier's short output; hidden like the steps.
+export const SCENARIO_VERSIONS = ["old", "new"] as const;
+export type ScenarioVersion = (typeof SCENARIO_VERSIONS)[number];
+export const scenarioResults = pgTable(
+  "scenario_results",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    scenarioId: uuid("scenario_id")
+      .notNull()
+      .references(() => scenarios.id, { onDelete: "cascade" }),
+    version: text("version").$type<ScenarioVersion>().notNull(),
+    commit: text("commit").notNull(),
+    passed: boolean("passed").notNull(),
+    note: text("note"),
+    runId: uuid("run_id"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("scenario_results_scenario_idx").on(t.scenarioId, t.at)],
+);
+export type ScenarioResultRow = typeof scenarioResults.$inferSelect;
+
+// PLA-I3-9 (Tu uso es la ley): the owner's walk through a change's preview, recorded by the script Plania injects when
+// it serves the preview (src/world/walk-proxy.ts, src/world/recorder.ts, docs/world.md "Walks"). A walk is intent, not
+// coordinates: each step names what was acted on by role and visible name («pulsa el botón "Guardar"»). The raw event
+// trail is never stored: each posted event is cleaned into a step on arrival, and a password, one-time code or card
+// field keeps only that it was filled. «Así está bien» (the owner's screen only) makes the walk the scenario of its
+// behaviour; the scenarios it replaces stay, listed in supersedes. A store written before PLA-I3-9 has none of these
+// rows and needs none.
+export type WalkStepData = { action: string; role?: string; name?: string; text?: string; secret?: true; path?: string };
+export const WALK_STATES = ["recording", "saved", "discarded"] as const;
+export type WalkState = (typeof WALK_STATES)[number];
+export const WALK_REVIEWS = ["ok", "needs_review"] as const;
+export type WalkReview = (typeof WALK_REVIEWS)[number];
+export const walks = pgTable(
+  "walks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    behaviourId: uuid("behaviour_id")
+      .notNull()
+      .references(() => behaviours.id, { onDelete: "cascade" }),
+    state: text("state").$type<WalkState>().notNull().default("recording"),
+    steps: jsonb("steps").$type<WalkStepData[]>().notNull().default([]),
+    // How many posted events were dropped or had a value stripped (a secret field's, or past the step limit).
+    stripped: integer("stripped").notNull().default(0),
+    // The scenario «Así está bien» made from it, and the ones it replaced (kept, marked superseded on read).
+    scenarioId: uuid("scenario_id"),
+    supersedes: jsonb("supersedes").$type<string[]>().notNull().default([]),
+    // needs_review («sin revisar»): a verifier's replay on the new version could not find a step's target. Not passing,
+    // not proof, until a verifier repairs the step or replays every step again.
+    review: text("review").$type<WalkReview>().notNull().default("ok"),
+    reviewStep: integer("review_step"),
+    // When the steps last changed (saved, or repaired): only results recorded since count for its proof.
+    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
+    recordedBy: jsonb("recorded_by").$type<Actor>().notNull(),
+    savedAt: timestamp("saved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("walks_task_idx").on(t.taskId), index("walks_scenario_idx").on(t.scenarioId)],
+);
+export type WalkRow = typeof walks.$inferSelect;
+
+// One replay of a saved walk by a verifier run, on the change's old or new version. outcome passed / failed also
+// writes the scenario's result (scenario_results); target_not_found on the new version marks the walk «sin revisar»
+// instead (not a failure of the behaviour); on the old version it is the behaviour missing there, a failed result.
+export const WALK_OUTCOMES = ["passed", "failed", "target_not_found"] as const;
+export type WalkOutcome = (typeof WALK_OUTCOMES)[number];
+export const walkReplays = pgTable(
+  "walk_replays",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    walkId: uuid("walk_id")
+      .notNull()
+      .references(() => walks.id, { onDelete: "cascade" }),
+    version: text("version").$type<ScenarioVersion>().notNull(),
+    commit: text("commit").notNull(),
+    outcome: text("outcome").$type<WalkOutcome>().notNull(),
+    step: integer("step"),
+    note: text("note"),
+    runId: uuid("run_id"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("walk_replays_walk_idx").on(t.walkId, t.at)],
+);
+export type WalkReplayRow = typeof walkReplays.$inferSelect;
+
+// A verifier's repair of one step of a saved walk: the step before and after, who and when. Never deleted; shown on
+// the owner's screen data. A repair never changes the behaviour's words.
+export const walkRepairs = pgTable(
+  "walk_repairs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    walkId: uuid("walk_id")
+      .notNull()
+      .references(() => walks.id, { onDelete: "cascade" }),
+    step: integer("step").notNull(),
+    before: jsonb("before").$type<WalkStepData>().notNull(),
+    after: jsonb("after").$type<WalkStepData>().notNull(),
+    note: text("note"),
+    runId: uuid("run_id"),
+    actor: jsonb("actor").$type<Actor>().notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("walk_repairs_walk_idx").on(t.walkId, t.at)],
+);
+export type WalkRepairRow = typeof walkRepairs.$inferSelect;
+
+// PLA-I3-10 (Video de prueba): a short clip per behaviour, recorded by a verifier run (never the run that built the
+// change): the old version failing on the left, the new one passing on the right (src/world/clips.ts, docs/world.md).
+// No video encoder is on the machine, so a clip is an ordered set of paired frames with timings: frames[] is the
+// manifest, each frame's two PNGs live in the capture store (src/captures/clip.ts). It cites the two results it shows,
+// one failing on old and one passing on new, of the same scenario. A store without these rows needs none.
+export type ClipSide = { file: string; width: number | null; height: number | null; bytes: number };
+export type ClipFrameRow = { ms: number; old: ClipSide; new: ClipSide };
+export const scenarioClips = pgTable(
+  "scenario_clips",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => tasks.id, { onDelete: "cascade" }),
+    behaviourId: uuid("behaviour_id")
+      .notNull()
+      .references(() => behaviours.id, { onDelete: "cascade" }),
+    scenarioId: uuid("scenario_id")
+      .notNull()
+      .references(() => scenarios.id, { onDelete: "cascade" }),
+    oldResultId: uuid("old_result_id")
+      .notNull()
+      .references(() => scenarioResults.id, { onDelete: "cascade" }),
+    newResultId: uuid("new_result_id")
+      .notNull()
+      .references(() => scenarioResults.id, { onDelete: "cascade" }),
+    // The verifier run that recorded it.
+    runId: uuid("run_id").notNull(),
+    durationMs: integer("duration_ms").notNull(),
+    frames: jsonb("frames").$type<ClipFrameRow[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("scenario_clips_task_idx").on(t.taskId, t.behaviourId)],
+);
+export type ScenarioClip = typeof scenarioClips.$inferSelect;

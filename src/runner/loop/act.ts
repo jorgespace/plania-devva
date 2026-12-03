@@ -90,6 +90,8 @@ function reasonOf(want: Want, state: LoopState): string {
       return "project resumed";
     case "owner-message":
       return "message from the owner";
+    case "scenarios-first":
+      return "hidden scenarios first";
   }
 }
 
@@ -187,6 +189,9 @@ export async function loopPass(db: Db, now: Date, opts: { env?: NodeJS.ProcessEn
     const changes = new Map<string, PlaniaEvent>();
     for (const want of missing.slice(0, MAX_PER_PASS)) {
       if (crashedOut(state, want)) continue;
+      // PLA-I3-8: the verifier's run for hidden scenarios is queued by admission (src/world/admission.ts, trigger qa,
+      // once per approval); the loop leaves that rule to it.
+      if (want.rule === "scenarios-first") continue;
       const q = await queueWant(db, state, want, now, opts.source ?? "admission");
       if (!q) continue;
       queued.push(q);

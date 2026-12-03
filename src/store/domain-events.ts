@@ -25,7 +25,8 @@ export const DOMAIN_EVENT_TYPES = [
   "run.started",
   // A run that existed ended (ok, fail, skipped, stopped). payload {status, started, stop_reason}.
   "run.ended",
-  // A hidden scenario passed or failed against a change. No writer yet.
+  // A hidden scenario passed or failed against a change. payload {scenario_id, behaviour_id, version, commit}: ids only,
+  // never a step (PLA-I3-8, recordScenarioResult in src/world/records.ts).
   "scenario.passed",
   "scenario.failed",
   // A ticket moved to In review: its work was delivered. payload {from, pr_url, branch}.

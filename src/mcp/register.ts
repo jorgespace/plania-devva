@@ -71,6 +71,9 @@ import { registerMarksTools } from "./marks.js";
 import { registerProposalTools } from "./proposals.js";
 import { registerStageTools } from "./stage-docs.js";
 import { finish, start } from "./agent-surface.js";
+import { registerWorldTools } from "./world.js";
+import { registerClipTools } from "./clip.js";
+import { registerWalkTools } from "./walks.js";
 import { muestraSchema } from "../captures/muestra.js";
 import { afterFinish, warmOn } from "../captures/entrega.js";
 import { projectReleases } from "./releases.js";
@@ -1314,6 +1317,12 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
   registerProposalTools(server, { db, identity, writeCtx, actor, request_id, run, write });
   // AUDIT-8: deliver_stage, an idea stage as data with content checks (src/mcp/stage-docs.ts).
   registerStageTools(server, { db, identity, writeCtx, actor, request_id, run, write });
+  // PLA-I3-8: El mundo, behaviours and hidden scenarios (src/mcp/world.ts).
+  registerWorldTools(server, { db, identity, writeCtx, actor, request_id, run, readOnly, write });
+  // PLA-I3-10: Video de prueba, the verifier's clip per behaviour (src/mcp/clip.ts).
+  registerClipTools(server, { db, identity, writeCtx, actor, request_id, run, write });
+  // PLA-I3-9: the verifier's tools for the owner's walks (src/mcp/walks.ts).
+  registerWalkTools(server, { db, identity, writeCtx, actor, request_id, run, write });
 
   return server;
 }

@@ -176,6 +176,8 @@ export const api = {
   probador: (slug: string, key: string) => request<ProbadorRead>("GET", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}`),
   // PLA-127: the images a delivery changes, before and after.
   probadorImagenes: (slug: string, key: string) => request<{ files: { path: string; estado: "nueva" | "cambio" | "borrada" }[] }>("GET", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}/imagenes`),
+  // PLA-I3-10: the verifier's clips of a delivery (Video de prueba).
+  worldClips: (slug: string, key: string) => request<import("./video-prueba").ClipsRead>("GET", `/projects/${encodeURIComponent(slug)}/world/${encodeURIComponent(key)}/clips`),
   probadorTomar: (slug: string, key: string) => request<{ ok: true }>("POST", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}/tomar`, {}),
   preguntar: (slug: string, key: string, text: string) => request<{ id: string; wake: string }>("POST", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}/preguntar`, { text }),
   vivo: (slug: string) => request<{ vivo: VivoRead }>("POST", `/projects/${encodeURIComponent(slug)}/entrega/vivo`, {}),

@@ -3225,3 +3225,12 @@ select.cor-mando-input { min-width: 0; flex: 1 1 auto; }
   .cor-paso:hover i:not([class]), .cor-paso.on i:not([class]) { background: rgba(255, 255, 255, 0.2); }
   .cor-lado-sg:not(.open):hover i { height: 8px; }
 }
+
+/* PLA-I3-10: Video de prueba, old (left) beside new (right). */
+.cor-clip { margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.cor-clip [data-side] { display: flex; flex-direction: column; gap: 4px; }
+.cor-clip img { width: 100%; border-radius: 6px; background: #1c1c22; }
+.cor-clip-side { font-size: 11px; }
+.cor-clip-side.bad { color: var(--cor-red, #e5484d); }
+.cor-clip-side.ok { color: var(--cor-green, #30a46c); }
+.cor-clip figcaption { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }

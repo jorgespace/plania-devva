@@ -29,6 +29,8 @@ export const A_LA_VEZ = defineWords({
     heldRest: (who: string) => `${who} descansa entre corridas`,
     heldLock: "Espera a que termine el trabajo en la misma rama o ticket",
     heldSeatPaused: (who: string) => `${who} está en pausa: lo reanudas desde su ficha en Equipo`,
+    // PLA-I3-8: a worker waits for the hidden tests of what the owner approved.
+    heldScenarios: "Espera a que QA escriba las pruebas ocultas de lo que aprobaste",
     heldAreas: "Espera: otro trabajo toca los mismos archivos",
     heldAreasFiles: (other: string, files: string) => `Espera a ${other}: cambia ${files}`,
     heldAreasWith: (other: string) => `Espera a ${other}: toca los mismos archivos`,
@@ -65,6 +67,7 @@ export const A_LA_VEZ = defineWords({
     heldRest: (who: string) => `${who} rests between runs`,
     heldLock: "Waits for the work on the same branch or ticket to end",
     heldSeatPaused: (who: string) => `${who} is paused: resume it from its panel in Equipo`,
+    heldScenarios: "Waits for QA to write the hidden tests of what you approved",
     heldAreas: "Waits: other work touches the same files",
     heldAreasFiles: (other: string, files: string) => `Waits for ${other}: it changes ${files}`,
     heldAreasWith: (other: string) => `Waits for ${other}: it touches the same files`,
@@ -77,7 +80,7 @@ export const A_LA_VEZ = defineWords({
     machineShortDisk: (holds: number, freeGb: number, floorGb: number) => `This machine holds ${holds} at once now: it has ${freeGb} GB of disk left and always keeps ${floorGb} GB free.`,
   },
 });
-export type RunnerHeld = "project_cap" | "agent_cap" | "ceiling" | "machine" | "start_rate" | "plan" | "rest" | "lock" | "areas" | "seat_paused";
+export type RunnerHeld = "project_cap" | "agent_cap" | "ceiling" | "machine" | "start_rate" | "plan" | "rest" | "lock" | "areas" | "seat_paused" | "scenarios";
 export type RunnerLive = { run_id: string; ticket: string | null; title: string | null; kind: "ticket" | "idea" | "pregunta" | "general"; since: string | null; model: string | null; effort: string | null };
 export type RunnerQueued = {
   run_id: string;
@@ -256,6 +259,8 @@ export function heldText(code: RunnerHeld | null, d: Record<string, unknown> | n
       return w.heldLock;
     case "seat_paused":
       return w.heldSeatPaused(who);
+    case "scenarios":
+      return w.heldScenarios;
     case "areas": {
       // PLA-58: which ticket, and which files («Espera a MIA-I7-2: cambia src/components/ui/native-select.tsx»).
       const other = typeof d?.with === "string" ? d.with : null;

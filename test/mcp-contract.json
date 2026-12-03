@@ -196,6 +196,16 @@
       "workspace.machine": "optional",
       "workspace.worktree_path": "optional"
     },
+    "close_world": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "key": "required",
+      "project": "required",
+      "request_id": "optional"
+    },
     "comment": {
       "actor": "required",
       "actor.agent": "optional",
@@ -421,6 +431,10 @@
       "ttl_minutes": "optional"
     },
     "list_agents": {},
+    "list_behaviours": {
+      "key": "required",
+      "project": "required"
+    },
     "list_events": {
       "key": "optional",
       "limit": "optional",
@@ -466,6 +480,16 @@
       "request_id": "optional",
       "title": "required"
     },
+    "open_world": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "key": "required",
+      "project": "required",
+      "request_id": "optional"
+    },
     "propose": {
       "actor": "required",
       "actor.agent": "optional",
@@ -509,6 +533,17 @@
       "title": "required",
       "understood": "optional"
     },
+    "propose_behaviour": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "key": "required",
+      "project": "required",
+      "request_id": "optional",
+      "text": "required"
+    },
     "propose_seat": {
       "actor": "required",
       "actor.agent": "optional",
@@ -519,6 +554,23 @@
       "reason": "required",
       "request_id": "optional",
       "role": "required"
+    },
+    "record_clip": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "behaviour_id": "required",
+      "frames": "required",
+      "frames[].ms": "required",
+      "frames[].new": "required",
+      "frames[].old": "required",
+      "key": "required",
+      "new_result_id": "required",
+      "old_result_id": "required",
+      "project": "required",
+      "request_id": "optional"
     },
     "record_routine_run": {
       "actor": "required",
@@ -534,6 +586,35 @@
       "status": "required",
       "summary": "optional",
       "task_key": "optional"
+    },
+    "record_scenario_result": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "commit": "required",
+      "note": "optional",
+      "passed": "required",
+      "project": "required",
+      "request_id": "optional",
+      "scenario_id": "required",
+      "version": "required"
+    },
+    "record_walk_replay": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "commit": "required",
+      "note": "optional",
+      "outcome": "required",
+      "project": "required",
+      "request_id": "optional",
+      "scenario_id": "required",
+      "step": "optional",
+      "version": "required"
     },
     "register_footprint": {
       "actor": "required",
@@ -570,6 +651,25 @@
       "name": "required",
       "project": "required",
       "request_id": "optional"
+    },
+    "repair_walk_step": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "after": "required",
+      "after.action": "required",
+      "after.name": "optional",
+      "after.path": "optional",
+      "after.role": "optional",
+      "after.secret": "optional",
+      "after.text": "optional",
+      "note": "optional",
+      "project": "required",
+      "request_id": "optional",
+      "scenario_id": "required",
+      "step": "required"
     },
     "report_tokens": {
       "actor": "required",
@@ -853,6 +953,19 @@
       "dry_run": "optional",
       "request_id": "optional",
       "task_key": "optional"
+    },
+    "write_scenario": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "behaviour_id": "required",
+      "check": "required",
+      "key": "required",
+      "project": "required",
+      "request_id": "optional",
+      "steps": "required"
     }
   },
   "errors": [
@@ -862,6 +975,8 @@
     "ALREADY_ANSWERED",
     "ALREADY_SUPERSEDED",
     "BATCH_FAILED",
+    "BEHAVIOUR_NOT_APPROVED",
+    "BEHAVIOUR_NOT_FOUND",
     "BLOCKED_REQUIRES_NOTE",
     "BLOCKER_NOT_FOUND",
     "BLOCKER_NOT_WITHDRAWABLE",
@@ -884,6 +999,8 @@
     "CHECK_NOT_FOUND",
     "CLAIM_FENCED",
     "CLAIM_HELD",
+    "CLIP_INVALID",
+    "CLIP_NOT_PROOF",
     "CONNECTION_EXISTS",
     "CONNECTION_INVALID",
     "CONNECTION_NEEDS_LOGIN",
@@ -1019,6 +1136,9 @@
     "RESERVED_ACTOR",
     "RESOURCE_HELD",
     "RESULT_NOT_FOUND",
+    "SCENARIO_NOT_FOUND",
+    "SCENARIO_NOT_PROOF",
+    "SCENARIO_WRONG_VERSION",
     "SEARCH_UNAVAILABLE",
     "SEAT_PROPOSAL_NOT_PO",
     "SEAT_REQUIRED",
@@ -1047,8 +1167,15 @@
     "TOO_LARGE",
     "TRIAL_NO_DELIVERY",
     "UNKNOWN_BRANCH",
+    "VERIFIER_ONLY",
     "VERIFY_FAILED",
     "VERSION_REQUIRED",
-    "WAIVE_VISUAL_FORBIDDEN"
+    "WAIVE_VISUAL_FORBIDDEN",
+    "WALK_CLOSED",
+    "WALK_EMPTY",
+    "WALK_NOT_FOUND",
+    "WALK_STEP_INVALID",
+    "WORLD_OFF",
+    "WORLD_UNAVAILABLE"
   ]
 }
