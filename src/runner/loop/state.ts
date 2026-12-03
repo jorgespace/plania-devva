@@ -1,10 +1,10 @@
 // PLA-I3-4: the loop's snapshot of the plan, read from the store. Read-only: it writes nothing, so it may run beside
-// admission and the wake table without changing what they see. Each field says which rule of src/runner/events.ts
-// read the same fact (docs/loop.md has the full map).
+// admission without changing what it sees. Each field says which rule of the old wake table (src/runner/events.ts until
+// PLA-I3-5) read the same fact (docs/loop.md has the full map).
 import type { Actor } from "../../db/schema.js";
 import type { Q } from "../../mcp/tx.js";
 import { DISMISSED_ANSWER } from "../../mcp/questions.js";
-import { ST } from "../../state/status.js";
+import { SETTLED, ST, isIn } from "../../state/status.js";
 import { workableRule } from "../../state/workable.js";
 import { readerOf } from "../../store/port.js";
 import { gt } from "../../store/types.js";
@@ -28,7 +28,7 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
   const agents: LAgent[] = [];
   for (const a of agentRows) {
     const role = roleOf(a);
-    if (role) agents.push({ id: a.id, slug: a.slug, role, projectId: a.projectId ?? null, paused: !!a.pausedAt });
+    if (role) agents.push({ id: a.id, slug: a.slug, role, projectId: a.projectId ?? null, paused: !!a.pausedAt, capabilities: a.capabilities ?? [] });
   }
   const runnerIds = new Set(agents.map((a) => a.id));
 
@@ -93,10 +93,23 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
     if (t.status === ST.ready) {
       // When its last blocker moved (landed, for an unblocked ticket): the landing that freed it (PLA-15).
       const blockerIds = (await r.find("taskBlockers", { taskId: t.id })).map((b) => b.blockerId);
-      for (const b of blockerIds.length ? await r.find("tasks", { id: blockerIds }) : []) unblockedAt = Math.max(unblockedAt ?? 0, (b.statusChangedAt ?? b.createdAt).getTime());
-      // PLA-188: the newest move is to Ready, by a runner run: that run's agent handed it back.
-      const move = await newest(t.id, "task.status");
-      if (move && move.payload.to === ST.ready) handedBackBy = runOfSession(move.actor.session_id)?.agentId ?? null;
+      // PLA-I3-5: the moment each blocker began to hold (its oldest move in the newest run of holding statuses), so a
+      // landed blocker moving on (Merged, Released, Done) does not make the ticket wanted again.
+      for (const b of blockerIds.length ? await r.find("tasks", { id: blockerIds }) : []) {
+        let heldSince = (b.statusChangedAt ?? b.createdAt).getTime();
+        for (const e of await r.find("events", { taskId: b.id, type: "task.status" }, { orderBy: [{ column: "id", desc: true }] })) {
+          if (!isIn(SETTLED, e.payload.to as string)) break;
+          heldSince = e.createdAt.getTime();
+        }
+        unblockedAt = Math.max(unblockedAt ?? 0, heldSince);
+      }
+      // PLA-188: the newest change of hands is a move to Ready (a status move, or a release to Ready) by a runner run:
+      // that run's agent handed it back. PLA-I3-5: a claim or an expired lease after it is newer, so a lease that ran
+      // out (PLA-16) is not a hand-back.
+      // The release a status move writes beside it (reason "status") is part of that move, not a change of its own.
+      const moves = await r.find("events", { taskId: t.id, type: ["task.status", "claim.released", "claim.acquired", "claim.expired"] }, { orderBy: [{ column: "id", desc: true }], limit: 4 });
+      const move = moves.find((e) => !(e.type === "claim.released" && e.payload.reason === "status"));
+      if (move && (move.type === "task.status" || move.type === "claim.released") && move.payload.to === ST.ready) handedBackBy = runOfSession(move.actor.session_id)?.agentId ?? null;
     }
     // PLA-I3-8: the hidden scenarios come first (rule scenarios-first). Always false for a project without the world.
     const proj = projectRows.find((p) => p.id === t.projectId);
@@ -104,8 +117,10 @@ export async function loadLoopState(db: Q, now: Date): Promise<LoopState> {
     let heldByEndedRun: string | null = null;
     if (t.status === ST.inProgress) {
       // PLA-16, PLA-167: held by a runner run that is no longer live, or whose lease lapsed.
+      // PLA-I3-5: not a run that failed or was stopped holding it: src/runner/failed.ts owns those (one retry, then the
+      // owner; a stop by a limit is freed with a note and queued again when the limit opens).
       const run = runOfSession(t.owner?.session_id);
-      if (run && (!leaseLive || !["starting", "running"].includes(run.status))) heldByEndedRun = run.agentId;
+      if (run && !["fail", "stopped"].includes(run.status) && (!leaseLive || !["starting", "running"].includes(run.status))) heldByEndedRun = run.agentId;
     }
     let ciRedAt: number | null = null;
     let reviewAt: number | null = null;

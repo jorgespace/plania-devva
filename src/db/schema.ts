@@ -198,6 +198,10 @@ export const tasks = pgTable(
     claimedAt: timestamp("claimed_at", { withTimezone: true }),
     leaseUntil: timestamp("lease_until", { withTimezone: true }),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    // PLA-I3-5: the fencing counter, bumped by every claim that gives the ticket to a new session (claim.acquired
+    // records the value). writeTx refuses a write by a session whose lease was lost and taken over (CLAIM_FENCED).
+    // A row stored before it reads as 0.
+    fence: integer("fence").notNull().default(0),
     workspace: jsonb("workspace").$type<Workspace>(),
     // v2.1: when the status last moved (the inbox shows how long something has waited).
     statusChangedAt: timestamp("status_changed_at", { withTimezone: true }),

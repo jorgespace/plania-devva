@@ -110,7 +110,7 @@ image is absent; never pulled). `PLANIA_MOTOR_TEST_PREFIX` names the container `
 
 `settings.world` (owner-only, off by default) gives each change a preview, a data copy of invented people, and hidden
 scenarios that a verifier writes from the owner's approved behaviours before any worker starts.
-[world.md](world.md) covers the records, who may write what, the proof gate, the template format and how hiding is
+[world.md](world.md) covers the records, who may write what, the proof rule, the template format and how hiding is
 enforced. `test/world.test.ts` uses a fake git and shell, plus one real data copy on the local Postgres (skipped when
 none answers).
 
@@ -125,7 +125,7 @@ machine. [world.md](world.md) "Video de prueba" covers the format, who may recor
 `settings.asking` (owner-only, every kind «Siempre» by default) sets per kind of work how much reaches the owner.
 Under «Solo si falla», with the world on, Plania's heartbeat lands a proven delivery itself through Aceptar's own code
 path; no tool or agent route can. [asking.md](asking.md) covers the kinds, the levels, how they relate to the existing
-automatic accept, the offer, the proof gate, the sample and reel routes and the price of each check layer.
+automatic accept, the offer, the proof rule, the sample and reel routes and the price of each check layer.
 `test/asking.test.ts` and `test/asking-no-agent-lands.test.ts` fake gh, git and the random source.
 
 ### Tu uso es la ley: walks (PLA-I3-9)
@@ -136,11 +136,13 @@ With the world on, the owner walks through a change's preview opened through Pla
 "Walks" covers the records, the secret-field rules, «sin revisar» and repairs. `test/walks.test.ts` runs the
 recorder's own script in `node:vm` with fake elements and a fake preview on a loopback port; no browser.
 
-### The loop in shadow (PLA-I3-4)
+### The loop (PLA-I3-4, PLA-I3-5)
 
-`src/runner/loop/` works out the runs that should exist from the plan's state and compares them with what the wake
-table queued. `PLANIA_LOOP=shadow` records each difference as a `loop.diff` event and starts nothing; unset or `off`
-(the default) it does nothing. [loop.md](loop.md) maps every wake rule to the state condition that replaces it, and
+`src/runner/loop/` works out the runs that should exist from the plan's state and queues the ones no run meets
+(`act.ts`); the event-to-wake table is gone. `PLANIA_LOOP` is `on` by default (it queues when wakes are on);
+`shadow` records each difference as a `loop.diff` event and starts nothing; `off` does nothing. A test that wants a
+run woken writes the state and calls `loopPass` (or writes through `writeTx` with `PLANIA_EVENT_WAKES=1`, which nudges a
+pass); `test/loop-on.test.ts` covers every rule and fencing (`CLAIM_FENCED`). [loop.md](loop.md) maps every wake rule to the state condition that replaces it, and
 describes the invariants and the seeded simulation (`test/loop-sim.test.ts`).
 
 ## The baseline: measuring Plania 1

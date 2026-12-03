@@ -194,8 +194,13 @@ async function review(finish: string): Promise<string> {
   const from = rf.spawned.length;
   // Only the QA run starts here: a wake of Taller or the Asistente queued by an earlier step stays out.
   const qaSeat = (await store.get("agents", { slug: "qa-zz" }))!.id;
-  await store.fix((uow) => uow.delete("agentRuns", { status: "queued", agentId: ne(qaSeat) }));
-  await runner.drainQueue(db, new Date(), rf.deps as never);
+  // PLA-I3-5: ended, not deleted (a deleted run is a turn never had), and every other seat paused while admission runs:
+  // its loop pass would queue a returned ticket's Taller beside the QA run.
+  await store.fix(async (uow) => {
+    await uow.update("agentRuns", { status: "queued", agentId: ne(qaSeat) }, { status: "ok", endedAt: uow.now, summary: "settled by the test" });
+    await uow.update("agents", { id: ne(qaSeat) }, { pausedAt: uow.now });
+  });
+  await runner.drainQueue(db, new Date(), rf.deps as never).finally(() => store.fix((uow) => uow.update("agents", { id: ne(qaSeat) }, { pausedAt: null })));
   const s = rf.spawned[from];
   assert.ok(s, "the QA run started");
   const prompt = promptOf(s);

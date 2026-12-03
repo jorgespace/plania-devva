@@ -24,7 +24,7 @@ data, sign-in and releases always ask.
   the screen's data carries an offer; a send-back withdraws it. Only his switch on the screen changes a level.
 - **«Solo si falla» lands only with proof**, and only with the world on: El mundo's proof rule for every approved
   behaviour, a verifier's clip for each, nothing failing. The landing is Plania's server running Aceptar's own code
-  path as the system actor, from the heartbeat tick, re-checking the gate at the moment of landing. No MCP tool or agent
+  path as the system actor, from the heartbeat tick, checking it again at the moment of landing. No MCP tool or agent
   route reaches it; a test walks all of them.
 - **One in five such landings still reaches the owner by itself**, drawn by the server; the rest go to the day's reel.
 - **The price of each check layer** (build, scenarios, verify, redo) is read per accepted change from the runs the store

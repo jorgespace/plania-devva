@@ -7,7 +7,7 @@ import { classify, type ChangeFacts } from "../src/asking/kinds.js";
 import { ASK_LEVELS, FIXED_KINDS, OFFER_AFTER, SAMPLE_RATE, WORK_KINDS, effectiveLevel, nextLighter, parseAskingSettings, storedLevel } from "../src/asking/levels.js";
 import { offersFrom } from "../src/asking/offers.js";
 import { knownTokens, layerOf } from "../src/asking/price.js";
-import { GATE_HOLDS } from "../src/asking/gate.js";
+import { LANDING_HOLDS } from "../src/asking/landing-check.js";
 import { SCENARIOS_REASON } from "../src/world/admission.js";
 import * as ui from "../ui/src/lib/cuando-pregunta.js";
 
@@ -175,7 +175,7 @@ test("I3-15: the screen's words: kinds and levels in plain Spanish, the English 
     const w = ui.CUANDO_WORDS[lang];
     for (const k of WORK_KINDS) assert.ok(w.kinds[k], `${lang} ${k}`);
     for (const l of ASK_LEVELS) assert.ok(w.levels[l] && w.levelHelp[l], `${lang} ${l}`);
-    for (const h of GATE_HOLDS) assert.ok(ui.holdText(h, lang), `${lang} hold ${h}`);
+    for (const h of LANDING_HOLDS) assert.ok(ui.holdText(h, lang), `${lang} hold ${h}`);
   }
   assert.deepEqual(Object.values(ui.CUANDO_WORDS.es.levels), ["Siempre", "Al final", "Solo si falla"]);
   assert.equal(ui.holdText("nope", "es"), null);

@@ -93,6 +93,11 @@ test("I54-3 #1: the detail carries the owner's words, the trail (events, docs, q
 test("I54-3 #2: answering the PO's question in place clears «Te espera» and wakes the PO that asked", async () => {
   const key = await forma("Que el registro pida menos datos");
   await deleteRuns();
+  // PLA-I3-5: the PO's run that asked (session run-0000abcd), ended: the loop reads that the PO had its turn on the
+  // idea's stage, so only the answer wants it again.
+  const poId = (await store.get("agents", { slug: "po-micasa" }))!.id;
+  const micasaId = (await store.get("projects", { slug: "micasa" }))!.id;
+  await store.fix((uow) => uow.insert("agentRuns", { id: "0000abcd-0000-4000-8000-000000000054", agentId: poId, projectId: micasaId, taskKey: key, workKey: `task:${key}`, role: "product-owner", status: "ok", trigger: "event", startedAt: uow.now, endedAt: uow.now }));
   await questionsMod.ask(db, { project: "micasa", key, question: "¿Quitamos el segundo teléfono?", options: ["Quitarlo", "Opcional"] }, PO);
   let d = await detail(key);
   assert.equal(d.state, "espera");

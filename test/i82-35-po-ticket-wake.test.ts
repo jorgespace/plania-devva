@@ -63,19 +63,28 @@ test("PLA-I82-35 #1: a Ready, unowned code ticket a PO run creates queues a Tall
   assert.deepEqual(await queued(key), [taller.slug]);
   const wake = await raw.find("events", { taskKey: key, type: "wake.queued" });
   assert.equal(wake.length, 1);
-  assert.equal(wake[0]!.payload.from_event, "task.created");
+  // PLA-I3-5: the loop queued it (rule ready-taller), nudged by the write that created it.
+  assert.equal(wake[0]!.payload.from_event, "loop");
+  assert.equal(wake[0]!.payload.rule, "ready-taller");
 });
 
-test("PLA-I82-35 #2: the same ticket made by a person (not a PO run) still waits for its move", async () => {
+// PLA-I3-5: rewritten against the loop. The wake table woke Taller on creation only for a PO run's ticket; the loop's
+// ready-taller rule reads the state, which does not say who created it (docs/loop.md rule 15, the difference shadow
+// predicted): a person's unowned code ticket in Ready gets Taller too, instead of waiting for the watchdog.
+test("PLA-I82-35 #2: the same ticket made by a person (not a PO run) gets Taller as well (the loop reads the state)", async () => {
+  const taller = await agentOf("taller");
   const key = await ticket({ actor: { agent: "test", session_id: "i82-35" } }, "Ticket suelto de una persona", { work_type: "code" });
-  assert.deepEqual(await queued(key), []);
+  assert.deepEqual(await queued(key), [taller.slug]);
 });
 
-test("PLA-I82-35 #3: a PO run's unowned ops ticket, or one behind a blocker, does not wake Taller on creation", async () => {
+// PLA-I3-5: ops is Taller work for the loop (rule 1, as the old move-to-Ready rule had it); a ticket behind a blocker
+// still waits.
+test("PLA-I82-35 #3: a PO run's unowned ops ticket gets Taller; one behind a blocker does not", async () => {
   const po = await agentOf("product-owner");
+  const taller = await agentOf("taller");
   const ctx = await liveRun(po.id, "product-owner");
   const ops = await ticket(ctx, "Plan de la semana", { work_type: "ops" });
-  assert.deepEqual(await queued(ops), []);
+  assert.deepEqual(await queued(ops), [taller.slug]);
   const first = await ticket(ctx, "Paso uno", { work_type: "code", status: "Backlog" });
   const second = await ticket(ctx, "Paso dos", { work_type: "code", blocked_by: [first] });
   assert.deepEqual(await queued(second), []);

@@ -89,7 +89,7 @@ sweep. `src/asking/offers.ts` writes nothing.
 
 ## What must hold before a change lands by itself
 
-`src/asking/gate.ts`, checked by the sweep and again inside Aceptar's code path at the moment of landing:
+`src/asking/landing-check.ts`, checked by the sweep and again inside Aceptar's code path at the moment of landing:
 
 1. A code ticket In review with its PR, a teammate's delivery card that nothing holds (CI, an open check).
 2. The level that holds for its kind is `on_failure`: not a fixed kind, its kind sure, the world on. A stored level
@@ -105,7 +105,7 @@ sweep. `src/asking/offers.ts` writes nothing.
 ## Landing, the sample and the reel
 
 `sweepLevels` (`src/asking/land.ts`) runs on the heartbeat tick, right after the existing automatic accept, for
-projects with some kind stored at `on_failure`. A delivery that passes the gate is landed by `threadAction` with
+projects with some kind stored at `on_failure`. A delivery that passes the check is landed by `threadAction` with
 `by: "level"`: the same code as «Aceptar», as the system actor (`pr.merged` and `change.accepted` say `by: "level"`).
 No MCP tool and no agent route calls it; `test/asking-no-agent-lands.test.ts` walks every tool and route to show it.
 

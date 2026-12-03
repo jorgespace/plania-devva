@@ -13,7 +13,7 @@ process.env.PLANIA_PROMPTS_PROJECT = "micasa";
 const { makeDb } = await import("../src/db/client.js");
 const { seedOrg } = await import("../scripts/seed-org.js");
 const writes = await import("../src/mcp/writes.js");
-const events = await import("../src/runner/events.js");
+const { loopPass } = await import("../src/runner/loop/act.js");
 
 type Json = Record<string, any>;
 let ts: TestStore;
@@ -99,16 +99,17 @@ test("PLA-211 #3: when a PO run ends, the code ticket it left Ready goes to Tall
   const left = await ticket("Ticket que el PO dejó listo", { owner_agent: po.slug, work_type: "code" });
   await clearRuns();
   await poRan(po.id, left);
-  // The run that just ended was on the same ticket: it is handed over at once.
-  const out = (await events.wakePoIfWaiting(db as never, po.agent, await projectRef(), left)) as Json;
-  assert.equal(out?.kind, "queued", JSON.stringify(out));
-  assert.equal(out.taskKey, left);
+  // The run that just ended was on the same ticket: the loop's pass hands it over at once (PLA-I3-5, rule po-scoped-code).
+  const out = (await loopPass(db as never, new Date(), { source: "run.ended" })).queued.find((q) => q.taskKey === left);
+  assert.ok(out, "queued");
+  assert.equal(out.rule, "po-scoped-code");
+  assert.equal(out.agent, taller.slug);
   assert.equal(await ownerOf(left), taller.slug);
   assert.deepEqual(await queued(left), [taller.slug]);
-  // A later PO run on other work does not pick it up again.
+  // Later passes never give it back to the PO: it is Taller's now.
   await clearRuns();
-  const again = await events.wakePoIfWaiting(db as never, po.agent, await projectRef(), "MIC-OTRO");
-  assert.notEqual((again as Json | null)?.taskKey, left);
+  const again = await loopPass(db as never, new Date(), { source: "test" });
+  assert.ok(!again.queued.some((q) => q.taskKey === left && q.agent === po.slug));
 });
 
 test("PLA-211 #4: an ops ticket the PO owns stays with the PO", async () => {

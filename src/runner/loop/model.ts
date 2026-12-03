@@ -10,11 +10,13 @@ import { ST } from "../../state/status.js";
 
 export type LoopMode = "off" | "shadow" | "on";
 
-// PLANIA_LOOP: off (default, and any value it does not know), shadow, on. PLA-I3-4: on is parsed but does not take over
-// the wakes yet (PLA-I3-5): today it behaves as shadow.
+// PLANIA_LOOP (PLA-I3-5): on (the default: unset, empty, on, or any value it does not know) queues the runs the plan
+// wants; shadow only records what it would queue (loop.diff) and starts nothing; off does nothing. With the wake table
+// gone, shadow and off start no wake at all: they are for tests and diagnosis, never a default. An unknown value is
+// on, so a typo never silently stops the work.
 export function loopMode(env: NodeJS.ProcessEnv = process.env): LoopMode {
   const v = env.PLANIA_LOOP?.trim().toLowerCase();
-  return v === "shadow" || v === "on" ? v : "off";
+  return v === "shadow" || v === "off" ? v : "on";
 }
 
 // Times are epoch milliseconds, so the model needs no Date and a simulation can count steps.
@@ -30,7 +32,8 @@ export type LProject = {
   nextFirst?: string | null;
 };
 
-export type LAgent = { id: string; slug: string; role: string; projectId: string | null; paused: boolean };
+// capabilities: the project slugs a shared agent serves (a company-wide PO named in its capabilities, PLA-I3-5).
+export type LAgent = { id: string; slug: string; role: string; projectId: string | null; paused: boolean; capabilities?: string[] };
 
 export type LTask = {
   id: string;
@@ -141,7 +144,8 @@ const TALLER_CODE = new Set(["code", "bug", "debt"]);
 const STAGE_OWNER: Record<string, string | null> = { idea: "product-owner", research: "research", design: "artist", planning: "product-owner", ready: null };
 // A run that ended this way did not do its work: the process died or never came up (admission.ts, sweepOrphans).
 export const CRASH_STOPS = new Set(["start_lost", "worker_lost", "orphaned", "crash"]);
-// A queued run the loop itself ended because nothing wanted it (PLA-I3-5's loop in on; the simulation's today) had no turn.
+// A queued run the loop ended because nothing wanted it (the simulation's loop in on) had no turn. PLA-I3-5: the real
+// loop ends no run; it only queues what is missing.
 export const NOT_WANTED_STOP = "not_wanted";
 
 function index(state: LoopState) {
@@ -168,7 +172,7 @@ export function serviceAgentOf(state: LoopState, role: string, projectId: string
 
 function poOf(state: LoopState, project: LProject): LAgent | null {
   const pos = state.agents.filter((a) => a.role === "product-owner");
-  return pos.find((a) => a.projectId === project.id) ?? pos.find((a) => !a.projectId && a.slug === `po-${project.slug}`) ?? null;
+  return pos.find((a) => a.projectId === project.id) ?? pos.find((a) => !a.projectId && (a.slug === `po-${project.slug}` || !!a.capabilities?.includes(project.slug))) ?? null;
 }
 
 function asistenteOf(state: LoopState): LAgent | null {
@@ -244,6 +248,14 @@ export function desired(state: LoopState): Want[] {
     if (!out.has(k)) out.set(k, { agentId: agent.id, projectId, taskKey, rule, since });
   };
 
+  // PLA-I3-5: answers and questions first, so on a slot several rules want (an idea at its stage that also has an
+  // answer waiting) the run says what changed last.
+  for (const q of state.questions) {
+    const asker = q.askedBy ? ix.agents.get(q.askedBy) : undefined;
+    if (q.state === "answered" && q.answeredAt != null) want(asker, q.projectId, q.taskKey, "answer-waiting", q.answeredAt);
+    if (q.state === "open" && !q.humanOnly && asker?.role === "product-owner") want(asistenteOf(state), q.projectId, q.taskKey, "po-question", q.askedAt);
+  }
+
   for (const t of state.tasks) {
     if (t.kind === "ticket") {
       // A Ready ticket that nothing holds wants its worker, unless its plan has not started or its worker handed it back.
@@ -276,16 +288,13 @@ export function desired(state: LoopState): Want[] {
     }
   }
 
-  for (const q of state.questions) {
-    const asker = q.askedBy ? ix.agents.get(q.askedBy) : undefined;
-    if (q.state === "answered" && q.answeredAt != null) want(asker, q.projectId, q.taskKey, "answer-waiting", q.answeredAt);
-    if (q.state === "open" && !q.humanOnly && asker?.role === "product-owner") want(asistenteOf(state), q.projectId, q.taskKey, "po-question", q.askedAt);
-  }
-
   for (const p of state.projects) {
     if (p.resumedAt == null) continue;
     const po = poOf(state, p);
-    if (po && !ranInProjectSince(state, po.id, p.id, p.resumedAt)) want(po, p.id, null, "project-resumed", p.resumedAt);
+    // PLA-I3-5: a PO already wanted on work in the project gets that run instead of a second, general one (the old
+    // table woke it once on resume); any run of it there answers this rule.
+    const busy = [...out.values()].some((w) => w.agentId === po?.id && w.projectId === p.id);
+    if (po && !busy && !ranInProjectSince(state, po.id, p.id, p.resumedAt)) want(po, p.id, null, "project-resumed", p.resumedAt);
   }
   if (state.ownerMessage) want(asistenteOf(state), state.ownerMessage.projectId, null, "owner-message", state.ownerMessage.at);
   return [...out.values()];

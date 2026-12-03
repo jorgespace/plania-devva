@@ -31,7 +31,7 @@ export type SealedKind = "verifier" | "worker";
 export const WORK_DIR = "/work";
 export const RUN_DIR = "/plania/run";
 /** Plania's own hook scripts (scripts/*-hook.mjs: the secret check before a push, Camino's commit rules, the
- * connections gate), read-only: plain Node files with no import of Plania's code, so the image's node runs them. */
+ * connections check), read-only: plain Node files with no import of Plania's code, so the image's node runs them. */
 export const HOOKS_DIR = "/plania/hooks";
 export const SCENARIOS_DIR = "/scenarios";
 /** The command inside the image. */

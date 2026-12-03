@@ -10,7 +10,7 @@
 //               keep doing what they did; the level adds no way in and removes none.
 //   at_end      «Al final»: the finished delivery reaches the owner and lands on his Aceptar (or an existing switch,
 //               as for always). It is the step before on_failure; this step changes nothing asked before the build.
-//   on_failure  «Solo si falla»: Plania's server lands the delivery itself when the proof holds (src/asking/gate.ts);
+//   on_failure  «Solo si falla»: Plania's server lands the delivery itself when the proof holds (src/asking/landing-check.ts);
 //               a delivery whose proof does not hold reaches the owner as always. Only offered, and only in force,
 //               with the world on (settings.world.on); without it the level behaves as at_end.
 

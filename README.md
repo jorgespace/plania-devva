@@ -831,6 +831,7 @@ before Plania runs, as a plain-text tool error (`INVALID_INPUT`). The catalog is
 | `CAMINO_RULE_BLOCKS` | 409 | Aceptar or Publicar: the branch's rule in Despliegue requires checks that are not green on this PR, on a repo where GitHub cannot enforce it (detail: base, checks) |
 | `CAMINO_SQL_REVIEW` | 409 | Publicar: squawk found errors in a migration the release carries, and the production environment asks for the SQL review (detail: files [{path, issues}]) |
 | `CHECKS_OPEN` | 409 | In review, Merged, Released or Done while a check is neither done nor waived (detail: open, the check numbers) |
+| `CLAIM_FENCED` | 409 | your lease on this ticket was lost and another session holds it now, so this write was refused and nothing was written (detail: owner, lease_until, fence, your_fence): read the ticket again before doing anything else on it |
 | `CLAIM_HELD` | 409 | another session holds a live lease (detail: owner, lease_until, workspace) |
 | `CLIP_NOT_PROOF` | 409 | record_clip: the cited results are not this behaviour's proof (detail: reason): both must be of one scenario of the behaviour, the old one failing and the new one passing, and each the latest of its version |
 | `CONNECTION_EXISTS` | 409 | this seat already has a connection with that name |
@@ -1180,6 +1181,12 @@ the UI refetches what changed.
 - Background jobs run inside `pnpm start` (`src/jobs/`): the two pollers, lease warnings (`claim.expiring`, five minutes
   before a lease ends), `time_after` blockers, the audit (every ten minutes), the machine footprint and the nightly backup.
   `PLANIA_JOBS=0` turns them off (tests, `pnpm dev:api`).
+- Plania 2 (`plania2`, PLA-I3-5): agents are woken by **the loop**, not by a table of events. Each pass reads the plan
+  and queues every run it wants that no run meets (a Ready ticket for its worker, an answer for whoever asked, a red
+  CI for Taller, an idea stage for its owner...), at admission, every minute, and right after a write or a run that
+  changes what is wanted, so a lost event costs one pass, never a run. `PLANIA_LOOP` is `on` by default; `shadow`
+  only records what it would queue and `off` does nothing, for tests and diagnosis (nothing else wakes agents then).
+  A session whose lease was lost to another one is refused with `CLAIM_FENCED`. See [docs/loop.md](docs/loop.md).
 - On start, the service (jobs on) writes the repo's `kit/roles/*.md` into the live `Prompt: <role>` docs, as
   `pnpm kit:sync` does: a doc edited in Plania since the last sync is left alone and named in the log (PLA-152).
   `PLANIA_KIT_SYNC=0` turns it off.

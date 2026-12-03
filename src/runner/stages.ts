@@ -1,9 +1,8 @@
 // PLA-I60-4: who owns each idea stage, and the sweep that keeps an idea from sitting in a stage nobody works on.
 //   idea → PO (darle forma), research → Research, design → Artist, planning → PO (pasos y tamaño), ready → nobody
-//   (it waits for the owner's «Constrúyelo»). targetOf wakes the owner when the stage changes; sweepStalledIdeas
-//   queues one retry each tick for an open idea whose owner has had no run on it since the stage last changed
-//   (a wake that was dropped, coalesced away, or lost to a restart). The retry is a unique-key insert, so running the
-//   sweep often, or from several processes, queues at most one run per idea.
+//   (it waits for the owner's «Constrúyelo»). PLA-I3-5: the loop's idea-stage rule wants the stage's owner while it
+//   has had no run on the idea since the stage last changed (src/runner/loop/); the table and the sweep that did it
+//   are gone.
 import type { RunnerRole } from "./limits.js";
 import { ownerEs } from "../owner.js";
 import { defineWords, ownersEn, say } from "../words.js";
