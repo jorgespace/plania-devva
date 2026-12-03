@@ -17,6 +17,7 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | QA | The agent that reviews a delivery in a session that did not see it being built. |
 | Seguridad, Copy, Marketing, Data | Specialist agents a project can add to its team. |
 | Asistente | The company's chief of staff: it answers the owner in the company thread and routes work across projects. |
+| Function (planner, worker, verifier, tender) | The four seats a project can work with instead of the ten roles («Cuatro funciones»): the planner shapes and splits the work, the worker builds it, the verifier proves it without having seen the build, the tender does the scheduled upkeep. |
 
 ## The plan
 

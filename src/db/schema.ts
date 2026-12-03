@@ -854,6 +854,9 @@ export type ProjectSettings = {
   // PLA-I3-15 («Cuándo me pregunta»): per kind of work, always | at_end | on_failure: {levels: {<kind>: level}}
   // (src/asking/levels.ts). Owner-only. Unset: every kind is always and a delivery flows as before; no row needs it.
   asking?: import("../asking/levels.js").AskingSettings;
+  // PLA-I3-12: who works on the project: "roles" (the ten roles, as before) or "functions" (planner, worker, verifier,
+  // tender; src/runner/functions.ts, docs/functions.md). Owner-only. Unset: the ten roles; no stored row needs it.
+  crew?: import("../runner/functions.js").Crew;
 };
 
 // 2.13: mode "command" (default) shows the command the owner runs; "merge" lets him ship from the screen
@@ -1187,6 +1190,9 @@ export const agentRuns = pgTable(
     mannerVersion: text("manner_version"),
     // PLA-I75 (0079): what the stream showed of each mcp__ call, {server: {tool: {ok, failed, blocked}}}; null: none.
     mcpCalls: jsonb("mcp_calls").$type<McpTally>(),
+    // PLA-I3-12: the function the run's seat plays (planner, worker, verifier, tender; src/runner/functions.ts), null for
+    // a run of the ten roles. The world's verifier rule reads it (callerOf). A store written before has none: null.
+    function: text("function"),
   },
   (t) => [
     index("agent_runs_status_idx").on(t.status, t.queuedAt),

@@ -9,7 +9,9 @@
 import type { Agent, AgentRun, RunLane, RunTrigger } from "../db/schema.js";
 import type { Q } from "../mcp/tx.js";
 import { readerOf } from "../store/port.js";
-import { writeVia } from "./limits.js";
+import { roleOf, writeVia } from "./limits.js";
+import { functionOf } from "./functions.js";
+import { crewSeatFor } from "./function-seats.js";
 
 export const ACTIVE_STATUSES = ["queued", "starting", "running"] as const;
 export const LIVE_STATUSES = ["starting", "running"] as const;
@@ -56,14 +58,32 @@ export async function insertRun(tx: Q, input: RunInsert): Promise<RunInserted> {
   const out = await writeVia(
     tx,
     async (uow): Promise<RunInserted> => {
+      // PLA-I3-12: in a project on the four functions, work queued for one of the ten roles' seats goes to the function
+      // that replaces it (the screen's buttons, the brief, consultas and the QA lane alike), so no run of the ten roles
+      // is queued there. A seat's cadence wake is upkeep and goes to the tender. A skill trial stays on the seat it tries.
+      // On the ten roles nothing changes.
+      let agentId = input.agent.id;
+      let role = input.role;
+      let fn: string | null = null;
+      const row = await uow.get("agents", { id: input.agent.id });
+      if (row) {
+        const project = input.trialId ? null : await uow.get("projects", { id: input.project.id });
+        const seat = project ? await crewSeatFor(uow, row, project, input.trigger === "cadence") : row;
+        if (seat.id !== row.id) {
+          agentId = seat.id;
+          role = roleOf(seat) ?? role;
+        }
+        fn = functionOf(seat);
+      }
       // The partial unique rule, checked by hand: the read and the insert below are one serialized write.
-      const [existing] = await uow.find("agentRuns", { agentId: input.agent.id, projectId: input.project.id, workKey, status: [...ACTIVE_STATUSES] }, { limit: 1 });
+      const [existing] = await uow.find("agentRuns", { agentId, projectId: input.project.id, workKey, status: [...ACTIVE_STATUSES] }, { limit: 1 });
       if (!existing) {
         const run = await uow.insert("agentRuns", {
-          agentId: input.agent.id,
+          agentId,
           projectId: input.project.id,
           taskKey: input.taskKey,
-          role: input.role,
+          role,
+          function: fn,
           status: "queued",
           summary: input.summary.slice(0, 500),
           queuedAt: input.queuedAt ?? uow.now,

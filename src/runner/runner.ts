@@ -72,6 +72,7 @@ import { isShared, sharedAreasOf } from "./touched.js";
 import { PREGUNTA_MARK } from "../captures/preguntas.js";
 import { tallerDatabase } from "../captures/prueba.js";
 import { EVENT_SUMMARY, enqueueWake, serviceAgent } from "./events.js";
+import { functionDef, functionOf, functionPrompt, offeredTools, planiaToolNames } from "./functions.js";
 import { loopPass, startLoopTimer } from "./loop/act.js";
 import { capacityFacts, capacityHold, agentFacts, agentHold, projectGoal } from "./hold.js";
 
@@ -1052,15 +1053,23 @@ export function userPrompt(input: {
   stackedOn?: { key: string; title: string; branch: string } | null;
   // PLA-I82-11: the owner's answers to questions on this ticket, newest first.
   answers?: { question: string; answer: string }[];
+  // PLA-I3-12: the function a function seat plays. Its run is offered only its allow-list, so the lines naming tools
+  // it does not have are left out (Plania writes a delivery's closing line itself; a verifier or a tender never claims).
+  fn?: string | null;
 }): string {
   const company = input.role === "asistente";
+  const fn = input.fn ?? null;
   const startBranch = input.project.startBranch ?? DEFAULT_START_BRANCH;
   const lines = [
     company
       ? `You are ${input.agent} (asistente), the company's chief of staff, woken by the Plania runner. Your runs are recorded in project ${input.project.slug}.`
       : `You are ${input.agent} (${input.role}) for project ${input.project.slug} (${input.project.title}), woken by the Plania runner.`,
     input.goal ? `Project goal: ${input.goal.title}${input.goal.why ? ` (why: ${input.goal.why})` : ""}` : "Project goal: none set.",
-    input.task ? `Ticket: ${input.task.key}: ${input.task.title}` : "Ticket: none. Read the project in Plania (get_resume) and take the next step toward the goal.",
+    input.task
+      ? `Ticket: ${input.task.key}: ${input.task.title}`
+      : fn
+        ? "Ticket: none. Read the project's cards in Plania and take the next step your function owns."
+        : "Ticket: none. Read the project in Plania (get_resume) and take the next step toward the goal.",
   ];
   if (company) lines.splice(1, 2, input.task ? `Ticket: ${input.task.key}: ${input.task.title}` : "Ticket: none. Read the company thread (thread_read company) first.");
   lines.push(`Every Plania write takes ${runActor(input.sessionId)}.`); // PLA-183
@@ -1079,9 +1088,13 @@ export function userPrompt(input: {
   }
   // PLA-I32-3/5: the conversation is where the owner reads you.
   lines.push(
-    company
-      ? "Answer the owner in the company thread with thread_post (thread company); write in a project's thread when it is about that project. Never merge anything."
-      : `End the run with one line in your project's thread (thread_post, thread ${input.project.slug}): what you did, with a link to it, and what you need.`,
+    ...(fn
+      ? []
+      : [
+          company
+            ? "Answer the owner in the company thread with thread_post (thread company); write in a project's thread when it is about that project. Never merge anything."
+            : `End the run with one line in your project's thread (thread_post, thread ${input.project.slug}): what you did, with a link to it, and what you need.`,
+        ]),
     languageLine(),
   );
   if (input.workspace) {
@@ -1116,7 +1129,9 @@ export function userPrompt(input: {
   lines.push(
     idea
       ? `This is an idea, not a ticket: do not call start or claim on it. Read it with get_task, deliver your stage with deliver_stage (key ${input.task!.key}; it checks the content and writes the stage doc), then move its stage with set_task.`
-      : `Plania first: open the ticket with start (actor session_id ${input.sessionId}, that workspace) before you touch code.`,
+      : fn === "verifier" || fn === "tender"
+        ? "Read the ticket with get_task; never call start or claim on it."
+        : `Plania first: open the ticket with start (actor session_id ${input.sessionId}, that workspace) before you touch code.`,
     `Never main: commit on your branch, open PRs into ${startBranch} only, never merge. Stop when the ticket is In review or when only the owner can decide (ask).`,
   );
   // PLA-I61-2 (La idea abierta): the owner sees the design on the screen only through its frames in Plania.
@@ -1214,6 +1229,10 @@ export type ClaudeArgsInput = {
   isolation?: string | null;
   // AUDIT-6: a JSON Schema the run's final answer must match (the QA report).
   jsonSchema?: unknown;
+  // PLA-I3-12: a function's run: the Plania tools it is offered (pre-approved) and every other one (removed from its
+  // context). Null or unset: no flag, every tool offered as before.
+  allowedTools?: string[] | null;
+  disallowedTools?: string[] | null;
 };
 
 export const isolationOf = (env: NodeJS.ProcessEnv): "project" | "bare" | null => {
@@ -1250,6 +1269,8 @@ export function claudeArgs(input: ClaudeArgsInput): string[] {
   if (input.isolation === "project") args.push("--setting-sources", "project,local");
   if (input.isolation === "bare") args.push("--bare");
   if (input.jsonSchema) args.push("--json-schema", JSON.stringify(input.jsonSchema));
+  if (input.allowedTools?.length) args.push("--allowedTools", input.allowedTools.join(","));
+  if (input.disallowedTools?.length) args.push("--disallowedTools", input.disallowedTools.join(","));
   return args;
 }
 
@@ -1420,11 +1441,15 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
   let systemPromptPath: string | null = null;
   let promptVersion: string | null = null;
   let mannerStamp: string | null = null;
+  // PLA-I3-12: a function seat (planner, worker, verifier, tender) runs with its function's prompt, skills and tool
+  // allow-list from the kit (kit/functions/), and with the mechanics of the role it runs as (role, above).
+  const fn = functionOf(ctx.agent, env);
+  const fnDef = fn ? functionDef(fn, env) : null;
   if (!resume) {
-    const doc = await promptDoc(db, role, env);
+    const doc = fn ? functionPrompt(fn, env) : await promptDoc(db, role, env);
     if (!doc) {
       rmSync(tmp, { recursive: true, force: true });
-      return fail(`fail: no prompt doc (${PROMPT_DOCS[role]})`);
+      return fail(fn ? `fail: no prompt (kit/functions/${fn}.md)` : `fail: no prompt doc (${PROMPT_DOCS[role]})`);
     }
     promptVersion = doc.version;
     // AUDIT-9: the project's own context rides with the role prompt (not for the company's Asistente or a QA review,
@@ -1506,7 +1531,7 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
   // AUDIT-3: by default they go in a plugin in the run's temp folder, loaded with --plugin-dir, and the worktree is
   // left alone (whatever an older run left there is cleared). PLANIA_KIT_MODE=worktree keeps the older delivery.
   // PLA-I67-2: the factory kit merged with the owner's skills in scope (src/runner/skills.ts).
-  const carried = consulta ? [] : trial ? await trialKit(db, ctx.agent, trial, env, role) : await resolvedKit(db, ctx.agent, env, role);
+  const carried = consulta ? [] : trial ? await trialKit(db, ctx.agent, trial, env, role) : await resolvedKit(db, ctx.agent, env, fn ?? role);
   const inWorktree = env.PLANIA_KIT_MODE === "worktree";
   const packs = inWorktree ? writePacks(cwd, carried) : [];
   if (!inWorktree && !consulta) clearPacks(cwd);
@@ -1542,6 +1567,7 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
     kit,
     verify,
     handoff,
+    fn,
     changes: ctx.task ? await ownerChangesOf(db, project.id, ctx.task.key).catch(() => null) : null,
     answers: ctx.task ? await ownerAnswersOf(db, project.id, ctx.task.key).catch(() => []) : [],
     images: ctx.task ? await taskImagePaths(db, project.id, ctx.task.key).catch(() => []) : [],
@@ -1568,8 +1594,22 @@ async function start(db: Db, run: AgentRun, ctx: WakeContext, deps: RunnerDeps):
     seat: { model: ctx.agent.motorModel, effort: ctx.agent.motorEffort, consultaModel: ctx.agent.consultaModel, consultaEffort: ctx.agent.consultaEffort },
     company: { model: settings.defaultModel, effort: settings.defaultEffort },
   });
+  // PLA-I3-12: what a function's run is offered of Plania's tools: its allow-list, and every other tool the server
+  // registers named as disallowed so it is not in the run's context. The server still serves and checks every tool.
+  // A trial reaches no Plania server, so it is offered nothing either way.
+  let offered: { allowed: string[]; disallowed: string[] } | null = null;
+  if (fnDef && !trial) {
+    const all = await planiaToolNames().catch(() => null);
+    if (!all) {
+      rmSync(tmp, { recursive: true, force: true });
+      return fail("fail: the tool list could not be read");
+    }
+    offered = offeredTools(fnDef, all);
+  }
   const args = claudeArgs({
     prompt: [prompt, worldText, lessonText, voiceText].filter(Boolean).join("\n\n"),
+    allowedTools: offered?.allowed ?? null,
+    disallowedTools: offered?.disallowed ?? null,
     settingsPath,
     mcpConfigPath,
     systemPromptPath,

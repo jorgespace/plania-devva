@@ -14,6 +14,7 @@ import type { Q } from "../mcp/tx.js";
 import { readerOf } from "../store/port.js";
 import { loadSettings, roleOf, writeVia, type RunnerRole } from "./limits.js";
 import { insertRun, kickQueue } from "./queue.js";
+import { seatForRole } from "./function-seats.js";
 import { runPrefixOf } from "./run-session.js";
 import { wakesOn } from "../install-state.js";
 
@@ -50,13 +51,12 @@ export async function runOfSession(tx: Q, sessionId: string | null | undefined):
 // PLA-I32-5: the runner agent for a role in a project is that project's team member (project_id). Only when
 // the project has no such member does a company-level row (no project, before 0041) take it: the one named
 // after the role first, else the first by slug. A member of another project's team never does.
+// PLA-I3-12: a project on the four functions (settings.crew) gets the function seat that replaces the role instead;
+// a project on the ten roles never gets a function seat (seatForRole, src/runner/function-seats.ts).
 export async function serviceAgent(tx: Q, role: RunnerRole, project: ProjectRef): Promise<Agent | null> {
   const rows = await runnerAgents(tx);
-  const matching = rows.filter((a) => roleOf(a) === role);
-  const team = matching.filter((a) => a.projectId === project.id);
-  if (team.length) return team[0]!;
-  const shared = matching.filter((a) => !a.projectId);
-  return shared.find((a) => a.slug === role) ?? shared[0] ?? null;
+  const p = await readerOf(tx).get("projects", { id: project.id });
+  return seatForRole(rows, role, { id: project.id, settings: p?.settings ?? {} });
 }
 
 // Who asked: a runner session names its run (runOfSession, see userPrompt); otherwise the actor's agent may be

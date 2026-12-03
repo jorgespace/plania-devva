@@ -9,6 +9,7 @@
 import type { AgentRun, Project } from "../db/schema.js";
 import type { Q } from "../mcp/tx.js";
 import { roleOf } from "../runner/limits.js";
+import { functionFor, functionOf, onFunctions } from "../runner/functions.js";
 import { insertRun } from "../runner/queue.js";
 import { readerOf, uowOf } from "../store/port.js";
 import { gte } from "../store/types.js";
@@ -20,9 +21,17 @@ const NEVER_HELD = new Set(["qa", "product-owner", "asistente"]);
 
 export const SCENARIOS_REASON = "Hidden scenarios first: write one for each behaviour the owner approved on this ticket, before the build starts (PLA-I3-8).";
 
-/** The project's verifier seat: a team member of role qa, else a company one. Null when there is none. */
+/** The project's verifier seat: a team member of role qa, else a company one. Null when there is none.
+ *  PLA-I3-12: a project on the four functions has its verifier function's seat; on the ten roles a function seat is
+ *  never picked. */
 export async function verifierAgent(tx: Q, projectId: string) {
-  const rows = (await readerOf(tx).find("agents")).filter((a) => a.status !== "retired" && roleOf(a) === "qa").sort((a, b) => a.slug.localeCompare(b.slug));
+  const live = (await readerOf(tx).find("agents")).filter((a) => a.status !== "retired");
+  const p = await readerOf(tx).get("projects", { id: projectId });
+  if (onFunctions(p?.settings)) {
+    const fn = functionFor("qa");
+    return live.find((a) => a.projectId === projectId && !!fn && functionOf(a) === fn) ?? null;
+  }
+  const rows = live.filter((a) => !functionOf(a) && roleOf(a) === "qa").sort((a, b) => a.slug.localeCompare(b.slug));
   return rows.find((a) => a.projectId === projectId) ?? rows.find((a) => !a.projectId) ?? null;
 }
 
