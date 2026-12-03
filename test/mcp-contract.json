@@ -278,6 +278,19 @@
       "verbose": "optional",
       "work_type": "optional"
     },
+    "deliberate": {
+      "actor": "required",
+      "actor.agent": "optional",
+      "actor.machine": "optional",
+      "actor.model": "optional",
+      "actor.session_id": "required",
+      "facts": "optional",
+      "key": "required",
+      "project": "required",
+      "question": "required",
+      "request_id": "optional",
+      "sides": "optional"
+    },
     "deliver_marks": {
       "actor": "required",
       "actor.agent": "optional",
@@ -1018,6 +1031,10 @@
     "DELEGATION_EVIDENCE",
     "DELEGATION_LIMIT",
     "DELEGATION_OFF",
+    "DELIBERATE_BELOW_ALWAYS",
+    "DELIBERATE_CAP",
+    "DELIBERATE_FORBIDDEN",
+    "DELIBERATE_OPEN",
     "DEPLOY_SOURCE_REQUIRED",
     "DOC_EXISTS",
     "DOC_NOT_FOUND",

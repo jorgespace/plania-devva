@@ -74,6 +74,7 @@ import { finish, start } from "./agent-surface.js";
 import { registerWorldTools } from "./world.js";
 import { registerClipTools } from "./clip.js";
 import { registerWalkTools } from "./walks.js";
+import { registerDeliberateTools } from "./deliberate.js";
 import { muestraSchema } from "../captures/muestra.js";
 import { afterFinish, warmOn } from "../captures/entrega.js";
 import { projectReleases } from "./releases.js";
@@ -1323,6 +1324,8 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
   registerClipTools(server, { db, identity, writeCtx, actor, request_id, run, write });
   // PLA-I3-9: the verifier's tools for the owner's walks (src/mcp/walks.ts).
   registerWalkTools(server, { db, identity, writeCtx, actor, request_id, run, write });
+  // PLA-I3-16: «Pensarlo mejor» (src/mcp/deliberate.ts).
+  registerDeliberateTools(server, { db, identity, writeCtx, actor, request_id, run, write });
 
   return server;
 }
