@@ -1,7 +1,7 @@
 // PLA-I43-5: Send to Plania end to end (spec acceptance tests 9 and 16, D3, D7), through the real runner queue:
 // POST /api/brief/plan → thread messages + queued PO wakes → drainQueue starts them one at a time in the single slot →
 // a fake `claude` (no process) does what the PO's run would do through Plania's own write functions → the asistente
-// tick reads the results. Throwaway test store only; no claude, no live store.
+// tick reads the results. Throwaway test DB only; no claude, no live database.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 process.env.PLANIA_TZ = "America/Mexico_City";
@@ -30,8 +30,9 @@ const asistente = await import("../src/runner/asistente.js");
 type PassOutcome = import("../src/brief/claude.js").PassOutcome<unknown>;
 
 type Db = ReturnType<typeof makeDb>["db"];
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
+let closeDb: (() => Promise<void>) | undefined;
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-brief-plan-e2e-"));
 const ENV = { HOME: scratch, PLANIA_TZ: "America/Mexico_City", PLANIA_HOME_PROJECT: "plania", PLANIA_BRIEF_TOKEN: "brief-read-token-value" } as NodeJS.ProcessEnv;
 setBriefApiDepsForTests({ env: ENV, liveRuns: () => [] });
@@ -60,6 +61,8 @@ const runningAtSpawn: number[] = [];
 const spawnedPos: string[] = [];
 const fakeErrors: string[] = [];
 let readyFor = new Set<string>();
+/** PLA-I88-15: a shape other than initiative per idea title (ticket: one standalone ticket; not_now: nothing). */
+let shapeFor = new Map<string, "ticket" | "not_now">();
 
 /**
  * What a PO does for "Plan these ideas" (po-plan-ideas.md), with its run's session and brief-plan request ids: per code
@@ -71,17 +74,26 @@ async function poRun(prompt: string): Promise<void> {
   const m = /brief plan ([0-9a-f-]{36}): the owner chose ideas ([A-Z0-9, ]+) in the Morning brief/.exec(prompt)!;
   const requestId = m[1]!;
   const codes = m[2]!.split(", ");
-  const row = (await store.find("agentRuns")).find((r) => r.id.startsWith(session.slice(4)))!;
-  const run = { po: (await store.get("agents", { id: row.agentId }))!.slug, slug: (await store.get("projects", { id: row.projectId! }))!.slug };
+  const run = (await raw.query(`select a.slug as po, p.slug from agent_runs r join agents a on a.id = r.agent_id join projects p on p.id = r.project_id where r.id::text like $1`, [`${session.slice(4)}%`])).rows[0];
   spawnedPos.push(run.po);
   // The PO reads its thread first: the message is there, with every chosen idea.
-  const thread = (await serverBodies(run.slug)).at(-1)!;
+  const thread = (await raw.query(`select m.body from thread_messages m join threads t on t.id = m.thread_id join projects p on p.id = t.project_id where p.slug = $1 and m.author_agent = 'asistente' order by m.at desc limit 1`, [run.slug])).rows[0].body as string;
   for (const c of codes) assert.match(thread, new RegExp(`### ${c}: `));
-  const ideas = (await store.get("briefPlanRequests", { id: requestId }))!.ideas as { code: string; title: string; why: string }[];
+  const ideas = (await raw.query(`select ideas from brief_plan_requests where id = $1`, [requestId])).rows[0].ideas as { code: string; title: string; why: string }[];
   const ctx = (code: string, step: string, tool = "create_task") => ({ actor: { agent: run.po, session_id: session }, requestId: plan.planRequestId(requestId, code, step), tool });
   const entries: string[] = [];
   for (const code of codes) {
     const i = ideas.find((x) => x.code === code)!;
+    if (shapeFor.get(i.title) === "not_now") {
+      entries.push(`${code} -> not now: it does not fit the goal`);
+      continue;
+    }
+    if (shapeFor.get(i.title) === "ticket") {
+      await writes.createTask(db, { project: run.slug, kind: "idea", title: i.title } as never, ctx(code, "idea"));
+      const t = (await writes.createTask(db, { project: run.slug, title: i.title, scope: "s", checks: ["It works (test)"], priority: "P2", work_type: "code", status: readyFor.has(code) ? "Ready" : "Backlog" } as never, ctx(code, "ticket-1"))) as { key: string };
+      entries.push(`${code} -> ticket ${t.key}`);
+      continue;
+    }
     const idea = (await writes.createTask(db, { project: run.slug, kind: "idea", title: i.title } as never, ctx(code, "idea"))) as { key: string };
     const ideaDoc = (h: string) => IDEA_HEADINGS.map((x) => `${x}\n${x === "## Constraints" ? h : i.why}`).join("\n\n");
     await docs.attachDoc(db, { project: run.slug, key: idea.key, title: "Idea", markdown: ideaDoc("none yet") } as never, ctx(code, "idea-doc", "attach_doc"));
@@ -113,7 +125,7 @@ const deps = () => ({
     setImmediate(async () => {
       try {
         // Only OTHER runs: start() marks this run running (with its pid) right after spawn, and under load that update can land first.
-        runningAtSpawn.push((await store.find("agentRuns", { status: "running" })).filter((r) => r.pid !== child.pid).length);
+        runningAtSpawn.push(Number((await raw.query(`select count(*)::int n from agent_runs where status = 'running' and pid is distinct from $1`, [child.pid])).rows[0].n));
         await poRun(prompt);
         child.finish();
       } catch (err) {
@@ -137,7 +149,7 @@ async function drainAll(): Promise<number> {
     started += out.started;
     await runner.waitForAllRuns();
     await plan.resumeWaiting(db);
-    const q = await store.count("agentRuns", { status: ["queued", "running"] });
+    const q = (await raw.query(`select count(*)::int n from agent_runs where status in ('queued', 'running')`)).rows[0].n;
     if (!q) break;
   }
   return started;
@@ -146,15 +158,9 @@ async function drainAll(): Promise<number> {
 const cookie = () => ({ Cookie: `${SESSION_COOKIE}=${createSession()}` });
 const post = (p: string, body: unknown, method = "POST") => app.request(`/api/brief${p}`, { method, headers: { ...cookie(), "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const getJson = async (p: string) => (await app.request(`/api/brief${p}`, { headers: cookie() })).json() as Promise<any>;
-// The server's messages in a project's thread, oldest first.
-async function serverBodies(slug: string): Promise<string[]> {
-  const t = await store.get("threads", { kind: "project", projectId: await store.projectId(slug) });
-  if (!t) return [];
-  return (await store.find("threadMessages", { threadId: t.id, authorAgent: "asistente" }, { orderBy: [{ column: "at" }] })).map((m) => m.body);
-}
-const serverMessages = async (slug: string) => (await serverBodies(slug)).length;
-const runsOf = async (po: string) => store.count("agentRuns", { agentId: (await store.get("agents", { slug: po }))!.id });
-const totals = async () => ({ tasks: await store.count("tasks"), runs: await store.count("agentRuns"), msgs: await store.count("threadMessages") });
+const count = async (sql: string, args: unknown[] = []) => Number((await raw.query(sql, args)).rows[0].n);
+const serverMessages = (slug: string) => count(`select count(*)::int n from thread_messages m join threads t on t.id = m.thread_id join projects p on p.id = t.project_id where p.slug = $1 and m.author_agent = 'asistente'`, [slug]);
+const runsOf = (po: string) => count(`select count(*)::int n from agent_runs r join agents a on a.id = r.agent_id where a.slug = $1`, [po]);
 
 // A brief whose ideas are W1, W2, Z1.. Z3, X1 (codes as the server gives them).
 const ok = (data: unknown): PassOutcome => ({ ok: true, data, attempts: 1, turns: 2, tokens: { input: 1, output: 2, cacheRead: 0, cacheCreate: 0, total: 3 }, models: [], logPath: path.join(scratch, "fake.jsonl") });
@@ -171,33 +177,33 @@ const IDEAS = {
 async function newBrief(): Promise<{ id: string; codes: Map<string, string> }> {
   const spawnPass = (async (_db: unknown, input: { pass: string }) => (input.pass === "brief" ? ok({ items: [] }) : ok(IDEAS))) as never;
   const res = await pipeline.runBrief(db, { trigger: "manual" }, { env: ENV, tmpDir: path.join(scratch, "tmp"), liveRuns: () => [], pollMs: 5, buildBrief: async () => ["Corren 5 proyectos."], spawnPass } as never);
-  const data = BriefData.parse((await store.get("morningBriefs", { id: res.briefId! }))!.data);
+  const data = BriefData.parse((await raw.query(`select data from morning_briefs where id = $1`, [res.briefId])).rows[0].data);
   return { id: res.briefId!, codes: new Map(data.ideas.map((i) => [i.title, i.code])) };
 }
 
 before(async () => {
-  store = await resetTestStore();
-  const plania = (await store.fix((uow) => uow.insert("projects", { slug: "plania", title: "Plania", keyPrefix: "PLA" }))).id;
-  ({ db } = makeDb());
+  raw = await resetTestDb();
+  await raw.query(`insert into projects (slug, title, key_prefix) values ('plania', 'Plania', 'PLA')`);
+  ({ db, close: closeDb } = makeDb() as never);
   await seedOrg(db);
-  await store.fix(async (uow) => {
-    await uow.insert("docs", { projectId: plania, title: "Prompt: Product owner", markdown: "# PO\nPlan, never Ready.", actor: { agent: "t", session_id: "s" } });
-    for (const p of await uow.find("projects")) await uow.insert("goals", { projectId: p.id, title: "Ship the beta" });
-    await uow.update("runnerSettings", { id: 1 }, { companyPaused: false, maxConcurrent: 1, cooldownMinutes: 0, planGuardPct: 70 });
-    await uow.insert("planReadings", { at: uow.now, source: "stream", status: "allowed", fiveHourPct: 10, fiveHourResetsAt: new Date(uow.now.getTime() + 3 * 3600_000) });
-  });
+  const plania = (await raw.query(`select id from projects where slug = 'plania'`)).rows[0].id;
+  await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, 'Prompt: Product owner', '# PO\nPlan, never Ready.', '{"agent":"t","session_id":"s"}'::jsonb)`, [plania]);
+  await raw.query(`insert into goals (project_id, title) select id, 'Ship the beta' from projects`);
+  await raw.query(`update runner_settings set company_paused = false, max_concurrent = 1, cooldown_minutes = 0, plan_guard_pct = 70`);
+  await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, five_hour_resets_at) values (now(), 'stream', 'allowed', 10, now() + interval '3 hours')`);
   await saveBriefSettings(db, { github_mode: "off", language: "en", projects: { workia: { order: 0 }, zigzag: { order: 1 }, filmia: { order: 2 }, micasa: { order: 3 }, plania: { order: 4 } } });
 });
 
 after(async () => {
   setBriefApiDepsForTests({});
   await runner.waitForAllRuns();
-  await store.end();
+  await closeDb?.();
+  await raw.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
 test("acceptance 9 (D3): W1 + W2, Z3, X1 → three PO runs one after another; each plans fully, none Ready; a resend repeats nothing", async () => {
-  await store.fix((uow) => uow.update("projects", { slug: ["workia", "zigzag", "plania"] }, { runsPaused: false }));
+  await raw.query(`update projects set runs_paused = false where slug in ('workia', 'zigzag', 'plania')`);
   const brief = await newBrief();
   const W1 = brief.codes.get("Renewal board")!;
   const W2 = brief.codes.get("Contract reminders")!;
@@ -213,17 +219,16 @@ test("acceptance 9 (D3): W1 + W2, Z3, X1 → three PO runs one after another; ea
   assert.equal(sent.runs, 3);
   assert.deepEqual(sent.estimate_min, [30, 75]);
   for (const s of ["workia", "zigzag", "plania"]) assert.equal(await serverMessages(s), 1, `"Plan these ideas" in the ${s} thread`);
-  assert.equal(await store.count("agentRuns", { status: "queued" }), 3);
+  assert.equal(await count(`select count(*)::int n from agent_runs where status = 'queued'`), 3);
 
   // The runner starts them one at a time in the single slot.
   const started = await drainAll();
   assert.deepEqual(fakeErrors, []);
   assert.equal(started, 3);
   assert.deepEqual(runningAtSpawn, [0, 0, 0], "no other run was live when each one was spawned");
-  const spans = [];
-  for (const r of await store.find("agentRuns", {}, { orderBy: [{ column: "startedAt" }] })) spans.push({ slug: (await store.get("agents", { id: r.agentId }))!.slug, status: r.status, started_at: r.startedAt!, ended_at: r.endedAt! });
-  assert.deepEqual(spans.map((r) => [r.slug, r.status]), [["po-workia", "ok"], ["po-zigzag", "ok"], ["po-plania", "ok"]]);
-  for (let i = 1; i < spans.length; i += 1) assert.ok(spans[i]!.started_at >= spans[i - 1]!.ended_at, "never two at once: each starts after the previous ended");
+  const spans = (await raw.query(`select a.slug, r.status, r.started_at, r.ended_at from agent_runs r join agents a on a.id = r.agent_id order by r.started_at`)).rows;
+  assert.deepEqual(spans.map((r: { slug: string; status: string }) => [r.slug, r.status]), [["po-workia", "ok"], ["po-zigzag", "ok"], ["po-plania", "ok"]]);
+  for (let i = 1; i < spans.length; i += 1) assert.ok(spans[i].started_at >= spans[i - 1].ended_at, "never two at once: each starts after the previous ended");
   assert.deepEqual(spawnedPos, ["po-workia", "po-zigzag", "po-plania"]);
   assert.equal(await runsOf("po-workia"), 1, "W1 + W2 is one po-workia run");
 
@@ -233,47 +238,45 @@ test("acceptance 9 (D3): W1 + W2, Z3, X1 → three PO runs one after another; ea
     const r = i.result;
     assert.equal(r.status, "created", i.code);
     assert.ok(r.ticket_keys.length >= 1);
-    const ini = (await store.get("tasks", { key: r.initiative_key }))!;
+    const ini = (await raw.query(`select id, status, kind from tasks where key = $1`, [r.initiative_key])).rows[0];
     assert.deepEqual([ini.kind, ini.status], ["initiative", "Planning"]);
-    const planDoc = (await store.get("docs", { taskId: ini.id, title: "Plan" }))!.markdown;
+    const planDoc = (await raw.query(`select markdown from docs where task_id = $1 and title = 'Plan'`, [ini.id])).rows[0].markdown as string;
     for (const h of PLAN_HEADINGS) assert.ok(planDoc.includes(h), `${i.code} Plan doc has ${h}`);
-    const ideaTask = (await store.get("tasks", { key: r.idea_key }))!;
-    const idea = { kind: ideaTask.kind, status: ideaTask.status, markdown: (await store.get("docs", { taskId: ideaTask.id, title: "Idea" }))!.markdown };
+    const idea = (await raw.query(`select t.kind, t.status, d.markdown from tasks t join docs d on d.task_id = t.id and d.title = 'Idea' where t.key = $1`, [r.idea_key])).rows[0];
     assert.deepEqual([idea.kind, idea.status], ["idea", "Open"]);
     for (const h of IDEA_HEADINGS) assert.ok(idea.markdown.includes(h));
     assert.match(idea.markdown, new RegExp(`Initiative ${r.initiative_key}\\.`));
-    const tickets = (await store.find("tasks", { key: r.ticket_keys as string[] })).map((t) => t.status);
+    const tickets = (await raw.query(`select status from tasks where key = any($1::text[])`, [r.ticket_keys])).rows.map((t: { status: string }) => t.status);
     assert.ok(tickets.every((s: string) => s === "Backlog"), `${i.code}: ${tickets}`);
   }
   // X1 lands in plania.
   assert.match(p.ideas.find((i: any) => i.code === "X1").result.initiative_key, /^PLA-I\d+$/);
   assert.equal(p.ideas.find((i: any) => i.code === "X1").slug, "plania");
   // None ends Ready anywhere; the one made Ready was put back and reported.
-  assert.equal(await store.count("tasks", { kind: "ticket", status: "Ready" }), 0);
+  assert.equal(await count(`select count(*)::int n from tasks where kind = 'ticket' and status = 'Ready'`), 0);
   const z3 = p.ideas.find((i: any) => i.code === "Z3").result;
   assert.match(z3.note, /was Ready: put back to Backlog/);
   // The page's progress and the company thread show the keys.
-  const ct = (await store.get("threads", { kind: "company" }))!;
-  const company = (await store.find("threadMessages", { threadId: ct.id })).map((m) => m.body);
+  const company = (await raw.query(`select m.body from thread_messages m join threads t on t.id = m.thread_id where t.kind = 'company'`)).rows.map((r: { body: string }) => r.body);
   assert.equal(company.length, 1);
   for (const i of p.ideas) assert.ok(company[0]!.includes(`${i.code} planned as ${i.result.initiative_key}`), String(company[0]));
 
   // Sending the same codes again repeats nothing.
-  const before = await totals();
+  const before = { tasks: await count(`select count(*)::int n from tasks`), runs: await count(`select count(*)::int n from agent_runs`), msgs: await count(`select count(*)::int n from thread_messages`) };
   const again = (await (await post("/plan", { brief_id: brief.id, codes: [W1, W2, Z3, X1] })).json()) as Awaited<ReturnType<typeof plan.sendToPlania>>;
   assert.equal(again.request_id, sent.request_id);
   assert.deepEqual(again.already_sent, ["W1", "W2", "Z3", "X1"]);
   assert.equal(again.runs, 0);
   assert.equal(await drainAll(), 0);
-  assert.deepEqual(await totals(), before);
+  assert.deepEqual({ tasks: await count(`select count(*)::int n from tasks`), runs: await count(`select count(*)::int n from agent_runs`), msgs: await count(`select count(*)::int n from thread_messages`) }, before);
   readyFor = new Set();
 });
 
-test("acceptance 16 (D7): with zigzag paused, Z1 waits; the next brief asks to turn runs on; runs on → posted and woken once; item gone", async () => {
-  await store.fix((uow) => uow.update("projects", { slug: "zigzag" }, { runsPaused: true }));
+test("acceptance 16 (D7): with zigzag paused, Z1 waits; the next brief says nothing of it (PLA-379); runs on → posted and woken once", async () => {
   const brief = await newBrief();
   const Z1 = brief.codes.get("Route history")!;
   assert.equal(Z1, "Z1");
+  await raw.query(`update projects set runs_paused = true where slug = 'zigzag'`); // paused after the brief went out
   const zigMsgs = await serverMessages("zigzag");
   const zigRuns = await runsOf("po-zigzag");
 
@@ -285,24 +288,13 @@ test("acceptance 16 (D7): with zigzag paused, Z1 waits; the next brief asks to t
   const waiting = await getJson(`/plan/${sent.request_id}`);
   assert.deepEqual([waiting.ideas[0].state, waiting.ideas[0].note], ["waiting_paused", "Zigzag runs are paused"]);
 
-  // The next brief has "Turn on runs for Zigzag to plan Z1"; checking it keeps it hidden on later briefs.
-  const turnOn = async () => {
-    const latest = await getJson("/latest");
-    const item = latest.brief.data.items.find((i: any) => /^Turn on runs for Zigzag to plan /.test(i.title));
-    return { item, checks: latest.checks as string[] };
-  };
+  // PLA-379: the next brief covers active projects only, so it says nothing of zigzag.
   await newBrief();
-  const first = await turnOn();
-  assert.equal(first.item?.title, "Turn on runs for Zigzag to plan Z1");
-  assert.equal(first.item.status, "needs_you");
-  assert.equal((await post(`/checks/${encodeURIComponent(first.item.id)}`, {}, "PUT")).status, 200);
-  await newBrief();
-  const second = await turnOn();
-  assert.equal(second.item.id, first.item.id, "same stable id");
-  assert.ok(second.checks.includes(first.item.id), "checked, so hidden in Not checked");
+  const next = (await getJson("/latest")).brief.data;
+  assert.ok(![...next.items, ...next.ideas].some((r: any) => r.app === "zigzag" || /zigzag/i.test(r.title)));
 
   // Runs on (Compañía's switch): the next asistente tick posts and wakes po-zigzag, once.
-  await store.fix((uow) => uow.update("projects", { slug: "zigzag" }, { runsPaused: false }));
+  await raw.query(`update projects set runs_paused = false where slug = 'zigzag'`);
   asistente.resetAsistenteForTests();
   const tick = await asistente.runAsistente(db, new Date(), { env: ENV, brief: { env: ENV, liveRuns: () => [] } as never });
   assert.equal(tick.plan_posted, 1);
@@ -312,9 +304,32 @@ test("acceptance 16 (D7): with zigzag paused, Z1 waits; the next brief asks to t
   assert.equal(await serverMessages("zigzag"), zigMsgs + 1, "no second message on later ticks");
   assert.equal(await runsOf("po-zigzag"), zigRuns + 1, "no second wake on later ticks");
 
-  // The run plans it; the item is gone from the next brief.
+  // The run plans it.
   assert.equal(await drainAll(), 1);
   assert.equal((await getJson(`/plan/${sent.request_id}`)).status, "done");
-  await newBrief();
-  assert.equal((await turnOn()).item, undefined);
+});
+
+test("PLA-I88-15: a real run (fake spawn) answering one standalone ticket and one not now is planned, not failed", async () => {
+  await raw.query(`update projects set runs_paused = false where slug in ('workia', 'zigzag', 'plania')`);
+  const brief = await newBrief();
+  const W1 = brief.codes.get("Renewal board")!;
+  const W2 = brief.codes.get("Contract reminders")!;
+  shapeFor = new Map([["Renewal board", "ticket"], ["Contract reminders", "not_now"]]);
+  readyFor = new Set([W1]);
+  try {
+    const sent = (await (await post("/plan", { brief_id: brief.id, codes: [W1, W2] })).json()) as Awaited<ReturnType<typeof plan.sendToPlania>>;
+    assert.equal(await drainAll(), 1);
+    assert.deepEqual(fakeErrors, []);
+    const p = await getJson(`/plan/${sent.request_id}`);
+    assert.equal(p.status, "done");
+    const [t, n] = [p.ideas.find((i: any) => i.code === W1).result, p.ideas.find((i: any) => i.code === W2).result];
+    assert.deepEqual([t.status, t.shape, t.ticket_keys.length], ["created", "ticket", 1]);
+    const row = (await raw.query(`select parent_id, status from tasks where key = $1`, [t.ticket_keys[0]])).rows[0];
+    assert.deepEqual([row.parent_id, row.status], [null, "Backlog"], "standalone, and put back from Ready");
+    assert.equal((await raw.query(`select promoted_to from tasks where key = $1`, [t.idea_key])).rows[0].promoted_to, t.ticket_keys[0]);
+    assert.deepEqual([n.status, n.why], ["not_now", "it does not fit the goal"]);
+  } finally {
+    shapeFor = new Map();
+    readyFor = new Set();
+  }
 });

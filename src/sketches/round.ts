@@ -1,4 +1,4 @@
-// PLA-I3-13 (Tres borradores, docs/sketches.md): a sketch round. The owner starts one for one idea from the screen (a
+// PLA-I86-3 (fork PLA-I3-13, Tres borradores, docs/sketches.md): a sketch round. The owner starts one for one idea from the screen (a
 // cookie route; an agent never starts one). The server first decides which lane the idea takes:
 //   - an idea with a screen, of no risky kind: up to three runs of the builder seat (Taller on the ten roles, the worker
 //     on the four functions: insertRun hands Taller's work to the worker), each a «Borrador» told to take a different
@@ -7,8 +7,8 @@
 //     «Qué va a pasar» record instead (what-happens.ts).
 // The owner keeps one sketch and pins what is wrong with it; the others are discarded (their runs ended, their copies and
 // branches removed). Keeping one queues the planner (the product owner on the ten roles) on the idea to propose its
-// behaviours with propose_behaviour, the kept sketch and the pins in its reason. How behaviours work is unchanged, and
-// the idea's stages are neither read nor moved: this lane does not use them.
+// plan with propose, the kept sketch and the pins in its reason (PLA-I93-5: it proposed El mundo's behaviours before).
+// The idea's stages are neither read nor moved: this lane does not use them.
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import type { Db } from "../db/client.js";
@@ -19,6 +19,7 @@ import { releaseFootprint } from "../mcp/footprint.js";
 import { findProject } from "../mcp/queries.js";
 import { SYSTEM_ACTOR, writeTx, type Ctx } from "../mcp/tx.js";
 import { readerOf, uowOf } from "../store/port.js";
+import type { UnitOfWork } from "../store/types.js";
 import { insertRun } from "../runner/queue.js";
 import { serviceAgent } from "../runner/events.js";
 import { removeBuildFolder, stopRun, waitForRun, liveRuns } from "../runner/runner.js";
@@ -108,8 +109,7 @@ export async function startSketchRound(db: Db, slug: string, key: string, input:
   if (!builder) return refuse("NO_BUILDER", 409, "the project has no builder seat");
   const out = await writeTx(db, project, { ...ctx, tool: "screen.sketches_start" }, async (tx, emit) => {
     const uow = uowOf(tx);
-    const open = await uow.find("sketchRounds", { projectId: project.id, taskKey: key, status: "open" }, { limit: 1 });
-    if (open.length) return refuse("ROUND_OPEN", 409, "this idea already has sketches waiting for you");
+    if (await uow.get("sketchRounds", { projectId: project.id, taskKey: key, status: "open" })) return refuse("ROUND_OPEN", 409, "this idea already has sketches waiting for you");
     const round = await uow.insert("sketchRounds", { projectId: project.id, taskId: task.id, taskKey: key, status: "open", count });
     const rows: Sketch[] = [];
     for (let n = 1; n <= count; n++) {
@@ -161,9 +161,8 @@ export async function roundsOf(db: Db, slug: string, key: string) {
   const { project } = await ideaOf(db, slug, key);
   const r = readerOf(db);
   const rounds = await r.find("sketchRounds", { projectId: project.id, taskKey: key }, { orderBy: [{ column: "createdAt", desc: true }] });
-  const out = [];
-  for (const round of rounds) out.push(roundView(round, await r.find("sketches", { roundId: round.id })));
-  return { key, rounds: out };
+  const all = rounds.length ? await r.find("sketches", { roundId: rounds.map((x) => x.id) }) : [];
+  return { key, rounds: rounds.map((round) => roundView(round, all.filter((s) => s.roundId === round.id))) };
 }
 
 const cleanPins = (pins: unknown): string[] | null => {
@@ -176,7 +175,7 @@ const cleanPins = (pins: unknown): string[] | null => {
 
 const ANGLE_EN: Record<string, string> = { a: "the plainest version", b: "a different shape", c: "the boldest take" };
 
-/** What the planner is told: the kept sketch, the owner's pins, and to propose the idea's behaviours. English: a prompt. */
+/** What the planner is told: the kept sketch, the owner's pins, and to propose the idea's plan. English: a prompt. */
 export function keptReason(input: { key: string; sketch: Pick<Sketch, "n" | "angle" | "branch" | "worktreePath" | "output">; pins: string[] }): string {
   const s = input.sketch;
   const out = s.output?.trim() ? s.output.trim().slice(0, KEPT_OUTPUT_IN_REASON) : null;
@@ -185,7 +184,7 @@ export function keptReason(input: { key: string; sketch: Pick<Sketch, "n" | "ang
     ...(input.pins.length ? input.pins.map((p) => `- ${p}`) : ["- (no pins: he kept it as it is)"]),
     `Its files are in ${s.worktreePath ?? "its copy"} on the local branch ${s.branch}: read them for what he kept, never deliver or push them.`,
     ...(out ? ["What the sketch said it built:", out] : []),
-    "Now propose this idea's behaviours with propose_behaviour, in the owner's words, from what he kept and what he pinned (the world must be on). Build nothing.",
+    "Now propose this idea's plan with propose: steps whose Done when say, in the owner's words, what he kept and what he pinned must change. Build nothing.",
   ].join("\n");
 }
 
@@ -196,11 +195,10 @@ export async function keepSketch(db: Db, slug: string, roundId: string, input: {
   const project = await findProject(db, slug);
   const pins = cleanPins(input.pins ?? []);
   if (!pins) return refuse("INVALID_BODY", 400, `pins: up to ${PINS_MAX} lines of at most ${PIN_MAX} characters`);
-  const r = readerOf(db);
-  const round = /^[0-9a-f-]{36}$/.test(roundId) ? await r.get("sketchRounds", { id: roundId, projectId: project.id }) : undefined;
+  const round = await roundOf(db, project.id, roundId);
   if (!round) return refuse("NO_ROUND", 404);
   if (round.status !== "open") return refuse("ROUND_CLOSED", 409, "this round is already closed");
-  const all = await r.find("sketches", { roundId: round.id });
+  const all = await sketchesOf(db, round.id);
   const kept = all.find((s) => s.id === input.sketch);
   if (!kept) return refuse("NO_SKETCH", 404);
   if (kept.status !== "done") return refuse("SKETCH_NOT_READY", 409, "only a finished sketch can be kept");
@@ -209,7 +207,7 @@ export async function keepSketch(db: Db, slug: string, roundId: string, input: {
   const closed = await writeTx(db, project, { ...ctx, tool: "screen.sketches_keep" }, async (tx, emit) => {
     const uow = uowOf(tx);
     const now = uow.now;
-    await endQueuedRuns(uow, others, now);
+    await endQueuedRuns(uow, others);
     await uow.update("sketches", { id: kept.id }, { status: "kept" });
     if (others.length) await uow.update("sketches", { id: others.map((s) => s.id) }, { status: "discarded", endedAt: now });
     let plannerRunId: string | null = null;
@@ -221,7 +219,7 @@ export async function keepSketch(db: Db, slug: string, roundId: string, input: {
         taskKey: round.taskKey,
         trigger: "owner",
         reason: keptReason({ key: round.taskKey, sketch: kept, pins }),
-        summary: `queued: behaviours for ${round.taskKey}`,
+        summary: `queued: plan for ${round.taskKey}`,
       });
       plannerRunId = q.kind === "queued" ? q.run.id : q.existing.id;
     }
@@ -230,35 +228,39 @@ export async function keepSketch(db: Db, slug: string, roundId: string, input: {
     return row ?? round;
   });
   const released = await releaseSketches(db, project, others, deps);
-  return { round: roundView(closed, await r.find("sketches", { roundId: round.id })), released };
+  return { round: roundView(closed, await sketchesOf(db, round.id)), released };
 }
 
 /** The owner wants none of them (an open round), or is done with the kept one (a kept round): every copy goes. */
 export async function discardRound(db: Db, slug: string, roundId: string, ctx: Ctx, deps: SketchDeps = {}): Promise<CloseOut> {
   const project = await findProject(db, slug);
-  const r = readerOf(db);
-  const round = /^[0-9a-f-]{36}$/.test(roundId) ? await r.get("sketchRounds", { id: roundId, projectId: project.id }) : undefined;
+  const round = await roundOf(db, project.id, roundId);
   if (!round) return refuse("NO_ROUND", 404);
   if (round.status === "discarded") return refuse("ROUND_CLOSED", 409, "this round is already discarded");
-  const all = await r.find("sketches", { roundId: round.id });
+  const all = await sketchesOf(db, round.id);
   const closed = await writeTx(db, project, { ...ctx, tool: "screen.sketches_discard" }, async (tx, emit) => {
     const uow = uowOf(tx);
-    await endQueuedRuns(uow, all, uow.now);
-    if (all.length) await uow.update("sketches", { id: all.map((s) => s.id) }, { status: "discarded", endedAt: uow.now });
-    const [row] = await uow.update("sketchRounds", { id: round.id }, { status: "discarded", closedAt: round.closedAt ?? uow.now });
+    const now = uow.now;
+    await endQueuedRuns(uow, all);
+    if (all.length) await uow.update("sketches", { id: all.map((s) => s.id) }, { status: "discarded", endedAt: now });
+    const [row] = await uow.update("sketchRounds", { id: round.id }, { status: "discarded", closedAt: round.closedAt ?? now });
     await emit("sketch.discarded", { id: round.taskId, key: round.taskKey }, { round: round.id, sketches: all.length });
     return row ?? round;
   });
   const released = await releaseSketches(db, project, all, deps);
-  return { round: roundView(closed, await r.find("sketches", { roundId: round.id })), released };
+  return { round: roundView(closed, await sketchesOf(db, round.id)), released };
 }
 
 // A sketch run still queued ends here, in the round's write; a live one is stopped after it (releaseSketches).
-async function endQueuedRuns(uow: ReturnType<typeof uowOf>, sketches: Sketch[], now: Date): Promise<void> {
+async function endQueuedRuns(uow: UnitOfWork, sketches: Sketch[]): Promise<void> {
   const ids = sketches.map((s) => s.runId).filter((x): x is string => !!x);
   if (!ids.length) return;
-  await uow.update("agentRuns", { id: ids, status: "queued" }, { status: "skipped", summary: "skipped: sketch discarded", endedAt: now, heldCode: null });
+  await uow.update("agentRuns", { id: ids, status: "queued" }, { status: "skipped", summary: "skipped: sketch discarded", endedAt: uow.now, heldCode: null });
 }
+
+const roundOf = async (db: Db, projectId: string, id: string): Promise<SketchRound | undefined> =>
+  /^[0-9a-f-]{36}$/.test(id) ? readerOf(db).get("sketchRounds", { id, projectId }) : undefined;
+const sketchesOf = (db: Db, roundId: string): Promise<Sketch[]> => readerOf(db).find("sketches", { roundId });
 
 // Through the existing teardown paths: a live run is stopped (stopRun) and waited for, its copy removed
 // (removeBuildFolder), its local branch deleted, and its worktree footprint released as the session that holds it.

@@ -5,13 +5,16 @@
 //   POST /api/company/projects/:slug/team {template}   addTeamMember: one more agent on the team, from a role template
 //   GET  /api/machine                   plumbing (merged into the machine inventory): week usage, plan guard, switches, runs, log
 // Tokens only, never money. Cookie-only routes (src/api/company.ts and the /api session for /api/machine).
+import { lightStatus } from "../light/status.js";
+import type { LightStatusView } from "../../ui/src/lib/plania-light.js";
+import { NOT_ACTIVITY } from "../state/activity.js"; // PLA-I83-5: loop.diff is not activity
 import { claudeSignInLine } from "../runner/run-env.js";
 import type { Db } from "../db/client.js";
 import type { Actor, Agent, AgentRun, Project, RunnerSettings } from "../db/schema.js";
 import { blockedTaskIds } from "../mcp/blockers.js";
 import { readerOf } from "../store/port.js";
-import { gte, notNull } from "../store/types.js";
-import { resolveMotor } from "../runner/motor.js";
+import { gte, ne, notNull } from "../store/types.js";
+import { effectiveMotor } from "../mcp/team.js";
 import { NO_SKILLS } from "../runner/packs.js";
 import { defaultSkills } from "../runner/kit.js";
 import { runnerView, type RunnerView } from "./company-runner.js";
@@ -24,7 +27,8 @@ import { promptNote, rolePrompt, rolePrompts } from "../runner/prompts.js";
 import { TEAM_TEMPLATES, TEMPLATE_ROWS, ensureMember, isTeamTemplate, teamOf, teamSlug, type TeamTemplate } from "../runner/team.js";
 import { actionsFor, companyThread, projectThread, threadSummary } from "../runner/threads.js";
 import { companyState, type CompanyState, type RunView } from "../runner/company.js";
-import { autoAcceptOf, type AutoAccept } from "./auto-accept.js";
+import { aloneOnBoard, autoAcceptOf, markAlone, withPoOnBoard, type AutoAccept } from "./auto-accept.js";
+import { stepsWithPo } from "../asking/at-end.js";
 import { velocidadOf } from "../runner/velocidad.js";
 import { decisionsRead, inboxByProject, type Decision } from "./company-decisions.js";
 import { ordersOf, type Order } from "./company-orders.js";
@@ -34,10 +38,19 @@ import { loadReadiness } from "../mcp/readiness.js";
 import type { InboxItem } from "../mcp/inbox.js";
 import { projectEtapas, tableroOf, type AhoraItem, type Tablero } from "./etapa.js";
 import { byKey, ceoAgentId, planOf, readyOf, routeOf, type Route, type QueuedTicket, type ReadyLine, thisWeekOf, workOf, type NextLine, type PlanLine, type ThisWeek, type WorkLine } from "./company-plan.js";
+import { installLanguage } from "../language.js";
 import { defineWords, say } from "../words.js";
+import { functionOf, onFunctions } from "../runner/functions.js";
 import { ToolError } from "../mcp/errors.js";
 import { addSeat, catalog } from "../runner/puestos.js";
+import { machineLoadNow, type MachineLoad } from "../runner/admission.js";
 import { quietHomeSlug } from "./onboarding.js";
+import { routeScores, type RouteScore } from "../mcp/route-record.js";
+import { falloPor } from "../../ui/src/lib/fallo.js";
+import { runTokensOf } from "../lib/run-tokens.js";
+
+// The one kind of event that is not activity; a second one in NOT_ACTIVITY stops this from type-checking.
+const [QUIET_EVENT]: readonly [string] = NOT_ACTIVITY;
 
 // PLA-I2-10: the light's reasons, the holds and the team errors in the install's language; the Spanish is unchanged.
 // A title arrives clipped; each language puts its own quotes around it.
@@ -68,6 +81,8 @@ export const COMPANY_ORG_WORDS = defineWords({
     late: (n: number, due: string | null) => `Va ${n} ${n === 1 ? "semana" : "semanas"} atrás de la entrega del ${due}.`,
     quietDays: (n: number) => `Nada se movió en ${n} ${n === 1 ? "día" : "días"}.`,
     quietNever: "Nada se movió todavía.",
+    // PLA-I86-1: a function seat's name on Equipo when the project works on the four functions.
+    fnSeat: { planner: "Planificador", worker: "Constructor", verifier: "Verificador", tender: "Cuidador" } as Record<string, string>,
     rest: "Descansa entre un trabajo y otro.",
     usageUnknown: "No se sabe cuánto uso de Claude queda.",
     usageLimit: "Claude avisó que el uso está al límite.",
@@ -107,6 +122,7 @@ export const COMPANY_ORG_WORDS = defineWords({
     late: (n: number, due: string | null) => `${n} ${n === 1 ? "week" : "weeks"} behind the ${due} delivery.`,
     quietDays: (n: number) => `Nothing moved in ${n} ${n === 1 ? "day" : "days"}.`,
     quietNever: "Nothing has moved yet.",
+    fnSeat: { planner: "Planner", worker: "Worker", verifier: "Verifier", tender: "Tender" } as Record<string, string>,
     rest: "Resting between one job and the next.",
     usageUnknown: "How much Claude usage is left is unknown.",
     usageLimit: "Claude warned that usage is at the limit.",
@@ -158,9 +174,9 @@ export type TeamMember = {
   // whether each part is the seat's own or the company's. A PO also carries its Preguntar motor.
   motor: MotorView;
   consulta_motor: MotorView | null;
-  // This ISO week's input + output tokens of the seat's runs in this project, and its share of the project's
-  // total (null when nothing was reported this week).
-  used_week: { tokens: number; share: number } | null;
+  // This ISO week's tokens (every kind, PLA-I96-1) of the seat's runs in this project, its share of the project's
+  // total (null when nothing was reported this week), and (PLA-I96-3) its runs, minutes and list price.
+  used_week: (SeatWeek & { share: number }) | null;
   // PLA-I71-1 (the org chart): the seat's name, the slug of the agent it reports to (a teammate, the company's ceo
   // seat, or null), and its own lessons in force and waiting for the owner.
   name: string;
@@ -190,6 +206,8 @@ export type ThreadLine = { id: string; unread: number; last: { at: string; autho
 export type ProjectCard = {
   // F7: the home project while it holds no work; the screen's lists leave it out.
   quiet_home: boolean;
+  // PLA-I111-6: how often its ideas' routes were right lately (absent before any route was decided).
+  ruta?: RouteScore | null;
   runner?: RunnerView;
   slug: string;
   title: string;
@@ -320,7 +338,7 @@ function skillsOnCount(a: Agent): number {
   return role && process.env.PLANIA_DEFAULT_KITS !== "0" ? defaultSkills(role).length : 0;
 }
 
-async function memberView(db: Db, a: Agent, ctx: { paused: boolean; threadId: string; waiting: Map<string, string>; settings: RunnerSettings }): Promise<TeamMember> {
+async function memberView(db: Db, a: Agent, ctx: { paused: boolean; threadId: string; waiting: Map<string, string>; settings: RunnerSettings; fns?: boolean }): Promise<TeamMember> {
   const { running, ended } = await lastRunOf(db, a.id);
   const waiting = ctx.waiting.get(a.id) ?? null;
   const state: MemberState = running ? "running" : ctx.paused || a.pausedAt ? "paused" : waiting ? "waiting_owner" : "idle";
@@ -345,29 +363,46 @@ async function memberView(db: Db, a: Agent, ctx: { paused: boolean; threadId: st
     lessons: { active: 0, proposed: 0 },
     connections: 0,
     paused_at: a.pausedAt ? a.pausedAt.toISOString() : null,
-    puesto: a.role && a.roleTemplate && a.role !== a.roleTemplate && !isRunnerRole(a.role) ? a.title || a.role : null,
+    puesto: ctx.fns && functionOf(a) ? (ow().fnSeat[functionOf(a)!] ?? a.title) : a.role && a.roleTemplate && a.role !== a.roleTemplate && !isRunnerRole(a.role) ? a.title || a.role : null,
   };
 }
 
 // PLA-I59-2: the motor a seat's next run would ask for. own_* says the seat (or, for Preguntar, its consulta value)
 // set that part itself; otherwise it comes from further down the rule (the company, or the CLI when null).
+// PLA-I89-4: one function with list_agents' motor_effective (src/mcp/team.ts).
 function motorView(a: Agent, settings: RunnerSettings, consulta: boolean): MotorView {
-  const m = resolveMotor({
-    consulta,
-    seat: { model: a.motorModel, effort: a.motorEffort, consultaModel: a.consultaModel, consultaEffort: a.consultaEffort },
-    company: { model: settings.defaultModel, effort: settings.defaultEffort },
-  });
-  const own = (src: string) => (consulta ? src === "consulta" : src === "seat");
-  return { model: m.model, effort: m.effort, own_model: own(m.source.model), own_effort: own(m.source.effort) };
+  return effectiveMotor(a, { model: settings.defaultModel, effort: settings.defaultEffort }, consulta);
 }
 
-// PLA-I59-2: each seat's input + output tokens this week in this project, and its share of the project's total.
-async function weekUsedBySeat(db: Db, projectId: string, startsAt: Date): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
+// PLA-I59-2: each seat's tokens this week (every kind, PLA-I96-1) in this project, and its share of the project's total.
+// PLA-I96-3: a seat's week: every kind of token (src/lib/run-tokens.ts), how many runs, the minutes they ran, and
+// the list price of the runs that recorded one (cost_partial: some did not).
+export type SeatWeek = { tokens: number; runs: number; minutes: number; cost_usd: number | null; cost_partial: boolean };
+async function weekUsedBySeat(db: Db, projectId: string, startsAt: Date): Promise<Map<string, SeatWeek>> {
+  const sums = new Map<string, { tokens: number; runs: number; ms: number; cost: number; priced: number }>();
   for (const run of await readerOf(db).find("agentRuns", { projectId, startedAt: gte(startsAt) })) {
-    out.set(run.agentId, (out.get(run.agentId) ?? 0) + Number(run.inputTokens) + Number(run.outputTokens));
+    const s = sums.get(run.agentId) ?? { tokens: 0, runs: 0, ms: 0, cost: 0, priced: 0 };
+    s.tokens += runTokensOf(run);
+    s.runs += 1;
+    if (run.endedAt && run.startedAt) s.ms += run.endedAt.getTime() - run.startedAt.getTime();
+    if (run.costUsd != null) {
+      s.cost += Number(run.costUsd);
+      s.priced += 1;
+    }
+    sums.set(run.agentId, s);
   }
-  return out;
+  return new Map(
+    [...sums].map(([agentId, s]) => [
+      agentId,
+      {
+        tokens: s.tokens,
+        runs: s.runs,
+        minutes: Math.round((s.ms / 60_000) * 10) / 10,
+        cost_usd: s.priced ? Math.round(s.cost * 1e6) / 1e6 : null,
+        cost_partial: s.priced > 0 && s.priced < s.runs,
+      },
+    ]),
+  );
 }
 
 type GoalRow = { id: string; title: string; why: string; target_on: string | null };
@@ -438,7 +473,9 @@ export async function lightOf(db: Db, p: Project, c: LightCtx): Promise<{ light:
     // Its newest failed run (a run never ended sorts first, as Postgres puts nulls first in a descending sort).
     const member = await r.get("agents", { slug: failed.agent });
     const [run] = member ? await r.find("agentRuns", { agentId: member.id, status: "fail" }, { orderBy: [{ column: "endedAt", desc: true }], limit: 1 }) : [];
-    const why = run?.summary.trim().split("\n")[0]?.trim();
+    // PLA-382: in the owner's words; the run's own line («fail: signed out (1 turns, session abc)») reached the screen.
+    const line = run?.summary.trim().split("\n")[0]?.trim();
+    const why = line ? falloPor(line, installLanguage()) : null;
     return { light: "failed", reason: { text: ow().runFailed(failed.role, why ? (why.length > 140 ? `${why.slice(0, 139)}…` : why) : null), action: { label: ow().seeMachine, href: "/machine" } } };
   }
 
@@ -463,7 +500,7 @@ export async function lightOf(db: Db, p: Project, c: LightCtx): Promise<{ light:
     return { light: "late", reason: { text: ow().late(n, c.plan.due_on), action: { label: ow().open, href: open } } };
   }
 
-  const [last] = await r.find("events", { projectId: p.id }, { orderBy: [{ column: "id", desc: true }], limit: 1 });
+  const [last] = await r.find("events", { projectId: p.id, type: ne(QUIET_EVENT) }, { orderBy: [{ column: "id", desc: true }], limit: 1 });
   if (!last || c.now.getTime() - last.createdAt.getTime() > QUIET_HOURS * HOUR) {
     const days = last ? Math.floor((c.now.getTime() - last.createdAt.getTime()) / (24 * HOUR)) : null;
     return { light: "quiet", reason: { text: days ? ow().quietDays(days) : ow().quietNever, action: { label: ow().open, href: open } } };
@@ -475,14 +512,18 @@ async function teamView(db: Db, p: Project, ctx: { paused: boolean; threadId: st
   const waiting = await openQuestionsByAgent(db, p.id);
   const settings = await loadSettings(db);
   const out: TeamMember[] = [];
-  const seats = (await teamOf(db, p.id)).sort(byTemplate);
-  for (const a of seats) out.push(await memberView(db, a, { ...ctx, waiting, settings }));
+  // PLA-I86-1: on the four functions only the function seats work, so Equipo shows them alone, each hanging from the
+  // owner; until they exist (the switch makes them) the team is drawn as it is. On the ten roles nothing changes.
+  const all = (await teamOf(db, p.id)).sort(byTemplate);
+  const fns = onFunctions(p.settings) && all.some((a) => functionOf(a));
+  const seats = fns ? all.filter((a) => functionOf(a)) : all;
+  for (const a of seats) out.push(await memberView(db, a, { ...ctx, waiting, settings, fns }));
   // PLA-I59-2: this week's usage per seat, as a share of the project's total.
   const used = await weekUsedBySeat(db, p.id, (await weekBounds(db, new Date())).startsAt);
-  const total = [...used.values()].reduce((a, b) => a + b, 0);
+  const total = [...used.values()].reduce((a, b) => a + b.tokens, 0);
   seats.forEach((a, i) => {
-    const n = used.get(a.id) ?? 0;
-    out[i]!.used_week = total > 0 ? { tokens: n, share: n / total } : null;
+    const w = used.get(a.id);
+    out[i]!.used_week = total > 0 ? { ...(w ?? { tokens: 0, runs: 0, minutes: 0, cost_usd: null, cost_partial: false }), share: (w?.tokens ?? 0) / total } : null;
   });
   // PLA-I71-1: who each seat reports to (by slug), and its own lessons by state.
   const r = readerOf(db);
@@ -494,7 +535,7 @@ async function teamView(db: Db, p: Project, ctx: { paused: boolean; threadId: st
   const cableCount = new Map<string, number>();
   if (ids.length) for (const c of await r.find("agentConnections", { agentId: ids })) cableCount.set(c.agentId, (cableCount.get(c.agentId) ?? 0) + 1);
   seats.forEach((a, i) => {
-    out[i]!.reports_to = a.reportsTo ? (slugOf.get(a.reportsTo) ?? null) : null;
+    out[i]!.reports_to = !fns && a.reportsTo ? (slugOf.get(a.reportsTo) ?? null) : null;
     for (const l of own) if (l.agentId === a.id) out[i]!.lessons[l.state as "active" | "proposed"] += 1;
     out[i]!.connections = cableCount.get(a.id) ?? 0;
   });
@@ -601,7 +642,8 @@ export async function latestOf(db: Db, p: Project): Promise<LatestLine[]> {
 }
 
 // A request the owner made on screen (origin owner) that has been Ready for over an hour with no run queued or
-// live on it: nobody is going to take it unless it is sent again.
+// live on it: nobody is going to take it unless it is sent again. PLA-I88-7: a run that is starting counts as live too;
+// leaving it out made the request flicker in and out of the list while its run came up.
 export const STALE_REQUEST_MIN = 60;
 export type StaleRequest = { key: string; title: string; since: string };
 export async function staleRequestsOf(db: Db, p: Project, now: Date): Promise<StaleRequest[]> {
@@ -610,7 +652,7 @@ export async function staleRequestsOf(db: Db, p: Project, now: Date): Promise<St
   const since = (t: { statusChangedAt: Date | null; createdAt: Date }) => t.statusChangedAt ?? t.createdAt;
   const old = (await r.find("tasks", { projectId: p.id, kind: "ticket", origin: "owner", status: "Ready" })).filter((t) => since(t) < before);
   if (!old.length) return [];
-  const taken = new Set((await r.find("agentRuns", { projectId: p.id, taskKey: old.map((t) => t.key), status: ["queued", "running"] })).map((x) => x.taskKey));
+  const taken = new Set((await r.find("agentRuns", { projectId: p.id, taskKey: old.map((t) => t.key), status: ["queued", "starting", "running"] })).map((x) => x.taskKey));
   return old
     .filter((t) => !taken.has(t.key))
     .sort((a, b) => since(a).getTime() - since(b).getTime())
@@ -722,11 +764,17 @@ export async function companyRead(db: Db, now = new Date(), prof?: ReadProfile):
   const cards = await Promise.all(all.map(card));
   const [decisions, asistente, spendUsage, running, brief] = await rest;
   const spend = spendUsage.used;
+  // PLA-303: a delivery the next sweep accepts by itself is not his decision: no Aceptar, not counted as waiting.
+  await t("sola", markAlone(db, decisions, { projects: all, companyPaused: settings.companyPaused }));
+  for (const c of cards) aloneOnBoard(c.slug, c.tablero, decisions);
+  // PLA-I108-6: a step whose question went to the product owner is not «te toca» either.
+  const withPo = await stepsWithPo(db).catch(() => new Set<string>());
+  if (withPo.size) for (const c of cards) withPoOnBoard(c.slug, c.tablero, withPo);
 
   // PLA-I47-7: the light read a delivery before the decisions were read. A delivery held for QA's pass (or any rule
   // that keeps it off Te toca) is not the owner's turn yet, so the floor must not say it is (it drew a dead button).
   for (const c of cards) {
-    const waiting = decisions.some((d) => d.project === c.slug && d.state === null && (d.kind === "pr" || d.kind === "deliverable"));
+    const waiting = decisions.some((d) => d.project === c.slug && d.state === null && (d.kind === "pr" || d.kind === "deliverable") && !d.sola?.entra);
     if (c.light === "needs_owner" && c.light_reason?.text === ow().deliveryWaits && !waiting) {
       c.light = "ok";
       c.light_reason = null;
@@ -738,6 +786,9 @@ export async function companyRead(db: Db, now = new Date(), prof?: ReadProfile):
   for (const c of cards) c.next_move = nextMove(c, decisions, { companyPaused: settings.companyPaused });
   const quiet = await t("quiet_home", quietHomeSlug(db));
   for (const c of cards) c.quiet_home = c.slug === quiet;
+  // PLA-I111-6: «ruta acertada N de M», one read for every project.
+  const scores = await t("ruta", routeScores(db)).catch(() => new Map<string, RouteScore>());
+  for (const c of cards) c.ruta = scores.get(all.find((p) => p.slug === c.slug)?.id ?? "") ?? null;
   return {
     company: { paused: settings.companyPaused },
     week: { starts_at: startsAt.toISOString(), resets_at: resetsAt.toISOString(), timezone: tz },
@@ -818,7 +869,7 @@ export async function addTeamMember(db: Db, slug: string, template: string): Pro
   const agentSlug = own ? `${own.slug}-${p.slug}`.slice(0, 60) : teamSlug(base, p.slug);
   const taken = await r.get("agents", { slug: agentSlug });
   if (taken && taken.status !== "retired") return { error: "AGENT_EXISTS", status: 409, hint: ow().agentExists(agentSlug), agent: agentSlug };
-  // PLA-I71-3: at most eight seats; a new seat arrives paused (the owner resumes it from its panel).
+  // PLA-I71-3, PLA-I88-12: no seat cap; a new seat arrives paused (the owner resumes it from its panel).
   try {
     const made = await addSeat(db, slug, template);
     if (!own && !made.note) await writeVia(db, (uow) => uow.update("agents", { id: made.id }, { note: promptNote(base, prompt) }));
@@ -842,6 +893,10 @@ export type Plumbing = {
   runs: { live: RunView[]; queued: RunView[] };
   log: RunBrief[];
   viewer: { can_edit_limits: boolean };
+  // PLA-I92-6: slow writes lately, and whether admission holds new runs for swap or memory pressure.
+  load: MachineLoad;
+  // Plania Light: whether the read-only copy goes out, and how the last send went (null: never set up).
+  light: LightStatusView | null;
 };
 
 export async function plumbing(db: Db, now = new Date()): Promise<Plumbing> {
@@ -858,6 +913,8 @@ export async function plumbing(db: Db, now = new Date()): Promise<Plumbing> {
     runs: state.runs,
     log,
     viewer: { can_edit_limits: true },
+    load: await machineLoadNow(),
+    light: await lightStatus(db),
   };
 }
 

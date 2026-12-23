@@ -8,7 +8,7 @@
 // is fail. Stale rows (a run that died with the server) are marked fail by markStaleRuns.
 //
 // The 07:00 schedule, the fallback_at timer and waiting out the plan guard are in schedule.ts (PLA-I41-6).
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
@@ -20,7 +20,7 @@ import { liveRuns as defaultLiveRuns, releaseReservation, reserveSlot, settleRun
 import { loadSettings, writeVia } from "../runner/limits.js";
 import { asistenteHome } from "../runner/threads.js";
 import { readerOf } from "../store/port.js";
-import { gte, lt, lte, type NewRow } from "../store/types.js";
+import { gte, lt, lte, notNull, type NewRow } from "../store/types.js";
 import { BRIEF_AGENT, spawnPass as defaultSpawnPass, type BriefPass, type PassOutcome, type SpawnPassDeps, type SpawnPassInput } from "./claude.js";
 import { setAsideItems } from "./act.js";
 import { actedIdeaIds, actedTargetKeys, ideaSeen, ideasInMotion } from "./ideas.js";
@@ -30,8 +30,8 @@ async function readyIdeas(db: Db, slugs: string[]) {
   const done = await actedTargetKeys(db);
   return (await ideasInMotion(db, slugs)).filter((i) => (i.next === "sketch_ready" || i.next === "research_ready") && !done.has(i.key));
 }
-import { briefWindow, buildFacts, type Facts } from "./facts.js";
-import { mergeBrief, projectionLines, type OpenIdea, type PassResult, type WaitingPaused } from "./merge.js";
+import { briefWindow, buildFacts } from "./facts.js";
+import { mergeBrief, projectionLines, type OpenIdea, type PassResult } from "./merge.js";
 import { loadPassPrompts, readSchemaText, type SystemVars } from "./prompts.js";
 import { loadBriefProjects, loadBriefSettings, resolveBriefSettings } from "./settings.js";
 import { BriefPassOutput, Idea, IdeasPassOutput, type BriefData } from "./types.js";
@@ -117,6 +117,8 @@ function tryLock(): boolean {
 function unlock(): void {
   held.delete(LOCK_KEY);
 }
+// The last run started here: its row reads as ended a moment before it gives the lock back.
+let lastRun: Promise<unknown> = Promise.resolve();
 
 /** The live run's id, for the 409. */
 export async function runningRun(db: Db): Promise<{ id: string; status: BriefRunStatus; started_at: Date } | null> {
@@ -200,14 +202,37 @@ async function yesterdayIdeas(db: Db, today: string): Promise<Idea[]> {
   return ideas.filter((i) => !seen.has(i.id));
 }
 
-/** D7: Send to Plania targets waiting because their project's runs are paused (still paused per the facts). */
-async function waitingPaused(db: Db, facts: Facts | null): Promise<WaitingPaused[]> {
-  const rows = await readerOf(db).find("briefPlanRequests", { status: "open" });
-  const stillPaused = (slug: string) => {
-    const p = facts?.projects.find((x) => x.slug === slug);
-    return p ? p.runs_paused : true;
-  };
-  return rows.flatMap((r) => r.targets.filter((t) => t.state === "waiting_paused" && stillPaused(t.slug)).map((t) => ({ slug: t.slug, codes: t.codes })));
+// ---- PLA-379: the ideas pass only when something important changed
+
+/**
+ * What the ideas were made from: the steps, initiatives and ideas of the projects with ideas on (where each stands),
+ * their pull requests, and the settings that shape the pass. No date and no age in it, so a quiet day gives the same value.
+ */
+export async function ideasBasis(db: Db, slugs: string[], shape: unknown): Promise<string> {
+  const r = readerOf(db);
+  const ps = slugs.length ? await r.find("projects", { slug: slugs }, { orderBy: [{ column: "slug" }] }) : [];
+  const rows = [];
+  const prs = [];
+  for (const p of ps) {
+    for (const t of await r.find("tasks", { projectId: p.id }, { orderBy: [{ column: "key" }] })) rows.push({ project: p.slug, key: t.key, title: t.title, status: t.status, stage: t.stage, promoted: t.promotedTo });
+    for (const pr of await r.find("pullRequests", { projectId: p.id }, { orderBy: [{ column: "number" }] })) prs.push({ project: p.slug, number: pr.number, state: pr.state });
+  }
+  return createHash("sha1").update(JSON.stringify([[...slugs].sort(), shape, rows, prs])).digest("hex").slice(0, 16);
+}
+
+/** True when the last run that dealt with ideas ended well on this same basis. */
+async function ideasUnchanged(db: Db, basis: string): Promise<boolean> {
+  const ended = await readerOf(db).find("briefRuns", { endedAt: notNull() }, { orderBy: [{ column: "startedAt", desc: true }] });
+  const last = ended.find((r) => !!r.passes && "ideas" in r.passes);
+  const p = last?.passes.ideas;
+  return !!p && (p.status === "ok" || p.status === IDEAS_UNCHANGED) && p.basis === basis;
+}
+export const IDEAS_UNCHANGED = "unchanged";
+
+/** The GitHub repo of each of these projects that has one. */
+async function reposOf(db: Db, slugs: string[]): Promise<Map<string, string>> {
+  const rows = slugs.length ? await readerOf(db).find("projects", { slug: slugs }) : [];
+  return new Map(rows.flatMap((r) => (r.settings.github?.repo ? [[r.slug, r.settings.github.repo] as const] : [])));
 }
 
 /** Ticket keys named in the items that are settled (Done, Won't do). */
@@ -271,7 +296,12 @@ const FACTS_ONLY_REASONS = new Set(["no_token", "plan_guard", "aborted", "auth"]
  * the lock. `done` never rejects: a crash is stored as status fail.
  */
 export async function startBrief(db: Db, opts: RunBriefOptions, deps: RunBriefDeps = {}): Promise<{ runId: string; done: Promise<RunBriefResult> }> {
-  if (!tryLock()) throw new BriefRunningError((await runningRun(db))?.id ?? null);
+  if (!tryLock()) {
+    const live = await runningRun(db);
+    // No live row: the last run stored its end and is about to let go of the lock.
+    if (!live) await Promise.race([lastRun, new Promise((r) => setTimeout(r, 1_000))]);
+    if (live || !tryLock()) throw new BriefRunningError(live?.id ?? null);
+  }
   const now = deps.now ?? (() => new Date());
   try {
     // We hold the lock, so any waiting or running row is left from a run that died with its server.
@@ -286,6 +316,7 @@ export async function startBrief(db: Db, opts: RunBriefOptions, deps: RunBriefDe
         return { runId, status: "fail" as const, briefId: null, mode: null, summary };
       })
       .finally(() => unlock());
+    lastRun = done;
     return { runId, done };
   } catch (err) {
     unlock();
@@ -311,6 +342,9 @@ async function execute(db: Db, runId: string, opts: RunBriefOptions, deps: RunBr
   const wanted = new Set<BriefPass>(opts.passes ?? ["brief", "ideas"]);
   if (!s.ideas_enabled || !included.some((p) => p.include_ideas)) wanted.delete("ideas");
   let factsOnly: string | null = opts.factsOnly ?? null;
+  // PLA-379: the brief covers active projects only; with every chosen one paused there is nothing for Claude to read.
+  const anyChosen = bps.some((p) => stored.projects[p.slug]?.include ?? true);
+  if (!factsOnly && anyChosen && !included.length) factsOnly = say(PIPELINE_WORDS, s.language === "es" ? "es" : "en").allPaused;
   const passes: Record<string, BriefPassRecord> = {};
   const setRun = (patch: Partial<NewRow<"briefRuns">>) => writeVia(db, (uow) => uow.update("briefRuns", { id: runId }, patch));
 
@@ -398,9 +432,24 @@ async function execute(db: Db, runId: string, opts: RunBriefOptions, deps: RunBr
       } else if (FACTS_ONLY_REASONS.has(a.reason)) factsOnly = a.reason === "aborted" ? ceilingText(s.language, stored.fallback_at, opts.ceilingLabel ?? "the run was stopped") : a.summary;
       else brief = { ok: false, summary: a.summary };
     }
+    const ideaSlugs = included.filter((p) => p.include_ideas).map((p) => p.slug);
+    const leftOut = new Set(bps.filter((p) => !p.include).map((p) => p.slug));
+    const earlier = (await yesterdayIdeas(db, localDate)).filter((i) => !leftOut.has(i.app));
+    const acted = await actedIdeaIds(db);
+    let kept: Idea[] = [];
     if (!factsOnly && wanted.has("ideas")) {
-      const b = await run("ideas", IdeasPassOutput);
-      if (b.ok) ideas = { ok: true, data: b.data };
+      const basis = await ideasBasis(db, ideaSlugs, [s.ideas_per_project, s.language, s.hidden_refs, s.model]);
+      // Only the morning's own run may skip it: «Generar ahora» is the owner asking for it.
+      const still = opts.trigger === "schedule" ? earlier.filter((i) => !acted.has(i.id)) : [];
+      if (still.length && (await ideasUnchanged(db, basis))) {
+        kept = still;
+        passes.ideas = { status: IDEAS_UNCHANGED, basis };
+        await setRun({ passes: { ...passes } });
+      }
+      const b = kept.length ? null : await run("ideas", IdeasPassOutput);
+      if (b && passes.ideas) passes.ideas = { ...passes.ideas, basis };
+      if (!b) ideas = null;
+      else if (b.ok) ideas = { ok: true, data: b.data };
       else ideas = { ok: false, summary: b.summary };
     }
 
@@ -427,12 +476,13 @@ async function execute(db: Db, runId: string, opts: RunBriefOptions, deps: RunBr
       ideas,
       factsOnly,
       serverLines,
-      openIdeas: await openIdeas(db, included.filter((p) => p.include_ideas).map((p) => p.slug)),
-      yesterdayIdeas: await yesterdayIdeas(db, localDate),
-      waitingPaused: await waitingPaused(db, facts),
+      openIdeas: await openIdeas(db, ideaSlugs),
+      yesterdayIdeas: earlier,
+      ideasKept: kept,
+      leftOutRepos: await reposOf(db, [...leftOut]),
       settledKeys: await settledKeys(db, brief?.ok ? brief.data.items : []),
       setAside: await setAsideItems(db, localDate),
-      actedIdeas: await actedIdeaIds(db),
+      actedIdeas: acted,
       ideaSeen: await ideaSeen(db, localDate),
       ideasReady: await readyIdeas(db, included.map((p) => p.slug)),
     });
@@ -457,10 +507,12 @@ async function execute(db: Db, runId: string, opts: RunBriefOptions, deps: RunBr
 // PLA-I2-10: the pipeline's lines for the page, in the brief's language; the Spanish is unchanged.
 export const PIPELINE_WORDS = defineWords({
   es: {
+    allPaused: "Los proyectos del brief están en pausa. El brief cubre solo los proyectos activos.",
     signIn: (detail: string) => `Claude no pudo iniciar sesión (${detail}). Corre \`claude\` en la máquina, escribe /login y pulsa Generar ahora.`,
     ceiling: (fallbackAt: string, because: string) => `El brief completo no corrió antes de las ${fallbackAt} porque ${because}. Pulsa Generar ahora cuando esté libre.`,
   },
   en: {
+    allPaused: "Every project in the brief is paused. The brief covers active projects only.",
     signIn: (detail: string) => `Claude could not sign in (${detail}). Run \`claude\` on the machine, type /login, then press Generate now.`,
     ceiling: (fallbackAt: string, because: string) => `The full brief didn't run by ${fallbackAt} because ${because}. Press Generate now when it's free.`,
   },

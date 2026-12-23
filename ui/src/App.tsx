@@ -1,11 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { CloudOffIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { AppShell } from "@/components/app-shell";
 import { LanguageSync } from "@/components/language-sync";
-import { PlaniaMark } from "@/components/plania-mark";
-import { Button } from "@/components/ui/button";
+import { Btn } from "@/components/corriente/parts";
+import { Mark, Night, RetryIcon, Sheet, WarnIcon } from "@/components/entrada/parts";
 import { api, isUnauthorized } from "@/lib/api";
 import { useOnline } from "@/lib/live";
 import { InboxPage } from "@/pages/inbox";
@@ -16,17 +15,19 @@ import { NovedadesPage } from "@/pages/novedades";
 import { PrimerArranqueFaltaPage, PrimerArranquePage } from "@/pages/primer-arranque";
 import { LimitesPage } from "@/pages/limites";
 import { HomePage } from "@/pages/home";
-import { ProjectPage } from "@/pages/project";
+import { ProgressDayPage, ProgressItemPage, ProgressProjectPage, ProgressYearPage } from "@/pages/progreso-detail";
+import { ProgresoPage } from "@/pages/progreso";
 import { TokensPage } from "@/pages/tokens";
+import { LightPage } from "@/pages/light";
 import { CeoPage, CorrienteRedirect } from "@/pages/ceo";
 import { CalidadPage } from "@/pages/calidad";
-import { PedirPage, ProductoPage, TeTocaPage } from "@/pages/pantalla";
-import { useScreenSetting } from "@/components/pantalla/setting";
+import { TeTocaPage } from "@/pages/pantalla";
+import { SCREEN_PATHS } from "@/lib/pantalla";
 import { LEGACY_REDIRECTS } from "@/lib/compania";
 import { oldProjectHref } from "@/lib/corriente";
 
 // What the cached app shows when the server can't be reached, e.g. a home-screen launch with no network.
-// It retries on its own when the network comes back.
+// It retries on its own when the network comes back. Night look (board SinConexion), styles in entrada.css.
 function Unreachable({ retry, retrying }: { retry: () => void; retrying: boolean }) {
   const online = useOnline();
   const wasOffline = useRef(!online);
@@ -38,17 +39,22 @@ function Unreachable({ retry, retrying }: { retry: () => void; retrying: boolean
     }
   }, [online, retry]);
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-4 bg-background px-6 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-center">
-      <PlaniaMark className="size-12" />
-      <p className="flex items-center gap-2 font-display text-xl font-bold tracking-tight">
-        {!online && <CloudOffIcon className="size-5 text-muted-foreground" aria-hidden />}
-        {online ? "No se pudo conectar con Plania" : "Sin conexión"}
-      </p>
-      <p className="max-w-xs text-sm text-muted-foreground">
-        {online ? "El servidor no responde. Revisa que esté encendido." : "Plania vuelve en cuanto haya red."}
-      </p>
-      <Button variant="outline" onClick={retry} disabled={retrying}>{retrying ? "Reintentando…" : "Reintentar"}</Button>
-    </div>
+    <Night>
+      <Sheet size="center">
+        <Mark large />
+        <div className="en-title">
+          <span>
+            <WarnIcon size={18} />
+          </span>
+          <h1>{online ? "No se pudo conectar con Plania" : "Sin conexión"}</h1>
+        </div>
+        <p>{online ? "El servidor no responde. Revisa que esté encendido." : "Plania vuelve en cuanto haya red."}</p>
+        <Btn kind={online ? "primary" : "secondary"} onClick={retry} disabled={retrying}>
+          {retrying ? null : online ? <RetryIcon /> : null}
+          {retrying ? "Reintentando…" : "Reintentar"}
+        </Btn>
+      </Sheet>
+    </Night>
   );
 }
 
@@ -64,20 +70,14 @@ function RequireSession({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-// PLA-113: /p/<slug> opens La corriente unless Ajustes asked for the old page (?pagina). PLA-135: it was Archivo.
-// PLA-I3-17: the home is Inicio with either screen. Te toca, Pedir and Producto exist only with the new screen on; with it off they go home, like any unknown path.
-function OnNewScreen({ children }: { children: React.ReactNode }) {
-  const screen = useScreenSetting();
-  if (screen === null) return null;
-  return screen === "nueva" ? <>{children}</> : <Navigate to="/" replace />;
-}
-
+// PLA-113: /p/<slug> opens La corriente. The old project page it kept behind ?pagina is gone.
 function ProjectRoute() {
   const { slug = "" } = useParams();
   const location = useLocation();
   const to = oldProjectHref(slug, location.search);
-  return to ? <Navigate to={to} replace /> : <ProjectPage />;
+  return <Navigate to={to} replace />;
 }
+
 
 export function App() {
   return (
@@ -90,15 +90,17 @@ export function App() {
       <Route path="/primer-arranque/falta" element={<PrimerArranqueFaltaPage />} />
       <Route element={<RequireSession><AppShell /></RequireSession>}>
         <Route index element={<HomePage />} />
-        <Route path="/pedir" element={<OnNewScreen><PedirPage /></OnNewScreen>} />
-        <Route path="/producto" element={<OnNewScreen><ProductoPage /></OnNewScreen>} />
-        <Route path="/te-toca" element={<OnNewScreen><TeTocaPage /></OnNewScreen>} />
         <Route path="/p/:slug" element={<ProjectRoute />} />
         <Route path="/inbox" element={<InboxPage />} />
         <Route path="/machine" element={<MachinePage />} />
         <Route path="/machine/falta" element={<FaltaPage />} />
         <Route path="/novedades" element={<NovedadesPage />} />
         <Route path="/machine/limites" element={<LimitesPage />} />
+        <Route path="/progreso" element={<ProgresoPage />} />
+        <Route path="/progreso/dia/:date" element={<ProgressDayPage />} />
+        <Route path="/progreso/anio/:year" element={<ProgressYearPage />} />
+        <Route path="/progreso/proyecto/:slug" element={<ProgressProjectPage />} />
+        <Route path="/progreso/:slug/:key" element={<ProgressItemPage />} />
         <Route path="/ceo" element={<CeoPage />} />
         {/* PLA-I62-9: La corriente was built at /corriente; it is Compañía now. */}
         <Route path="/corriente" element={<CorrienteRedirect />} />
@@ -109,8 +111,12 @@ export function App() {
           <Route key={from} path={from} element={<Navigate to={to} replace />} />
         ))}
         <Route path="/tokens" element={<TokensPage />} />
+        <Route path="/light" element={<LightPage />} />
         {/* AUDIT-5: the quality scoreboard. */}
         <Route path="/calidad" element={<CalidadPage />} />
+        <Route path={SCREEN_PATHS.teToca} element={<TeTocaPage />} />
+        {/* PLA-373: the Pedir page is gone; its address lands on Proyectos' own Pedir. */}
+        <Route path={SCREEN_PATHS.pedir} element={<Navigate to="/ceo?v=pedir" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
       </Routes>

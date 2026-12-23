@@ -8,11 +8,51 @@
 @import "@fontsource/instrument-serif/400-italic.css";
 /* PLA-I62: La corriente, scoped under .cor. */
 @import "./corriente.css";
+@import "./ficha-iniciativa.css";
+@import "./marca-night.css";
+@import "./ficha-mesa.css";
+@import "./ficha-llegando.css";
+@import "./ficha-investigar.css";
+@import "./ficha-cuadra.css"; /* PLA-I102-2 */
+@import "./ficha-fuentes.css"; /* PLA-I102-3 */
+@import "./ficha-resumen.css";
+@import "./ficha-tiempo.css";
+@import "./ficha-paradas.css";
+@import "./ficha-paso.css";
+@import "./ficha-suelto.css"; /* PLA-I106-5 */
+@import "./ficha-duda.css"; /* PLA-I106-5 */
+@import "./ficha-hoja.css"; /* PLA-I117 */
+@import "./ficha-diseno.css"; /* PLA-I119-3 */
+@import "./gasto.css";
 @import "./camino.css";
-@import "./panel.css";
-@import "./equipo.css";
-/* PLA-I3-17: the owner's new screen, inside .cor. */
+/* PLA-I91: Despliegue sections, after camino.css so they win. */
+@import "./camino-pruebas.css";
+@import "./camino-secciones.css";
+/* Ajustes and Despliegue redesign: the page, then each door. Last of the Despliegue files so they win. */
+@import "./pagina-ad.css";
+@import "./ajustes-nuevo.css";
+@import "./despliegue-nuevo.css";
+@import "./despliegue-pruebas-nuevo.css";
+/* PLA-I86-11: the owner's new screen (Te toca, Pedir). */
 @import "./pantalla.css";
+@import "./orbitas.css";
+@import "./panel-nuevo.css"; /* Panel redesign: the page around the Panel */
+@import "./pagina-nueva.css"; /* Equipo and Máquinas redesign: the page around those tabs */
+@import "./equipo.css";
+@import "./equipo-night.css"; /* the canvas «Equipo y Máquinas» */
+@import "./maquinas.css"; /* PLA-I72-5: Máquinas in the canvas «Equipo y Máquinas» */
+@import "./todo-night.css"; /* Todo and Hecho in the canvas «Todo, Mapa y Marca» */
+@import "./maquina-night.css"; /* Plomería, what runs, the rules, Tokens, Plania Light and Calidad in the canvas «Compañía redesign» */
+/* PLA-I104: Equipo › Revisiones. */
+@import "./revisiones.css";
+@import "./mapa-nuevo.css"; /* PLA-I110-1, Mapa redesign: the canvas «Todo, Mapa y Marca» */
+@import "./entrada.css"; /* the pages outside the app bar: login, first start, Falta, Novedades, no connection */
+@import "./barra-inicio.css"; /* the outer bar, the palette and Inicio in the night look */
+@import "./compania-night.css"; /* the company views at /ceo in the canvas «Compañía redesign» */
+@import "./todos.css"; /* PLA-I120: Todos, every project on one page */
+@import "./paso-night.css"; /* the step sheet, the question, the delivery, the proposals and Aquí in the canvas «El paso y la entrega» */
+@import "./hojas-night.css"; /* Night look: the project sheets, the project banner and the not-yet state. */
+@import "./equipo-miembro.css"; /* Night look (PLA-369: named for Equipo, not the idea frame, so I106-6 leaves it to Equipo's scale): the member profile's tabs, teach bar and lesson proposal (boards Ficha*). */
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
@@ -235,36 +275,19 @@
 /* ---- Motion (direction A). Every animation here stops under prefers-reduced-motion. */
 
 @theme {
-  --animate-rise: rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   --animate-now-pulse: now-pulse 2.4s ease-in-out infinite;
-  --animate-station-pulse: station-pulse 1.8s ease-out infinite;
   --animate-dash-flow: dash-flow 1.1s linear infinite;
-  --animate-ring-fill: ring-fill 1.6s cubic-bezier(0.2, 0.7, 0.2, 1) 0.4s both;
   --animate-orb-drift: orb-drift 9s ease-in-out infinite alternate;
   --animate-grow-x: grow-x 1.4s cubic-bezier(0.2, 0.7, 0.2, 1) 0.3s both;
 
-  /* Cards enter from below, in work order. Delay per item with style={{ animationDelay }}. */
-  @keyframes rise {
-    from { opacity: 0; transform: translateY(16px); }
-    to { opacity: 1; transform: none; }
-  }
   /* The one card that is "now" breathes; nothing else does. */
   @keyframes now-pulse {
     0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--status-now) 45%, transparent), 0 0 60px color-mix(in oklab, var(--status-now) 12%, transparent); }
     55% { box-shadow: 0 0 0 16px transparent, 0 0 80px color-mix(in oklab, var(--status-now) 22%, transparent); }
   }
-  /* The current station on an initiative's line. */
-  @keyframes station-pulse {
-    0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--status-now) 60%, transparent); }
-    100% { box-shadow: 0 0 0 14px transparent; }
-  }
   /* Marching dashes on arrows that lead out of moving work. */
   @keyframes dash-flow {
     to { stroke-dashoffset: -28; }
-  }
-  /* Progress ring: set --ring-length to the circle's circumference. */
-  @keyframes ring-fill {
-    from { stroke-dashoffset: var(--ring-length); }
   }
   @keyframes orb-drift {
     from { transform: translate(0, 0) scale(1); }
@@ -307,8 +330,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-rise, .animate-now-pulse, .animate-station-pulse, .flow-dash,
-  .animate-ring-fill, .animate-orb-drift, .animate-grow-x, .animate-ping {
+  .animate-now-pulse, .flow-dash,
+  .animate-orb-drift, .animate-grow-x, .animate-ping {
     animation: none !important;
   }
   .lift, .lift:hover { transition: none; transform: none; }
@@ -411,13 +434,43 @@
   /* A window that changes state (a ticket closes, work starts) eases into its new colour and glow instead of snapping:
      the city's one message while it sits open all day. Colour only, nothing moves, so it stays with reduced motion. */
   .city-win { display: block; height: var(--win-h); border-radius: 3px; transition: background-color 300ms ease, box-shadow 300ms ease, border-color 300ms ease; }
-  .city-win[data-tone="lit"] { background: var(--lit); box-shadow: 0 0 8px rgb(255 217 138 / 0.55); }
-  .city-win[data-tone="now"] { background: var(--status-now); box-shadow: 0 0 10px color-mix(in oklab, var(--status-now) 70%, transparent); animation: city-flicker 1.6s ease-in-out infinite; }
-  .city-win[data-tone="review"] { background: var(--status-review); box-shadow: 0 0 8px color-mix(in oklab, var(--status-review) 50%, transparent); }
-  .city-win[data-tone="ready"] { background: var(--status-ready); box-shadow: 0 0 8px color-mix(in oklab, var(--status-ready) 45%, transparent); }
-  .city-win[data-tone="blocked"] { background: var(--status-blocked); box-shadow: 0 0 8px color-mix(in oklab, var(--status-blocked) 50%, transparent); }
-  .city-win[data-tone="owner"] { background: var(--status-owner); box-shadow: 0 0 8px color-mix(in oklab, var(--status-owner) 55%, transparent); }
+  .city-win[data-tone="lit"] { --tone: var(--lit); background: var(--lit); box-shadow: 0 0 8px rgb(255 217 138 / 0.55); }
+  .city-win[data-tone="now"] { --tone: var(--status-now); background: var(--status-now); box-shadow: 0 0 10px color-mix(in oklab, var(--status-now) 70%, transparent); }
+  .city-win[data-tone="review"] { --tone: var(--status-review); background: var(--status-review); box-shadow: 0 0 8px color-mix(in oklab, var(--status-review) 50%, transparent); }
+  .city-win[data-tone="ready"] { --tone: var(--status-ready); background: var(--status-ready); box-shadow: 0 0 8px color-mix(in oklab, var(--status-ready) 45%, transparent); }
+  .city-win[data-tone="blocked"] { --tone: var(--status-blocked); background: var(--status-blocked); box-shadow: 0 0 8px color-mix(in oklab, var(--status-blocked) 50%, transparent); }
+  .city-win[data-tone="owner"] { --tone: var(--status-owner); background: var(--status-owner); box-shadow: 0 0 8px color-mix(in oklab, var(--status-owner) 55%, transparent); }
   .city-win[data-tone="dark"] { background: rgb(255 255 255 / 0.03); border: 1px solid rgb(255 255 255 / 0.13); }
+
+  /* The city lights up, once per app load (ciudad.tsx sets data-enciende on its first paint only). A tower builds up
+     from the street, bottom to top; then its windows switch on, floor by floor from the ground, each a short
+     over-bright flash that settles into its glow; then what stands on the roof (the crane, the beacon) and the label
+     fade in. Delays come inline from the tower (--td, --wd), fixed when it mounts. Later, a window whose ticket changed
+     state relights alone with the same glow (ciudad.tsx, through the Web Animations API). The flash stays in the
+     window's own colour (--tone): it starts as a dim trace of that colour and peaks as a wider glow of it, never a
+     brightness filter, which clips amber to lemon. Clip, filter and opacity only, no layout. Dark windows never light. */
+  .city[data-enciende] .city-bld { animation: city-build 620ms cubic-bezier(0.16, 1, 0.3, 1) var(--td, 0ms) backwards; }
+  .city[data-enciende] .city-tower > :not(.city-bld, .city-beam) { animation: city-after 360ms ease-out calc(var(--td, 0ms) + 420ms) backwards; }
+  .city[data-enciende] .city-beam { animation: city-after 360ms ease-out backwards, city-sweep 7s ease-in-out infinite alternate; }
+  .city-win[data-switch]:not([data-tone="dark"]) { animation: city-switch 460ms cubic-bezier(0.16, 1, 0.3, 1) var(--wd, 0ms) backwards; }
+  /* Work in progress flickers, after its switch-on when it has one. */
+  .city-win[data-tone="now"] { animation: city-flicker 1.6s ease-in-out infinite; }
+  .city-win[data-switch][data-tone="now"] {
+    animation: city-switch 460ms cubic-bezier(0.16, 1, 0.3, 1) var(--wd, 0ms) backwards, city-flicker 1.6s ease-in-out calc(var(--wd, 0ms) + 460ms) infinite;
+  }
+  @keyframes city-build {
+    from { clip-path: inset(100% 0 0 0 round 6px 6px 0 0); }
+    to { clip-path: inset(0 0 0 0 round 6px 6px 0 0); }
+  }
+  @keyframes city-switch {
+    from { background-color: color-mix(in oklab, var(--tone) 8%, transparent); box-shadow: none; filter: drop-shadow(0 0 0 transparent); }
+    45% { filter: drop-shadow(0 0 9px var(--tone)); }
+  }
+  @keyframes city-after { from { opacity: 0; } }
+
+  /* Off screen or in a hidden tab the sky's loops hold still (ciudad.tsx sets data-quiet); an entrance waits there too
+     and plays when the city comes into view. */
+  .city[data-quiet] *, .city[data-quiet] *::after { animation-play-state: paused !important; }
   .city-tower[data-stage="planning"] .city-win[data-tone="dark"] { background: transparent; border-style: dashed; border-color: rgb(255 255 255 / 0.22); }
   .city-door { grid-column: 1 / -1; justify-self: center; width: 14px; height: 16px; margin-top: 2px; border-radius: 3px 3px 0 0; background: var(--lit); opacity: 0.6; }
   .city-tower[data-stage="planning"] .city-door { opacity: 0.25; }
@@ -434,6 +487,7 @@
     transform-origin: 50% 100%;
     clip-path: polygon(50% 100%, 16% 0, 84% 0);
     background: linear-gradient(to top, color-mix(in oklab, var(--status-owner) 55%, transparent), transparent 88%);
+    /* On the city's first paint it fades in after its tower is built (two delays inline: the entrance, the sweep). */
     animation: city-sweep 7s ease-in-out infinite alternate;
   }
   /* Shipping: a red light on the roof. */
@@ -561,141 +615,15 @@
 
   /* A floor whose app has nothing to show keeps no empty column for it. */
 
-  /* PLA-I53-4: la línea de Ahora (components/plan/ahora-line.tsx), on the floor and on /p/<slug>. */
-  .ahl { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
-  .ahl-dot { flex: none; width: 10px; height: 10px; margin-top: 0.42em; border-radius: 50%; background: var(--ac); }
-  .ahl-dot[data-pulse] { animation: ahl-pulse 1.8s ease-out infinite; }
-  @keyframes ahl-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ac) 60%, transparent); } 100% { box-shadow: 0 0 0 9px transparent; } }
-  @media (prefers-reduced-motion: reduce) { .ahl-dot[data-pulse] { animation: none; } }
-  .ahl-text { display: grid; gap: 2px; min-width: 0; }
-  .ahl-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-  .ahl-say { margin: 0; font-size: 16px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
-  .ahl-list { gap: 1px; }
-  .ahl-list .ahl-say + .ahl-say { font-size: 13.5px; font-weight: 500; }
-  .ahl-list .ahl-say + .ahl-say::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--ac); vertical-align: 0.08em; }
-  .ahl-more, .ahl-why { margin: 0; font-size: 13px; line-height: 1.35; color: var(--e-muted, var(--muted-foreground)); }
-  .ahl-why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-  /* PLA-47: the quiet line names what waits for later and why: room for it whole. */
-  .ahl[data-reason="nothing_ready"] .ahl-why { display: block; -webkit-line-clamp: unset; overflow: visible; }
-
-  /* The corner: the teammates without a station (Research, Artist…) as small windows, and Sumar. */
-
-   .sb-win { --fig: #2a2f42; --cut: #0b0d13; --lap: #2a2f42; }
-
-  /* PLA-I53-3: el tablero de etapas (components/plan/stage-board.tsx). Six stations as columns, one track per open
-     initiative; the label column is 150 px and the board never squeezes under 780 px (it scrolls sideways inside). */
-  .sb { --sb-line: rgb(255 255 255 / 0.08); --sb-line2: rgb(255 255 255 / 0.14); --sb-raised: #1c2030; --sb-faint: #8d94aa; min-width: 0; min-height: 0; display: flex; border: 1px solid var(--sb-line); border-radius: 16px; background: #161926; color: var(--e-fg, #eef0f6); overflow: hidden; }
-  .sb-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 0.18) transparent; }
-  /* PLA-I53-5: on /p/<slug> the board scrolls inside itself past this height, as on the floor. */
-  .sb.sb-page { max-height: min(680px, 78vh); }
-  .sb-grid { display: grid; grid-template-columns: 150px repeat(6, minmax(0, 1fr)); grid-auto-rows: min-content; align-content: start; min-width: 780px; }
-  .sb-row { display: contents; }
-  .sb-cell { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 6px 4px; border-top: 1px solid var(--sb-line); }
-  .sb-cell[data-lit] { background: linear-gradient(180deg, color-mix(in srgb, var(--lc) 9%, transparent), color-mix(in srgb, var(--lc) 4%, transparent)); }
-  .sb-eyebrow { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--sb-faint); }
-  .sb-corner { border-top: 0; justify-content: flex-end; padding: 8px 12px 8px; position: sticky; top: 0; z-index: 2; background: #161926; }
-  /* stations: an arched window, lit in the stage colour while someone works there */
-  .sb-station { position: sticky; top: 0; z-index: 2; border-top: 0; align-items: center; text-align: center; gap: 1px; padding: 6px 4px 5px; background: #161926; border-radius: 0; color: inherit; font: inherit; }
-  .sb-station[data-lit] { background: linear-gradient(180deg, color-mix(in srgb, var(--lc) 14%, #161926), color-mix(in srgb, var(--lc) 7%, #161926)); }
-  button.sb-station { border: 0; cursor: pointer; }
-  button.sb-station:hover .sb-win { transform: translateY(-2px); }
-  button.sb-station:focus-visible, .sb-card-main:focus-visible, .sb-stack:focus-visible, .sb-track:focus-visible, .sb-fc:focus-visible, .sb-mini:focus-visible, .sb-more summary:focus-visible { outline: 2px solid var(--e-fg, #eef0f6); outline-offset: 2px; }
-  .sb-win { width: 42px; height: 30px; border-radius: 28px 28px 6px 6px; background: #0b0d13; border: 1px solid var(--sb-line2); display: grid; place-items: end center; overflow: hidden; color: var(--status-done); transition: transform 160ms ease; }
-  .sb-win .sb-fig { width: 30px; height: 26px; display: block; fill: #2a2f42; }
-
-  .sb-door { width: 30px; height: 28px; margin-bottom: 4px; }
-  .sb-station[data-lit] .sb-win { background: linear-gradient(180deg, color-mix(in srgb, var(--lc) 85%, #fff), color-mix(in srgb, var(--lc) 55%, #141822)); border-color: transparent; box-shadow: 0 0 22px color-mix(in srgb, var(--lc) 45%, transparent); }
-  .sb-station[data-lit] .sb-win { --fig: #141822; --cut: color-mix(in srgb, var(--lc) 70%, #fff); --lap: #141822; }
-  .sb-station[data-lit] .sb-win .sb-fig { fill: #141822; }
-  .sb-sname { font-family: var(--font-display); font-weight: 700; font-size: 13px; line-height: 1.15; margin-top: 2px; }
-  .sb-sverb { max-width: 100%; color: var(--sb-faint); font-size: 11px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sb-station[data-lit] .sb-sverb { color: var(--lc); font-weight: 600; }
-  .sb-station[data-state="ghost"] .sb-sverb { color: var(--e-you-ink, #ffc58a); font-style: italic; }
-  .sb-station[data-state="back"]:not([data-lit]) .sb-win { background: linear-gradient(180deg, #d9ccff, #6f5bb8); border-color: transparent; --fig: #141822; }
-  .sb-station[data-state="back"] .sb-sverb { color: #c9b8ff; font-weight: 600; }
-  .sb-station[data-state="off"] .sb-win { background: repeating-linear-gradient(180deg, #2a2f42 0 4px, #0b0d13 4px 7px); }
-  .sb-below { grid-column: 1 / -1; display: grid; gap: 8px; padding: 0 8px 8px; }
-
-  /* tracks */
-  .sb-track { align-items: stretch; gap: 2px; padding: 9px 12px; border-left: 0; border-right: 0; border-bottom: 0; background: none; color: inherit; font: inherit; text-align: left; }
-  button.sb-track { cursor: pointer; }
-  button.sb-track:hover .sb-tname { text-decoration: underline; text-underline-offset: 3px; }
-  .sb-tcode { font-family: var(--font-mono); font-size: 10.5px; color: var(--sb-faint); }
-  .sb-tname { font-family: var(--font-display); font-weight: 700; font-size: 13.5px; line-height: 1.2; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-  .sb-tsub { color: var(--sb-faint); font-size: 11.5px; }
-  .sb-bar { display: flex; height: 4px; border-radius: 9px; background: var(--sb-raised); overflow: hidden; margin-top: 4px; }
-  .sb-bar i { display: block; flex: none; height: 100%; background: var(--c, var(--status-done)); border-radius: 9px; }
-  .sb-bar i[data-shipped] { background: color-mix(in oklab, var(--c, var(--status-done)) 45%, transparent); border-radius: 0 9px 9px 0; }
-  /* the rail through a track's stations; an empty station shows a small node */
-  .sb-r::before { content: ""; position: absolute; left: 0; right: 0; top: 18px; border-top: 1px dashed var(--sb-line2); pointer-events: none; }
-  .sb-r[data-last]::before { right: 50%; }
-  .sb-r[data-empty]::after { content: ""; position: absolute; left: 50%; top: 15px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: #161926; border: 1px solid var(--sb-line2); }
-  .sb-r > * { position: relative; }
-  /* a ticket card */
-  .sb-card { position: relative; display: grid; min-width: 0; background: var(--sb-raised); border: 1px solid var(--sb-line); border-radius: 10px; }
-  .sb-card:hover, .sb-card:focus-within { border-color: var(--sb-line2); }
-  .sb-card-main { display: grid; gap: 2px; width: 100%; min-width: 0; padding: 5px 7px 6px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-  div.sb-card-main { cursor: default; }
-  .sb-card:has(.sb-card-main[aria-current]) { border-color: var(--sc); box-shadow: 0 0 0 1px var(--sc); }
-  .sb-st { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; line-height: 1.2; color: var(--sc); }
-  .sb-st i { width: 7px; height: 7px; border-radius: 50%; background: var(--sc); flex: none; }
-  .sb-card[data-live] .sb-st i { box-shadow: 0 0 0 3px color-mix(in srgb, var(--sc) 30%, transparent); }
-  .sb-tt { font-weight: 500; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  .sb-mt { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: center; color: var(--sb-faint); font-size: 11px; line-height: 1.3; }
-  .sb-key { font-family: var(--font-mono); font-size: 10.5px; }
-  /* PLA-I53-6: on a narrow card the meta line's tags shrink with an ellipsis instead of pushing the card wider. */
-  .sb-card-main > * { min-width: 0; }
-  .sb-mt > * { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  .sb-tag { border: 1px solid var(--sb-line2); border-radius: 5px; padding: 0 5px; font-size: 10.5px; white-space: nowrap; }
-  .sb-tag[data-ci="ok"] { color: var(--status-done); border-color: color-mix(in srgb, var(--status-done) 40%, transparent); }
-  .sb-tag[data-ci="bad"] { color: var(--status-blocked); border-color: color-mix(in srgb, var(--status-blocked) 45%, transparent); }
-  .sb-tag[data-ci="wait"] { color: var(--status-now); border-color: color-mix(in srgb, var(--status-now) 40%, transparent); }
-  /* a card's actions: on hover and focus, always on touch */
-  .sb-acts { display: none; flex-wrap: wrap; gap: 4px; padding: 0 7px 7px; }
-  .sb-card:hover .sb-acts, .sb-card:focus-within .sb-acts { display: flex; }
-  @media (hover: none) { .sb-acts { display: flex; } }
-
   /* A short window (1280×720): the stops lose their one-line hint and a capsule's title takes one line. */
 
   /* PLA-I54-1: Pedir's side page: the textarea, the pictures' slot (F5) and the two modes. */
 
   /* PLA-I57-1: Preguntar. The third mode, the answer thread and the chip on the Pedir bar; purple is the review hue. */
 
-  .sb-mini { height: 22px; padding: 0 9px; border-radius: 99px; border: 0; font: inherit; font-size: 11px; font-weight: 650; background: rgb(255 255 255 / 0.12); color: var(--e-fg, #eef0f6); white-space: nowrap; cursor: pointer; }
-  .sb-mini:hover { background: rgb(255 255 255 / 0.2); }
-  .sb-mini:disabled { opacity: 0.45; cursor: default; }
-  .sb-mini[data-act="aceptar"] { background: #3ddc97; color: #04261a; }
-  .sb-mini[data-act="detener"] { background: color-mix(in srgb, var(--status-blocked) 22%, transparent); color: #ffc0cc; }
-  .sb-more summary { list-style: none; cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--sb-faint); padding: 2px 4px; border-radius: 6px; text-decoration: underline; text-underline-offset: 3px; }
-  .sb-more summary::-webkit-details-marker { display: none; }
-  .sb-more[open] summary { margin-bottom: 6px; }
-  .sb-more-list { display: grid; gap: 6px; }
-  /* Hecho: one dashed green stack per track */
-  .sb-stack { display: grid; gap: 1px; width: 100%; min-width: 0; padding: 6px 8px; border: 1px dashed color-mix(in srgb, var(--status-done) 40%, transparent); border-radius: 10px; background: #161926; color: var(--status-done); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
-  .sb-stack:hover { border-style: solid; }
-  .sb-stack b { font-weight: 600; }
-  .sb-stack span { color: var(--sb-faint); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* completed initiatives, folded into one line */
-  .sb-folded { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 12px; border-top: 1px solid var(--sb-line); color: var(--sb-faint); font-size: 12px; }
-  .sb-fc { display: inline-flex; gap: 6px; align-items: center; max-width: 260px; padding: 2px 10px; border: 1px solid var(--sb-line); border-radius: 99px; background: none; color: inherit; font: inherit; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  button.sb-fc { cursor: pointer; }
-  button.sb-fc:hover { color: var(--e-fg, #eef0f6); }
-  .sb-folded-more[open] { flex-basis: 100%; }
-  .sb-folded-more .sb-more-list { display: flex; flex-wrap: wrap; gap: 6px 8px; }
-  .sb-fc b { font-family: var(--font-mono); font-weight: 500; font-size: 10.5px; color: var(--status-done); }
-  .sb-empty { grid-column: 1 / -1; margin: 0; padding: 16px; color: var(--sb-faint); border-top: 1px solid var(--sb-line); }
-  .sb-empty p { margin: 0; }
-
-  @media (prefers-reduced-motion: reduce) { .sb-win { transition: none; } }
-
   /* Under 48rem the floor is one column and the page scrolls (the phone pass is PLA-I47-6). */
 
   /* Phone (PLA-I47-6 polishes it): one column that scrolls as a page; the rail is a strip on top. */
-
-  /* One initiative's own board inside the ventanal: no label column (the title is above it), so six roomy columns. */
-  .sb-one .sb-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); min-width: 560px; }
-  .sb-one .sb-corner, .sb-one .sb-track { display: none; }
-  .sb-one .sb-tt { -webkit-line-clamp: 3; }
 
   /* PLA-I55-1: el índice (indice.tsx). */
 
@@ -717,35 +645,6 @@
   .city-i:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   .city-legend { position: absolute; right: 0; top: 38px; z-index: 6; width: max-content; max-width: min(340px, calc(100vw - 48px)); padding: 12px 14px; border-radius: 12px; background: #151829; border: 1px solid rgb(255 255 255 / 0.12); box-shadow: 0 12px 30px rgb(0 0 0 / 0.45); }
   .city-legend ul { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 18px; font-size: 11.5px; }
-
-  /* Inicio's city follows the app's theme: night in dark, day in light (data-day, without .dark on <html>).
-     Oficina's city carries .dark and stays night. In daylight nothing glows and the stars are gone. */
-  html:not(.dark) .city[data-day] {
-    --lit: #f2bd4b;
-    --night-1: #d9e3f3;
-    --night-2: #e7edf7;
-    --night-3: #f2f4f9;
-    --street: #e2e6ee;
-  }
-  html:not(.dark) .city[data-day] .city-star { display: none; }
-  html:not(.dark) .city[data-day] .city-bld {
-    background: linear-gradient(180deg, #ffffff, #edf0f6);
-    border-color: rgb(20 24 34 / 0.13);
-  }
-  html:not(.dark) .city[data-day] .city-tower[data-stage="planning"] .city-bld {
-    background: rgb(255 255 255 / 0.55);
-    border-color: rgb(20 24 34 / 0.3);
-  }
-  html:not(.dark) .city[data-day] .city-win { box-shadow: none; }
-  html:not(.dark) .city[data-day] .city-win[data-tone="dark"] { background: rgb(20 24 34 / 0.04); border-color: rgb(20 24 34 / 0.18); }
-  html:not(.dark) .city[data-day] .city-tower[data-stage="planning"] .city-win[data-tone="dark"] { border-color: rgb(20 24 34 / 0.28); }
-  html:not(.dark) .city[data-day] .city-door { opacity: 0.85; }
-  html:not(.dark) .city[data-day] .city-crane i,
-  html:not(.dark) .city[data-day] .city-dot { box-shadow: none; }
-  html:not(.dark) .city[data-day] .city-i { border-color: rgb(20 24 34 / 0.22); color: #4a5068; }
-  html:not(.dark) .city[data-day] .city-i:hover,
-  html:not(.dark) .city[data-day] .city-i[aria-expanded="true"] { background: rgb(20 24 34 / 0.06); color: #141822; }
-  html:not(.dark) .city[data-day] .city-legend { background: #ffffff; border-color: rgb(20 24 34 / 0.12); box-shadow: 0 12px 30px rgb(20 24 34 / 0.14); }
   .city-plate { position: relative; display: flex; align-items: center; gap: 10px; height: var(--street-h); min-width: 200px; max-width: 280px; padding: 0 12px; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer;
     background: linear-gradient(to bottom, color-mix(in oklab, var(--c) 20%, transparent), transparent 80%); transition: filter 0.2s; }
   .city-plate[data-empty] { min-width: 150px; max-width: 200px; }
@@ -804,6 +703,9 @@
   @media (prefers-reduced-motion: reduce) {
     .city-star, .city-win, .city-beam, .city-beacon::after, .city-crane i { animation: none !important; }
     .city-tower:hover .city-bld { transform: none; }
+    /* Reduced motion: no entrance at all, the city is just there (DESIGN.md: every animation stops). A window's new
+       state still eases its colour (300ms), and the live relight is skipped in ciudad.tsx. */
+    .city[data-enciende] .city-bld, .city[data-enciende] .city-tower > *, .city-win[data-switch] { animation: none !important; }
   }
 
   /* The Compañía strip stays in view while the seats scroll under it. */
@@ -828,9 +730,167 @@
 
 /* PLA-I63-5: the Morning brief's city at dawn is retired: the brief lives in Compañía (corriente.css, cor-bf). */
 
-/* PLA-I53-6: the zone tag (Pantalla · Servidor · Datos · Docs) on a board card and in La ficha. Neutral on purpose:
-   the stage owns the card's colour; the zone is a fact beside it. */
-.zt-list { display: inline-flex; flex-wrap: wrap; gap: 3px; vertical-align: baseline; }
-.zt { border: 1px dashed color-mix(in srgb, currentColor 45%, transparent); border-radius: 5px; padding: 0 5px; font-size: 10.5px; line-height: 1.35; white-space: nowrap; }
-
 /* PLA-I61-6: what the team left that the owner has not opened: Para mirar in Ahora, a ring on the small tube. */
+
+/* PLA-I99-2: when each verify command runs (Ajustes, «Lo que QA comprueba»). One row per command; it wraps at 390. */
+.cor-ajustes-cuando { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.cor-ajustes-cuando-fila { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-width: 0; }
+/* PLA-349: the command takes the row's whole width and its choice sits under it: beside a 300px select a long
+   command wrapped to three lines at 1440. */
+.cor-ajustes-cuando-fila code { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
+/* PLA-I108 (browser pass): 300px, so «En cada paso, solo lo que cambió» is read whole (230px cut it at «ca…»). */
+.cor-ajustes-cuando-fila .cor-select { flex: 0 1 300px; min-width: 0; }
+/* PLA-I108-9: how a check runs on one step when it checks only what the step changed (preset first, Modo experto below). */
+.cor-ajustes-rapido { flex: 1 1 100%; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--cor-line); }
+.cor-ajustes-rapido .cor-select, .cor-ajustes-rapido .cor-input { flex: none; width: 100%; min-width: 0; }
+.cor-ajustes-rapido details { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cor-ajustes-rapido summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
+.cor-ajustes-rapido details[open] summary { margin-bottom: 6px; }
+
+/* PLA-I99-4: the initiative's close on the module review card: its photos (the reel's grid) and QA's findings. */
+.cor-cierre { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cor-cierre-hallazgos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cor-cierre-hallazgos li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--cor-line); min-width: 0; }
+.cor-cierre-hallazgos li[data-bloquea="si"] { border-color: rgba(255, 180, 84, 0.4); }
+.cor-cierre-hallazgos .cor-text { flex: 1 1 100%; overflow-wrap: anywhere; }
+.cor-cierre-hallazgos code { overflow-wrap: anywhere; }
+.cor-cierre-donde { font-weight: 600; font-size: 13.5px; }
+.cor-cierre-qa { margin: 0; }
+.cor-cierre-ver { background: none; border: 0; padding: 0; font: inherit; color: var(--cor-text); text-decoration: underline; cursor: pointer; }
+.cor-cierre .cor-cierre-hallazgos { max-height: 40svh; overflow-y: auto; }
+.cor-cierre-etiqueta { font-size: 12px; color: var(--cor-muted); }
+.cor-cierre-hallazgos li[data-bloquea="si"] .cor-cierre-etiqueta { color: var(--cor-amber); }
+
+/* PLA-I104-2: a lesson's history in Aprendizaje (frame A1): the owner's corrections and QA's send-backs, told apart
+   by their words and a violet tone for QA. No left accent. */
+.cor .ofi-past { font-size: 13px; color: var(--cor-body); }
+.cor .ofi-past > summary { cursor: pointer; min-height: 28px; display: inline-flex; align-items: center; color: var(--cor-muted); text-decoration: underline; text-underline-offset: 3px; }
+.cor .ofi-past > summary:focus-visible { outline: 2px solid var(--cor-violet-3); outline-offset: 2px; border-radius: 4px; }
+.cor .ofi-past > ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 180px; overflow-y: auto; }
+.cor .ofi-past > ul > li { display: flex; flex-direction: column; gap: 2px; }
+.cor .ofi-past-src.qa { color: #c4b5fd; }
+.cor .ofi-past-words { overflow-wrap: anywhere; }
+/* PLA-I104-3: «Volverla revisión» on a flagged lesson (frame A1) and the PO's proposal card (frame A2). The buttons
+   stay in view: only the text above them scrolls. No left accent. */
+.cor .ofi-tocheck { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.cor .ofi-check-link { align-self: flex-start; padding: 0 2px; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.cor .rev-split { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 16px; align-items: start; min-height: 0; }
+.cor .rev-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; max-height: calc(100vh - 335px); min-height: 0; }
+.cor .rev-card.proposal { border-color: rgba(255, 180, 84, 0.45); }
+.cor .rev-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.cor .rev-card-head h3 { margin: 2px 0 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; color: var(--cor-text); overflow-wrap: anywhere; }
+.cor .rev-card-scroll { flex: 1 1 auto; min-height: 60px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; }
+.cor .rev-card-scroll:focus-visible { outline: 2px solid var(--cor-violet-3); outline-offset: 2px; border-radius: 6px; }
+.cor .rev-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cor .rev-field > p { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--cor-body); overflow-wrap: anywhere; white-space: pre-line; }
+.cor .rev-field .cor-textarea, .cor .rev-field .cor-input, .cor .rev-field .cor-select { width: 100%; }
+.cor .rev-where { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cor .rev-where-opt { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--cor-line); background: transparent; color: var(--cor-body); font: inherit; font-size: 12.5px; line-height: 1.4; text-align: left; }
+.cor .rev-where-opt b { color: var(--cor-text); font-size: 13.5px; font-weight: 600; }
+.cor .rev-where-opt.on { border-color: var(--cor-violet-3); background: rgba(139, 92, 246, 0.12); }
+.cor button.rev-where-opt { cursor: pointer; min-height: 44px; }
+.cor button.rev-where-opt:focus-visible { outline: 2px solid var(--cor-violet-3); outline-offset: 2px; }
+.cor .rev-where-tag { color: #ffb454; font-size: 11.5px; }
+.cor .rev-code { font-family: var(--cor-mono, ui-monospace, monospace); font-size: 12.5px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--cor-line); background: rgba(255, 255, 255, 0.03); color: var(--cor-text); overflow-wrap: anywhere; }
+.cor .rev-card-foot { flex: none; display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--cor-line); }
+.cor .rev-card-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cor .rev-card-acts .cor-btn.link { padding: 0 4px; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 820px) {
+  .cor .rev-split { grid-template-columns: minmax(0, 1fr); }
+  /* PLA-I104-5: on a phone the open check comes first, or a tap on a row would open it below the whole list. */
+  .cor .rev-card { max-height: none; order: -1; }
+  .cor .rev-where { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* PLA-I104-5: Revisiones drawn (frames B1 and B2). The stream: work goes from the agents to the owner across one
+   grate per check. Motion moves position only (transform) and stops under reduced motion. No left accent. */
+.cor .rev-head { flex-direction: row; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.cor .rev-head-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 320px; }
+.cor .rev-totals { display: flex; gap: 22px; margin: 0; }
+.cor .rev-totals > div, .cor .rev-counts > div { display: flex; flex-direction: column-reverse; gap: 2px; }
+.cor .rev-totals dd, .cor .rev-counts dd { margin: 0; font-family: var(--cor-display, var(--cor-sans)); font-size: 24px; font-weight: 600; line-height: 1; color: var(--cor-text); font-variant-numeric: tabular-nums; }
+.cor .rev-totals dt, .cor .rev-counts dt { font-size: 12px; color: var(--cor-body); }
+.cor .rev-stream { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--cor-line); background: radial-gradient(120% 140% at 50% 40%, #0d0b16, #060608); }
+.cor .rev-end { font-size: 11px; letter-spacing: 0.08em; color: var(--cor-body); white-space: nowrap; }
+.cor .rev-end.you { color: var(--cor-text); font-weight: 600; }
+.cor .rev-more { grid-column: 1 / -1; }
+.cor .rev-band { position: relative; display: flex; justify-content: space-evenly; align-items: flex-start; gap: 8px; min-height: 104px; min-width: 0; }
+.cor .rev-band::before { content: ""; position: absolute; left: 0; right: 0; top: 36px; height: 20px; border-radius: 10px; background: linear-gradient(90deg, rgba(139, 92, 246, 0.28), rgba(139, 92, 246, 0.1)); }
+.cor .rev-flow { position: absolute; left: 0; right: 0; top: 42px; height: 8px; overflow: hidden; pointer-events: none; }
+.cor .rev-flow i { position: absolute; left: 0; top: 0; width: 8px; height: 8px; border-radius: 50%; background: #c4b5fd; animation: rev-flow 9s linear infinite; }
+.cor .rev-flow i:nth-child(2) { animation-delay: -3s; }
+.cor .rev-flow i:nth-child(3) { animation-delay: -6s; }
+@keyframes rev-flow { from { transform: translateX(-12px); } to { transform: translateX(min(1100px, 100vw)); } }
+@media (prefers-reduced-motion: reduce) { .cor .rev-flow i { animation: none; transform: translateX(20px); } .cor .rev-flow i:nth-child(2) { transform: translateX(50px); } .cor .rev-flow i:nth-child(3) { transform: translateX(80px); } }
+.cor .rev-grate { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; flex: 1 1 0; min-width: 44px; max-width: 190px; min-height: 44px; padding: 2px 4px 4px; border-radius: 10px; color: var(--cor-body); text-align: center; }
+.cor .rev-grate:hover { background: rgba(255, 255, 255, 0.04); }
+.cor .rev-grate:focus-visible { outline: 2px solid var(--cor-violet-3); outline-offset: 2px; }
+.cor .rev-grate-n { font-size: 15px; font-weight: 600; line-height: 1.2; color: var(--cor-text); font-variant-numeric: tabular-nums; }
+.cor .rev-grate.tall { width: 18px; height: 44px; }
+.cor .rev-grate-name { font-size: 12.5px; line-height: 1.3; color: var(--cor-text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.cor .rev-grate.off .rev-grate-name, .cor .rev-grate.off .rev-grate-n { color: var(--cor-body); }
+.cor .rev-grate-tag { font-size: 11.5px; line-height: 1.25; color: #ffb454; }
+.cor .rev-chk-n { margin-left: auto; flex: none; font-size: 12px; color: var(--cor-body); white-space: nowrap; }
+.cor .rev-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--cor-line); }
+.cor .rev-counts dd { font-size: 20px; }
+.cor .rev-catches { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cor .rev-catch { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--cor-line); }
+.cor .rev-catch-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 13px; }
+.cor .rev-catch-body b { font-weight: 500; color: var(--cor-text); overflow-wrap: anywhere; }
+.cor .rev-catch-line { font-family: var(--cor-mono, ui-monospace, monospace); font-size: 11.5px; color: var(--cor-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cor .rev-catch-said { flex: none; font-size: 12px; color: var(--cor-body); text-align: right; }
+.cor .rev-catch-said.no { color: #ffb454; }
+.cor .rev-catch .cor-btn { flex: none; }
+.cor .rev-card.is-off { border-color: rgba(255, 180, 84, 0.45); }
+.cor .rev-field > p.rev-strong { font-size: 15px; font-weight: 600; color: var(--cor-text); }
+.cor .rev-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--cor-body); }
+.cor .rev-fix { padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(167, 139, 250, 0.4); background: rgba(139, 92, 246, 0.08); }
+@media (max-width: 820px) {
+  .cor .rev-stream { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .cor .rev-end { justify-self: start; }
+  .cor .rev-end.you { justify-self: end; }
+  .cor .rev-grate-name, .cor .rev-grate-tag { display: none; }
+  .cor .rev-band { min-height: 76px; }
+  .cor .rev-totals { gap: 16px; }
+  .cor .rev-catch { flex-wrap: wrap; }
+}
+
+/* PLA-I108-6: «Al final». The owner's one card («Lo que asumí»), the prediction on the ficha, a step's recorded hold. */
+.cor-asumido { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cor-asumido-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cor-asumido-list li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--cor-line); min-width: 0; overflow-wrap: anywhere; }
+.cor-asumido-q { font-size: 13.5px; color: var(--cor-text); }
+.cor-asumido-a { font-size: 13.5px; font-weight: 600; color: var(--cor-text); }
+.fr-prev { display: flex; flex-direction: column; gap: 4px; margin: 4px 8px 8px; padding: 8px 10px; border-radius: var(--fi-r-s); border: 1px solid var(--cor-line); min-width: 0; }
+.fr-prev[data-prevision="you"] { border-color: rgba(255, 180, 84, 0.4); }
+.fr-prev-l { margin: 0; font-size: var(--fi-t-note); line-height: 1.45; color: var(--fi-read); overflow-wrap: anywhere; }
+/* PLA-I108 (browser pass): the note keeps the read colour; at 0.7 its contrast on the «Lista» card failed (axe). */
+.fr-prev-n, .fp-prev-n { margin: 0; font-size: var(--fi-t-note); line-height: 1.45; color: var(--fi-read); }
+.fp-prev { margin-top: 8px; }
+.fp-prev-n { margin-top: 6px; }
+.fi .fu-line.fu-espera { border-color: rgba(255, 180, 84, 0.4); }
+.fu-espera-cap { display: block; margin-bottom: 4px; }
+
+/* PLA-I108 (join): the initiative's single before and after on the owner's final card. Two small stages side by side
+   (Antes, Después) under the initiative's screens; a click opens one large. Night surfaces, no accent on any edge. */
+.cor-fotos { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cor-fotos > .cor-cap { margin: 0; }
+/* PLA-I121-1: the photos from before the owner's last request for changes, closed. */
+.cor-fotos-antes > summary { width: fit-content; min-height: 44px; display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; font-size: 13px; color: var(--cor-muted); }
+.cor-fotos-antes > summary::-webkit-details-marker { display: none; }
+.cor-fotos-antes > summary::before { content: "›"; font-size: 16px; line-height: 1; }
+.cor-fotos-antes[open] > summary::before { transform: rotate(90deg); }
+.cor-fotos-antes > summary:hover { color: var(--cor-text); }
+@media (max-width: 560px) {
+  /* PLA-349: on a phone the large view fills the screen (it was a strip no larger than the thumbnail) and shows the
+     phone's photo; a desktop photo with no phone one is drawn wide and pans. */
+}
+/* PLA-349: the final card with photos is taller than the view: its options and buttons stay at the foot of the view
+   while the card scrolls under them (at 1440x800 they sat below the fold). */
+.cor-pend-pie { position: sticky; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 8px; margin: 0 -20px -20px; padding: 10px 20px 14px; border-top: 1px solid var(--cor-line); border-radius: 0 0 13px 13px; background: var(--cor-surface); min-width: 0; }
+.fi .cor-aqui .cor-pend.big .cor-pend-pie { margin: 0 -20px -16px; }
+.cor-pend-pie .cor-acts { margin-top: 0; }
+/* On a phone the foot would cover a quarter of the screen and sit under the app's tab bar: the answer stays in place. */
+@media (max-width: 639px) {
+  .cor-pend-pie, .fi .cor-aqui .cor-pend.big .cor-pend-pie { position: static; margin: 0; padding: 0; border-top: 0; border-radius: 0; background: none; }
+}

@@ -16,11 +16,9 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Taller | The builder: the agent that writes the code for a ticket and hands it over as a delivery. |
 | QA | The agent that reviews a delivery in a session that did not see it being built. |
 | Seguridad, Copy, Marketing, Data | Specialist agents a project can add to its team. |
-| Asistente | The company's chief of staff: it answers the owner in the company thread and routes work across projects. |
-| Function (planner, worker, verifier, tender) | The four seats a project can work with instead of the ten roles («Cuatro funciones»): the planner shapes and splits the work, the worker builds it, the verifier proves it without having seen the build, the tender does the scheduled upkeep. |
-| Borrador (sketch) | One of up to three throwaway versions of an idea the owner asks for at once («Tres borradores»), built on a cheaper model in a copy that reaches no key, no real data and nothing that lands; he keeps one with pins and the others are thrown away. Risky work and work with no screen get «Qué va a pasar» instead: what changes, the worst case and how to undo it. See docs/sketches.md. |
-| Qué va a pasar | What a risky change, or one with no screen, will do before it is built: what changes, the worst case and how to undo it. It is shown instead of sketches. |
-| Gemelo (twin) | A stand-in for an outside service (payments, mail) that a sketch or a test could call instead of the real one. Not built: Plania 2 has only the place where one would plug in. |
+| Asistente | The company's chief of staff: it routes the owner's requests across projects. It has no page: a request without a project goes to it from Pedir, its questions wait in Te toca, and its notices are in the Brief. |
+| Function (planner, worker, verifier, tender) | The four seats a project can work with instead of the ten roles («Cuatro funciones»): the planner shapes and splits the work, the worker builds it, the verifier reviews without having seen the build, the tender does the scheduled upkeep. |
+| Borrador (sketch) | One of up to three throwaway versions of an idea the owner asks for at once («Tres borradores»), built on a cheaper model in a sealed copy that reaches no key, no real data and nothing that lands; he keeps one with pins and the others are thrown away. Risky work and work with no screen get «Qué va a pasar» instead: what changes, the worst case and how to undo it. See docs/sketches.md. |
 
 ## The plan
 
@@ -56,6 +54,10 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Question | Something an agent asks the owner about a ticket; the ticket waits until he answers. |
 | Human-only question | A question only the owner's own screen may answer. |
 | Needs owner | The state of a ticket that waits on the owner's answer. |
+| Pantalla nueva | Was the owner's switch for the new screen. Since PLA-373 it is the only screen (Proyectos · Te toca in the header) and the switch is gone. |
+| Antes de empezar | Te toca's first pile: what he decides before work starts («Qué va a pasar», sketches). |
+| Listo para ver | Te toca's second pile: finished work to look at and accept or send back. |
+| Parar todo | The header's stop button: pauses the company, stops every run and «Pensarlo mejor», and says who was doing what. «Reanudar» restarts none of them. |
 | Bandeja | The inbox: the list of what waits on the owner. |
 | Thread | The conversation where a project's agents report and the owner answers. The company thread is the Asistente's. |
 
@@ -71,6 +73,16 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Heartbeat | Two things: how often an agent may be woken, and a session renewing its claim. |
 | Handoff | Passing a claim to another session, with a note. |
 | Workspace | The folder and branch where a run works on a ticket. |
+| Trabajo encerrado (sealed run) | A run the Mac itself walls in (Claude Code's sandbox plus deny rules): it cannot read Plania's keys. A per-project setting. See docs/sealed-runs.md. |
+| Cuándo me pregunta (asking levels) | Per kind of work, when a delivery reaches the owner: «Siempre» or «Al final». Payments, deleting data, sign-in and publishing always ask; only he switches a level. See docs/asking.md. |
+| Mantenimiento (upkeep) | The tender's scheduled pass, off until its seat has a cadence and only on the four functions: refresh twins, find documents that went untrue, find areas that break often. It proposes each fix as an ordinary ticket and never builds, judges or lands it. See docs/maintenance.md. |
+| Arreglo de orden (tidy-up) | A change that leaves behaviour as it is, proposed by the tender as an ordinary debt ticket. It goes through the same review and landing rules as any change. |
+| Prueba de prompts (prompt trial) | `pnpm kit-trial`: one change to one kit file, run on the replay set's real misses ten times with it and ten without. Proven only at 10 of 10 with and at most 4 of 10 without; a person merges. |
+| Replay case (prompt) | A real miss of an agent kept in `replay/cases`: what it was asked, what it did wrong, what right looks like, a check a script runs and the ticket it came from. Cases name a neutral stand-in project, never a real product. |
+| Pensarlo mejor (think it through) | For a step that cannot be undone: two or three drafts written apart, each from a different side, one critic and one judge with a written rubric. The owner gets at most two options, each with its worst case, as a question only he answers; never the drafts. Only for work at «Siempre»; five runs a use, three uses a week. He starts it from the step's «Pensarlo mejor» button. |
+| Bucle (loop) | Plania 2's way of waking agents: from the plan as it is, work out the runs that should exist and queue the missing ones. It replaced the wake table (El bucle manda); `PLANIA_LOOP=shadow` only records what it would do. See docs/loop.md. |
+| Evento de dominio (domain event) | One fact the loop reads (a run started or ended, a change delivered or landed), written in the same transaction as the rows it explains. |
+| Valla (fence) | The claim number a ticket carries: a session that lost its claim to a newer one can no longer write to the ticket. |
 | Sandbox | The branch where approved deliveries land before a release. On screen: «la copia de prueba». |
 | Delivery (entrega) | A ticket's finished work, handed over for review with its evidence. |
 | Evidence (result) | A record of what was run, on which commit, and what it showed. |
@@ -80,14 +92,8 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Copia de prueba (test copy) | The app, started on the Mac from the sandbox branch or from a delivery, so it can be tried. |
 | QA lane | What happens to a delivery before the owner sees it: the checks, the pictures, the review. |
 | Corrida sellada (sealed run) | A run inside a container built from the product's image, started by El motor. The QA lane's review is the verifier; only verifiers see the hidden scenarios. |
-| El mundo (the world) | Per change, when the owner turns it on for a product: a preview of the app before and after the change, a data copy filled with invented people, and hidden scenarios. |
-| Comportamiento (behaviour) | What a change must do, in the owner's own words: «Cuando yo…, veo…». Only the owner approves one. |
-| Escenario oculto (hidden scenario) | A test the verifier writes from an approved behaviour before the build starts: steps and one fixed check. The builder never reads it; it learns only which behaviour failed. It proves the change when it fails on the version before the change and passes after. |
-| Video de prueba (proof clip) | A clip under 30 seconds per behaviour, recorded by the verifier, never the run that built the change: the version before the change failing on the left, the change passing on the right, the owner's words as caption. Shown on the delivery card. |
-| Recorrido (walk) | The owner's own use of a change's preview, recorded by Plania as intent (what he pressed, typed and saw, by name, never a password). «Así está bien» makes it the behaviour's scenario. A verifier replays it; one that no longer replays is «sin revisar» until repaired, and every repair is shown. |
 | Cuándo me pregunta (asking levels) | Per kind of work, how much reaches the owner: «Siempre», «Al final» or «Solo si falla». Payments, deleting data, signing in and publishing are always «Siempre». A kind is offered a lighter level after ten deliveries he accepted without changes; only he switches it. Under «Solo si falla» Plania lands a proven change itself; one in five still reaches him, the rest go to the day's reel. |
 | Pensarlo mejor (think it through) | For a step that cannot be undone: two or three drafts written apart, each from a different side, one critic and one judge with a written rubric. The owner gets at most two options, each with its worst case, as a question only he answers; never the drafts. Only for work at «Siempre»; five runs a use, three uses a week. |
-| Turno de noche (night shift) | Approved changes worked overnight as missions, inside the share of the weekly plan the owner gives each product. A mission works, checks with a run that never saw the build, and starts over clean until every behaviour passes or its budget ends. Nothing is published at night; a mission that fails lands nothing and leaves one card. |
 | Mantenimiento (upkeep) | The tender's scheduled pass, off until its seat has a cadence and only on the four functions: refresh twins, find documents that went untrue, find areas that break often. It proposes each fix as an ordinary ticket and never builds, judges or lands it. See docs/maintenance.md. |
 | Arreglo de orden (tidy-up) | A change that leaves behaviour as it is, proposed by the tender as an ordinary debt ticket. It goes through the same scenarios, verifier and landing rules as any change. |
 | Devuelta (returned) | A delivery sent back to Taller, by QA or by the owner's «Pedir cambios». |
@@ -118,15 +124,7 @@ Which screen names keep their Spanish form in English is in [docs/screen-words.m
 | Compañía | The company screen: Corriente, Te toca, Asistente, Brief and Pedir in its header, and each project's tabs. |
 | Corriente | Compañía's first view: every project's work as a stream, by stage. Older text calls it La corriente. |
 | Te toca | Everything that cannot go on until the owner acts, across all projects, one card at a time: questions, proposals and steps only he can take. With the new screen on, it is also a page of its own, in three kinds of card; the home stays Inicio. See docs/screen.md. |
-| Pantalla nueva (the new screen) | The one switch, in the «…» menu, that puts Te toca, Pedir and Producto in the nav; the home stays Inicio. Off by default: then every page is as it was. See docs/screen.md. |
-| Parar todo | The new screen's one button that stops every run, queued step, night mission and container, pauses the company and lists what it stopped. |
-| Antes de empezar | Te toca's card before work starts: at most three behaviours, each decided on its own, with «Qué va a pasar» and the sketches. |
-| Listo para ver | Te toca's card for a finished change: its proof clip, Aceptar and Pedir cambios. |
 | Siempre me pregunta | Te toca's card for what always waits on him: payments, deleting data, sign-in and releases (Publicar, Deshacer, Borrar), and «Pensarlo mejor»'s questions. |
-| Producto (el mapa) | The new screen's map of a product: one tile per Parte, built on every read from scenarios that pass. Nobody types it. See docs/screen.md. |
-| Usuarios simulados (simulated users) | A goal in the owner's words, the part it belongs to and the steps it may take. On nights with plan left over after missions, one walks the local test copy with a single tool to report. Their number shows on the part's tile («7 de 10 personas lo logran»); it is never proof and never changes a colour. |
-| Parte | One tile of the map: an initiative (or a ticket with none) whose approved behaviours it shows, named by its own title. A goal and the project's Marca are parts too. |
-| Funciona / Sin revisar / Se rompió | A part's or a behaviour's colour on the map: green when its proof passes on the code its branch is at, red when its last test failed, amber for everything else. |
 | Piso (floor) | One project's level in the company view. |
 | Lane | One row of the board per open initiative, always with the same five columns. |
 | Sueltos | The lane for tickets that belong to no initiative. |

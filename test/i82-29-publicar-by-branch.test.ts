@@ -12,10 +12,6 @@ const { migrationLine, PUBLICAR_WORDS } = (await import(new URL("../ui/src/lib/p
   migrationLine: (files: string[], how: "auto" | "manual" | null, title: string, language?: "es" | "en", prod?: "deploy" | "owner" | "none" | null, byBranch?: boolean) => string;
   PUBLICAR_WORDS: Record<"es" | "en", { branch: (into: string) => string }>;
 };
-const { publishedAt } = (await import(new URL("../ui/src/lib/circuito.ts", import.meta.url).href)) as {
-  publishedAt: (cam: { plania: { by_branch?: boolean; released_at?: string | null } }, env: { deployed_at: string | null } | undefined) => string | null;
-};
-
 const env = (backup: "dump" | undefined, assumed: string[] = []) => ({ database: { provider: "neon", ...(backup ? { backup } : {}) }, assumed }) as unknown as CaminoEnv;
 
 test("PLA-I82-29: a project that releases by branch skips the assumed production copy; one it asked for is kept", () => {
@@ -41,13 +37,6 @@ test("PLA-I82-29: the sheet's database line for a project with no deploy names n
   assert.equal(PUBLICAR_WORDS.es.branch("main"), "Este proyecto no se despliega: publicar pone los cambios en main y ahí queda publicado.");
 });
 
-test("PLA-I82-29: after publishing by branch the Panel shows it published", () => {
-  assert.equal(publishedAt({ plania: { by_branch: true, released_at: "2026-12-01T10:00:00Z" } }, { deployed_at: null }), "2026-12-01T10:00:00Z");
-  assert.equal(publishedAt({ plania: { by_branch: true, released_at: null } }, undefined), null);
-  assert.equal(publishedAt({ plania: { by_branch: false, released_at: "2026-12-01T10:00:00Z" } }, { deployed_at: null }), null, "a deployed project waits for its deploy");
-  assert.equal(publishedAt({ plania: {} }, { deployed_at: "2026-11-30T09:00:00Z" }), "2026-11-30T09:00:00Z");
-});
-
 test("PLA-I82-29: the plan, the decision, the ship result and Camino's read carry by_branch; the sheet uses it", () => {
   const read = (f: string) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
   assert.match(read("src/mcp/release-plan.ts"), /by_branch: await releasesByBranch\(db as Db, p\)/);
@@ -55,6 +44,9 @@ test("PLA-I82-29: the plan, the decision, the ship result and Camino's read carr
   assert.match(read("src/api/company-decisions.ts"), /plan\.by_branch \? \{ by_branch: true \}/);
   assert.match(read("src/camino/store.ts"), /released_at: released\?\.(?:at|createdAt)\.toISOString\(\) \?\? null/);
   const sheet = read("ui/src/components/corriente/hojas.tsx");
-  assert.match(sheet, /\{pw\.branch\(r\.into\)\}/);
-  assert.match(sheet, /done\.prod_migrations && !done\.by_branch/);
+  // PLA-I92-8: the by-branch sentence now comes from deploySentence (which uses the same words).
+  // The owner never reads a branch name: the sheet names the published copy «la versión principal».
+  assert.match(sheet, /deploySentence\(\{ \.\.\.r, into: w\.mainVersion \}\)/);
+  // PLA-330: «no deploy» is by branch with no host on Despliegue (noDeploy), not by_branch alone.
+  assert.match(sheet, /done\.prod_migrations && !noDeploy\(/);
 });

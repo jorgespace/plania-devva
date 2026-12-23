@@ -6,8 +6,14 @@
 export const START_FAILURES = [
   "missing env PLANIA_RUNNER_TOKEN",
   "no prompt doc",
+  // PLA-I86-1: a function seat's prompt file (kit/functions/<name>.md) is missing, or the server's own tool list,
+  // from which its run is offered its allow-list, could not be read (runner.ts start()).
+  "no prompt",
+  "the tool list could not be read",
   // PLA-158 (F-31): a builder run never falls back to the app's own database.
   "no taller database",
+  // PLA-I103-16: a run of Plania itself whose own test database would be the live one (runner.ts).
+  "the run's test database would be the live database",
   "base not allowed",
   "bad worktree name",
   "worktree inside the repo",
@@ -15,6 +21,8 @@ export const START_FAILURES = [
   "worktree unreadable",
   "fetch origin/sandbox",
   "worktree add",
+  // PLA-339: the step's branch is checked out in a folder that is not Plania's to move, or that something works in.
+  "branch in another folder",
   "read copy checkout",
   "start lost",
   // PLA-I67-6: a «Probar» run whose trial row is gone before it starts (runner.ts).
@@ -22,13 +30,11 @@ export const START_FAILURES = [
   // PLA-I67-6: the trial's copy of the work: a base that is not a commit, or a copy git could not make (trial.ts).
   "trial base",
   "trial copy",
-  // PLA-I3-13: a «Borrador» run whose sketch row is gone before it starts (runner.ts).
+  // PLA-I86-9 (closing): a sketch run whose sketch row is gone (runner.ts), whose branch is not a sketch branch, or
+  // whose throwaway copy git could not make (sketch-run.ts).
   "no such sketch",
-  // PLA-I3-13: the sketch's own branch or copy of the work could not be made (sketch-run.ts).
   "sketch branch",
   "sketch copy",
-  // PLA-I3-12: a run that is offered only some of Plania's tools could not read the list to narrow it (runner.ts).
-  "the tool list could not be read",
   // start() threw before the process ran: "fail: start (<error>)" (runner.ts, where admitted runs start).
   "start",
 ] as const;
@@ -37,7 +43,10 @@ export type StartFailure = (typeof START_FAILURES)[number];
 // Failures of a run that did start: they are not the step's start-up problem. Claude's own result subtypes
 // ("fail: error_max_turns (…)") are written from a variable and are after-start too.
 // PLA-I2-12: "signed out" is Claude Code signed out on this machine (src/runner/signed-out.ts).
-export const AFTER_START_FAILURES = ["no result", "signed out", "orphaned", "worker lost", "pack file in the diff"] as const;
+// PLA-301: "plan server unreachable", the process started but its connection to Plania never came up (a server restart):
+// the loop retries it (CRASH_STOPS), so it is no start-up card either.
+// PLA-I103-8: "model refusal" is a run the model declined to go on with (stop reason refusal).
+export const AFTER_START_FAILURES = ["no result", "signed out", "orphaned", "worker lost", "pack file in the diff", "plan server unreachable", "model refusal"] as const;
 
 // "fail: no prompt doc (Prompt: QA)" → "no prompt doc"; "fail: base not allowed (branch main)" → "base not allowed".
 export const failReason = (summary: string): string | null => {

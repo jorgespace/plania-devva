@@ -18,9 +18,7 @@ import { MAX_CARRIED_REFERENCES } from "./references.js";
 import type { Db } from "../db/client.js";
 import type { Agent, Lesson } from "../db/schema.js";
 import { ToolError } from "../mcp/errors.js";
-import type { Q } from "../mcp/tx.js";
 import { readerOf } from "../store/port.js";
-import { lte } from "../store/types.js";
 import { roleOf, writeVia, type RunnerRole } from "./limits.js";
 import { rolePrompt } from "./prompts.js";
 import { createSkill, editSkill, inScope, seatOf, skillCard, type ResolvedSkill } from "./skills.js";
@@ -38,7 +36,7 @@ export const lessonLineWords = (l: { text: string; applies_when: string | null }
 
 // ---- Repeats
 
-const owned = async (db: Db | Q, id: string): Promise<Lesson> => {
+const owned = async (db: Db, id: string): Promise<Lesson> => {
   const l = await readerOf(db).get("lessons", { id });
   if (!l) throw new ToolError("LESSON_NOT_FOUND", { lesson: id });
   return l;
@@ -53,48 +51,14 @@ export async function markRepeat(db: Db, lessonId: string, by: Decider, input: {
 
 // The reflector's «repeats lesson X»: a suggestion only.
 // lesson_repeats_feedback_unique is partial (not kept by the store): one suggestion per correction, asked in the write.
-export async function suggestRepeat(db: Db | Q, lessonId: string, fb: { id: string; taskKey: string | null; words: string }): Promise<void> {
+export async function suggestRepeat(db: Db, lessonId: string, fb: { id: string; taskKey: string | null; words: string }): Promise<void> {
   await writeVia(db, async (uow) => {
     if (!(await uow.get("lessonRepeats", { feedbackId: fb.id }))) await uow.insert("lessonRepeats", { lessonId, feedbackId: fb.id, taskKey: fb.taskKey, words: fb.words.slice(0, 600), by: "reflector", confirmed: false });
   });
 }
 
-// PLA-I82-26 (guided test 4): the owner approved «toma la captura en una pantalla que exista» after El Probador sent a
-// delivery back for a sample page that answered 404; a later run of the same seat made the same sample and got the
-// same refusal, and nothing said a lesson was broken. When El Probador sends a delivery back, the seat's active
-// lessons born on a ticket that El Probador had refused for the same mistake (same page and status, or the same
-// words) are reported: a repeat suggestion the owner confirms on the lesson's page (like the reflector's), and the
-// lessons' words for the note that goes back to the seat.
-export function mistakeSignature(error: string): string {
-  // A page and its HTTP status, whatever verb the install's language puts between them («/x respondió 404»).
-  const page = /(\/[^\s\u00ab\u00bb"',;]*)\s+\S+\s+([1-5]\d{2})\b/.exec(error);
-  if (page) return `${page[2]} ${page[1]!.replace(/\/[0-9a-f-]{8,}(?=\/|$)/gi, "/:id")}`;
-  return error
-    .toLowerCase()
-    .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/g, ":id")
-    .replace(/\d+/g, "n")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 160);
-}
-
-export async function lessonsBrokenBy(db: Db, p: { id: string }, seat: string | null, t: { key: string }, error: string): Promise<{ id: string; text: string }[]> {
-  if (!seat) return [];
-  const sign = mistakeSignature(error);
-  const r = readerOf(db);
-  const active = await r.find("lessons", { agentId: seat, state: "active" });
-  const out: { id: string; text: string }[] = [];
-  for (const l of active) {
-    if (!l.taskKey) continue;
-    const before = (await r.find("events", { projectId: p.id, taskKey: l.taskKey, type: "probador.returned", createdAt: lte(l.createdAt) })).map((e) => ({
-      error: typeof e.payload?.error === "string" ? e.payload.error : null,
-    }));
-    if (!before.some((x) => x.error && mistakeSignature(x.error) === sign)) continue;
-    await writeVia(db, (uow) => uow.insert("lessonRepeats", { lessonId: l.id, taskKey: t.key, words: `El Probador: ${error}`.slice(0, 600), by: "reflector", confirmed: false }));
-    out.push({ id: l.id, text: l.text });
-  }
-  return out;
-}
+// PLA-I82-26's check of a photo failure against the seat's approved lessons went with the photo pass that sent the
+// step back (PLA-I109-4); repeats are still suggested by the reflector and QA, and confirmed on the lesson's page.
 
 export async function confirmRepeat(db: Db, repeatId: string, yes: boolean, by: Decider, now: Date = new Date()): Promise<void> {
   if (!by.owner) throw new ToolError("LESSON_OWNER_ONLY", { repeat: repeatId });
@@ -103,20 +67,35 @@ export async function confirmRepeat(db: Db, repeatId: string, yes: boolean, by: 
   await writeVia(db, (uow) => uow.update("lessonRepeats", { id: repeatId }, yes ? { confirmed: true } : { dismissedAt: now }));
 }
 
-export type RepeatView = { confirmed: number; flagged: boolean; suggested: { id: string; task_key: string | null; words: string | null }[]; last: { task_key: string | null; words: string | null; at: string } | null };
+// PLA-I104-2: where a repeat came from. owner: the owner's own mark or words; qa: a QA send-back (feedback kind qa);
+// probador: El Probador's refusal (PLA-I82-26, no feedback row).
+export type RepeatSource = "owner" | "qa" | "probador";
+export type RepeatLine = { id: string; task_key: string | null; task_title?: string | null; words: string | null; source: RepeatSource; at: string };
+export type RepeatView = { confirmed: number; flagged: boolean; suggested: RepeatLine[]; last: { task_key: string | null; words: string | null; at: string } | null; past: RepeatLine[] };
+export const PAST_REPEATS = 6;
 
-export async function repeatsOf(db: Db | Q, ids: string[]): Promise<Map<string, RepeatView>> {
+async function sourcesOf(db: Db, rows: { id: string; feedbackId: string | null; by: "owner" | "reflector" }[]): Promise<Map<string, RepeatSource>> {
+  const fbIds = rows.map((r) => r.feedbackId).filter((x): x is string => !!x);
+  const kinds = fbIds.length ? await readerOf(db).find("feedbackEvents", { id: fbIds }) : [];
+  return new Map(rows.map((r) => [r.id, r.feedbackId ? (kinds.find((k) => k.id === r.feedbackId)?.kind === "qa" ? "qa" : "owner") : r.by === "owner" ? "owner" : "probador"]));
+}
+
+export async function repeatsOf(db: Db, ids: string[]): Promise<Map<string, RepeatView>> {
   const out = new Map<string, RepeatView>();
   if (ids.length === 0) return out;
   const rows = await readerOf(db).find("lessonRepeats", { lessonId: ids, dismissedAt: null }, { orderBy: [{ column: "createdAt", desc: true }] });
+  const source = await sourcesOf(db, rows);
+  const line = (r: (typeof rows)[number]): RepeatLine => ({ id: r.id, task_key: r.taskKey, words: r.words, source: source.get(r.id) ?? "owner", at: r.createdAt.toISOString() });
   for (const id of ids) {
     const mine = rows.filter((r) => r.lessonId === id);
     const confirmed = mine.filter((r) => r.confirmed);
     out.set(id, {
       confirmed: confirmed.length,
       flagged: confirmed.length >= REPEAT_FLAG,
-      suggested: mine.filter((r) => !r.confirmed).map((r) => ({ id: r.id, task_key: r.taskKey, words: r.words })),
+      suggested: mine.filter((r) => !r.confirmed).map(line),
       last: confirmed[0] ? { task_key: confirmed[0].taskKey, words: confirmed[0].words, at: confirmed[0].createdAt.toISOString() } : null,
+      // PLA-I104-2: the lesson's history, newest first, each with its source (the owner's or QA's).
+      past: confirmed.slice(0, PAST_REPEATS).map(line),
     });
   }
   return out;
@@ -146,7 +125,7 @@ export async function mergeLesson(db: Db, project: string, agent: string, lesson
 
 // ---- Expiry
 
-export async function lastCarried(db: Db | Q, ids: string[]): Promise<Map<string, Date>> {
+export async function lastCarried(db: Db, ids: string[]): Promise<Map<string, Date>> {
   if (ids.length === 0) return new Map();
   // The newest run_knowledge row of each lesson.
   const out = new Map<string, Date>();
@@ -196,7 +175,7 @@ export function budgetOf(fixed: { role: number; manner: number; skills: number; 
 
 // ---- History
 
-export type HistoryItem = { at: string; kind: "skill_new" | "skill_version" | "skill_deleted" | "lesson_proposed" | "lesson_taught" | "lesson_approved" | "lesson_retired" | "lesson_merged" | "lesson_rejected" | "lesson_once" | "lesson_repeat" | "manner"; what: string; n?: number; by: "owner" | "plania" | "factory" };
+export type HistoryItem = { at: string; kind: "skill_new" | "skill_version" | "skill_deleted" | "lesson_proposed" | "lesson_taught" | "lesson_approved" | "lesson_retired" | "lesson_merged" | "lesson_rejected" | "lesson_once" | "lesson_repeat" | "lesson_repeat_qa" | "lesson_checked" | "lesson_back" | "manner"; what: string; n?: number; by: "owner" | "plania" | "factory" };
 
 export async function historyOf(db: Db, project: string, agent: string, limit = 12): Promise<HistoryItem[]> {
   const a = await seatOf(db, project, agent);
@@ -217,7 +196,10 @@ export async function historyOf(db: Db, project: string, agent: string, limit = 
   const ls = await r.find("lessons", { agentId: a.id }, { orderBy: [{ column: "updatedAt", desc: true }], limit: 40 });
   for (const l of ls) {
     out.push({ at: l.createdAt.toISOString(), kind: l.proposedBy === "owner" ? "lesson_taught" : "lesson_proposed", what: l.text, by: l.proposedBy === "owner" ? "owner" : "plania" });
-    if (l.decidedAt && l.proposedBy !== "owner") {
+    // PLA-I104-4: retired by itself once its check ran (by plania), and back when that check went off.
+    if (l.decidedAt && l.checkId && (l.state === "retired" || l.state === "active")) {
+      out.push({ at: l.decidedAt.toISOString(), kind: l.state === "retired" ? "lesson_checked" : "lesson_back", what: l.text, by: "plania" });
+    } else if (l.decidedAt && l.proposedBy !== "owner") {
       const kind = l.mergedInto ? "lesson_merged" : ({ active: "lesson_approved", retired: "lesson_retired", rejected: "lesson_rejected", "one-off": "lesson_once", expired: null, proposed: null } as const)[l.state];
       if (kind) out.push({ at: l.decidedAt.toISOString(), kind, what: l.mergedInto ? `${l.text} → ${l.mergedInto}` : l.text, by: "owner" });
     } else if (l.decidedAt && (l.state === "retired" || l.mergedInto) && l.proposedBy === "owner") {
@@ -226,7 +208,8 @@ export async function historyOf(db: Db, project: string, agent: string, limit = 
   }
   if (ls.length) {
     const reps = await r.find("lessonRepeats", { lessonId: ls.map((l) => l.id), confirmed: true }, { limit: 40 });
-    for (const x of reps) out.push({ at: x.createdAt.toISOString(), kind: "lesson_repeat", what: ls.find((l) => l.id === x.lessonId)?.text ?? "", by: x.by === "owner" ? "owner" : "plania" });
+    const source = await sourcesOf(db, reps);
+    for (const x of reps) out.push({ at: x.createdAt.toISOString(), kind: source.get(x.id) === "qa" ? "lesson_repeat_qa" : "lesson_repeat", what: ls.find((l) => l.id === x.lessonId)?.text ?? "", by: x.by === "owner" ? "owner" : "plania" });
   }
   if (a.mannerUpdatedAt) out.push({ at: a.mannerUpdatedAt.toISOString(), kind: "manner", what: "", by: "owner" });
   return out.sort((x, y) => y.at.localeCompare(x.at)).slice(0, limit);

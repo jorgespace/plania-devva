@@ -10,105 +10,202 @@ data was in Postgres: the steps that take a `pg_dump` or apply a migration with 
 Plania database in Postgres only. On the store there is nothing to apply; the rest of each note (settings, tokens, the
 protocol, restarts) still holds.
 
-## Plania 1 to Plania 2
+## This fork: taking in upstream's Plania 2 (upstream PR #559)
 
-Plania 2 is the `plania2` branch (initiative PLA-I3). What it adds is in the README, "Plania 2", and in
-[plania-2.md](plania-2.md). It starts on a Plania 1 store as it is: no data step, no migration, and every MCP tool,
-input field and error code of Plania 1 keeps working (`test/mcp-contract.test.ts`). `test/plania1-store.test.ts`
-proves the start on a store written by main's code.
+Upstream's Plania 2 replaces this fork's own.
 
-### Back up first: there is no going back without the backup
+1. **Take a backup before the first start** (README, "Restoring a backup"). The new code writes rows of tables the old
+   code does not know, so the old code cannot start on the store afterwards: going back means restoring that backup.
+2. **El mundo, the night shift, simulated users and «Solo si falla» are gone.** Their rows stay in the commit log and
+   are skipped at start; nothing shows or uses them. A project that still stores `settings.world` or `settings.night`
+   keeps working; both are ignored.
+3. **The new screen is the only one**, and Progreso is back, as upstream has them.
+4. **`pnpm devva:stored-fixes`**, once, with the server stopped and the backup taken: upstream's migrations `0105` and
+   `0111` as a data step. It deletes the stills of the old before-and-after photo pass and gives back the «se ve» mark a
+   step lost when it was delivered twice at one commit. Safe to run twice; the server works without it.
 
-1. **Take a backup before the first start on Plania 2's code**, with the service stopped or quiet: the nightly backup
-   job's file, or a dump of the store's log (README, "Restoring a backup"). Keep it until you are sure you stay on
-   Plania 2.
-2. **Once Plania 2's code has written to a store, Plania 1's code can no longer start on it.** Plania 2 writes rows of
-   tables Plania 1 does not know into the same commit log: `domain_events` as soon as a run starts or ends or the loop
-   queues one, and the others as each part is used. Plania 1's start fails on the first commit that names a table its
-   schema does not have (tried on PLA-I3-20: a log with one `domain_events` row stops main's code at start). Going
-   back to Plania 1 therefore means restoring that backup, and losing what was written since.
-3. Start the service on Plania 2's code (`pnpm build`, then restart the service as for any update). The first start
-   replays the whole log, as before, and takes the first snapshot.
+## Machine trouble in sight (PLA-I100)
 
-### What is new on the store
+- Apply migration `0101_run_env_failures.sql` before starting the new server: every run's end writes
+  `agent_runs.env_failures`.
+- `pnpm machine:check` now lists «Programas que usan las corridas»: npm, npx, psql and createdb must be findable (beside
+  Node and beside pg_dump, or in `PLANIA_PG_BIN`). A missing one is named and counts as required.
+- Runs start with those folders appended to their PATH. Nothing to set: no machine's folders are written anywhere.
 
-- **A new lobe, `<prefix>_snap`**, beside `<prefix>_log` and `<prefix>_ent`. It holds snapshots of the store's state:
-  start-up loads the newest one and replays only the commits after it. `PLANIA_DEVVA_SNAPSHOT_EVERY` sets how many
-  commits pass between two snapshots (default 1000; `0` takes none). A store with no `_snap` lobe, or an empty one,
-  starts by replaying the whole log. A snapshot never touches the log; a backup of the log is still the whole store.
-  `PLANIA_DEVVA_VERIFY=1` replays the whole log and ignores the snapshot.
-- **New tables**, empty until a part is used: `domain_events`, `behaviours`, `scenarios`, `scenario_results`, `walks`,
-  `walk_replays`, `walk_repairs`, `scenario_clips`, `level_landings`, `sketch_rounds`, `sketches`, `what_happens`,
-  `deliberations`, `deliberation_runs`, `night_missions`, `simulated_users`, `simulated_user_results`.
-- **New columns**: `tasks.fence` (default 0), `agent_runs.function`, `owner_profile.screen`. The store fills a default
-  when a row is written, never when an old row is read: a row Plania 1 wrote has no value for these, and each reader
-  takes the missing value as the default (fence 0, a run of the ten roles, the old screen). No table or column of
-  Plania 1 is removed or changed.
+## What a run receives (PLA-I95)
 
-### Everything new is off until you switch it on
+- Check run isolation: `pnpm machine:check` now lists «Corridas aisladas». An install made before the setting has
+  `PLANIA_RUN_ISOLATION` unset, so every run loads your personal Claude skills, plugins, hooks and memory. Write
+  `PLANIA_RUN_ISOLATION=project` in `.env` and restart Plania. `bare` is no longer read (it skipped Plania's hooks).
+- Optional: `PLANIA_RUN_MEMORY=off` turns Claude Code's auto-memory off for runs. Leave it unset for now.
+- Protocol 2.35: the server's instructions are a short form; the whole protocol rides in each run's system prompt.
+  Other clients read it with `get_memory {protocol: true}`. Nothing to migrate.
 
-With nothing switched on, Plania 2 behaves as Plania 1 does, with one difference you cannot switch off: agents are
-woken by **the loop** (each pass reads the plan and queues the runs it wants) instead of the table of events
-(`PLANIA_LOOP=on` by default; `shadow` and `off` are for diagnosis, and nothing wakes agents with `off`). A write
-nudges a pass and does not wait for it.
+## Removing El mundo (PLA-I93)
 
-Switch the parts on in this order, one product at a time, checking each before the next:
+The owner removed El mundo, Producto, the simulated users, the night shift and «Solo si falla». No project had any of
+them on.
 
-1. **La pantalla nueva** (the «…» menu, «Pantalla nueva»): Te toca, Pedir and Producto in the nav; the home stays Inicio. Any time;
-   off again puts every page back.
-2. **El motor**, only if you want sealed runs: build `motor/` (`pnpm motor:test -- build --release` builds it inside
-   Docker's `rust` image), run `plania-motor serve --state-dir <dir>` on the machine, set `PLANIA_MOTOR_DIR=<dir>` in
-   `.env`, restart. Without it runs start through the wrapper as before. The image built that way is a Linux binary;
-   the Windows build of the motor has never been compiled.
-3. **Corridas selladas** (`settings.sealed`, Ajustes › Avanzado): build the product's image from
-   `deploy/sealed/Dockerfile`, create its scenarios volume, then `verifiers` first and `all` later
-   ([sealed-runs.md](sealed-runs.md)). Needs El motor.
-4. **El mundo** (`settings.world.on`, Ajustes › Avanzado) for one product, once its behaviours are written in your
-   words ([world.md](world.md)). The preview, the data copy (invented people; `real_data` only if you want your app's
-   own data copied), hidden scenarios, proof clips and walks all hang from it, and so do the next steps.
-5. **Cuatro funciones** (`settings.crew = functions`, Ajustes › Avanzado) for that product: planner, worker, verifier
-   and tender instead of the ten roles ([functions.md](functions.md)). Switching back needs no data step.
-6. **Cuándo me pregunta** (`settings.asking`, `PUT /api/projects/:slug/asking/:kind`): a lighter level per kind of work;
-   «Solo si falla» needs the world on. Payments, deleting data, sign-in and releases stay «Siempre»
-   ([asking.md](asking.md)). There is no page for it yet: the route is the way.
-7. **Turno de noche** (`settings.night.share_pct` above 0, Ajustes › Avanzado): needs the world on and approved
-   behaviours with hidden scenarios ([night-shift.md](night-shift.md)).
-8. **Mantenimiento** (a cadence on the product's tender seat, on the four functions only) and **usuarios simulados**
-   (`/api/projects/:slug/simulated-users`, with the world on and night plan left over) ([maintenance.md](maintenance.md)).
+1. **Backup** as for any upgrade.
+2. **Migrate**: `pnpm db:migrate` applies `0097_drop_world`. It is destructive on purpose and safe to run twice: it drops
+   `behaviours`, `scenarios`, `scenario_results`, `walks`, `walk_replays`, `walk_repairs`, `scenario_clips`,
+   `level_landings`, `night_missions`, `simulated_users` and `simulated_user_results`, and takes `scenario.passed` and
+   `scenario.failed` out of `domain_events`' type check.
+3. **Restart**: `pnpm server:restart`. Protocol 2.33: `propose_behaviour`, `list_behaviours`, `write_scenario`,
+   `record_scenario_result`, `record_walk_replay`, `repair_walk_step`, `record_clip`, `open_world`, `close_world` and
+   `record_simulated_result` are gone, with their error codes.
 
-«Pensarlo mejor» and «Tres borradores» need no switch: they are started per ticket or per idea, and touch nothing
-unless started ([deliberate.md](deliberate.md), [sketches.md](sketches.md)).
+What is left as it was: a stored `settings.world` or `settings.night` is an unknown key nobody reads; a stored
+`asking` level `on_failure` reads as `at_end`. Outside the database, `~/.plania/scenarios/` and a capture's
+`<slug>/clips/` folders are not deleted; the owner may remove them by hand. Sealed runs keep their wall on Plania's
+checkout and every other Plania place; the scenarios folder is no longer part of it.
 
-### What is not built
+**Going back.** The old build expects the dropped tables: restore the dump taken in step 1.
 
-- **Step 11, twins of outside services (gemelos)**, is not built: the owner dropped it.
-  Sketches and the tender's upkeep have the place where a twin would plug in (`src/sketches/twins.ts`), and both say
-  plainly that there is none.
+## Upgrading to Plania 2: El resto
 
-### Known limits
+El resto brings seven additive migrations, `0083_agent_run_function`, `0088_level_landings`, `0089_night_missions`,
+`0090_sketches`, `0091_owner_screen`, `0092_deliberations` and `0093_simulated_users`; two MCP tools (`deliberate`,
+`record_simulated_result`) and five error codes. Every part is off, or changes nothing, until the owner turns it on for
+a project, so the plan flows as before after the restart. There is no El motor to switch on: «Trabajo encerrado»
+(`settings.sealed.runs`, Cimientos) is the Mac's wall, and nothing here asks for anything else. Cimientos, El mundo and
+El bucle manda must be in first (the sections below). Every step is the owner's.
 
-- No test runs a real `claude`, a real browser or El motor stopping a real container: all are injected fakes. The
-  only real container is one in `test/sealed-runs.test.ts` (from the local `rust:1-slim-bookworm` image, skipped
-  without it) and the only real data copy one in `test/world.test.ts` (on the local Postgres, skipped without it).
-  No page of the new screen or of the Producto map has been checked in a browser. El motor's Windows code path
-  (`#[cfg(windows)]` in `motor/src/`) has never been compiled.
-- `test/canary.test.ts` was not run again after the loop replaced the table of events.
-- The tender's allow-list and a function's allow-list narrow Plania's own tools only (`mcp__plania__*`), not the
-  model's built-in tools. `propose_behaviour` does not cap a ticket's proposals at three on the server; the planner's
-  prompt does.
-- «Pensarlo mejor»'s uses in flight are lost on a server restart: the next use marks one failed once it is an hour
-  old. Its runs are rows of `deliberation_runs`, not `agent_runs`, so Máquina and the usage pages do not count them.
-- A night mission's delivery run, a simulated user's real walk and a real prompt trial have never run end to end.
-- Simulated users have routes but no page. A part with simulated users and no approved behaviour does not show on the
-  map. «Cuándo me pregunta», the night shift's missions, walks and starting «Pensarlo mejor» from the screen have
-  routes and words (`ui/src/lib/`) but no page either.
-- `finish` cannot scan a worktree branch's diff for secrets on this machine: it answers with the warning «secrets not
-  checked» and goes on.
-- With the screen switch off there is still one new entry in the «…» menu («Pantalla nueva») and one extra request
-  (`GET /api/screen/setting`) before the home page draws.
-- A loop pass still reads the whole plan after plan-changing writes (at most one pass per 100 ms). On a store of 640
-  tickets and 4 900 events a write that comes alone is as fast as on Plania 1, but writes that come back to back are
-  1.6 to 1.9 times slower ([plania-2.md](plania-2.md), "MCP write latency with the loop on").
+1. **Back up**: `pg_dump -Fc plania > ~/plania-backups/plania-pre-resto-$(date +%Y%m%d-%H%M).dump`.
+2. **Update the code**: pull `main`, then `pnpm install --frozen-lockfile` and `pnpm build`.
+3. **Migrate**: `pnpm db:migrate`. It applies the seven files above and nothing else; the server refuses to start until
+   they are applied. Each is safe to run twice.
+4. **Leave `PLANIA_LOOP=on`** (or unset), as El bucle manda set it.
+5. **Restart**: `pnpm server:restart`.
+6. **Switch on, if and when wanted, one project at a time**, each from the screen and each the owner's alone (an agent
+   is refused):
+   1. «Cuándo me pregunta» (Ajustes): every kind starts at «Siempre», which is how Plania asked before.
+   2. «Quién trabaja en el proyecto» (Ajustes › Avanzado): «Cuatro funciones» makes the planner, worker, verifier and
+      tender seats; back to «Los diez puestos» gives the work to the role seats again.
+   3. The tender's cadence (Equipo, on the four functions) and simulated users (from the owner's routes): upkeep that
+      proposes, never lands.
+   4. «Pantalla nueva»: since PLA-373 it is the only screen and has no switch; nothing to turn on.
+
+   «Tres borradores» and «Pensarlo mejor» have no switch: the owner starts each one for one idea or one step.
+
+**Going back.** Revert the merge on `main` (`git revert -m 1 <merge commit>`), `pnpm build`, `pnpm server:restart`. The
+seven migrations stay applied and main's start-up check passes on them. Main's code reads and writes the plan past
+every row El resto wrote: a run with a function, a sketch-lane run and its round, a `simuser:` run, a night mission, a
+deliberation, a landing, the new screen (`test/plania1-db.test.ts` writes them; `test/fixtures/plania1-back.check.ts`
+reads and writes past them under main's code, and checks that main's admission never starts a queued sketch run: it marks it skipped).
+Nothing to undo in the database; the new tables can stay.
+
+## Upgrading to Plania 2: El bucle manda
+
+The loop adds no migration, tool, error code or setting. What changes is who wakes agents: the loop queues every
+state-driven run, and the wake table is gone (ADR 0013, [loop.md](loop.md)). Cimientos and El mundo must be in first
+(`0080`, `0081`, `0085`, and El mundo's `0082`, `0084`, `0086`, `0087` applied: the section below). Every step is the
+owner's.
+
+1. **Back up**: `pg_dump -Fc plania > ~/plania-backups/plania-pre-bucle-$(date +%Y%m%d-%H%M).dump`.
+2. **Update the code**: pull `main`, then `pnpm install --frozen-lockfile` and `pnpm build`.
+3. **Migrate**: `pnpm db:migrate`. With Cimientos and El mundo applied it has nothing to apply; the server refuses to
+   start while any of theirs is missing.
+4. **Before restarting, set `PLANIA_LOOP=on`** in the service's env file (the one with `DATABASE_URL`), or remove the
+   line. Cimientos' notes left it on `off` or `shadow`; with this build either one means **nothing state-driven
+   wakes**: no Taller on a Ready ticket, no product owner after an answer. A server started on `shadow` says so in its
+   log (`[loop] PLANIA_LOOP=shadow: no state-driven wakes`).
+5. **The example env file**: replace the Cimientos line in `.env.example` (agents cannot write that file) with:
+
+   ```
+   # PLANIA_LOOP: unset or on = the loop wakes agents; shadow = records loop.diff only, wakes nobody; off = nothing
+   PLANIA_LOOP=on
+   ```
+
+6. **Restart**: `pnpm server:restart`. To see it work, move a ticket to Ready: within a second Taller's run is queued,
+   and `list_events {types: ["wake.queued"]}` shows it with `from_event: "loop"` and the rule.
+
+**Going back.** Revert the merge on `main` (`git revert -m 1 <merge commit>`), `pnpm build`, `pnpm server:restart`. Leave
+`PLANIA_LOOP` as it is: Cimientos' code reads `on` as `shadow`, and its wake table wakes again. Nothing to undo in the
+database: the loop's rows (`wake.queued` with `from_event: "loop"`, `run.wanted`, `turn.healed` with `heal: "loop"`, a
+`claim.released` by `plania/loop`) are ordinary rows the older code reads (`test/plania1-db.test.ts`).
+
+## Upgrading to Plania 2: El mundo
+
+Four migrations, all additive and safe to run twice: `0082_world` (`behaviours`, `scenarios`, `scenario_results`),
+`0084_world_checks` (who ran a result, its outcome, exit code, duration, tail and lane), `0086_walks` (`walks`,
+`walk_replays`, `walk_repairs`) and `0087_scenario_clips` (`scenario_clips`). Every table starts empty and no row is
+rewritten. Every step is the owner's; an agent never runs them on the live database.
+
+1. **Back up**: `pg_dump -Fc plania > ~/plania-backups/plania-pre-mundo-$(date +%Y%m%d-%H%M).dump`.
+2. **Update the code**: pull `main`, then `pnpm install --frozen-lockfile` (it brings `@anthropic-ai/sandbox-runtime`,
+   the wall the hidden checks run in) and `pnpm build`.
+3. **Migrate**: `pnpm db:migrate`. It applies `0082`, `0084`, `0086` and `0087`; the server refuses to start until they
+   are applied.
+4. **Restart**: `pnpm server:restart`. No project has the world on, so Plania behaves as before.
+5. **Before turning it on for a product**: the password rule for the `plania` database
+   ([sealed-runs.md](sealed-runs.md#the-owners-optional-password-rule-for-the-plania-database)). The wall around a check
+   cannot tell the copy's database from Plania's on the same Postgres; that rule is what keeps a check out of the plan.
+6. **Turn it on, per product, in this order**: Ajustes › Avanzado, first «Trabajo encerrado» for every run
+   (`settings.sealed.runs: all`), then «Pruebas ocultas de cada cambio» (`settings.world.on`). The second is refused
+   without the first. The product needs a database of its own for its copies (`settings.capture.database`), or no
+   behaviour can be proven.
+
+**Going back.** Main's code from before El mundo runs on a database El mundo migrated and wrote to: its start-up check
+passes, its `pnpm db:migrate` has nothing to apply, the screen and the tools read and write the plan, `settings.world`
+is kept as an unknown key, and deleting a project removes El mundo's rows with it (`test/plania1-db.test.ts` and
+`test/fixtures/plania1-back.check.ts` prove it). Restore the old build and restart; leave the database as it is.
+
+- The old build does not hold In review on hidden scenarios: a world-on ticket moves as any other. Turn the world off
+  for each product before going back if you want the screen to say so.
+- The old build cannot change `settings.world` (it refuses the unknown key); other settings save as before.
+- The four tables stay, unread. Restoring the pre-El mundo dump instead loses every write made since.
+
+## Upgrading to Plania 2: Cimientos
+
+Three migrations, all additive and safe to run twice: `0080_domain_events` (the `domain_events` table and two row
+triggers, `tasks_domain_events` and `agent_runs_domain_events`), `0081_task_fence` (`tasks.fence`, default 0) and
+`0085_events_type_index` (`events_type_created_at_idx`). No row is rewritten; the triggers fire on writes after the
+migration. Every step is the owner's; an agent never runs them on the live database.
+
+1. **Take the baseline first**, on the build from before Cimientos, so the numbers are Plania 1's:
+   `pnpm baseline --database plania --out ~/baselines/plania1.json` (details in
+   [developers.md](developers.md#the-baseline-measuring-plania-1-pla-i83-3)). It reads only columns a Plania 1
+   database already has, so it works with the new code before step 4 as well as after (PLA-268). What matters is that
+   it runs before the restart in step 6: the migrations are additive and change no number, Plania 2's own runs do.
+2. **Back up**: `pg_dump -Fc plania > ~/plania-backups/plania-pre-cimientos-$(date +%Y%m%d-%H%M).dump`.
+3. **Update the code**: pull `main`, then `pnpm install --frozen-lockfile` and `pnpm build`.
+4. **Migrate**: `pnpm db:migrate`. It applies `0080`, `0081` and `0085` and nothing else; the server refuses to start
+   until they are applied.
+5. **The example env file**: add this line to `.env.example` (agents cannot write that file), under the runner's
+   variables:
+
+   ```
+   # PLA-I83-5: the loop in shadow. off (default) does nothing; shadow records loop.diff events and starts nothing.
+   PLANIA_LOOP=off
+   ```
+
+6. **Restart**: `pnpm server:restart`. With `PLANIA_LOOP` unset Plania behaves as before; the triggers and the fence are
+   the only change, and neither changes what the screen or an agent sees.
+7. **Turn the loop on in shadow** when you want it: `PLANIA_LOOP=shadow` in the service's env file (the one with
+   `DATABASE_URL`), then `pnpm server:restart`. There is no week of shadow to wait out: «Plania 2 · El bucle manda»
+   follows straight away and reads `loop.diff` while it is built ([loop.md](loop.md#reading-loopdiff-after-cimientos-goes-live)).
+8. **Optional, before turning on sealed runs**: the password rule for the `plania` database, so a run cannot reach it
+   over TCP ([sealed-runs.md](sealed-runs.md#the-owners-optional-password-rule-for-the-plania-database)). Sealed runs
+   stay off until a project's `settings.sealed.runs` says `verifiers` or `all`.
+
+**Going back.** Main's code from before Cimientos runs on a database Cimientos migrated: its start-up check passes, its
+`pnpm db:migrate` has nothing to apply, and the screen and the tools work (`test/fixtures/plania1-back.check.ts` proves
+it). Restore the old build and restart; leave the database as it is. Two things to know:
+
+- The triggers keep writing `domain_events` under the old code. Nothing reads them there; the table grows by one row per
+  run start, run end and delivery. To stop them, run once in `psql plania`:
+
+  ```sql
+  drop trigger if exists tasks_domain_events on tasks;
+  drop trigger if exists agent_runs_domain_events on agent_runs;
+  ```
+
+  Coming forward again, `pnpm db:migrate` does not recreate them (the migration is recorded as applied): run
+  `psql plania -f drizzle/migrations/0080_domain_events.sql` once, which is safe to run twice.
+- `tasks.fence` stays at the value it had; the old code never reads or moves it. `domain_events`, `tasks.fence` and the
+  index are not in the old code's schema and need no removal. Restoring the pre-Cimientos dump instead loses every
+  write made since.
 
 ## Upgrading to 2.3 (audit, context, handoff)
 

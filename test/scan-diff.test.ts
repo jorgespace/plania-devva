@@ -116,6 +116,8 @@ describe("scan-diff on a scratch repo", () => {
     git("init", "-q", "-b", "main");
     git("config", "user.email", "scan@example.com");
     git("config", "user.name", "scan test");
+    // The machine's own ignore list may hold .env, which these tests commit.
+    git("config", "core.excludesFile", path.join(home, "no-ignore"));
     writeFileSync(path.join(repo, "README.md"), "# scratch\n");
     git("add", ".");
     git("commit", "-q", "-m", "base");

@@ -30,7 +30,7 @@ const AUTH: Record<Gh, ExecResult> = {
 const GONE: ExecResult = { code: null, stdout: "", stderr: "spawn ENOENT" };
 
 /** A machine with everything, minus the programs named in `missing`. */
-function machine(o: { missing?: string[]; gh?: Gh; pgDump?: string } = {}): MachineCheckDeps & { calls: string[] } {
+function machine(o: { missing?: string[]; gh?: Gh; pgDump?: string; noTools?: string[] } = {}): MachineCheckDeps & { calls: string[] } {
   const missing = new Set(o.missing ?? []);
   const calls: string[] = [];
   const exec: ExecFn = async (cmd, args) => {
@@ -45,7 +45,7 @@ function machine(o: { missing?: string[]; gh?: Gh; pgDump?: string } = {}): Mach
   };
   return {
     calls,
-    env: { HOME: "/home/someone", CLAUDE_CODE_BIN: "/fake/bin/claude", PLANIA_PG_BIN: "/fake/pg" },
+    env: { HOME: "/home/someone", CLAUDE_CODE_BIN: "/fake/bin/claude", PLANIA_PG_BIN: "/fake/pg", PLANIA_RUN_ISOLATION: "project" },
     exec,
     nodeVersion: "22.11.0",
     devvaProbe: async () => ({ ok: true, where: "127.0.0.1:2505", lobes: 2 }),
@@ -53,6 +53,8 @@ function machine(o: { missing?: string[]; gh?: Gh; pgDump?: string } = {}): Mach
     freeDisk: async () => 120 * GB,
     totalMemory: () => 16 * GB,
     findChrome: () => "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    // PLA-I100-3: the fake machine's own disk, never this one's.
+    missingRunTools: () => (o.noTools ?? []),
   };
 }
 const byId = (items: MachineItem[]) => new Map(items.map((i) => [i.id, i]));
@@ -119,9 +121,9 @@ test("I2-12 #1: the install gate goes on when only the optional Chrome is missin
   assert.ok(gate.text.includes("· Chrome, para las fotos de pantalla:"));
   assert.ok(gate.text.includes("(opcional)"));
   assert.equal(new Set(deps.calls).size, deps.calls.length, deps.calls.join(" | "));
-  // Only gh (F2: needed before the first project with code, not to install), pg_dump (the test copies of a project's
+  // Only gh (F2: needed before the first project with code, not to install), run isolation (PLA-I95-2), pg_dump (the test copies of a project's
   // own Postgres database) and Chrome are optional.
-  assert.deepEqual(MACHINE_ITEMS.filter((id) => !REQUIRED[id]), ["gh", "pg_dump", "chrome"]);
+  assert.deepEqual(MACHINE_ITEMS.filter((id) => !REQUIRED[id]), ["gh", "isolation", "pg_dump", "chrome"]);
 });
 
 test("PLA-I2-4: PLANIA_UNSUPPORTED_SKIP_CHECK (CI only) lets the gate pass an item; unknown ids are ignored", async () => {
@@ -241,4 +243,41 @@ test("I2-12: a fix's link is split out for the page", () => {
   assert.deepEqual(fixParts("Instálala: https://cli.github.com"), { before: "Instálala: ", url: "https://cli.github.com", after: "" });
   assert.deepEqual(fixParts("Instálalo: https://x.dev/setup (o escribe su ruta)"), { before: "Instálalo: ", url: "https://x.dev/setup", after: " (o escribe su ruta)" });
   assert.deepEqual(fixParts("En una terminal corre: gh auth login"), { before: "En una terminal corre: gh auth login", url: null, after: "" });
+});
+
+test("PLA-I95-2: run isolation unset or off is a caution, in plain words, with how to turn it on; it never stops the install", async () => {
+  for (const value of [undefined, "off", "bare"]) {
+    const base = machine();
+    const env = { ...base.env, PLANIA_RUN_ISOLATION: value };
+    const deps = { ...base, env };
+    const item = byId(await machineCheck(deps)).get("isolation")!;
+    assert.deepEqual([item.state, item.reason, item.required], ["optional", "off", false], String(value));
+    assert.match(item.sentence, /^Las corridas cargan también tus skills, plugins y memoria personales de Claude/);
+    assert.equal(item.fix, "Escribe PLANIA_RUN_ISOLATION=project en el archivo .env y reinicia Plania.");
+    assert.equal((await installGate(deps)).proceed, true);
+  }
+  const on = byId(await machineCheck(machine())).get("isolation")!;
+  assert.deepEqual([on.state, on.fix], ["ready", null]);
+  const en = byId(await machineCheck({ ...machine(), env: { ...machine().env, PLANIA_RUN_ISOLATION: "" }, language: "en" })).get("isolation")!;
+  assert.equal(en.fix, "Write PLANIA_RUN_ISOLATION=project in the .env file and restart Plania.");
+});
+
+test("PLA-I100-3 #2: a program a run's shell needs and this machine lacks is named, in plain words, and the install stops", async () => {
+  const one = byId(await machineCheck(machine({ noTools: ["npx"] }))).get("run_tools")!;
+  assert.deepEqual([one.state, one.required, one.reason], ["missing", true, "absent"]);
+  assert.equal(one.name, "Programas que usan las corridas");
+  assert.equal(one.sentence, "Las corridas no encuentran npx en esta máquina: los agentes no podrían instalar ni probar.");
+  assert.match(one.fix!, /npm y npx vienen con Node/);
+  const three = await machineCheck(machine({ noTools: ["node", "npm", "npx"] }));
+  assert.match(byId(three).get("run_tools")!.sentence, /^Las corridas no encuentran node, npm y npx en esta máquina/);
+  assert.deepEqual(blocking(three).map((i) => i.id), ["run_tools"]);
+  const gate = await installGate(machine({ noTools: ["npm", "npx"] }));
+  assert.equal(gate.proceed, false);
+  assert.match(gate.text, /✗ Programas que usan las corridas: Las corridas no encuentran npm y npx en esta máquina/);
+  const en = byId(await machineCheck({ ...machine({ noTools: ["npm", "npx"] }), language: "en" })).get("run_tools")!;
+  assert.match(en.sentence, /^Runs cannot find npm and npx on this machine/);
+  // Nothing missing: ready, with no fix.
+  const ok = byId(await machineCheck(machine())).get("run_tools")!;
+  assert.deepEqual([ok.state, ok.fix], ["ready", null]);
+  assert.equal(ok.sentence, "Las corridas encuentran node, npm y npx sin que nadie les diga dónde están.");
 });

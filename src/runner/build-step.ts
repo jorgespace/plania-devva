@@ -13,7 +13,13 @@ export const BUILD_NAME = "build";
 const BUILD_MINUTES = 20;
 
 export type BuildStep = { name: string; command: string; timeout_minutes: number; source: "vercel.json" | "vercel-build" | "build" };
-export type VerifyEntry = { name: string; command: string; timeout_minutes?: number };
+export type VerifyEntry = { name: string; command: string; timeout_minutes?: number; when?: "step" | "close"; step_command?: string };
+// PLA-I99-2: which entries a run takes. step: a step of an initiative (its close runs the rest). close: the
+// initiative's close. all: a standalone ticket, which has no close.
+export type VerifyScope = "step" | "close" | "all";
+/** The scope of a delivery: a ticket with a parent is a step of an initiative, any other runs every entry. */
+export const verifyScopeOf = (t: { parentId?: string | null }): VerifyScope => (t.parentId ? "step" : "all");
+const runsIn = (v: { when?: "step" | "close" }, scope: VerifyScope): boolean => scope === "all" || (v.when ?? "step") === scope;
 export type ReadFile = (file: string) => string | null;
 
 const readText: ReadFile = (file) => {
@@ -65,11 +71,15 @@ export const alreadyBuilds = (verify: VerifyEntry[], step: Pick<BuildStep, "comm
 export const buildOffReason = (qa: QaSettings | undefined): string | null => qa?.no_build?.reason?.trim() || null;
 
 /** The verify list as it runs: the owner's steps, then the host's build unless the list already builds or the owner
- * removed it with a reason. dir is the checkout the list runs in (or the project's repo). */
-export function verifyListOf(p: Pick<Project, "settings">, dir: string | null, read: ReadFile = readText): VerifyEntry[] {
+ * removed it with a reason. dir is the checkout the list runs in (or the project's repo).
+ * PLA-I99-2: scope picks the entries by when; the host's build runs with the step entries (and for all), never only at
+ * the close. Whether the list already builds is read from the entries this scope runs: a build the owner moved to the
+ * close does not take the build away from every step (removing it takes a reason, no_build). */
+export function verifyListOf(p: Pick<Project, "settings">, dir: string | null, read: ReadFile = readText, scope: VerifyScope = "all"): VerifyEntry[] {
   const qa = p.settings?.qa;
-  const own: VerifyEntry[] = qa?.verify ?? [];
-  if (buildOffReason(qa)) return own;
+  const whole: VerifyEntry[] = qa?.verify ?? [];
+  const own = whole.filter((v) => runsIn(v, scope));
+  if (scope === "close" || buildOffReason(qa)) return own;
   const step = hostBuildOf(dir, read);
   if (!step || alreadyBuilds(own, step)) return own;
   return [...own, { name: step.name, command: step.command, timeout_minutes: step.timeout_minutes }];

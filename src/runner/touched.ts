@@ -14,6 +14,7 @@ import { SYSTEM_ACTOR, writeTx } from "../mcp/tx.js";
 import { readerOf, uowOf } from "../store/port.js";
 import { notNull } from "../store/types.js";
 import { areasOverlap } from "../mcp/writes.js";
+import { branchEndOf, oneBranchOf, stepRangeOf } from "./one-branch.js";
 import { startBranchOf } from "./start-branch.js";
 import { ALLOWED_BASE, defaultGit, type GitFn } from "./worktree.js";
 
@@ -39,14 +40,17 @@ export const isShared = (p: string, shared: string[]): boolean => shared.some((s
 
 // Changed paths in a worktree, sorted. [] when it is not a git worktree or git cannot answer.
 // PLA-I2-5: base is the project's start branch (startBranchOf).
-export async function changedFiles(cwd: string, git: GitFn = defaultGit, base: string = ALLOWED_BASE): Promise<string[]> {
+// PLA-I108-6: from, the commit a step of an initiative on one branch started at. The worktree is the initiative's, so
+// «every commit since the start branch» is every earlier step's work too: each step's areas grew with all of them, and
+// one risky file in step 1 read as touched by every later step.
+export async function changedFiles(cwd: string, git: GitFn = defaultGit, base: string = ALLOWED_BASE, from: string | null = null): Promise<string[]> {
   if (!existsSync(path.join(cwd, ".git"))) return [];
   const found = new Set<string>();
   for (const args of [
     // PLA-I82-32 (guided test 4): the branch diff against the merge base counted files that came in by merging another
     // branch (the test copy) as this ticket's own, and held other builds «areas» on them. Only the commits made on this
     // branch count: first-parent, no merges, from the start branch to HEAD.
-    ["log", "--first-parent", "--no-merges", "--name-only", "--format=", `origin/${base}..HEAD`],
+    ["log", "--first-parent", "--no-merges", "--name-only", "--format=", `${from ?? `origin/${base}`}..HEAD`],
     ["diff", "--name-only", "HEAD"],
     ["ls-files", "--others", "--exclude-standard"],
   ]) {
@@ -65,6 +69,16 @@ export function areasToAdd(current: string[], files: string[]): string[] {
   return [...new Set(fresh.map((f) => (f.includes("/") ? `${path.posix.dirname(f)}/**` : f)))].sort();
 }
 
+/** PLA-I108-6: where a live step's own commits start on its initiative's one branch: its recorded range's start when
+ *  it delivered before (a re-delivery), else the branch's end so far. null: the start branch (an old-shape step, or the
+ *  initiative's first step). */
+export async function stepStartOf(db: Db, taskId: string): Promise<string | null> {
+  const one = await oneBranchOf(db, taskId);
+  if (!one) return null;
+  const own = await stepRangeOf(db, taskId);
+  return own ? own.from : await branchEndOf(db, one.initiativeId);
+}
+
 export async function sweepTouched(db: Db, deps: { git?: GitFn } = {}): Promise<{ grown: number }> {
   const rd = readerOf(db);
   const live: { taskId: string; key: string; areas: string[]; cwd: string | null; projectId: string; slug: string; settings: ProjectSettings }[] = [];
@@ -76,7 +90,7 @@ export async function sweepTouched(db: Db, deps: { git?: GitFn } = {}): Promise<
   }
   let grown = 0;
   for (const r of live) {
-    const files = await changedFiles(r.cwd!, deps.git, startBranchOf(r.settings));
+    const files = await changedFiles(r.cwd!, deps.git, startBranchOf(r.settings), await stepStartOf(db, r.taskId));
     const add = areasToAdd(r.areas ?? [], files);
     if (!add.length) continue;
     await writeTx(db, { id: r.projectId, slug: r.slug }, { actor: SYSTEM_ACTOR, tool: "runner.touched" }, async (tx, emit) => {

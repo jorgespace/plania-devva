@@ -10,6 +10,8 @@ Plania wakes an agent on its heartbeat, or when someone calls `wake_agent`. The 
 
 `adapter_config` stores environment variable names only. Do not put secrets, URLs, or token values in it.
 
+A lease runs out unless the holder sends `claim` with `action: heartbeat`. Once another session has claimed the ticket, every write from the old holder on that ticket is refused with `CLAIM_FENCED` (PLA-I83-6) and writes nothing: read the ticket again before doing anything else on it.
+
 A second `wake_agent` inside `heartbeat_minutes` does nothing. `dry_run` does not open a socket or a process and does not record a run.
 
 ## Proposals (protocol 2.19)

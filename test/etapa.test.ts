@@ -119,6 +119,13 @@ describe("etapaOf: one stage per status", () => {
     assert.deepEqual(e.holder, { agent: "owner", role: "ceo" });
     assert.equal(e.since, ago(9).toISOString());
   });
+  test("a delivery whose own checks still run is not the owner's turn yet: its card is hidden meanwhile", () => {
+    const base = { status: "In review", qa: { applies: false, lane: null }, pr: { state: "open", ci: "success", head: "abc1234" }, delivery: { returned: false, open: true, at: ago(9) } };
+    const e = of({ ...base, checks: true } as never);
+    assert.equal(e.etapa, "en_revision");
+    assert.equal(e.reason, "Plania corre las pruebas de la entrega.");
+    assert.equal(of({ ...base, checks: false } as never).etapa, "te_toca");
+  });
   test("PLA-158 (F-27): pictures still coming: the board line says what the pass waits on", () => {
     const base = { status: "In review", qa: { applies: false, lane: null }, pr: { state: "open", ci: "success", head: "abc1234" }, delivery: { returned: false, open: true, at: ago(9) }, photos: true };
     assert.equal(of(base as never).reason, "Plania toma las fotos de la entrega.");

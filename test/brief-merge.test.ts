@@ -255,18 +255,42 @@ test("facts only: one cross item with the reason and the server lines; source er
   assert.equal(data.ideas.length, 1, "still never empty");
 });
 
-test("D7: a target waiting on paused runs gives one needs_you item per project, codes merged", () => {
-  const data = mergeBrief(input({ waitingPaused: [{ slug: "zigzag", codes: ["Z3"] }, { slug: "zigzag", codes: ["Z1", "Z3"] }] }));
-  const it = data.items.filter((i) => i.app === "zigzag");
-  assert.equal(it.length, 1);
-  assert.equal(it[0]!.status, "needs_you");
-  assert.equal(it[0]!.title, "Turn on runs for ZigZag to plan Z3, Z1");
-  assert.equal(it[0]!.id, itemId("zigzag", undefined, "Turn on runs for ZigZag to plan Z3, Z1"), "stable, so a check keeps it hidden");
+test("PLA-379: a project the brief leaves out appears nowhere: not by app, key or repo, and not turned into cross", () => {
+  const base = input();
+  const projects = base.projects.map((p) => (p.slug === "zigzag" ? { ...p, include: false, include_ideas: false } : p));
+  const zig = projects.find((p) => p.slug === "zigzag")!;
+  const other = projects.find((p) => p.include)!;
+  const row = (over: Record<string, unknown>) => ({ app: "cross", status: "next", title: "t", ...over });
+  const data = mergeBrief({
+    ...base,
+    projects,
+    leftOutRepos: new Map([["zigzag", "o/zigzag"]]),
+    brief: { ok: true, data: { items: [
+      row({ app: "zigzag", title: "By app" }),
+      row({ ref: `${zig.key_prefix}-3`, title: "By key" }),
+      row({ url: "https://github.com/o/zigzag/pull/4", title: "By repo" }),
+      row({ url: "https://github.com/o/zigzag-two/pull/4", title: "Another repo" }),
+      row({ app: other.slug, title: "Active one" }),
+    ] } } as never,
+    ideas: { ok: true, data: { ideas: [{ app: "zigzag", title: "Paused idea", why: "w" }, { app: other.slug, title: "Active idea", why: "w" }] } } as never,
+  });
+  assert.deepEqual(data.items.map((i) => i.title).sort(), ["Active one", "Another repo"]);
+  assert.deepEqual(data.ideas.map((i) => i.title), ["Active idea"]);
+  assert.ok(!data.apps.some((a) => a.id === "zigzag"));
+});
+
+test("PLA-379: kept ideas stay past the seen limit, without the ones acted on, and the brief is still full", () => {
+  const base = input();
+  const app = base.projects.find((p) => p.include && p.include_ideas)!.slug;
+  const idea = (title: string) => ({ id: ideaId(app, title), app, code: "X1", title, why: "w", seen: 9 });
+  const data = mergeBrief({ ...base, ideas: null, ideasKept: [idea("Stay"), idea("Gone")], actedIdeas: new Set([ideaId(app, "Gone")]), ideaSeen: new Map([[ideaId(app, "Stay"), 30]]) } as never);
+  assert.deepEqual(data.ideas.map((i) => i.title), ["Stay"]);
+  assert.equal(data.mode, "full");
+  assert.equal(data.sources.find((x) => x.name === "claude_ideas")!.ok, true);
 });
 
 test("Spanish: server texts follow the brief language", () => {
-  const data = mergeBrief(input({ waitingPaused: [{ slug: "zigzag", codes: ["Z3"] }], ideas: { ok: false, summary: "x" } }, { language: "es" }));
-  assert.ok(data.items.some((i) => i.title === "Activa las corridas de ZigZag para planear Z3"));
+  const data = mergeBrief(input({ ideas: { ok: false, summary: "x" } }, { language: "es" }));
   assert.equal(data.ideas[0]!.title, "Escribe una idea por proyecto en Plania");
   assert.equal(data.language, "es");
 });
@@ -339,12 +363,6 @@ test("v2: a facts-only brief (pass A failed) has a target on every inbox, review
   for (const k of ["question", "step", "pr", "finding", "ticket"]) assert.ok(kinds.includes(k as never), k);
   assert.deepEqual(rows.find((i) => i.ref === "WRK-I14-1 · #50")!.targets![0], { kind: "pr", project: "workia", pr: 50, key: "WRK-I14-1" });
   assert.deepEqual(rows.find((i) => i.ref === "WRK-13")!.targets, [{ kind: "ticket", project: "workia", key: "WRK-13" }]);
-});
-
-test("v2: the D7 'Turn on runs' item is about the project's runs", () => {
-  const data = mergeBrief(inputV2({ waitingPaused: [{ slug: "micasa", codes: ["C1"] }] }));
-  const item = data.items.find((i) => i.title.startsWith("Turn on runs for MiCasa"))!;
-  assert.deepEqual(item.targets, [{ kind: "runs", project: "micasa" }]);
 });
 
 test("v2 check 5: the Nov 13 sample's 7 items, without about, get their main target from ref, URL and action", () => {

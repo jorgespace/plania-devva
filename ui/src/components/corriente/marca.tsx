@@ -1,37 +1,57 @@
-// PLA-I66-2: a project's Marca door (design: PLA-IDEA30, frames A1 to A3). The original in the middle, six cards around
-// it with the repo's real files (browser, iPhone, Android, install, sharing, Compañía) joined to it by threads (lit:
-// the file is there and passes; dotted: missing; red: wrong), and the list of files on the right; a card or a row
-// opens its sheet with the path and every check. Words and logic: @/lib/marca. Styles: corriente.css («Marca»).
+// Marca redesign (canvas «Todo, Mapa y Marca redesign», boards Marca, MarcaCamino, MarcaAlDia, MarcaSinLogo,
+// MarcaOtroLogo, MarcaSinRepo, MarcaLeyendo, MarcaError, MarcaArchivos, MarcaLlevar, MarcaSubir, MarcaArtist,
+// MarcaVersiones, MarcaMovil). A project's Marca door: Logo, Estilo and Historial as pills that say where each part
+// stands; under Logo, «El original» on the left and its six faces as tiles, each drawn in its real place with a line
+// on its files; a face, the files, the extra faces, the versions and «Poner en el repo» open in a drawer that floats
+// at the right (a sheet on a phone). Changing the logo (upload, Artist) takes the page with a way back.
+// Before: PLA-I66-2 (the door), PLA-I66-3 (upload), PLA-I66-4 (the request), PLA-I66-5 (Artist), PLA-I69-4, PLA-130.
+// Logic: @/lib/marca. Words: @/lib/marca, @/lib/marca-words. Styles: marca-night.css (mn-).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
-import { logoUrl } from "@/lib/logos";
-import { RING, type Surface, counts, pending, pendingSay, doorCount, fileUrl, markUrl, marcaWords, onItsWay, passesAll, sentence, sortedRows, startAdjust, testLines, versionUrl, zipUrl, type Face, type MarcaRead, type MarcaWords, type PixelTests, type Plan, type Staged, type MarksRequest } from "@/lib/marca";
-import { ApiError } from "@/lib/api";
+import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
-import { Logo, ReadError, Switch } from "./parts";
-import { Link } from "react-router";
-import { Cajon, MasCaras, Orilla } from "./marca-orilla";
+import { api, ApiError } from "@/lib/api";
 import { linkTo } from "@/lib/corriente";
-import { useSearchParams } from "react-router";
+import { changesOf, estiloWords } from "@/lib/estilo";
+import { logoUrl } from "@/lib/logos";
+import {
+  agoSay, counts, estiloTabSay, facePicture, faceSay, fileUrl, logoTabSay, marcaDoorSay, marcaWords, markUrl, passesAll, pending, pendingSay, sentence,
+  sortedRows, stampOf, startAdjust, testLines, versionUrl, zipUrl,
+  type Face, type MarcaRead, type MarcaWords, type MarksRequest, type PixelTests, type Plan, type Staged, type Surface,
+} from "@/lib/marca";
+import { marcaNightWords, type MarcaNightWords } from "@/lib/marca-words";
+import { A, B, Badge, Dot, Drawer, Empty, Facts, Ic, Mono, Notice, Sect, Seg, Skel, Swatch, Tag, type IcName } from "./marca-partes";
+import { FaceDrawer, FaceFiles, FaceTile, FaceWaiting, MasCaras, MasStrip, Place, SIX } from "./marca-orilla";
 import { Estilo } from "./marca-estilo";
 import { Historial } from "./marca-historial";
-import { changesOf, estiloWords } from "@/lib/estilo";
-
 
 export const useMarca = (slug: string) => useQuery({ queryKey: ["marca", slug], queryFn: () => api.marca(slug), staleTime: 30_000, refetchInterval: 60_000 });
-
-const StIcon = ({ st }: { st: string }) => <i className={`mk-st ${st}`} aria-hidden />;
-
+const useEstiloRead = (slug: string, on = true) => useQuery({ queryKey: ["estilo", slug], queryFn: () => api.marcaEstilo(slug), staleTime: 30_000, enabled: on });
+const errText = (e: unknown) => (e instanceof ApiError ? String(e.detail.message ?? e.code) : String(e));
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const cls = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(" ");
+
+// PLA-130: Voz y nombre left Marca; its form of address lives in Estilo.
+const DOORS = ["caras", "estilo", "historial"] as const;
+type Door = (typeof DOORS)[number];
+type Open = { k: "face"; face: Exclude<Face, "more"> } | { k: "files" } | { k: "more" } | { k: "versions" } | { k: "llevar"; surface: Surface | null } | null;
+const WIDTH = (o: Open): 400 | 500 | 600 => (o?.k === "files" ? 500 : o?.k === "llevar" ? 600 : 400);
+
+/** The count on Marca's door in the project bar: «4 POR LLEVAR», «EN CAMINO», «COMPLETA» (shares the door's read). */
+export function MarcaCount({ slug }: { slug: string }) {
+  const q = useMarca(slug);
+  const say = marcaDoorSay(q.data);
+  if (!say) return null;
+  return <span className={`n${say === marcaNightWords().door.done ? " ok" : ""}`}>{say}</span>;
+}
 
 export function Marca({ p }: { p: { slug: string; title: string } }) {
   const w = marcaWords();
+  const nw = marcaNightWords();
   const q = useMarca(p.slug);
   const client = useQueryClient();
-  // PLA-I69-4: Marca's own doors (Caras · Estilo · Voz y nombre · Historial), kept in the address as ?m=.
+  // PLA-I69-4: Marca's own doors, kept in the address as ?m=. An old link to Voz y nombre opens Estilo.
   const [params, setParams] = useSearchParams();
-  // An old link to Voz y nombre opens Estilo, where «Cómo trata a la gente» is now.
   const asked = params.get("m") === "voz" ? "estilo" : params.get("m");
   const door: Door = DOORS.includes(asked as Door) ? (asked as Door) : "caras";
   const goDoor = (d: Door) => {
@@ -40,20 +60,16 @@ export function Marca({ p }: { p: { slug: string; title: string } }) {
     else next.set("m", d);
     setParams(next, { replace: true });
   };
-  const [sel, setSel] = useState<Face | null>(null);
-  const [hover, setHover] = useState<Face | null>(null);
-  // PLA-130: «Revisar el repo ahora» says it is reading, then that it finished (or failed), instead of only greying out.
+  const [open, setOpen] = useState<Open>(null);
+  const [uploading, setUploading] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  // PLA-122: a surface's own picture, made in the upload view for that surface only.
+  const [soloFor, setSoloFor] = useState<Surface | null>(null);
+  // PLA-130: «Revisar el repo ahora» says it is reading, then that it finished (or failed).
   const [reread_, setReread] = useState<"idle" | "busy" | "done">("idle");
   const rereadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (rereadTimer.current) clearTimeout(rereadTimer.current); }, []);
-  // PLA-I66-3: the aside shows the repo's candidates or the versions instead of the files; the upload takes the door.
-  const [panel, setPanel] = useState<"repo" | "versiones" | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [sheet, setSheet] = useState(false);
-  const [drawing, setDrawing] = useState(false);
-  // PLA-122: «Solo este» on a card, and the sheet for that surface only.
-  const [soloFor, setSoloFor] = useState<Surface | null>(null);
-  const [sheetSurface, setSheetSurface] = useState<Surface | null>(null);
+  const est = useEstiloRead(p.slug);
   const took = (next: MarcaRead) => {
     client.setQueryData(["marca", p.slug], next);
     void client.invalidateQueries({ queryKey: ["logos"] });
@@ -74,269 +90,224 @@ export function Marca({ p }: { p: { slug: string; title: string } }) {
       rereadTimer.current = setTimeout(() => setReread("idle"), 4000);
     } catch (e) {
       setReread("idle");
-      toast.error(w.rereadFailed(e instanceof ApiError ? String(e.detail.message ?? e.code) : String(e)));
+      toast.error(w.rereadFailed(errText(e)));
     }
   };
-  if (q.isError && !q.data) return <ReadError what={w.readError} onRetry={() => void q.refetch()} />;
   const r = q.data;
-  if (!r) return <div className="cor-skel" style={{ flex: 1 }} role="status" aria-busy="true" aria-label={w.loading} />;
-  if (drawing) return <Generate p={p} w={w} onBack={() => setDrawing(false)} onUsed={(next) => { took(next); setDrawing(false); toast(w.gen.used); }} />;
-  if (uploading) return <Upload p={p} r={r} w={w} onBack={() => setUploading(false)} onUsed={(next) => { took(next); setUploading(false); toast(w.up.saved); }} />;
+  const e = est.data;
+  const tabs = (
+    <Tabs
+      door={door}
+      onGo={(d) => { setOpen(null); goDoor(d); }}
+      logo={logoTabSay(r)}
+      estilo={r?.logo && r.repo === "ok" && e ? estiloTabSay(changesOf(e.base, e.repo, e.start).length, !!e.pedido, nw) : null}
+      nw={nw}
+    />
+  );
+  if (q.isError && !r)
+    return (
+      <div className="mn nv-page" data-marca={p.slug} data-state="error">
+        <div className="mn-top">{tabs}</div>
+        <div className="mn-center">
+          <Empty icon="alert" tone="red" title={nw.error.title} text={nw.error.text} acts={<B kind="primary" onClick={() => void q.refetch()} data-control="marca-reintentar"><Ic n="refresh" />{nw.error.retry}</B>} />
+        </div>
+      </div>
+    );
+  if (!r)
+    return (
+      <div className="mn nv-page" data-marca={p.slug} data-state="leyendo">
+        <div className="mn-top">{tabs}<span className="mn-top-r mn-reading">{nw.reading}</span></div>
+        <div className="mn-main" role="status" aria-busy="true" aria-label={w.loading}>
+          <Skel className="orig" />
+          <div className="mn-right">
+            <div className="mn-faces">{SIX.map((f) => <Skel key={f} className="face" />)}</div>
+            <Skel className="strip" />
+          </div>
+        </div>
+      </div>
+    );
+  if (drawing) return <Generate p={p} w={w} nw={nw} onBack={() => setDrawing(false)} onUsed={(next) => { took(next); setDrawing(false); toast(w.gen.used); }} />;
+  if (uploading) return <Upload p={p} r={r} w={w} nw={nw} onBack={() => setUploading(false)} onUsed={(next) => { took(next); setUploading(false); toast(w.up.saved); }} />;
   if (soloFor)
     return (
       <Upload
         p={p}
         r={r}
         w={w}
+        nw={nw}
         surface={soloFor}
         onBack={() => setSoloFor(null)}
         onUsed={(next) => {
           took(next);
-          // PLA-124: with an icons ticket still open, this one waits until that one is accepted.
+          // PLA-124: with an icons request still open, this one waits until that one is accepted.
           if (next.pedido) toast(w.solo.waits(w.solo.name[soloFor], next.pedido.key));
           else {
             toast(w.solo.saved(w.solo.name[soloFor]));
-            setSheetSurface(soloFor);
-            setSheet(true);
+            setOpen({ k: "llevar", surface: soloFor });
           }
           setSoloFor(null);
         }}
       />
     );
-  const doors = <MarcaDoors door={door} onGo={goDoor} r={r} slug={p.slug} />;
   if (door !== "caras")
     return (
-      <div className="mk" data-marca={p.slug} data-door={door}>
-        {/* PLA-130: the tabs are Marca's first level; each page brings its own bar under them. */}
-        {doors}
-        {door === "estilo" && <Estilo slug={p.slug} title={p.title} logo={r.logo ? logoUrl(p.slug, r.logo) : null} />}
-        {door === "historial" && <Historial slug={p.slug} title={p.title} />}
+      <div className="mn nv-page" data-marca={p.slug} data-door={door}>
+        {door === "estilo" && <Estilo slug={p.slug} title={p.title} logo={r.logo ? logoUrl(p.slug, r.logo) : null} tabs={tabs} />}
+        {door === "historial" && <Historial slug={p.slug} title={p.title} tabs={tabs} />}
       </div>
     );
-  const c = counts(r.rows);
-  const lit = hover ?? sel;
-  const actions: CoreActions = {
+
+  const pend = pending(r);
+  const compact = !!open;
+  const actions = {
     upload: () => setUploading(true),
     artist: () => setDrawing(true),
-    repo: () => { setSel(null); setPanel("repo"); },
-    versions: () => { setSel(null); setPanel("versiones"); },
-    solo: (s) => setSoloFor(s),
-    send: (s) => { setSheetSurface(s); setSheet(true); },
-    reset: async (s) => { took(await api.marcaSurfaceReset(p.slug, s)); toast(w.solo.reset(w.solo.name[s])); },
+    versions: () => setOpen({ k: "versions" }),
     release: async () => took(await api.marcaRelease(p.slug)),
   };
+  const checked = (
+    <>
+      <span className="mn-checked">{w.checked(clock(r.checkedAt))}</span>
+      <button type="button" className={cls("mq-ico mn-reread", reread_)} onClick={() => void reread()} disabled={reread_ === "busy"} aria-busy={reread_ === "busy"} aria-label={reread_ === "busy" ? w.rereadBusy : reread_ === "done" ? w.rereadDone : w.reread} title={reread_ === "busy" ? w.rereadBusy : reread_ === "done" ? w.rereadDone : w.reread} data-control="marca-revisar" data-reread={reread_}>
+        <Ic n={reread_ === "done" ? "check" : "refresh"} />
+      </button>
+    </>
+  );
+  const sayWhy = pend.files ? pendingSay(pend, w) : "";
+  const trip = r.trip && !r.trip.cancelled ? r.trip : null;
+  const drawer =
+    open?.k === "face" ? (
+      <FaceDrawer r={r} w={w} face={open.face} title={p.title} onClose={() => setOpen(null)} took={took} onOwn={(s) => setSoloFor(s)} onGo={(f) => setOpen(f === "more" ? { k: "more" } : { k: "face", face: f })} onStyle={() => { setOpen(null); goDoor("estilo"); }} onSend={(s) => setOpen({ k: "llevar", surface: s })} />
+    ) : open?.k === "more" ? (
+      <MasCaras r={r} w={w} took={took} onNative={async (on) => took(await api.marcaNative(p.slug, on))} onAll={() => setOpen({ k: "files" })} onClose={() => setOpen(null)} />
+    ) : open?.k === "files" ? (
+      <Files r={r} w={w} onClose={() => setOpen(null)} onPick={(f) => setOpen(f === "more" ? { k: "more" } : { k: "face", face: f })} onNative={async (on) => took(await api.marcaNative(p.slug, on))} onSend={() => setOpen({ k: "llevar", surface: null })} />
+    ) : open?.k === "versions" ? (
+      <Versions r={r} w={w} nw={nw} onClose={() => setOpen(null)} took={took} release={actions.release} />
+    ) : open?.k === "llevar" ? (
+      <Llevar p={p} w={w} nw={nw} surface={open.surface} onClose={() => setOpen(null)} onSent={(key, next) => { took(next); setOpen(null); toast(w.sheet.sent(key)); }} />
+    ) : null;
+  const pick = (f: Face) => setOpen((cur) => (f === "more" ? { k: "more" } : f === "cia" ? { k: "files" } : cur?.k === "face" && cur.face === f ? null : { k: "face", face: f }));
+  const sel = open?.k === "face" ? open.face : null;
+  const faces = r.logo ? SIX : [];
   return (
-    <div className={`mk${lit ? " hl" : ""}`} data-marca={p.slug}>
-      {doors}
-      {/* PLA-130: Caras' own bar, under the tabs: what the repo holds on the left, Caras' actions on the right. */}
-      <header className="mk-head mk-toolbar" aria-label={w.toolbar}>
-        <div className="mk-head-l">
-          {r.repo === "ok" && (
-            <p className="mk-sum" data-sum>
-              <span className="mk-sum-l">{w.repoFiles}</span>
-              {c.ok > 0 && (
-                <span>
-                  <b>{c.ok}</b> {w.count.ok}
-                </span>
-              )}
-              {c.missing > 0 && (
-                <span>
-                  <b>{c.missing}</b> {w.count.missing(c.missing)}
-                </span>
-              )}
-              {c.wrong > 0 && (
-                <span>
-                  <b className="r">{c.wrong}</b> {w.count.wrong}
-                </span>
-              )}
-              {c.old > 0 && (
-                <span>
-                  <b className="a">{c.old}</b> {w.count.old}
-                </span>
-              )}
-            </p>
-          )}
-          {/* PLA-130: the lead sentence is gone; only a repo Plania cannot read still says so here. */}
-          {r.repo !== "ok" && (
-            <p className="cor-text">
-              {r.repo === "none" && r.folder ? (
-                <>
-                  {/* PLA-120: a folder Plania cannot read is not a project with no code. */}
-                  {w.noRepoFound(r.folder)}{" "}
-                  <Link className="cor-btn link small" to={linkTo({ slug: p.slug, tab: "ajustes" })} data-control="marca-elegir-carpeta">
-                    {w.noRepoLink}
-                  </Link>
-                </>
+    <div className={cls("mn nv-page", open && `open w${WIDTH(open)}`)} data-marca={p.slug} data-state={!r.logo ? "sin-logo" : r.repo !== "ok" ? "sin-repo" : r.pedido ? "en-camino" : pend.files ? "por-llevar" : "al-dia"}>
+      <div className="mn-top">
+        {tabs}
+        <div className="mn-top-r">
+          {checked}
+          {r.repo === "ok" && r.logo && (
+            <>
+              {trip?.pr && <A sm href={trip.pr} data-control="marca-ver-pr"><Ic n="external" />{w.trip.pr}</A>}
+              <a className="mq-b sm" href={zipUrl(p.slug)} download data-control="marca-zip"><Ic n="download" />{w.sheet.zip}</a>
+              {r.pedido ? (
+                <OnWay r={r} w={w} nw={nw} />
               ) : (
-                w.noRepo
+                pend.files > 0 && (
+                  <B kind={r.drift ? "secondary" : "primary"} sm onClick={() => setOpen({ k: "llevar", surface: null })} title={sayWhy || undefined} data-control="marca-al-repo">
+                    {w.trip.send(pend.files)}
+                  </B>
+                )
               )}
-            </p>
+            </>
           )}
         </div>
-        <div className="mk-head-r">
-          {r.repo === "ok" && (
-            <button
-              type="button"
-              className={`cor-btn secondary small mk-reread ${reread_}`}
-              onClick={() => void reread()}
-              disabled={reread_ === "busy"}
-              aria-busy={reread_ === "busy"}
-              data-control="marca-revisar"
-              data-reread={reread_}
-            >
-              {reread_ === "busy" ? <i className="mk-spin" aria-hidden /> : reread_ === "done" ? <i className="mk-tick" aria-hidden>✓</i> : null}
-              {reread_ === "busy" ? w.rereadBusy : reread_ === "done" ? w.rereadDone : w.reread}
-            </button>
-          )}
-          {/* PLA-130: the request's buttons, once at the bottom of Caras, live here now. */}
-          {r.repo === "ok" && <TripActions r={r} w={w} slug={p.slug} onSend={() => setSheet(true)} />}
-        </div>
-      </header>
-      {reread_ === "busy" && <div className="mk-reread-line" role="progressbar" aria-label={w.rereadBusy} />}
-
-      {r.drift && (
-        <div className="mk-drift" role="status" data-drift={r.drift.path}>
-          <span>{w.drift.text(r.drift.path)}</span>
-          <button type="button" className="cor-btn amber small" onClick={async () => took(await api.marcaCandidate(p.slug, r.drift!.path))} data-control="marca-usar-repo">
-            {w.drift.use}
-          </button>
-          <button type="button" className="cor-btn secondary small" onClick={async () => took(await api.marcaKeep(p.slug, r.drift!.sha))} data-control="marca-mantener">
-            {w.drift.keep}
-          </button>
-        </div>
-      )}
-      {sheet && (
-        <Sheet
-          p={p}
-          w={w}
-          surface={sheetSurface}
-          onClose={() => { setSheet(false); setSheetSurface(null); }}
-          onSent={(key, next) => {
-            took(next);
-            setSheet(false);
-            setSheetSurface(null);
-            toast(w.sheet.sent(key));
-          }}
-        />
-      )}
-      {/* PLA-I69-2: the waterline. Each surface as Plania would make it, its reflection from the repo, and a drawer. */}
-      <div className={`mk-world${sel || panel ? " open" : ""}`}>
-        <Orilla r={r} w={w} title={p.title} sel={sel} core={<Core r={r} w={w} title={p.title} actions={actions} />} onPick={(f) => { setPanel(null); setSel((cur) => (cur === f ? null : f)); }} />
-        {sel && sel !== "cia" && sel !== "more" && <Cajon key={sel} r={r} w={w} face={sel} onClose={() => setSel(null)} took={took} onOwn={(s) => setSoloFor(s)} onGo={(f) => setSel(f)} onStyle={() => goDoor("estilo")} />}
-        {sel === "more" && !panel && (
-          <section className="mk-drawer list" role="dialog" aria-modal="false" aria-label={w.extras.title}>
-            <button type="button" className="mk-x" onClick={() => setSel(null)} aria-label={w.cajon.close}>×</button>
-            <MasCaras r={r} w={w} took={took} onNative={async (on) => took(await api.marcaNative(p.slug, on))} onAll={() => setSel("cia")} onClose={() => setSel(null)} />
-          </section>
-        )}
-        {(sel === "cia" || panel) && (
-          <section className="mk-drawer list" role="dialog" aria-modal="false" aria-label={panel ? w.files : w.orilla.more}>
-            <button type="button" className="mk-x" onClick={() => { setSel(null); setPanel(null); }} aria-label={w.cajon.close}>×</button>
-            {panel === "repo" ? (
-              <RepoPanel r={r} w={w} onBack={() => setPanel(null)} onUse={async (path) => took(await api.marcaCandidate(p.slug, path))} />
-            ) : panel === "versiones" ? (
-              <VersionsPanel r={r} w={w} onBack={() => setPanel(null)} onGoBack={async (v) => took(await api.marcaGoBack(p.slug, v))} />
-            ) : (
-              <Rows r={r} w={w} onPick={(f) => setSel(f)} onHover={setHover} onNative={async (on) => took(await api.marcaNative(p.slug, on))} />
-            )}
-          </section>
-        )}
       </div>
+      {reread_ === "busy" && <div className="mn-line" role="progressbar" aria-label={w.rereadBusy} />}
+      {r.drift && (
+        <Notice tone="amber" data-drift={r.drift.path} acts={
+          <>
+            <img className="mn-drift-pic" src={fileUrl(p.slug, r.drift.path, r.commit)} alt="" />
+            <B sm className="amber" onClick={async () => took(await api.marcaCandidate(p.slug, r.drift!.path))} data-control="marca-usar-repo">{w.drift.use}</B>
+            <B sm kind="quiet" onClick={async () => took(await api.marcaKeep(p.slug, r.drift!.sha))} data-control="marca-mantener">{w.drift.keep}</B>
+          </>
+        }>
+          {nw.drift[0]} <code>{r.drift.path}</code>{nw.drift[1]}
+        </Notice>
+      )}
+      <div className="mn-main">
+        <Orig r={r} w={w} nw={nw} title={p.title} actions={actions} />
+        <OrigPhone r={r} w={w} nw={nw} title={p.title} actions={actions} />
+        <div className="mn-right">
+          <div className={cls("mn-faces", compact && "c")}>
+            {r.logo
+              ? faces.map((f) => <FaceTile key={f} r={r} w={w} nw={nw} face={f as Exclude<Face, "more">} title={p.title} on={sel === f || (f === "cia" && open?.k === "files")} compact={compact} onPick={pick} />)
+              : SIX.map((f) => <FaceWaiting key={f} w={w} nw={nw} face={f as Exclude<Face, "more">} title={p.title} />)}
+          </div>
+          <ul className="mn-rows">
+            {(r.logo ? SIX : []).map((f) => <PhoneFace key={f} r={r} w={w} nw={nw} face={f as Exclude<Face, "more">} onPick={pick} />)}
+          </ul>
+          {!r.logo ? (
+            <Notice tone="blue">{nw.noLogoNote}</Notice>
+          ) : r.repo !== "ok" ? (
+            <div className="mn-notes">
+              <Notice tone="blue">{w.noRepo}</Notice>
+              {r.folder && (
+                <Notice tone="amber" acts={<Link className="mq-b sm amber" to={linkTo({ slug: p.slug, tab: "camino" })} data-control="marca-elegir-carpeta">{w.noRepoLink}</Link>}>
+                  {nw.noRepoFolder[0]} <code>{r.folder}</code>{nw.noRepoFolder[1]}
+                </Notice>
+              )}
+            </div>
+          ) : (
+            (!open || WIDTH(open) === 400) && <MasStrip r={r} w={w} compact={compact} onMore={() => setOpen({ k: "more" })} onAll={() => setOpen({ k: "files" })} />
+          )}
+        </div>
+      </div>
+      {r.logo && r.repo === "ok" && <PhoneBar r={r} w={w} nw={nw} slug={p.slug} pend={pend.files} onSend={() => setOpen({ k: "llevar", surface: null })} onReread={() => void reread()} onMore={() => setOpen({ k: "more" })} onAll={() => setOpen({ k: "files" })} />}
+      {drawer}
     </div>
   );
 }
 
-// PLA-130: Voz y nombre left Marca; its form of address lives in Estilo.
-const DOORS = ["caras", "estilo", "historial"] as const;
-type Door = (typeof DOORS)[number];
-/** PLA-I69-4: Marca's doors, as tabs under the title. */
-/** PLA-130: Marca's first level, a tab bar across the page; each tab says in a word where its part stands (what
- * waits for the repo, a request on its way, or up to date), from the reads its page makes anyway (cached). */
-function MarcaDoors({ door, onGo, r, slug }: { door: Door; onGo: (d: Door) => void; r: MarcaRead; slug: string }) {
-  const w = estiloWords();
-  const est = useQuery({ queryKey: ["estilo", slug], queryFn: () => api.marcaEstilo(slug), staleTime: 30_000 });
-  const state = (d: Door): { k: "todo" | "way" | "ok"; n?: number } | null => {
-    if (d === "caras") return r.pedido ? { k: "way" } : r.repo !== "ok" ? null : pending(r).files ? { k: "todo", n: pending(r).files } : { k: "ok" };
-    if (d === "estilo") { const e = est.data; if (!e) return null; const n = changesOf(e.base, e.repo, e.start).length; return e.pedido ? { k: "way" } : n ? { k: "todo", n } : { k: "ok" }; }
-    return null;
-  };
+/** Logo, Estilo, Historial: Marca's first level, each pill with where its part stands. */
+function Tabs({ door, onGo, logo, estilo, nw }: { door: Door; onGo: (d: Door) => void; logo: string | null; estilo: string | null; nw: MarcaNightWords }) {
+  const say: Record<Door, string | null> = { caras: logo, estilo, historial: null };
+  const name = estiloWords().doors as Record<Door, string>;
   return (
-    <nav className="mk-doors" role="tablist" aria-label={w.doorsLabel}>
-      {DOORS.map((d) => {
-        const st = state(d);
-        const say = st ? (st.k === "todo" ? w.doorState[d === "estilo" ? "changes" : "files"](st.n!) : w.doorState[st.k]) : null;
-        return (
-          <button key={d} type="button" role="tab" aria-selected={door === d} onClick={() => onGo(d)} data-control={`marca-puerta-${d}`}>
-            <span>{w.doors[d]}</span>
-            {say && <small className={`mk-door-st ${st!.k}`}>{say}</small>}
-          </button>
-        );
-      })}
+    <nav className="mn-tabs" aria-label={nw.parts}>
+      {DOORS.map((d) => (
+        <button key={d} type="button" className={cls("mn-pill", door === d && "on")} aria-current={door === d ? "page" : undefined} onClick={() => onGo(d)} data-control={`marca-puerta-${d}`}>
+          {name[d]}
+          {say[d] && <span className={cls("mn-count", door !== d && "away")}>{say[d]}</span>}
+        </button>
+      ))}
     </nav>
   );
 }
 
-/** PLA-130: the request's buttons in the head (the bar under the cards is gone): the last request's PR, the .zip, and
- * the one button that brings what is pending, or the request on its way, its step as the button's title. */
-function TripActions({ r, w, slug, onSend }: { r: MarcaRead; w: MarcaWords; slug: string; onSend: () => void }) {
-  const p = pending(r);
-  const t = r.trip && !r.trip.cancelled ? r.trip : null;
-  const open = !!r.pedido;
-  const step = t ? t.step : -1;
-  const why = p.files ? pendingSay(p, w) : "";
-  return (
-    <>
-      {t?.pr && (
-        <a className="cor-btn secondary small" href={t.pr} target="_blank" rel="noreferrer" data-control="marca-ver-pr">
-          {w.trip.pr}
-        </a>
-      )}
-      {r.logo && (
-        <a className="cor-btn secondary small" href={zipUrl(slug)} download data-control="marca-zip">
-          {w.sheet.zip}
-        </a>
-      )}
-      {open ? (
-        <TripSteps w={w} step={step} pedido={r.pedido!.key} />
-      ) : (
-        p.files > 0 &&
-        r.logo && (
-          <button type="button" className="cor-btn primary small" onClick={onSend} title={why || undefined} data-control="marca-al-repo">
-            {w.trip.send(p.files)}
-          </button>
-        )
-      )}
-    </>
-  );
-}
-
-/** PLA-130: «En camino» opens the request's six steps (the rail that lived in the bottom bar), the current one lit. */
-function TripSteps({ w, step, pedido }: { w: MarcaWords; step: number; pedido: string }) {
+/** «En camino» opens the request's six stations, the current one lit. */
+function OnWay({ r, w, nw }: { r: MarcaRead; w: MarcaWords; nw: MarcaNightWords }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopImmediatePropagation(); setOpen(false); } };
     const out = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    window.addEventListener("keydown", esc);
+    window.addEventListener("keydown", esc, true);
     window.addEventListener("mousedown", out);
-    return () => { window.removeEventListener("keydown", esc); window.removeEventListener("mousedown", out); };
+    return () => { window.removeEventListener("keydown", esc, true); window.removeEventListener("mousedown", out); };
   }, [open]);
-  const now = Math.min(Math.max(step, 0), 5);
+  const t = r.trip && !r.trip.cancelled ? r.trip : null;
+  const now = Math.min(Math.max(t?.step ?? 0, 0), 5);
+  const files = t?.rows.length ?? r.pedido?.rows.length ?? 0;
   return (
-    <div className="mk-steps-box" ref={box}>
-      <button type="button" className="cor-btn secondary small mk-onway" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((o) => !o)} data-pedido={pedido} data-control="marca-en-camino">
-        <i className="mk-trip-dot" aria-hidden />
+    <div className="mn-onway" ref={box}>
+      <button type="button" className="mn-pill violet" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((o) => !o)} data-pedido={r.pedido?.key} data-control="marca-en-camino">
+        <Dot tone="violet" />
         {w.trip.onWay}
       </button>
       {open && (
-        <div className="mk-steps" role="dialog" aria-label={w.trip.open}>
-          <b>{w.trip.open}</b>
-          <ol>
-            {w.trip.stations.map((st, i) => (
-              <li key={st} className={i < now ? "done" : i === now ? (i === 3 ? "you" : "now") : ""} aria-current={i === now ? "step" : undefined}>
+        <div className="mn-way" role="dialog" aria-label={w.trip.open}>
+          <div className="mn-way-h">
+            <b>{w.trip.open}</b>
+            <Tag tone="violet">{nw.camino.kind}</Tag>
+            <span className="mn-hint">{t ? nw.camino.files(files, agoSay(t.at, Date.now(), nw)) : ""}</span>
+          </div>
+          <ol className="mn-stations" aria-label={w.trip.open}>
+            {w.trip.stations.map((s, i) => (
+              <li key={s} className={i < now ? "done" : i === now ? "now" : ""} aria-current={i === now ? "step" : undefined}>
                 <i aria-hidden />
-                {st}
+                {s}
               </li>
             ))}
           </ol>
@@ -347,169 +318,332 @@ function TripSteps({ w, step, pedido }: { w: MarcaWords; step: number; pedido: s
   );
 }
 
-type CoreActions = { artist: () => void; upload: () => void; repo: () => void; versions: () => void; release: () => Promise<void>; solo: (s: Surface) => void; reset: (s: Surface) => Promise<void>; send: (s: Surface) => void };
-
-function Core({ r, w, title, actions }: { r: MarcaRead; w: MarcaWords; title: string; actions: CoreActions }) {
-  const l = r.logo;
+type OrigActions = { upload: () => void; artist: () => void; versions: () => void; release: () => Promise<void> };
+/** «Cambiar el logo»'s menu: upload, Artist, another from the repo, the versions, let the repo lead. */
+function ChangeMenu({ r, w, nw, actions, label, className }: { r: MarcaRead; w: MarcaWords; nw: MarcaNightWords; actions: OrigActions; label: ReactNode; className?: string }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  // PLA-130: the menu opens upward when the window has no room for it under the button.
   const menu = useRef<HTMLDivElement>(null);
-  const [up, setUp] = useState(false);
+  // The menu opens upward when the window has no room for it under the button.
+  const [down, setDown] = useState(false);
   useLayoutEffect(() => {
-    if (!open || !box.current || !menu.current) return setUp(false);
+    if (!open || !box.current || !menu.current) return setDown(false);
     const b = box.current.getBoundingClientRect();
-    const h = menu.current.offsetHeight + 12;
-    setUp(window.innerHeight - b.bottom < h && b.top > h);
+    setDown(b.top < menu.current.offsetHeight + 12);
   }, [open]);
   useEffect(() => {
     if (!open) return;
     const off = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopImmediatePropagation(); setOpen(false); } };
     window.addEventListener("pointerdown", off);
-    window.addEventListener("keydown", esc);
-    return () => { window.removeEventListener("pointerdown", off); window.removeEventListener("keydown", esc); };
+    window.addEventListener("keydown", esc, true);
+    return () => { window.removeEventListener("pointerdown", off); window.removeEventListener("keydown", esc, true); };
   }, [open]);
-  const pick = (fn: () => void | Promise<void>) => () => { setOpen(false); void fn(); };
+  const l = r.logo;
+  const item = (icon: IcName, name: string, hint: string, fn: () => void | Promise<void>, control: string) => (
+    <button type="button" role="menuitem" onClick={() => { setOpen(false); void fn(); }} data-control={control}>
+      <Ic n={icon} />
+      <span>{name}</span>
+      {hint && <small>{hint}</small>}
+    </button>
+  );
   return (
-    <div className="mk-core">
-      <div className={`mk-orig${l?.variant === "mark" ? " bare" : ""}`}>
-        <i className="mk-glow" aria-hidden />
-        {l ? <img src={logoUrl(r.slug, l)} alt={title} /> : <Logo slug={r.slug} title={title} />}
+    <div className={cls("mn-change", className)} ref={box}>
+      <B className="mn-change-b" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-control="marca-cambiar">
+        {label}
+      </B>
+      {open && (
+        <div className={cls("mn-menu", down && "down")} role="menu" ref={menu}>
+          {item("upload", w.menu.upload, w.menu.uploadHint, actions.upload, "marca-subir")}
+          {item("wand", w.gen.menu, nw.menuHint.artist, actions.artist, "marca-artist")}
+          {r.candidates.length > 0 && item("folder", w.menu.repo, w.menu.repoHint(r.candidates.length), actions.versions, "marca-del-repo")}
+          {l && l.versions > 1 && item("history", w.menu.versions, w.menu.versionsHint(l.versions), actions.versions, "marca-versiones")}
+          {l?.chosen && r.repo === "ok" && (
+            <>
+              <span className="sep" aria-hidden />
+              {item("refresh", w.menu.release, "", actions.release, "marca-que-mande-el-repo")}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** «El original»: the logo everything is made from. */
+function Orig({ r, w, nw, title, actions }: { r: MarcaRead; w: MarcaWords; nw: MarcaNightWords; title: string; actions: OrigActions }) {
+  const l = r.logo;
+  const colors = l ? [...new Set(l.colors.map((c) => c.toLowerCase()))] : [];
+  return (
+    <section className="mn-orig" aria-label={w.original}>
+      <div className="mn-orig-h">
+        <Mono>{w.original}</Mono>
+        {l && <Tag>{w.version(l.v)}</Tag>}
       </div>
-      <div className="mk-core-lbl">
-        {w.original}
-        {l && <span>{w.version(l.v)}</span>}
+      <div className="mn-stage">
+        {l ? <img className={l.variant === "mark" ? "bare" : ""} src={logoUrl(r.slug, l)} alt={title} /> : <i className="mn-initial big" aria-hidden>{title.slice(0, 1).toUpperCase()}</i>}
       </div>
       {l ? (
-        <div className="mk-src">
-          {w.source[l.source]}
-          {l.path && <code>{l.path}</code>}
-          <span>
-            {w.variant[l.variant]}
-          </span>
-        </div>
-      ) : (
-        <div className="mk-src">
-          <b>{w.noOriginal}</b>
-          <span>{w.noOriginalLead}</span>
-        </div>
-      )}
-      {l && l.colors.length > 0 && (
-        <div className="mk-colors">
-          {/* PLA-130: the logo's theme colour can also be in its palette; one swatch each. */}
-          {[...new Set(l.colors.map((c) => c.toLowerCase()))].map((c) => (
-            <i key={c} style={{ background: c }} title={c} />
-          ))}
-          <span>{w.colors}</span>
-        </div>
-      )}
-      <div className="mk-change" ref={box}>
-        <button type="button" className="cor-btn secondary small" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} data-control="marca-cambiar">
-          {w.change}
-        </button>
-        {open && (
-          <div className={`mk-menu${up ? " up" : ""}`} role="menu" ref={menu}>
-            <button type="button" role="menuitem" onClick={pick(actions.upload)} data-control="marca-subir">
-              <b>{w.menu.upload}</b>
-              <span>{w.menu.uploadHint}</span>
-            </button>
-            <button type="button" role="menuitem" onClick={pick(actions.artist)} data-control="marca-artist">
-              <b>{w.gen.menu}</b>
-              <span>{w.gen.menuHint}</span>
-            </button>
-            {r.candidates.length > 0 && (
-              <button type="button" role="menuitem" onClick={pick(actions.repo)} data-control="marca-del-repo">
-                <b>{w.menu.repo}</b>
-                <span>{w.menu.repoHint(r.candidates.length)}</span>
-              </button>
-            )}
-            {l && l.versions > 1 && (
-              <button type="button" role="menuitem" onClick={pick(actions.versions)} data-control="marca-versiones">
-                <b>{w.menu.versions}</b>
-                <span>{w.menu.versionsHint(l.versions)}</span>
-              </button>
-            )}
-            {l?.chosen && r.repo === "ok" && (
-              <button type="button" role="menuitem" onClick={pick(actions.release)} data-control="marca-que-mande-el-repo">
-                <b>{w.menu.release}</b>
-                <span>{w.menu.releaseHint}</span>
-              </button>
-            )}
+        <>
+          <div className="mn-orig-src">
+            <b>{w.source[l.source]}</b>
+            <span>{l.path ? <code>{l.path}</code> : null}{l.path ? " · " : ""}{w.variant[l.variant]}</span>
           </div>
-        )}
+          {colors.length > 0 && (
+            <div className="mn-orig-colors">
+              {colors.map((c) => <Swatch key={c} c={c} />)}
+              <span>{w.colors}</span>
+            </div>
+          )}
+          <span className="mn-grow" />
+          <Facts rows={[[nw.facts.versions, nw.facts.saved(l.versions)], ...(l.at ? ([[nw.facts.changed, w.when(l.at)]] as [string, string][]) : [])]} />
+          <ChangeMenu r={r} w={w} nw={nw} actions={actions} label={<>{w.change}<Ic n="down" size={14} /></>} />
+        </>
+      ) : (
+        <>
+          <div className="mn-orig-src">
+            <b>{w.noOriginal}</b>
+            <span className="soft">{w.noOriginalLead}</span>
+          </div>
+          <span className="mn-grow" />
+          <div className="mn-orig-acts">
+            <B kind="primary" onClick={actions.upload} data-control="marca-subir"><Ic n="upload" />{w.menu.upload}</B>
+            <B onClick={actions.artist} data-control="marca-artist"><Ic n="wand" />{w.gen.menu}</B>
+          </div>
+          <span className="mn-hint center">{nw.noLogoHint}</span>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** A phone: the original in one row, with «Cambiar». */
+function OrigPhone({ r, w, nw, title, actions }: { r: MarcaRead; w: MarcaWords; nw: MarcaNightWords; title: string; actions: OrigActions }) {
+  const l = r.logo;
+  return (
+    <section className="mn-orig-ph" aria-label={w.original}>
+      {l ? <img className={l.variant === "mark" ? "bare" : ""} src={logoUrl(r.slug, l)} alt={title} /> : <i className="mn-initial" aria-hidden>{title.slice(0, 1).toUpperCase()}</i>}
+      <div className="mn-orig-ph-t">
+        <span className="r"><Mono>{w.original}</Mono>{l && <Tag>{w.version(l.v)}</Tag>}</span>
+        <b>{l ? w.source[l.source] : w.noOriginal}</b>
+        {l && l.colors.length > 0 && <span className="r">{[...new Set(l.colors.map((c) => c.toLowerCase()))].map((c) => <Swatch key={c} c={c} size={14} />)}<span className="mn-hint">{w.colors}</span></span>}
       </div>
-    </div>
+      {l ? <ChangeMenu r={r} w={w} nw={nw} actions={actions} label={nw.phone.change} className="ph" /> : <B kind="primary" onClick={actions.upload}>{w.menu.upload}</B>}
+    </section>
   );
 }
 
-function RepoPanel({ r, w, onBack, onUse }: { r: MarcaRead; w: MarcaWords; onBack: () => void; onUse: (path: string) => Promise<void> }) {
-  const [busy, setBusy] = useState<string | null>(null);
+/** A phone: one face as a row (its picture, its name and line); it opens its sheet. */
+function PhoneFace({ r, w, nw, face, onPick }: { r: MarcaRead; w: MarcaWords; nw: MarcaNightWords; face: Exclude<Face, "more">; onPick: (f: Face) => void }) {
+  const pic = facePicture(r, face, stampOf(r));
+  const say = faceSay(r, face, nw, w);
   return (
-    <div className="mk-ficha" data-panel="repo">
-      <button type="button" className="mk-back" onClick={onBack} data-control="marca-volver">
-        {w.back}
+    <li>
+      <button type="button" className="mn-row" onClick={() => onPick(face)} data-face={face}>
+        <span className={cls("mn-row-p", face)}>
+          {face === "cia" ? (r.logo ? <img src={logoUrl(r.slug, r.logo)} alt="" /> : null) : pic ? <img src={pic.src} alt="" /> : null}
+        </span>
+        <span className="mn-row-t">
+          <b>{w.face[face].name}</b>
+          <span className={say.tone}><Dot tone={say.tone} />{say.text}</span>
+        </span>
+        <Ic n="next" />
       </button>
-      <h3>{w.repoTitle}</h3>
-      <p>{w.repoLead}</p>
-      <ul className="mk-picks">
-        {r.candidates.map((c) => (
-          <li key={c.path} data-candidate={c.path}>
-            <img src={fileUrl(r.slug, c.path, r.commit)} alt="" className={c.variant === "icon" ? "tile" : ""} />
-            <span className="mk-pick-tx">
-              <code>{c.path}</code>
-              <span>{w.variant[c.variant]}</span>
-            </span>
-            {c.inUse ? (
-              <span className="mk-fi-st ok">{w.inUse}</span>
-            ) : (
-              <button type="button" className="mk-mini" disabled={busy !== null} onClick={async () => { setBusy(c.path); try { await onUse(c.path); } finally { setBusy(null); } }}>
-                {w.useThis}
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
+    </li>
+  );
+}
+
+/** A phone: the request's button and «⋯» at the bottom. */
+function PhoneBar({ r, w, nw, slug, pend, onSend, onReread, onMore, onAll }: { r: MarcaRead; w: MarcaWords; nw: MarcaNightWords; slug: string; pend: number; onSend: () => void; onReread: () => void; onMore: () => void; onAll: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mn-phbar">
+      {r.pedido ? <OnWay r={r} w={w} nw={nw} /> : <B kind="primary" disabled={!pend} onClick={onSend} data-control="marca-al-repo-tel">{pend ? w.trip.send(pend) : nw.tab.done}</B>}
+      <button type="button" className="mq-ico big" aria-label={nw.phone.more} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen((o) => !o)}><Ic n="more" /></button>
+      {open && (
+        <div className="mn-menu up" role="menu">
+          <a role="menuitem" href={zipUrl(slug)} download onClick={() => setOpen(false)}><Ic n="download" /><span>{w.sheet.zip}</span></a>
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onReread(); }}><Ic n="refresh" /><span>{w.reread}</span></button>
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onMore(); }}><Ic n="plus" /><span>{w.extras.title}</span></button>
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onAll(); }}><Ic n="list" /><span>{w.extras.all}</span></button>
+        </div>
+      )}
     </div>
   );
 }
 
-function VersionsPanel({ r, w, onBack, onGoBack }: { r: MarcaRead; w: MarcaWords; onBack: () => void; onGoBack: (v: number) => Promise<void> }) {
+/** Every icon file in one list; a row opens its face. */
+function Files({ r, w, onClose, onPick, onNative, onSend }: { r: MarcaRead; w: MarcaWords; onClose: () => void; onPick: (f: Face) => void; onNative: (on: boolean) => Promise<void>; onSend: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const n = pending(r).files;
+  return (
+    <Drawer
+      title={w.files}
+      badge={<Badge n={r.rows.length} />}
+      sub={w.checked(clock(r.checkedAt))}
+      width={500}
+      onClose={onClose}
+      closeLabel={w.cajon.close}
+      data-cajon="archivos"
+      foot={
+        <>
+          <button type="button" role="switch" aria-checked={r.native} className="mn-switch grow" disabled={busy} onClick={async () => { setBusy(true); try { await onNative(!r.native); } finally { setBusy(false); } }} data-control="marca-nativo">
+            <span className="tr" aria-hidden />
+            <span className="tx"><b>{w.native}</b></span>
+          </button>
+          {n > 0 && !r.pedido && r.logo && <B kind="primary" onClick={onSend} data-control="marca-al-repo-archivos">{w.trip.send(n)}</B>}
+        </>
+      }
+    >
+      <FaceFiles r={r} w={w} rows={sortedRows(r.rows)} onPick={onPick} />
+    </Drawer>
+  );
+}
+
+/** The logo's versions, and the logos Plania found in the repo. */
+function Versions({ r, w, nw, onClose, took, release }: { r: MarcaRead; w: MarcaWords; nw: MarcaNightWords; onClose: () => void; took: (next: MarcaRead) => void; release: () => Promise<void> }) {
   const q = useQuery({ queryKey: ["marca-versions", r.slug], queryFn: () => api.marcaVersions(r.slug) });
-  const [busy, setBusy] = useState<number | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const run = async (k: string, fn: () => Promise<void>) => { setBusy(k); try { await fn(); } catch (e) { toast.error(errText(e)); } finally { setBusy(null); } };
+  const vs = q.data?.versions ?? [];
   return (
-    <div className="mk-ficha" data-panel="versiones">
-      <button type="button" className="mk-back" onClick={onBack} data-control="marca-volver">
-        {w.back}
-      </button>
-      <h3>{w.versionsTitle}</h3>
-      <p>{w.versionsLead}</p>
-      <ul className="mk-picks">
-        {(q.data?.versions ?? []).map((v) => (
-          <li key={v.v} data-version={v.v}>
+    <Drawer
+      title={w.versionsTitle}
+      badge={vs.length ? <Badge n={vs.length} /> : undefined}
+      sub={nw.versions.sub}
+      onClose={onClose}
+      closeLabel={w.cajon.close}
+      data-cajon="versiones"
+      foot={r.logo?.chosen && r.repo === "ok" ? <><B disabled={busy !== null} onClick={() => void run("release", release)} data-control="marca-que-mande-el-repo"><Ic n="refresh" />{w.menu.release}</B><span className="mn-hint">{w.menu.releaseHint}</span></> : undefined}
+    >
+      <p className="mn-p soft">{nw.versions.lead}</p>
+      <ul className="mn-picks">
+        {vs.map((v) => (
+          <li key={v.v} className={v.active ? "on" : ""} data-version={v.v}>
             <img src={versionUrl(r.slug, v.v)} alt="" className={v.variant === "icon" ? "tile" : ""} />
-            <span className="mk-pick-tx">
-              <b>
-                {w.version(v.v)} · {w.source[v.source]}
-              </b>
-              <span>{w.when(v.at)}</span>
+            <span className="t">
+              <span className="r"><b>{w.version(v.v)}</b>{v.active && <Tag tone="blue">{w.active}</Tag>}</span>
+              <span>{w.source[v.source]} · {w.when(v.at)}</span>
             </span>
-            {v.active ? (
-              <span className="mk-fi-st ok">{w.active}</span>
-            ) : (
-              <button type="button" className="mk-mini" disabled={busy !== null} onClick={async () => { setBusy(v.v); try { await onGoBack(v.v); } finally { setBusy(null); } }}>
-                {w.goBack}
-              </button>
-            )}
+            {!v.active && <B sm disabled={busy !== null} onClick={() => void run(`v${v.v}`, async () => took(await api.marcaGoBack(r.slug, v.v)))}>{w.goBack}</B>}
           </li>
         ))}
       </ul>
-    </div>
+      {r.candidates.length > 0 && (
+        <div className="mn-col">
+          <Sect label={w.repoTitle} right={<span className="mn-hint">{nw.versions.found(r.candidates.length)}</span>} />
+          <p className="mn-p">{w.repoLead}</p>
+          <ul className="mn-picks">
+            {r.candidates.map((c) => (
+              <li key={c.path} data-candidate={c.path}>
+                <img src={fileUrl(r.slug, c.path, r.commit)} alt="" className={cls("sm", c.variant === "icon" && "tile")} />
+                <span className="t"><code>{c.path}</code><span>{w.variant[c.variant]}</span></span>
+                {c.inUse ? <Tag tone="green">{w.inUse}</Tag> : <B sm disabled={busy !== null} onClick={() => void run(c.path, async () => took(await api.marcaCandidate(r.slug, c.path)))}>{w.useThis}</B>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Drawer>
   );
 }
 
-/** PLA-I66-3: the upload view (design frames C1, C2): drop or pick, fit and pick a background, see the six faces, use it. */
-function Upload({ p, r, w, onBack, onUsed, surface }: { p: { slug: string; title: string }; r: MarcaRead; w: MarcaWords; onBack: () => void; onUsed: (next: MarcaRead) => void; surface?: Surface }) {
+/** PLA-I66-4: «Poner la marca en el repo»: what changes, file by file, and how it arrives. */
+function Llevar({ p, w, nw, surface, onClose, onSent }: { p: { slug: string; title: string }; w: MarcaWords; nw: MarcaNightWords; surface: Surface | null; onClose: () => void; onSent: (key: string, next: MarcaRead) => void }) {
+  const [mode, setMode] = useState<"faltan" | "todo">("faltan");
+  const plan = useQuery({ queryKey: ["marca-plan", p.slug, mode, surface], queryFn: () => api.marcaPlan(p.slug, mode, surface) });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.marcaRequest(p.slug, mode, surface);
+      onSent(r.key, r.read);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pl: Plan | undefined = plan.data?.plan;
+  const n = pl ? pl.items.length + pl.edits.length : 0;
+  const chg = (op: string, path: string, what: string, k: string) => (
+    <li key={k} data-op={op}>
+      <i className={op === "+" ? "add" : "mod"} aria-hidden>{op}</i>
+      <span className="mn-sr">{op === "+" ? "+" : "~"}</span>
+      <code>{path}</code>
+      <span>{what}</span>
+    </li>
+  );
+  return (
+    <Drawer
+      title={w.sheet.title(p.title)}
+      sub={pl ? w.sheet.framework[pl.framework] : undefined}
+      width={600}
+      onClose={onClose}
+      closeLabel={w.sheet.cancel}
+      data-sheet="marca"
+      foot={
+        <>
+          <B kind="primary" disabled={!pl || n === 0 || busy} aria-busy={busy} onClick={() => void send()} data-control="marca-pedir">{busy ? w.sheet.sending : w.sheet.send}</B>
+          <B kind="quiet" onClick={onClose}>{w.sheet.cancel}</B>
+          <span className="mn-grow" />
+          <span className="mn-foot-say">{pl ? w.sheet.count(n) : ""}</span>
+        </>
+      }
+    >
+      <p className="mn-p">{w.sheet.lead}</p>
+      {surface ? <Tag tone="blue">{nw.llevar.solo(w.solo.name[surface])}</Tag> : <Seg label={w.sheet.changes} value={mode} opts={[["faltan", w.sheet.faltan], ["todo", w.sheet.todo]]} onPick={setMode} />}
+      {!pl ? (
+        <p className="mn-hint" role="status">{w.sheet.loading}</p>
+      ) : (
+        <>
+          <div className="mn-col tight">
+            <Sect label={w.sheet.changes} right={pl.kept > 0 ? <span className="mn-hint">{w.sheet.kept(pl.kept)}</span> : undefined} />
+            <ul className="mn-chg">{pl.items.map((i) => chg(i.op, i.path, w.sheet.file[i.key] ?? "", i.path))}</ul>
+          </div>
+          {pl.edits.length > 0 && (
+            <div className="mn-col tight">
+              <Sect label={w.sheet.edits} />
+              <ul className="mn-chg">{pl.edits.map((e) => chg("~", e.path, w.sheet.edit[e.what] ?? "", `${e.path}-${e.what}`))}</ul>
+            </div>
+          )}
+        </>
+      )}
+      <div className="mn-col">
+        <Sect label={w.sheet.way} />
+        <ol className="mn-how">
+          {w.sheet.steps.map(([b, t], i) => (
+            <li key={b}><span className="n">{i + 1}</span><b>{b}</b><span>{t}</span></li>
+          ))}
+        </ol>
+      </div>
+      {error && <p className="mn-err" role="alert">{error}</p>}
+    </Drawer>
+  );
+}
+
+/** The bar of a view that took the page: «Volver», its title and lead, and its actions. */
+const BackBar = ({ title, lead, back, onBack, right }: { title: string; lead: string; back: string; onBack: () => void; right?: ReactNode }) => (
+  <div className="mn-backbar">
+    <B sm onClick={onBack} data-control="marca-volver"><Ic n="back" />{back}</B>
+    <div className="t">
+      <h2>{title}</h2>
+      <span>{lead}</span>
+    </div>
+    {right ? <div className="mn-acts">{right}</div> : null}
+  </div>
+);
+const Check = ({ ok, children }: { ok: boolean | "warn"; children: ReactNode }) => (
+  <li className={cls("mn-check", ok === true ? "y" : ok === "warn" ? "w" : "n")}>
+    <Ic n={ok === true ? "check" : "alert"} size={14} />
+    <span>{children}</span>
+  </li>
+);
+
+/** PLA-I66-3: upload a logo (or a surface's own picture): drop or pick, its checks, fit and background, the six faces. */
+function Upload({ p, r, w, nw, onBack, onUsed, surface }: { p: { slug: string; title: string }; r: MarcaRead; w: MarcaWords; nw: MarcaNightWords; onBack: () => void; onUsed: (next: MarcaRead) => void; surface?: Surface }) {
   const [staged, setStaged] = useState<Staged | null>(null);
   const [scale, setScale] = useState(100);
   const [bg, setBg] = useState<string | null>(null);
@@ -519,7 +653,7 @@ function Upload({ p, r, w, onBack, onUsed, surface }: { p: { slug: string; title
   const [over, setOver] = useState(false);
   const [ov, setOv] = useState({ circle: false, iphone: false });
   const input = useRef<HTMLInputElement>(null);
-  // PLA-122: «Solo este» starts from the current original (or the surface's own picture) with its size and background.
+  // PLA-122: a surface's own picture starts from the current original (or its picture) with its size and background.
   useEffect(() => {
     if (!surface) return;
     let live = true;
@@ -534,7 +668,7 @@ function Upload({ p, r, w, onBack, onUsed, surface }: { p: { slug: string; title
         setBg(own ? own.bg : start.bg); // PLA-124: an icon with its own background starts on it
         setBusy(false);
       },
-      (e) => { if (live) { setError(e instanceof ApiError ? String(e.detail.message ?? e.code) : String(e)); setBusy(false); } },
+      (e) => { if (live) { setError(errText(e)); setBusy(false); } },
     );
     return () => { live = false; };
   }, [p.slug, surface]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -550,7 +684,7 @@ function Upload({ p, r, w, onBack, onUsed, surface }: { p: { slug: string; title
       setBg(start.bg);
     } catch (e) {
       setStaged(null);
-      setError(e instanceof ApiError ? String(e.detail.message ?? e.code) : String(e));
+      setError(errText(e));
     } finally {
       setBusy(false);
     }
@@ -558,7 +692,7 @@ function Upload({ p, r, w, onBack, onUsed, surface }: { p: { slug: string; title
   useEffect(() => {
     if (!staged) return;
     const t = setTimeout(() => {
-      api.marcaPreview(p.slug, { up: staged.up, scale, bg }).then(setPreview, (e) => setError(e instanceof ApiError ? String(e.detail.message ?? e.code) : String(e)));
+      api.marcaPreview(p.slug, { up: staged.up, scale, bg }).then(setPreview, (e) => setError(errText(e)));
     }, 140);
     return () => clearTimeout(t);
   }, [p.slug, staged, scale, bg]);
@@ -568,288 +702,114 @@ function Upload({ p, r, w, onBack, onUsed, surface }: { p: { slug: string; title
     try {
       onUsed(surface ? await api.marcaSurfaceSet(p.slug, surface, { up: staged.up, name: staged.name, scale, bg }) : await api.marcaUse(p.slug, { up: staged.up, name: staged.name, scale, bg }));
     } catch (e) {
-      setError(e instanceof ApiError ? String(e.detail.message ?? e.code) : String(e));
+      setError(errText(e));
     } finally {
       setBusy(false);
     }
   };
   const swatches = staged ? [...new Set([...staged.palette, ...(r.logo?.colors ?? []), "#ffffff", "#000000"])].slice(0, 6) : [];
-  const img = preview?.png;
-  const face = (key: keyof MarcaWords["up"]["faces"], body: ReactNode) => (
-    <div className="mk-uf" data-uf={key}>
-      <div className="mk-uf-b">{body}</div>
-      <span>{w.up.faces[key]}</span>
+  const img = preview?.png ?? null;
+  const mini = (label: string, body: ReactNode, k: string) => (
+    <div className="mn-mini" data-uf={k}>
+      <span className="l">{label}</span>
+      <span className="b">{body}</span>
     </div>
   );
+  const ovs = (
+    <>
+      {ov.circle && <i className="ov circ" aria-hidden />}
+      {ov.iphone && <i className="ov sq" aria-hidden />}
+    </>
+  );
   return (
-    <div className="mk mk-up" data-marca-subir={p.slug}>
-      <header className="mk-head">
-        <div className="mk-head-l">
-          {/* PLA-130: a small line, like the rest of Marca's heads, not the old big title. */}
-          <h2 className="mk-screen-h">{surface ? w.solo.title(w.solo.name[surface], p.title) : w.up.title(p.title)}</h2>
-          <p className="cor-text">{surface ? w.solo.lead(w.solo.name[surface]) : w.up.lead}</p>
-        </div>
-        <div className="mk-head-r">
-          <button type="button" className="cor-btn secondary small" onClick={onBack} data-control="marca-subir-volver">
-            {w.up.back}
-          </button>
-          <button type="button" className="cor-btn primary" disabled={!staged || !!staged.block || busy || !preview} onClick={() => void use()} data-control="marca-usar">
-            {surface ? w.solo.use(w.solo.name[surface]) : w.up.use}
-          </button>
-        </div>
-      </header>
-      <div className="mk-ugrid">
-        <section className="mk-drop-col">
+    <div className="mn nv-page mn-sub" data-marca-subir={p.slug}>
+      <BackBar
+        title={surface ? w.solo.title(w.solo.name[surface], p.title) : w.up.title(p.title)}
+        lead={surface ? w.solo.lead(w.solo.name[surface]) : w.up.lead}
+        back={w.up.back}
+        onBack={onBack}
+        right={<B kind="primary" disabled={!staged || !!staged.block || busy || !preview} onClick={() => void use()} data-control="marca-usar">{surface ? w.solo.use(w.solo.name[surface]) : w.up.use}</B>}
+      />
+      <div className="mn-up">
+        <section className="mn-card mn-up-l" aria-label={w.up.drop}>
           <label
-            className={`mk-drop${staged ? " has" : ""}${over ? " over" : ""}`}
+            className={cls("mn-drop", staged && "has", over && "over")}
             onDragOver={(e) => { e.preventDefault(); setOver(true); }}
             onDragLeave={() => setOver(false)}
             onDrop={(e) => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files?.[0]; if (f) void take(f); }}
           >
-            {staged && img ? (
-              <span className="mk-u-tile">
-                <img src={img} alt="" />
-                {ov.circle && <i className="ov circ" />}
-                {ov.iphone && <i className="ov sq" />}
-              </span>
+            {staged ? (
+              <>
+                <span className="pic">{img ? <img src={img} alt="" /> : null}</span>
+                <span className="t"><b>{staged.name}</b><span>{nw.up.fileSay(staged.kind, staged.width, staged.height)}</span></span>
+                <B sm onClick={(e) => { e.preventDefault(); input.current?.click(); }}>{w.up.other}</B>
+              </>
             ) : (
-              <span className="mk-drop-t">
-                <b>{busy ? w.up.reading : w.up.drop}</b>
-                <span>{w.up.dropHint}</span>
-              </span>
+              <span className="t big"><Ic n="upload" size={22} /><b>{busy ? w.up.reading : w.up.drop}</b><span>{w.up.dropHint}</span></span>
             )}
-            <input ref={input} type="file" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp" className="sr-only" aria-label={w.up.drop} onChange={(e) => { const f = e.target.files?.[0]; if (f) void take(f); e.target.value = ""; }} data-control="marca-archivo" />
+            <input ref={input} type="file" accept=".svg,image/svg+xml,image/png,image/jpeg,image/webp" className="mn-sr" aria-label={w.up.drop} onChange={(e) => { const f = e.target.files?.[0]; if (f) void take(f); e.target.value = ""; }} data-control="marca-archivo" />
           </label>
-          {staged && (
-            <>
-              <div className="mk-u-ov">
-                <button type="button" className="mk-mini" aria-pressed={ov.circle} onClick={() => setOv((o) => ({ ...o, circle: !o.circle }))}>{w.up.circle}</button>
-                <button type="button" className="mk-mini" aria-pressed={ov.iphone} onClick={() => setOv((o) => ({ ...o, iphone: !o.iphone }))}>{w.up.iphone}</button>
-                <button type="button" className="mk-mini" onClick={() => input.current?.click()}>{w.up.other}</button>
-              </div>
-              <div className="mk-u-ctl">
-                <label htmlFor="mk-scale">
-                  {w.up.size} <b>{scale} %</b>
-                </label>
-                <input id="mk-scale" type="range" min={40} max={100} value={scale} onChange={(e) => setScale(Number(e.target.value))} />
-                <div className="mk-u-bg" role="radiogroup" aria-label={w.up.background}>
-                  <span>{w.up.background}</span>
-                  {swatches.map((c) => (
-                    <button key={c} type="button" role="radio" aria-checked={bg === c} className={`sw${bg === c ? " on" : ""}`} style={{ background: c }} aria-label={c} title={c} onClick={() => setBg(c)} />
-                  ))}
-                  <button type="button" role="radio" aria-checked={bg === null} className={`sw none${bg === null ? " on" : ""}`} aria-label={w.up.none} title={w.up.none} onClick={() => setBg(null)} />
-                </div>
-              </div>
-            </>
-          )}
-        </section>
-        <section className="mk-u-faces" aria-label={w.files}>
-          {img ? (
-            <>
-              {face("tab", <span className="mk-tabs light mini"><span className="mk-tab on"><img src={img} width={16} height={16} alt="" />{p.title}</span></span>)}
-              {face("ios", <span className="mk-uf-ios"><img src={img} alt="" /></span>)}
-              {face("and", <span className="mk-uf-and"><img src={img} alt="" /></span>)}
-              {face("pwa", <span className="mk-uf-pwa"><img src={img} alt="" /><b>{p.title}</b></span>)}
-              {face("share", <span className="mk-uf-og"><img src={img} alt="" /><b>{p.title}</b></span>)}
-              {face("cia", <span className="mk-uf-cia"><img src={img} alt="" /><b>{p.title}</b></span>)}
-            </>
-          ) : (
-            <div className="mk-u-empty">{w.up.empty}</div>
-          )}
-        </section>
-        <aside className="mk-u-checks">
           {staged ? (
             <>
-              <div className="mk-p-lbl">{w.up.checks(staged.name)}</div>
-              <ul className="mk-res">
-                {staged.checks.map((c, i) => (
-                  <li key={i} className={c.ok === true ? "y" : c.ok === "warn" ? "w" : "n"}>{sentence(w.upCheck, c)}</li>
-                ))}
-                {/* PLA-124: Android's circle is not a test for an iPhone or browser icon of its own. */}
-                {preview?.tests && testLines(preview.tests, w).filter((_, i) => !(surface && surface !== "android" && i === 1)).map((t, i) => (
-                  <li key={`t${i}`} className={t.ok ? "y" : "n"}>{t.text}</li>
-                ))}
-              </ul>
-              {staged.block && <p className="mk-block">{staged.block}</p>}
-            </>
-          ) : (
-            <>
-              <div className="mk-p-lbl">{w.up.rulesTitle}</div>
-              <ul className="mk-tests">
-                {w.up.rules.map(([b, t]) => (
-                  <li key={b}>
-                    <b>{b}</b>
-                    <span>{t}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {error && <p className="mk-block" role="alert">{error}</p>}
-        </aside>
-      </div>
-    </div>
-  );
-}
-
-function Rows({ r, w, onPick, onHover, onNative }: { r: MarcaRead; w: MarcaWords; onPick: (f: Face) => void; onHover: (f: Face | null) => void; onNative: (on: boolean) => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  return (
-    <>
-      <header className="mk-list-h">
-        <span className="mk-list-t">{w.files}</span>
-        <span className="mk-list-n">{r.rows.length}</span>
-        <span className="mk-list-f">{w.checked(clock(r.checkedAt))}</span>
-      </header>
-      <ul className="mk-rows">
-        {sortedRows(r.rows).map((x) => {
-          const img = x.state !== "falta" && x.path && /\.(png|svg|ico)$/.test(x.path) ? fileUrl(r.slug, x.path, r.commit) : x.id === "pl" && r.logo ? logoUrl(r.slug, r.logo) : null;
-          return (
-            <li key={x.id} data-row={x.id} data-st={x.state}>
-              <button type="button" className="mk-row" onClick={() => onPick(x.face)} onMouseEnter={() => onHover(x.face)} onMouseLeave={() => onHover(null)} onFocus={() => onHover(x.face)} onBlur={() => onHover(null)}>
-                <StIcon st={onItsWay(r, x) ? "camino" : x.optional && x.state === "falta" ? "opt" : x.state} />
-                <span className="mk-row-tx">
-                  <b>{w.row[x.id].name}</b>
-                  <span>{onItsWay(r, x) ? `${w.camino} · ` : x.size ? `${x.size} · ` : ""}{x.path ?? w.row[x.id].spec}</span>
-                </span>
-                {img ? <img className="mk-row-img" src={img} alt="" /> : <span className="mk-row-img none" />}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {/* PLA-I66-6: off by default; on, the list and the request also cover the native icons and the launch screens. */}
-      <footer className="mk-list-native">
-        <Switch on={r.native} label={w.native} disabled={busy} onChange={async (on) => { setBusy(true); try { await onNative(on); } finally { setBusy(false); } }} data-control="marca-nativo" />
-      </footer>
-    </>
-  );
-}
-
-/** The door's count in the project bar (shares the door's read). */
-export function MarcaCount({ slug }: { slug: string }) {
-  const q = useMarca(slug);
-  if (!q.data) return null;
-  const c = counts(q.data.rows);
-  const bad = c.missing + c.wrong + c.old;
-  return <span className={`n${bad ? "" : " ok"}`}>{doorCount(q.data.rows)}</span>;
-}
-
-/** PLA-I66-4: «Ponerlos en el repo» (design frame D1): what changes, file by file, and how it arrives. */
-function Sheet({ p, w, onClose, onSent, surface }: { p: { slug: string; title: string }; w: MarcaWords; onClose: () => void; onSent: (key: string, next: MarcaRead) => void; surface?: Surface | null }) {
-  const [mode, setMode] = useState<"faltan" | "todo">("faltan");
-  const plan = useQuery({ queryKey: ["marca-plan", p.slug, mode, surface ?? null], queryFn: () => api.marcaPlan(p.slug, mode, surface) });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const first = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    first.current?.focus();
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onClose]);
-  const send = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api.marcaRequest(p.slug, mode, surface);
-      onSent(r.key, r.read);
-    } catch (e) {
-      setError(e instanceof ApiError ? String(e.detail.message ?? e.code) : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const pl: Plan | undefined = plan.data?.plan;
-  const n = pl ? pl.items.length + pl.edits.length : 0;
-  return (
-    <div className="cor-hoja-back" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="cor-hoja mk-sheet" role="dialog" aria-modal="true" aria-labelledby="mk-sheet-h" data-sheet="marca">
-        <header className="mk-sh-head">
-          <h3 id="mk-sheet-h">{w.sheet.title(p.title)}</h3>
-          <button ref={first} type="button" className="mk-x" onClick={onClose} aria-label={w.sheet.cancel}>
-            ×
-          </button>
-        </header>
-        <p className="cor-text">{w.sheet.lead}</p>
-        <div className="mk-sh-grid">
-          <div>
-            <div className="mk-sh-lbl">
-              {w.sheet.changes} {pl && <span>{w.sheet.framework[pl.framework]}</span>}
-            </div>
-            {surface ? (
-              <div className="mk-opts" data-solo={surface}>
-                <button type="button" role="radio" aria-checked="true">{w.solo.sheet(w.solo.name[surface])}</button>
+              <div className="mn-col tight">
+                <Sect label={w.up.checks(staged.name)} />
+                <ul className="mn-checks">{staged.checks.map((c, i) => <Check key={i} ok={c.ok}>{sentence(w.upCheck, c)}</Check>)}</ul>
               </div>
-            ) : (
-              <div className="mk-opts" role="radiogroup" aria-label={w.sheet.changes}>
-                {(["faltan", "todo"] as const).map((m) => (
-                  <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)} data-control={`marca-modo-${m}`}>
-                    {w.sheet[m]}
-                  </button>
-                ))}
+              <div className="mn-col">
+                <Sect label={nw.up.adjust} />
+                <label className="mn-range">
+                  <span className="k">{w.cajon.size}</span>
+                  <input type="range" min={40} max={100} value={scale} onChange={(e) => setScale(Number(e.target.value))} aria-label={w.up.size} />
+                  <b>{scale} %</b>
+                </label>
+                <div className="mn-fondo" role="radiogroup" aria-label={w.up.background}>
+                  <span className="k">{w.up.background}</span>
+                  {swatches.map((c) => <button key={c} type="button" role="radio" aria-checked={bg === c} className="mn-swb" style={{ background: c }} aria-label={c} title={c} onClick={() => setBg(c)} />)}
+                  <B kind="quiet" sm className="mn-link" aria-pressed={bg === null} onClick={() => setBg(null)}>{w.up.none}</B>
+                </div>
               </div>
-            )}
-            {!pl ? (
-              <p className="cor-text" role="status">{w.sheet.loading}</p>
-            ) : (
-              <ul className="mk-tree">
-                {pl.items.map((i) => (
-                  <li key={i.path} data-op={i.op}>
-                    <i className={i.op === "+" ? "ka" : "km"}>{i.op}</i>
-                    <code>{i.path}</code>
-                    <span>{w.sheet.file[i.key] ?? ""}</span>
-                  </li>
-                ))}
-                {pl.edits.map((e) => (
-                  <li key={`${e.path}-${e.what}`} data-op="~">
-                    <i className="km">~</i>
-                    <code>{e.path}</code>
-                    <span>{w.sheet.edit[e.what] ?? ""}</span>
-                  </li>
-                ))}
-                {pl.kept > 0 && (
-                  <li className="same">
-                    <i className="ks">=</i>
-                    <span>{w.sheet.kept(pl.kept)}</span>
-                  </li>
-                )}
-              </ul>
-            )}
+              {preview?.tests && (
+                <div className="mn-col tight">
+                  <Sect label={nw.up.tests} />
+                  {/* PLA-124: Android's circle is not a test for an iPhone or browser icon of its own. */}
+                  <ul className="mn-checks">{testLines(preview.tests, w).filter((_, i) => !(surface && surface !== "android" && i === 1)).map((t, i) => <Check key={i} ok={t.ok}>{t.text}</Check>)}</ul>
+                </div>
+              )}
+              {staged.block && <p className="mn-err">{staged.block}</p>}
+            </>
+          ) : null}
+          {error && <p className="mn-err" role="alert">{error}</p>}
+          <span className="mn-grow" />
+          <span className="mn-hint">{nw.up.note}</span>
+        </section>
+        <div className="mn-up-r">
+          <div className="mn-rowh">
+            <Mono>{nw.up.six}</Mono>
+            <span className="mn-grow" />
+            <button type="button" className={cls("mn-tag", "btn", ov.circle && "blue")} aria-pressed={ov.circle} onClick={() => setOv((o) => ({ ...o, circle: !o.circle }))}>{w.up.circle}</button>
+            <button type="button" className={cls("mn-tag", "btn", ov.iphone && "blue")} aria-pressed={ov.iphone} onClick={() => setOv((o) => ({ ...o, iphone: !o.iphone }))}>{w.up.iphone}</button>
           </div>
-          <div>
-            <div className="mk-sh-lbl">{w.sheet.way}</div>
-            <ol className="mk-way">
-              {w.sheet.steps.map(([b, t]) => (
-                <li key={b}>
-                  <b>{b}</b>
-                  <span>{t}</span>
-                </li>
-              ))}
-            </ol>
+          <div className="mn-minis">
+            {mini(w.up.faces.tab, <Place w={w} face="nav" src={img} logo={img} title={p.title} />, "tab")}
+            {mini(w.up.faces.ios, <span className="mn-ovw sq">{img ? <img src={img} alt="" /> : <i />}{ovs}</span>, "ios")}
+            {mini(w.up.faces.and, <span className="mn-ovw circ">{img ? <img src={img} alt="" /> : <i />}{ovs}</span>, "and")}
+            {mini(w.up.faces.pwa, <Place w={w} face="pwa" src={img} logo={img} title={p.title} bg={bg} />, "pwa")}
+            {mini(w.up.faces.share, <span className="mn-ogmini" style={{ background: bg ?? r.logo?.theme ?? "#12343b" }}>{img ? <img src={img} alt="" /> : null}<b>{p.title}</b></span>, "share")}
+            {mini(w.up.faces.cia, <Place w={w} face="cia" src={img} logo={img} title={p.title} />, "cia")}
+          </div>
+          <div className="mn-rules">
+            {w.up.rules.map(([b, t]) => (
+              <span key={b}><b>{b}</b><span>{t}</span></span>
+            ))}
           </div>
         </div>
-        {error && <p className="mk-block" role="alert">{error}</p>}
-        <footer className="mk-sh-foot">
-          <span className="mk-sh-note">{pl ? w.sheet.count(n) : ""}</span>
-          <a className="cor-btn secondary" href={zipUrl(p.slug, mode, surface)} download data-control="marca-zip-hoja">
-            {w.sheet.zip}
-          </a>
-          <button type="button" className="cor-btn secondary" onClick={onClose}>
-            {w.sheet.cancel}
-          </button>
-          <button type="button" className="cor-btn primary" disabled={!pl || n === 0 || busy} aria-busy={busy} onClick={() => void send()} data-control="marca-pedir">
-            {/* PLA-I82-15 (guided test 4): a pending state at once; the request takes seconds. */}
-            {busy ? w.sheet.sending : w.sheet.send}
-          </button>
-        </footer>
       </div>
     </div>
   );
 }
 
-/** PLA-I66-5: Artist's marks (design frames B1, B2): hints and inspiration, six marks with their tests, pick one. */
-function Generate({ p, w, onBack, onUsed }: { p: { slug: string; title: string }; w: MarcaWords; onBack: () => void; onUsed: (next: MarcaRead) => void }) {
+/** PLA-I66-5: Artist's marks: hints and inspiration on the left, six marks with their tests, pick one. */
+function Generate({ p, w, nw, onBack, onUsed }: { p: { slug: string; title: string }; w: MarcaWords; nw: MarcaNightWords; onBack: () => void; onUsed: (next: MarcaRead) => void }) {
   const q = useQuery({
     queryKey: ["marca-marks", p.slug],
     queryFn: () => api.marcaMarks(p.slug),
@@ -883,13 +843,12 @@ function Generate({ p, w, onBack, onUsed }: { p: { slug: string; title: string }
     setBusy(true);
     setError(null);
     try {
-      const r = await api.marcaAskMarks(p.slug, { about, feel, avoid, colors, images: images.map((i) => i.up), like: like ?? null, change: change.trim() || null });
+      await api.marcaAskMarks(p.slug, { about, feel, avoid, colors, images: images.map((i) => i.up), like: like ?? null, change: change.trim() || null });
       setChange("");
-      q.refetch();
+      void q.refetch();
       setSel(null);
-      void r;
     } catch (e) {
-      setError(e instanceof ApiError ? String(e.detail.message ?? e.code) : String(e));
+      setError(errText(e));
     } finally {
       setBusy(false);
     }
@@ -900,184 +859,147 @@ function Generate({ p, w, onBack, onUsed }: { p: { slug: string; title: string }
       const s = await api.marcaUpload(p.slug, file);
       setImages((l) => [...l, { up: s.up, name: s.name, src: URL.createObjectURL(file), palette: s.palette }].slice(0, 6));
     } catch (e) {
-      setError(e instanceof ApiError ? String(e.detail.message ?? e.code) : String(e));
+      setError(errText(e));
     }
   };
-  const use = async () => {
-    if (!req || !picked) return;
+  const use = async (id: string) => {
+    if (!req) return;
     setBusy(true);
     try {
-      onUsed(await api.marcaUseMark(p.slug, req.id, picked.id));
+      onUsed(await api.marcaUseMark(p.slug, req.id, id));
     } catch (e) {
-      setError(e instanceof ApiError ? String(e.detail.message ?? e.code) : String(e));
+      setError(errText(e));
     } finally {
       setBusy(false);
     }
   };
-  const words = (list: string[], set: (l: string[]) => void, label: string, kind: "feel" | "avoid") => (
-    <div className={`mk-chips${kind === "avoid" ? " no" : ""}`}>
-      {list.map((x) => (
-        <button key={x} type="button" className="mk-chip" onClick={() => set(list.filter((y) => y !== x))} aria-label={w.gen.remove(x)}>
-          {x}
-        </button>
-      ))}
-      <input
-        className="mk-chip-in"
-        placeholder={w.gen.wordPh}
-        aria-label={label}
-        data-control={`marca-${kind}`}
-        onKeyDown={(e) => {
-          const v = e.currentTarget.value.trim();
-          if (e.key === "Enter" && v) {
-            e.preventDefault();
-            if (!list.includes(v) && list.length < 6) set([...list, v]);
-            e.currentTarget.value = "";
-          }
-        }}
-      />
-    </div>
+  const wordsIn = (list: string[], set: (l: string[]) => void, label: string, kind: "feel" | "avoid") => (
+    <label className="mn-field">
+      {label}
+      <span className="mn-chips">
+        {list.map((x) => (
+          <button key={x} type="button" className="mn-tag" onClick={(e) => { e.preventDefault(); set(list.filter((y) => y !== x)); }} aria-label={w.gen.remove(x)}>
+            {x}<span aria-hidden className="x">×</span>
+          </button>
+        ))}
+        <input
+          placeholder={w.gen.wordPh}
+          aria-label={label}
+          data-control={`marca-${kind}`}
+          onKeyDown={(e) => {
+            const v = e.currentTarget.value.trim();
+            if (e.key === "Enter" && v) {
+              e.preventDefault();
+              if (!list.includes(v) && list.length < 6) set([...list, v]);
+              e.currentTarget.value = "";
+            }
+          }}
+        />
+      </span>
+    </label>
   );
   // PLA-130: a request that keeps drawing can be stopped, and says when it takes longer than usual.
   const slow = req?.status === "drawing" && Date.now() - Date.parse(req.at) > 5 * 60_000;
   const cancel = async () => {
     if (!req) return;
-    try { const back = await api.marcaCancelMarks(p.slug, req.id); client.setQueryData(["marca-marks", p.slug], back); toast(w.gen.cancelled); }
-    catch (e) { toast.error(e instanceof ApiError ? String(e.detail.message ?? e.code) : String(e)); }
+    try { client.setQueryData(["marca-marks", p.slug], await api.marcaCancelMarks(p.slug, req.id)); toast(w.gen.cancelled); }
+    catch (e) { toast.error(errText(e)); }
   };
-  const status = req?.status === "drawing" ? <><span className="mk-live"><i aria-hidden />{slow ? w.gen.slow : w.gen.drawing}</span><button type="button" className="cor-btn secondary small" onClick={() => void cancel()} data-control="marca-artist-cancelar">{w.gen.cancel}</button></> : req?.status === "ready" ? <span className="mk-status">{w.gen.passed(marks.filter((m) => passesAll(m.tests)).length, marks.length)}</span> : null;
+  const right =
+    req?.status === "drawing" ? (
+      <>
+        <span className="mn-live"><Dot tone="violet" />{slow ? w.gen.slow : w.gen.drawing}</span>
+        <B sm onClick={() => void cancel()} data-control="marca-artist-cancelar">{w.gen.cancel}</B>
+      </>
+    ) : req?.status === "ready" ? (
+      <>
+        <span className="mn-say">{w.gen.passed(marks.filter((m) => passesAll(m.tests)).length, marks.length)}</span>
+        <B sm disabled={busy} onClick={() => void ask()} data-control="marca-otra-tanda"><Ic n="refresh" />{w.gen.again}</B>
+      </>
+    ) : null;
   return (
-    <div className="mk mk-gen" data-marca-artist={p.slug}>
-      <header className="mk-head">
-        <div className="mk-head-l">
-          <h2 className="mk-screen-h">{w.gen.title(p.title)}</h2>
-          <p className="cor-text">{w.gen.lead}</p>
-        </div>
-        <div className="mk-head-r">
-          {status}
-          <button type="button" className="cor-btn secondary small" onClick={onBack} data-control="marca-artist-volver">
-            {w.gen.back}
-          </button>
-        </div>
-      </header>
-      <div className="mk-ggrid">
-        <section className="mk-pistas" aria-label={w.gen.about}>
-          <label className="mk-p-lbl" htmlFor="mk-about">{w.gen.about}</label>
-          <textarea id="mk-about" className="mk-ta" rows={3} value={about} placeholder={w.gen.aboutPh} onChange={(e) => setAbout(e.target.value)} />
-          <div className="mk-p-lbl">{w.gen.inspiration}</div>
-          <div className="mk-insp">
-            {images.map((i) => (
-              <span key={i.up} className="mk-in-img" title={i.name}>
-                <img src={i.src} alt="" />
-                <em>{i.name}</em>
-              </span>
-            ))}
-            {images.length < 6 && (
-              <button type="button" className="mk-in-add" onClick={() => input.current?.click()} aria-label={w.gen.add} data-control="marca-inspiracion">
-                +
-              </button>
-            )}
-            <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,.svg,image/svg+xml" className="sr-only" aria-label={w.gen.add} onChange={(e) => { const f = e.target.files?.[0]; if (f) void addImage(f); e.target.value = ""; }} data-control="marca-inspiracion-archivo" />
+    <div className="mn nv-page mn-sub" data-marca-artist={p.slug}>
+      <BackBar title={w.gen.title(p.title)} lead={w.gen.lead} back={w.gen.back} onBack={onBack} right={right} />
+      <div className="mn-gen">
+        <section className="mn-card mn-pistas" aria-label={w.gen.about}>
+          <label className="mn-field">
+            {w.gen.about}
+            <textarea className="mn-input" rows={2} value={about} placeholder={w.gen.aboutPh} onChange={(e) => setAbout(e.target.value)} />
+          </label>
+          {wordsIn(feel, setFeel, w.gen.feel, "feel")}
+          {wordsIn(avoid, setAvoid, w.gen.avoid, "avoid")}
+          <div className="mn-field">
+            {w.gen.colors}
+            <span className="mn-colors" data-colores={colors.join(",")}>
+              {colors.map((c) => (
+                <button key={c} type="button" className="mn-swb" style={{ background: c }} onClick={() => setTyped((l) => l.filter((x) => x !== c))} aria-label={w.gen.remove(c)} title={c} disabled={!typed.includes(c)} />
+              ))}
+              {colors.length < 6 && (
+                <input
+                  className="mn-input"
+                  placeholder={w.gen.colorPh}
+                  aria-label={w.gen.colors}
+                  data-control="marca-color"
+                  onKeyDown={(e) => {
+                    const v = e.currentTarget.value.trim().toLowerCase();
+                    const hex = /^#?[0-9a-f]{6}$/.test(v) ? (v.startsWith("#") ? v : `#${v}`) : null;
+                    if (e.key === "Enter" && hex) {
+                      e.preventDefault();
+                      if (!colors.includes(hex)) setTyped((l) => [...l, hex]);
+                      e.currentTarget.value = "";
+                    }
+                  }}
+                />
+              )}
+            </span>
+            <span className="mn-hint">{w.gen.colorsHint}</span>
           </div>
-          <div className="mk-p-lbl">{w.gen.feel}</div>
-          {words(feel, setFeel, w.gen.feel, "feel")}
-          <div className="mk-p-lbl">{w.gen.avoid}</div>
-          {words(avoid, setAvoid, w.gen.avoid, "avoid")}
-          <div className="mk-p-lbl">
-            {w.gen.colors} <span>{w.gen.colorsHint}</span>
+          <div className="mn-field">
+            {w.gen.inspiration}
+            <span className="mn-insp">
+              {images.map((i) => <img key={i.up} src={i.src} alt="" title={i.name} />)}
+              {images.length < 6 && <B sm className="add" onClick={() => input.current?.click()} data-control="marca-inspiracion"><Ic n="plus" />{w.gen.add}</B>}
+              <input ref={input} type="file" accept="image/png,image/jpeg,image/webp,.svg,image/svg+xml" className="mn-sr" aria-label={w.gen.add} onChange={(e) => { const f = e.target.files?.[0]; if (f) void addImage(f); e.target.value = ""; }} data-control="marca-inspiracion-archivo" />
+            </span>
           </div>
-          <div className="mk-chips mk-sw" data-colores={colors.join(",")}>
-            {colors.map((c) => (
-              <button key={c} type="button" className="mk-chip" onClick={() => setTyped((l) => l.filter((x) => x !== c))} aria-label={w.gen.remove(c)} title={c} disabled={!typed.includes(c)}>
-                <i style={{ background: c }} aria-hidden />
-                {c}
-              </button>
-            ))}
-            {colors.length < 6 && (
-              <input
-                className="mk-chip-in"
-                placeholder={w.gen.colorPh}
-                aria-label={w.gen.colors}
-                data-control="marca-color"
-                onKeyDown={(e) => {
-                  const v = e.currentTarget.value.trim().toLowerCase();
-                  const hex = /^#?[0-9a-f]{6}$/.test(v) ? (v.startsWith("#") ? v : `#${v}`) : null;
-                  if (e.key === "Enter" && hex) {
-                    e.preventDefault();
-                    if (!colors.includes(hex)) setTyped((l) => [...l, hex]);
-                    e.currentTarget.value = "";
-                  }
-                }}
-              />
-            )}
-          </div>
-          <button type="button" className="cor-btn primary mk-go" disabled={busy || req?.status === "drawing"} onClick={() => void ask()} data-control="marca-generar">
-            {req?.status === "ready" ? w.gen.again : w.gen.go}
-          </button>
-          {error && <p className="mk-block" role="alert">{error}</p>}
-          {req?.status === "failed" && <p className="mk-block">{req.why ? w.gen.failedWhy(req.why) : w.gen.failed}</p>}
+          {req?.status === "ready" && <input className="mn-input" value={change} maxLength={200} placeholder={w.gen.changePh} aria-label={w.gen.changePh} onChange={(e) => setChange(e.target.value)} data-control="marca-que-cambiarias" />}
+          {error && <p className="mn-err" role="alert">{error}</p>}
+          {req?.status === "failed" && <p className="mn-err">{req.why ? w.gen.failedWhy(req.why) : w.gen.failed}</p>}
+          <span className="mn-grow" />
+          <B className="mn-wide" disabled={busy || req?.status === "drawing"} onClick={() => void ask()} data-control="marca-generar"><Ic n="wand" />{req?.status === "ready" ? w.gen.again : w.gen.go}</B>
         </section>
-        <section className="mk-ring" aria-label={w.gen.pick}>
-          <svg className="mk-r-orbit" viewBox="-260 -230 520 460" aria-hidden>
-            <ellipse cx="0" cy="0" rx="205" ry="178" />
-          </svg>
-          <div className={`mk-r-center${picked ? " has" : ""}`}>
-            {picked && req ? <img src={markUrl(p.slug, req.id, picked.tile)} alt="" /> : <span>{req?.status === "drawing" ? w.gen.drawing : w.gen.none}</span>}
+        <section className="mn-marks-w" aria-label={w.gen.pick}>
+          <div className="mn-rowh">
+            <Mono>{w.gen.pick}</Mono>
+            <span className="mn-grow" />
+            <span className="mn-hint">{nw.gen.how}</span>
           </div>
-          {RING.map(([x, y], i) => {
-            const m = marks[i];
-            const style = { left: `calc(50% + ${x * 205}px)`, top: `calc(50% + ${y * 178}px)` };
-            if (!m || !req) return <div key={i} className="mk-slot empty" style={style}><i /></div>;
-            return (
-              <button key={m.id} type="button" className={`mk-slot${picked?.id === m.id ? " on" : ""}`} style={style} aria-pressed={picked?.id === m.id} onClick={() => setSel(m.id)} data-mark={m.id}>
-                <img src={markUrl(p.slug, req.id, m.tile)} alt="" />
-                <span className="mk-slot-n">{m.name}</span>
-                <span className="mk-slot-t" aria-hidden>
-                  {[m.tests.small, m.tests.circle, m.tests.contrast].map((t, k) => (
-                    <i key={k} className={t.ok ? "y" : "n"} />
-                  ))}
-                </span>
-              </button>
-            );
-          })}
+          <div className="mn-marks">
+            {marks.length && req
+              ? marks.map((m) => {
+                  const n = [m.tests.small.ok, m.tests.circle.ok, m.tests.contrast.ok].filter(Boolean).length;
+                  const on = picked?.id === m.id;
+                  return (
+                    <div key={m.id} className={cls("mn-card mn-mark", on && "on")} data-mark={m.id} onClick={() => setSel(m.id)}>
+                      <span className="pic"><img src={markUrl(p.slug, req.id, m.tile)} alt="" /></span>
+                      <span className="r"><b>{m.name}</b><span className="mn-grow" /><Tag tone={n === 3 ? "green" : "amber"}>{nw.gen.tests(n)}</Tag></span>
+                      <span className="idea" title={testLines(m.tests, w).map((t) => t.text).join(" · ")}>{m.idea}</span>
+                      <span className="r">
+                        <B sm kind={on ? "primary" : "secondary"} disabled={busy} onClick={(e) => { e.stopPropagation(); void use(m.id); }} data-control="marca-usar-marca">{w.gen.use}</B>
+                        <B sm kind="quiet" disabled={busy} onClick={(e) => { e.stopPropagation(); void ask(m.id); }} data-control="marca-mas-como-esta">{w.gen.more}</B>
+                      </span>
+                    </div>
+                  );
+                })
+              : Array.from({ length: 6 }, (_, i) => (
+                  <div key={i} className={cls("mn-mark empty", req?.status === "drawing" && "drawing")}>
+                    {i === 0 && <span>{req?.status === "drawing" ? w.gen.drawing : w.gen.none}</span>}
+                  </div>
+                ))}
+          </div>
         </section>
-        <aside className="mk-pick">
-          {picked && req ? (
-            <>
-              <div className="mk-pick-big">
-                <img src={markUrl(p.slug, req.id, picked.tile)} alt="" />
-              </div>
-              <h3 className="mk-pick-h">{picked.name}</h3>
-              <p className="mk-pick-p">{picked.idea}</p>
-              <ul className="mk-res">
-                {testLines(picked.tests, w).map((t, i) => (
-                  <li key={i} className={t.ok ? "y" : "n"}>{t.text}</li>
-                ))}
-              </ul>
-              <input className="mk-chip-in mk-change" value={change} maxLength={200} placeholder={w.gen.changePh} aria-label={w.gen.changePh} onChange={(e) => setChange(e.target.value)} data-control="marca-que-cambiarias" />
-              <div className="mk-pick-btns">
-                <button type="button" className="cor-btn primary" disabled={busy} onClick={() => void use()} data-control="marca-usar-marca">
-                  {w.gen.use}
-                </button>
-                <button type="button" className="cor-btn secondary small" disabled={busy || req.status === "drawing"} onClick={() => void ask(picked.id)} data-control="marca-mas-como-esta">
-                  {w.gen.more}
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="mk-p-lbl">{w.gen.how}</div>
-              <ul className="mk-tests">
-                {w.gen.tests.map(([b, t]) => (
-                  <li key={b}>
-                    <b>{b}</b>
-                    <span>{t}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </aside>
       </div>
     </div>
   );
 }
+

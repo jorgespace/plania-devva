@@ -85,12 +85,22 @@ export const HOJAS_WORDS = defineWords({
     nothingToPublish: (title: string) => `Ya no hay nada por publicar en ${title}.`,
     // PLA-160: while the sheet asks GitHub again.
     recheckingPublish: "Revisando si hay cambios nuevos…",
+    // PLA-I108 (browser pass): «Aprobar y publicar» opened this sheet while the approval is still going in.
+    approvingFirst: "Tu visto bueno está entrando a la copia de prueba. En cuanto entre, aquí aparece lo que se publica.",
+    // PLA-347: the approval is in and the sheet keeps asking until the merged steps show.
+    waitingMerged: "Tu visto bueno ya entró. Plania está leyendo los cambios en GitHub; aparecen aquí solos, sin recargar.",
+    waitingBehind: "Hay cambios aprobados que todavía no llegan aquí. Plania los está leyendo en GitHub.",
+    lateMerged: "Los cambios aprobados todavía no aparecen: GitHub tardó más de minuto y medio en mostrarlos. No se perdió nada; revisa otra vez en un momento.",
+    lookAgain: "Revisar otra vez",
     whatUsersSee: (title: string) => `Lo que verá quien usa ${title}`,
-    changesGo: (n: number, from: string, into: string, ahead: number | null) =>
-      `${n === 1 ? "1 cambio terminado pasa" : `${n} cambios terminados pasan`} de la copia de prueba a la versión principal (${from} → ${into}${ahead != null ? `, ${ahead} commits` : ""}).`,
+    changesGo: (n: number, _from: string, _into: string, ahead: number | null) =>
+      `${n === 1 ? "1 cambio terminado pasa" : `${n} cambios terminados pasan`} de la copia de prueba a la versión principal${ahead != null ? ` (${ahead} commits)` : ""}.`,
+    // PLA-272: changes that ship although no ticket here says them: a merge made outside Plania, a commit pushed by hand.
+    unreviewedLead: (k: number, n: number) =>
+      n === 1 ? "Ese cambio llegó sin pasar por Plania: nadie lo revisó aquí." : k === 1 ? "Uno de ellos llegó sin pasar por Plania: nadie lo revisó aquí." : `${k} de ellos llegaron sin pasar por Plania: nadie los revisó aquí.`,
+    unreviewedMark: "Sin revisar en Plania",
+    unreviewedOk: (k: number) => (k === 1 ? "Lo vi: publicar también el cambio sin revisar" : `Lo vi: publicar también los ${k} cambios sin revisar`),
     andMore: (n: number) => `y ${n} más`,
-    reelNew: "NUEVA",
-    reelChanged: "CAMBIÓ",
     // PLA-I78-6: open security alerts warn and ask; they never block.
     alertsWarn: (critical: number, high: number) => `El repo tiene alertas de seguridad abiertas: ${critical} ${critical === 1 ? "crítica" : "críticas"} y ${high} ${high === 1 ? "alta" : "altas"}. Publicar no las arregla.`,
     alertsSee: "Ver las alertas en GitHub",
@@ -101,8 +111,8 @@ export const HOJAS_WORDS = defineWords({
     yourSteps: (n: number) => `${n === 1 ? "Hay 1 paso tuyo" : `Hay ${n} pasos tuyos`} antes de publicar.`,
     doItFirst: "Hazlo primero",
     publishingGithub: "Publicando en GitHub…",
-    proposalOpens: (from: string, into: string) => `Se abre la propuesta ${from} → ${into} y se fusiona.`,
-    published: (n: number, sha: string) => `✓ Publicado. ${n === 1 ? "1 cambio ya está" : `${n} cambios ya están`} en la versión principal (${sha}).`,
+    proposalOpens: (_from: string, _into: string) => "Se abre la propuesta y se fusiona.",
+    published: (n: number, sha: string) => `Publicado. ${n === 1 ? "1 cambio ya está" : `${n} cambios ya están`} en la versión principal (${sha}).`,
     migrateAuto: " Plania respalda y migra la copia de prueba ahora; si algo falla, te lo dice en el hilo.",
     seeGithub: "Ver en GitHub",
     notNow: "No se pudo. Si la máquina está dormida, intenta al despertar.",
@@ -122,6 +132,11 @@ export const HOJAS_WORDS = defineWords({
     saveGoal: "Guardar meta",
     // DocHoja
     docFailed: "No se pudo leer el doc.",
+    // Night look: the copy button of a command, the goal's length, the deploy sentence's name for the published copy.
+    copy: "Copiar",
+    copied: "Copiado",
+    goalCount: (n: number, max: number) => `${n} / ${max}`,
+    mainVersion: "la versión principal",
   },
   en: {
     close: "Close",
@@ -199,12 +214,19 @@ export const HOJAS_WORDS = defineWords({
     publishIt: (title: string) => `Release ${title}`,
     nothingToPublish: (title: string) => `Nothing left to release in ${title}.`,
     recheckingPublish: "Checking for new changes…",
+    approvingFirst: "Your approval is going into the test copy. As soon as it is in, what gets released shows here.",
+    waitingMerged: "Your approval is in. Plania is reading the changes on GitHub; they show here by themselves, no reload.",
+    waitingBehind: "There are approved changes that have not reached this sheet yet. Plania is reading them on GitHub.",
+    lateMerged: "The approved changes still do not show: GitHub took more than a minute and a half. Nothing was lost; check again in a moment.",
+    lookAgain: "Check again",
     whatUsersSee: (title: string) => `What people who use ${title} will see`,
-    changesGo: (n: number, from: string, into: string, ahead: number | null) =>
-      `${n === 1 ? "1 finished change moves" : `${n} finished changes move`} from the test copy to the main version (${from} → ${into}${ahead != null ? `, ${ahead} commits` : ""}).`,
+    changesGo: (n: number, _from: string, _into: string, ahead: number | null) =>
+      `${n === 1 ? "1 finished change moves" : `${n} finished changes move`} from the test copy to the main version${ahead != null ? ` (${ahead} commits)` : ""}.`,
+    unreviewedLead: (k: number, n: number) =>
+      n === 1 ? "That change arrived without going through Plania: nobody reviewed it here." : k === 1 ? "One of them arrived without going through Plania: nobody reviewed it here." : `${k} of them arrived without going through Plania: nobody reviewed them here.`,
+    unreviewedMark: "Not reviewed in Plania",
+    unreviewedOk: (k: number) => (k === 1 ? "I saw it: publish the unreviewed change too" : `I saw them: publish the ${k} unreviewed changes too`),
     andMore: (n: number) => `and ${n} more`,
-    reelNew: "NEW",
-    reelChanged: "CHANGED",
     alertsWarn: (critical: number, high: number) => `The repo has open security alerts: ${critical} critical and ${high} high. Publishing does not fix them.`,
     alertsSee: "See the alerts on GitHub",
     alertsOk: "I saw it: publish anyway",
@@ -214,8 +236,8 @@ export const HOJAS_WORDS = defineWords({
     yourSteps: (n: number) => `${n === 1 ? "There is 1 step of yours" : `There are ${n} steps of yours`} before releasing.`,
     doItFirst: "Do it first",
     publishingGithub: "Releasing on GitHub…",
-    proposalOpens: (from: string, into: string) => `The pull request ${from} → ${into} opens and is merged.`,
-    published: (n: number, sha: string) => `✓ Released. ${n === 1 ? "1 change is" : `${n} changes are`} in the main version (${sha}).`,
+    proposalOpens: (_from: string, _into: string) => "The pull request opens and is merged.",
+    published: (n: number, sha: string) => `Released. ${n === 1 ? "1 change is" : `${n} changes are`} in the main version (${sha}).`,
     migrateAuto: " Plania backs up and migrates the test copy now; if something fails, it tells you in the thread.",
     seeGithub: "See on GitHub",
     notNow: "That did not work. If the machine is asleep, try again when it wakes.",
@@ -233,5 +255,9 @@ export const HOJAS_WORDS = defineWords({
     saving: "Saving…",
     saveGoal: "Save goal",
     docFailed: "The doc could not be read.",
+    copy: "Copy",
+    copied: "Copied",
+    goalCount: (n: number, max: number) => `${n} / ${max}`,
+    mainVersion: "the main version",
   },
 });

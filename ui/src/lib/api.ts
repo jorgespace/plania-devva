@@ -1,16 +1,21 @@
+import type { CierreCard } from "@/lib/cierre";
+import type { LightSettingsView, LightStatusView, LightTestResult } from "@/lib/plania-light";
+import type { FinalCard, Prevision } from "./al-final";
 import type { Cronometro } from "./cronometro";
 import type { RunReport } from "./informe";
 import type { Oficio } from "./oficio";
+import type { MachineLoadView } from "./maquina-lenta";
 import type { CodigoBody } from "./nuevo-proyecto";
 import type { CaminoRead } from "./camino-types";
+import type { RefusalCause } from "./key-refusal";
 import type { Puesto, SkillCard, SkillDraft, SkillScope } from "./oficio-skills";
 import type { ImportPreview, TrialStarted, TrialView, TrialsRead, UpdateCheck } from "./oficio-trials";
 import type { LessonAction, LessonView, LessonsRead } from "./oficio-lessons";
-import type { TaskComment, RoutineRun } from "@/components/delegation/types";
+import type { RoutineRun } from "@/components/delegation/types";
 import type { TeamRoster } from "@/components/team/types";
 import type { Dashboard, WakeResult } from "@/components/dashboard/types";
 import type { Goal, GoalWrite } from "@/components/goals/model";
-import type { Usage, Company, CompanyPlan, CompanyProjectRow, CompanyRun, NewProjectResult, ProjectSheetData, RunBrief } from "@/lib/compania";
+import type { Usage, Company, CompanyPlan, CompanyProjectRow, CompanyRun, NewProjectResult, RunBrief } from "@/lib/compania";
 import type { CapturesRead, PruebaRead } from "@/lib/ventana";
 import type { Listo } from "@/lib/listo";
 import type { Preparacion } from "@/lib/preparar-codigo";
@@ -22,16 +27,19 @@ import type { GuiaRead } from "@/lib/primera-entrega";
 import type { LimitsPage } from "@/lib/limites";
 import type { Ajustes, AjustesContextoId } from "@/lib/ajustes";
 import type { LogoRef } from "@/lib/logos";
+import type { MapaFotos, MapaRead } from "@/lib/mapa";
 import type { MarcaRead, MarksRequest, PixelTests, Plan, Staged, Surface, VersionRef } from "@/lib/marca";
 import type { Style, StyleRead } from "@/lib/estilo";
 import type { Voice, VoiceRead } from "@/lib/voz";
 import type { Historial } from "@/lib/historial";
 import type { ArranqueRead } from "@/lib/ajustes-avanzado";
+import type { TropiezosRead } from "@/lib/tropiezos";
 import type { BaseRead, LlavesRead, MaquinasRead, PruebasRead, RecorridoRead, RowsRead, SeedResult, TableroRead, TablesRead } from "@/lib/maquinas";
 import type { CopiasRead, EntrarRead, Numeros, SobrantesRead } from "@/lib/cuarto";
+import type { PensarloRead } from "@/lib/pensarlo";
 
 const copiaQ = (copia?: string) => (copia ? `?copia=${encodeURIComponent(copia)}` : "");
-import type { AgentToken, Digest, Inbox, Machine, Orden, ProjectDetail, ProjectSummary, ShipResult, StreamSummary, TaskDetail, TaskRow } from "./types";
+import type { AgentToken, Inbox, Machine, ProgressItem, ProgressLog, ProgressRange, ProgressSummary, ProjectDetail, ProjectSummary, ShipResult, StreamSummary, TaskDetail, TaskRow } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -78,28 +86,25 @@ export const api = {
   // 2.12 Pedir: a Backlog ticket as the owner (origin owner); the reply is the new task.
   createTask: (slug: string, input: { title: string; summary?: string; priority?: string; parent_key?: string }) =>
     request<TaskDetail>("POST", `/projects/${encodeURIComponent(slug)}/tasks`, input),
-  release: (slug: string, key: string) =>
-    request<TaskDetail>("POST", `/projects/${encodeURIComponent(slug)}/tasks/${encodeURIComponent(key)}/release`),
   answer: (slug: string, questionId: string, answer: string, decisionText?: string) =>
     request<unknown>("POST", `/projects/${encodeURIComponent(slug)}/questions/${encodeURIComponent(questionId)}/answer`, {
       answer,
       ...(decisionText ? { decision_text: decisionText } : {}),
     }),
-  // The headline carries the project version on screen, like a task's.
-  patchProject: (slug: string, headline: string, version: number) =>
-    request<{ version: number }>("PATCH", `/projects/${encodeURIComponent(slug)}`, { headline, version }),
+  // PLA-I86-5: «Pensarlo mejor» on a step (src/api/pensarlo.ts).
+  pensarlo: (slug: string, key: string) => request<PensarloRead>("GET", `/projects/${encodeURIComponent(slug)}/tasks/${encodeURIComponent(key)}/pensarlo`),
+  startPensarlo: (slug: string, key: string, body: { question: string; facts?: string[]; sides?: string[] }) =>
+    request<{ id: string; status: "queued"; runs_planned: number; sides: string[] }>("POST", `/projects/${encodeURIComponent(slug)}/tasks/${encodeURIComponent(key)}/pensarlo`, body),
   waiveCheck: (slug: string, key: string, n: number, reason: string) =>
     request<TaskDetail>("POST", `/projects/${encodeURIComponent(slug)}/tasks/${encodeURIComponent(key)}/checks/${n}/waive`, { reason }),
-  // 2.11 Orden: the last audit run, and the one-click fixes (run as the owner); the reply is the new run.
-  audit: (slug: string) => request<Orden>("GET", `/projects/${encodeURIComponent(slug)}/audit`),
-  fixAudit: (slug: string, finding: { code: string; key: string | null; id: string }) =>
-    request<Orden>("POST", `/projects/${encodeURIComponent(slug)}/audit/fix`, finding),
   inbox: (project?: string) => request<Inbox>("GET", project ? `/inbox?project=${encodeURIComponent(project)}` : "/inbox"),
   // 2.13: the owner ships the release step (merge mode): a PR from → into, merged with a merge commit.
   // PLA-I36-11: publishing carries the owner's code.
   shipRelease: (slug: string, opts: { skip_backup?: boolean } = {}) => request<ShipResult>("POST", `/projects/${encodeURIComponent(slug)}/release/ship`, opts),
   // PLA-160: one throttled GitHub poll of the project, before the Publicar sheet says there is nothing to publish.
-  releaseRecheck: (slug: string) => request<{ checked: boolean }>("POST", `/projects/${encodeURIComponent(slug)}/release/recheck`, {}),
+  // PLA-347: after_approval asks for a read of GitHub of its own; behind says merged steps are not in the plan yet.
+  releaseRecheck: (slug: string, afterApproval = false) =>
+    request<{ checked: boolean; behind?: boolean }>("POST", `/projects/${encodeURIComponent(slug)}/release/recheck`, afterApproval ? { after_approval: true } : {}),
   resolveBlocker: (slug: string, id: string, note?: string) =>
     request<{ key: string }>("POST", `/projects/${encodeURIComponent(slug)}/blockers/${encodeURIComponent(id)}/resolve`, note ? { note } : undefined),
   // Screen only. The bot cannot read or flip this.
@@ -135,6 +140,8 @@ export const api = {
     request<{ prueba: PruebaRead }>("POST", `/projects/${encodeURIComponent(slug)}/captures/${act}`, {}),
   // PLA-I48: Máquinas, the floor's second level (src/api/maquinas.ts).
   maquinas: (slug: string) => request<MaquinasRead>("GET", `/projects/${encodeURIComponent(slug)}/maquinas`),
+  // PLA-I100-1: what runs tripped on that was the machine's, by kind (src/runner/env-failures.ts).
+  tropiezos: (slug: string) => request<TropiezosRead>("GET", `/projects/${encodeURIComponent(slug)}/maquinas/tropiezos`),
   reiniciar: (slug: string) => request<{ prueba: PruebaRead }>("POST", `/projects/${encodeURIComponent(slug)}/captures/reiniciar`, {}),
   bitacora: (slug: string) => request<{ lines: string[] }>("GET", `/projects/${encodeURIComponent(slug)}/maquinas/bitacora`),
   configurar: (slug: string) => request<MaquinasRead>("POST", `/projects/${encodeURIComponent(slug)}/maquinas/configurar`, {}),
@@ -165,6 +172,7 @@ export const api = {
   llaves: (slug: string) => request<LlavesRead>("GET", `/projects/${encodeURIComponent(slug)}/maquinas/llaves`),
   // PLA-116: one value into the app's env file; the answer is the names-only read again.
   ponerLlave: (slug: string, name: string, value: string) => request<LlavesRead>("POST", `/projects/${encodeURIComponent(slug)}/maquinas/llaves`, { name, value }),
+  llaveCompilaciones: (slug: string, name: string, on: boolean) => request<LlavesRead>("POST", `/projects/${encodeURIComponent(slug)}/maquinas/llaves/compilaciones`, { name, on }),
   pruebas: (slug: string) => request<PruebasRead>("GET", `/projects/${encodeURIComponent(slug)}/maquinas/pruebas`),
   correrPruebas: (slug: string) => request<PruebasRead>("POST", `/projects/${encodeURIComponent(slug)}/maquinas/pruebas`, {}),
   recorrido: (slug: string) => request<RecorridoRead>("GET", `/projects/${encodeURIComponent(slug)}/maquinas/recorrido`),
@@ -176,20 +184,14 @@ export const api = {
   probador: (slug: string, key: string) => request<ProbadorRead>("GET", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}`),
   // PLA-127: the images a delivery changes, before and after.
   probadorImagenes: (slug: string, key: string) => request<{ files: { path: string; estado: "nueva" | "cambio" | "borrada" }[] }>("GET", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}/imagenes`),
-  // PLA-I3-10: the verifier's clips of a delivery (Video de prueba).
-  worldClips: (slug: string, key: string) => request<import("./video-prueba").ClipsRead>("GET", `/projects/${encodeURIComponent(slug)}/world/${encodeURIComponent(key)}/clips`),
-  probadorTomar: (slug: string, key: string) => request<{ ok: true }>("POST", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}/tomar`, {}),
   preguntar: (slug: string, key: string, text: string) => request<{ id: string; wake: string }>("POST", `/projects/${encodeURIComponent(slug)}/probador/${encodeURIComponent(key)}/preguntar`, { text }),
   vivo: (slug: string) => request<{ vivo: VivoRead }>("POST", `/projects/${encodeURIComponent(slug)}/entrega/vivo`, {}),
+  // PLA-274: whether the signed-in copy already answers (null: not yet), read while «Entrando…» waits.
+  vivoEstado: (slug: string) => request<{ vivo: VivoRead | null }>("GET", `/projects/${encodeURIComponent(slug)}/entrega/vivo`),
   // PLA-91: the copy's state while it comes up (the card polls it; it never refreshed before).
   entregaEstado: (slug: string) => request<{ entrega: EntregaRead | null }>("GET", `/projects/${encodeURIComponent(slug)}/entrega`),
   entregaEncender: (slug: string, key: string) => request<{ entrega: EntregaRead }>("POST", `/projects/${encodeURIComponent(slug)}/entrega/encender`, { key }),
   team: () => request<TeamRoster>("GET", "/team"),
-  comments: (slug: string, key: string) =>
-    request<{ comments: TaskComment[] }>(
-      "GET",
-      `/delegation/comments?project=${encodeURIComponent(slug)}&key=${encodeURIComponent(key)}`,
-    ),
   routines: (agent?: string, date?: string) => {
     const params = new URLSearchParams();
     if (agent) params.set("agent", agent);
@@ -204,12 +206,15 @@ export const api = {
   assignTask: (project: string, key: string, toAgent: string) =>
     request<{ key: string; owner_agent: string }>("POST", "/dashboard/assign", { project, key, to_agent: toAgent }),
   // 2.12 Hoy: the digest since this device's cursor; "Visto" moves the server's bookmark too.
-  digest: (since?: number) => request<Digest>("GET", since === undefined ? "/digest" : `/digest?since=${since}`),
-  digestSeen: (cursor: number) => request<{ cursor: number }>("POST", "/digest/seen", { cursor }),
   // 2.12 push: the VAPID key to subscribe with, and this device's subscription.
   pushPublicKey: () => request<{ public_key: string }>("GET", "/push/public-key"),
   pushSubscribe: (sub: { endpoint: string; keys: { p256dh: string; auth: string } }) => request<{ id: string }>("POST", "/push/subscribe", sub),
   pushUnsubscribe: (endpoint: string) => request<{ removed: boolean }>("DELETE", "/push/subscribe", { endpoint }),
+  // Plania Light set up from the screen (src/light/settings.ts): the page in the ⋯ menu.
+  light: () => request<LightSettingsView>("GET", "/light"),
+  saveLight: (input: { url: string; secret?: string }) => request<LightSettingsView>("PUT", "/light", input),
+  clearLight: () => request<LightSettingsView>("DELETE", "/light"),
+  testLight: () => request<LightTestResult>("POST", "/light/test"),
   tokens: () => request<AgentToken[]>("GET", "/tokens"),
   createToken: (input: { name: string; agent: string; machine?: string; scopes: string[] }) =>
     request<{ token: AgentToken; secret: string }>("POST", "/tokens", input),
@@ -218,6 +223,20 @@ export const api = {
   goals: (project?: string) => request<{ goals: Goal[] }>("GET", project ? `/goals?project=${encodeURIComponent(project)}` : "/goals"),
   createGoal: (input: GoalWrite) => request<Goal>("POST", "/goals", input),
   patchGoal: (id: string, input: GoalWrite) => request<Goal>("PATCH", `/goals/${encodeURIComponent(id)}`, input),
+  // PLA-I19: Mi progreso. Cookie session only; the server answers 401 to a bearer token.
+  progressSummary: (range: ProgressRange, date?: string) => {
+    const q = new URLSearchParams({ range });
+    if (date) q.set("date", date);
+    return request<ProgressSummary>("GET", `/progress/summary?${q}`);
+  },
+  progressLog: (query: { from?: string; to?: string; project?: string; type?: string; q?: string; cursor?: string }) => {
+    const q = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value) q.set(key, value);
+    const suffix = q.size ? `?${q}` : "";
+    return request<ProgressLog>("GET", `/progress/log${suffix}`);
+  },
+  progressItem: (project: string, key: string) =>
+    request<ProgressItem>("GET", `/progress/item/${encodeURIComponent(project)}/${encodeURIComponent(key)}`),
   // PLA-I25: reported token totals. Informational.
   usage: () => request<UsageSummary>("GET", "/usage"),
   // PLA-I33 Compañía como organización: the contract in the Plan doc (61ad843a, "Contrato de API").
@@ -225,6 +244,14 @@ export const api = {
   // PLA-I66-1: every project logo (src/brand/logos.ts).
   logos: () => request<{ logos: Record<string, LogoRef> }>("GET", "/company/logos"),
   // PLA-I66-2: the Marca door (src/brand/marca.ts); fresh reads the repo again now.
+  // PLA-I110-1: the Mapa door, the app map as last read from the project's code.
+  mapa: (slug: string) => request<MapaRead>("GET", `/company/projects/${encodeURIComponent(slug)}/mapa`),
+  // PLA-I110-2: «Leer otra vez»: the start branch read now; answers the new map (409 MAP_NO_REPO with no repo).
+  mapaLeer: (slug: string) => request<MapaRead>("POST", `/company/projects/${encodeURIComponent(slug)}/mapa/leer`),
+  // PLA-I110-5: «Renombrar partes»: the owner's names (name null gives a part back the reader's name).
+  mapaRenombrar: (slug: string, names: { part: string; name: string | null }[]) => request<MapaRead>("POST", `/company/projects/${encodeURIComponent(slug)}/mapa/partes`, { names }),
+  // PLA-I114-4: «Tomar fotos»: {} every screen without a photo, {routes} those, {route, path} one at a typed address.
+  mapaFotos: (slug: string, ask: { routes?: string[]; route?: string; path?: string } = {}) => request<{ fotos: MapaFotos }>("POST", `/company/projects/${encodeURIComponent(slug)}/mapa/fotos`, ask),
   marca: (slug: string, fresh = false) => request<MarcaRead>("GET", `/company/projects/${encodeURIComponent(slug)}/marca${fresh ? "?fresh=1" : ""}`),
   // PLA-I66-3: the owner's own logo (src/api/marca.ts).
   marcaUpload: async (slug: string, file: File): Promise<Staged> => {
@@ -276,8 +303,8 @@ export const api = {
   marcaVozBack: (slug: string, v: number) => request<VoiceRead>("POST", `/company/projects/${encodeURIComponent(slug)}/marca/voz/back`, { v }),
   // PLA-I69-6: Marca → Historial.
   marcaHistorial: (slug: string) => request<Historial>("GET", `/company/projects/${encodeURIComponent(slug)}/marca/historial`),
-  // PLA-I39-2: the clock's read.
-  companyProject: (slug: string) => request<OrgProjectDetail>("GET", `/company/projects/${encodeURIComponent(slug)}`),
+  // PLA-I96-3: what a step or an initiative spent, with the runs it summed (src/api/gasto.ts).
+  gasto: (slug: string, key: string) => request<Gasto>("GET", `/company/projects/${encodeURIComponent(slug)}/gasto/${encodeURIComponent(key)}`),
   companyFicha: (slug: string, all = false) => request<OrgFicha>("GET", `/company/projects/${encodeURIComponent(slug)}/ficha${all ? "?todo=1" : ""}`),
   // PLA-I64-6: what landed day by day (a window of 14 days ending on hasta).
   hecho: (slug: string, hasta?: string | null) => request<Hecho>("GET", `/company/projects/${encodeURIComponent(slug)}/hecho${hasta ? `?hasta=${encodeURIComponent(hasta)}` : ""}`),
@@ -288,10 +315,11 @@ export const api = {
   // PLA-I68: Camino (src/api/company-camino.ts).
   camino: (slug: string) => request<CaminoRead>("GET", `/company/projects/${encodeURIComponent(slug)}/camino`),
   caminoRecheck: (slug: string) => request<CaminoRead>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/recheck`, {}),
-  caminoSaveKey: (slug: string, provider: string, value: string) =>
-    request<{ provider: string; meta: unknown }>("PUT", `/company/projects/${encodeURIComponent(slug)}/camino/keys/${encodeURIComponent(provider)}`, { value }),
+  // PLA-I89-1: org is the Neon organization picked on the card when the key opens several.
+  caminoSaveKey: (slug: string, provider: string, value: string, org?: string | null) =>
+    request<{ provider: string; meta: unknown }>("PUT", `/company/projects/${encodeURIComponent(slug)}/camino/keys/${encodeURIComponent(provider)}`, org ? { value, org } : { value }),
   caminoTestKey: (slug: string, provider: string) =>
-    request<{ provider: string; ok: boolean; status: number | null; message: string; account: string | null }>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/keys/${encodeURIComponent(provider)}/test`, {}),
+    request<{ provider: string; ok: boolean; status: number | null; message: string; account: string | null; reason?: "org_missing" | "org_choice"; cause?: RefusalCause }>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/keys/${encodeURIComponent(provider)}/test`, {}),
   caminoApply: (slug: string, input: { version: number; changes: { kind: string; label: string; [k: string]: unknown }[] }) =>
     request<{ results: { index: number; kind: string; dest: string; ok: boolean; error?: string; detail?: Record<string, unknown>; note?: string; pr?: { number: number; url: string } }[]; stopped: { index: number; error?: string; detail?: Record<string, unknown> } | null; applied: number; skipped: number; read: CaminoRead }>(
       "POST",
@@ -302,12 +330,14 @@ export const api = {
     request<{ ok: boolean; reason?: "no_token" | "not_found" | "refused" | "network"; repo?: string; private?: boolean; default_branch?: string }>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/repo-check`, { repo }),
   caminoLint: (slug: string, path: string, content: string) =>
     request<{ available: boolean; errors: { line: number; column: number; message: string; kind: string }[] }>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/lint`, { path, content }),
+  // PLA-I89-5: «Pedir a un agente» for a workflow's unexplained steps; answers the read.
+  caminoAskMeanings: (slug: string, path: string, ids: string[]) => request<CaminoRead>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/meanings/ask`, { path, ids }),
   caminoPins: (slug: string, uses: string[]) => request<Record<string, string>>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/pins`, { uses }),
   caminoRerun: (slug: string, id: number) => request<{ rerun: true }>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/runs/${id}/rerun`, {}),
   caminoProviderList: (slug: string, provider: string, project?: string) =>
-    request<{ items: { id: string; name: string; url?: string | null; note?: string | null }[]; connected: boolean; refused?: boolean }>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/providers/${encodeURIComponent(provider)}/list`, project ? { project } : {}),
+    request<{ items: { id: string; name: string; url?: string | null; note?: string | null }[]; connected: boolean; refused?: boolean; cause?: RefusalCause }>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/providers/${encodeURIComponent(provider)}/list`, project ? { project } : {}),
   caminoProviderVars: (slug: string, provider: string, project: string, target: string | null) =>
-    request<{ names: string[]; connected: boolean; refused?: boolean }>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/providers/${encodeURIComponent(provider)}/vars`, { project, target }),
+    request<{ names: string[]; connected: boolean; refused?: boolean; cause?: RefusalCause }>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/providers/${encodeURIComponent(provider)}/vars`, { project, target }),
   caminoApprove: (slug: string, path: string, sha256: string) => request<{ approved: string }>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/approve`, { path, sha256 }),
   caminoMigrations: (slug: string, database: string, tool: string) => request<{ ok: boolean; count: number | null }>("POST", `/company/projects/${encodeURIComponent(slug)}/camino/migrations`, { database, tool }),
   caminoDataEvidence: (slug: string, database: string, port: number | null) =>
@@ -325,7 +355,7 @@ export const api = {
   crearRama: (slug: string) => request<{ state: "done" | "already" | "failed"; code: string | null }>("POST", `/company/projects/${encodeURIComponent(slug)}/settings/code/rama`, {}),
   ajustesLanzamiento: (slug: string, input: { version: number; release: { from: string; into: string; env: string; mode?: "merge"; prod_migrations?: "deploy" | "owner" | "none" } | null }) =>
     request<Ajustes>("PUT", `/company/projects/${encodeURIComponent(slug)}/settings/release`, input),
-  ajustesPruebas: (slug: string, input: { version: number; commands: string[]; no_build?: string | null }) => request<Ajustes>("PUT", `/company/projects/${encodeURIComponent(slug)}/settings/verify`, input),
+  ajustesPruebas: (slug: string, input: { version: number; commands: string[]; close?: string[]; quick?: Record<string, string>; no_build?: string | null }) => request<Ajustes>("PUT", `/company/projects/${encodeURIComponent(slug)}/settings/verify`, input),
   ajustesContexto: (slug: string, id: AjustesContextoId, input: { markdown: string; version?: number }) =>
     request<Ajustes>("PUT", `/company/projects/${encodeURIComponent(slug)}/settings/context/${id}`, input),
   // PLA-I2-6: how the app starts, and one «Avanzado» field.
@@ -335,14 +365,23 @@ export const api = {
   ajustesAvanzado: (slug: string, input: { version: number; field: string; value: unknown }) => request<Ajustes>("PUT", `/company/projects/${encodeURIComponent(slug)}/settings/advanced`, input),
   // PLA-I64-3: steps done per day, last 14 days.
   pulso: (slug: string) => request<Pulso>("GET", `/company/projects/${encodeURIComponent(slug)}/pulso`),
-  // PLA-I81-4: how long a run of each seat usually takes (src/api/company-panel.ts).
-  panel: (slug: string) => request<PanelRead>("GET", `/company/projects/${encodeURIComponent(slug)}/panel`),
   projectDoc: (slug: string, id: string) => request<ProjectDocBody>("GET", `/company/docs/${encodeURIComponent(id)}?project=${encodeURIComponent(slug)}`),
   // PLA-I46-13: packs are set in the same call; the server refuses an unknown pack before hiring.
   addToTeam: (slug: string, template: string, packs?: string[], motor?: MotorPatch) =>
     request<{ agent: OrgMember; team: OrgMember[]; packs?: PackRef[] }>("POST", `/company/projects/${encodeURIComponent(slug)}/team`, { template, ...(packs?.length ? { packs } : {}), ...(motor ? { motor } : {}) }),
   // PLA-I71-3: Equipo's seat changes (only the owner's session reaches them).
   equipo: (slug: string) => request<EquipoRead>("GET", `/company/projects/${encodeURIComponent(slug)}/equipo`),
+  // PLA-I104: Equipo › Revisiones, a project's checks.
+  revisiones: (slug: string) => request<{ checks: ReviewCheckView[]; totals?: ReviewTotals }>("GET", `/company/projects/${encodeURIComponent(slug)}/revisiones`),
+  // PLA-I104-5: what the owner does with a check that is on or off, and «No sirve» on one catch.
+  switchCheck: (slug: string, id: string, action: ReviewSwitchAction, input: ReviewSwitchInput = {}) =>
+    request<{ check: ReviewCheckView }>("POST", `/company/projects/${encodeURIComponent(slug)}/revisiones/${encodeURIComponent(id)}/switch`, { action, ...input }),
+  catchNotUseful: (slug: string, id: string) =>
+    request<{ catch: string; already: boolean; turned_off: boolean; check: ReviewCheckView }>("POST", `/company/projects/${encodeURIComponent(slug)}/revisiones/catches/${encodeURIComponent(id)}/no-sirve`, {}),
+  // PLA-I104-3: «Volverla revisión» and the owner's decision on the PO's proposal.
+  askCheck: (slug: string, lesson: string) => request<{ request: string | null; queued: boolean; check: string | null }>("POST", `/company/projects/${encodeURIComponent(slug)}/revisiones/ask`, { lesson }),
+  decideCheck: (slug: string, id: string, action: ReviewCheckAction, edit: ReviewCheckEdit = {}) =>
+    request<{ check: ReviewCheckView }>("POST", `/company/projects/${encodeURIComponent(slug)}/revisiones/${encodeURIComponent(id)}/decide`, { action, ...edit }),
   // PLA-I71-6: the team catalog, adopting a team, and the whole company in a file.
   teams: () => request<{ teams: TeamView[] }>("GET", "/company/teams"),
   saveTeam: (slug: string, input: { name: string; line?: string; lessons?: boolean; references?: boolean }) => request<TeamView>("POST", `/company/projects/${encodeURIComponent(slug)}/teams/save`, input),
@@ -352,6 +391,9 @@ export const api = {
   exportFiles: (opts: { lessons: boolean; references: boolean }) => request<{ files: { path: string; content: string }[] }>("GET", `/company/export?lessons=${opts.lessons ? 1 : 0}&references=${opts.references ? 1 : 0}`),
   importPreview: (source: PackageSource) => request<CompanyImportPreview>("POST", "/company/import/preview", { source }),
   importCompany: (source: PackageSource, choices: Record<string, "create" | "rename" | "skip">) => request<{ created: string[]; renamed: string[]; skipped: string[]; agents: string[] }>("POST", "/company/import", { source, choices }),
+  // PLA-I86-10: «Cuándo me pregunta» (src/api/asking.ts), the owner's session only.
+  asking: (slug: string) => request<import("./cuando-pregunta").AskingRead>("GET", `/projects/${encodeURIComponent(slug)}/asking`),
+  setAskLevel: (slug: string, kind: string, level: string) => request<import("./cuando-pregunta").AskingRead>("PUT", `/projects/${encodeURIComponent(slug)}/asking/${encodeURIComponent(kind)}`, { level }),
   // PLA-I71-4: the skill store.
   tienda: (slug: string) => request<import("./tienda").Tienda>("GET", `/company/projects/${encodeURIComponent(slug)}/tienda`),
   seatBelow: (slug: string, agent: string) => request<{ below: string[] }>("GET", `${seatPath(slug, agent)}/below`),
@@ -416,6 +458,9 @@ export const api = {
     request<ThreadActionResult>("POST", `/threads/${encodeURIComponent(id)}/actions`, input),
   // Máquina's plumbing rides on GET /api/machine (MachineWithPlumbing).
   machinePlumbing: () => request<MachineWithPlumbing>("GET", "/machine"),
+  // PLA-335: the owner takes a row off the machine list (bookkeeping only; nothing on the machine changes).
+  releaseFootprint: (id: string) =>
+    request<{ id: string; released: boolean; reason?: "not_found" | "already_released" }>("POST", `/machine/footprints/${encodeURIComponent(id)}/release`),
   // PLA-I30 writes, kept (cookie session only; a Bearer is 403).
   promptDoc: (id: string) => request<{ id: string; title: string; version: number; markdown: string }>("GET", `/company/docs/${encodeURIComponent(id)}`),
   setCompanyPaused: (paused: boolean) => request<{ paused: boolean; stopped: number }>("POST", "/company/switch", { paused }),
@@ -441,7 +486,12 @@ export const api = {
   setProjectOptions: (slug: string, input: { plan_approval?: boolean; preview_url?: string | null; auto_accept?: boolean; auto_accept_invisible?: boolean }) =>
     request<{ plan_approval: boolean; preview_url: string | null }>("PUT", `/company/projects/${encodeURIComponent(slug)}/options`, input),
   stopRun: (id: string) => request<{ stopped: true; ticket: string | null }>("POST", `/company/runs/${encodeURIComponent(id)}/stop`),
+  // PLA-301: «Empezar», the owner's go on an initiative that has not started (src/api/company-empezar.ts).
+  empezar: (slug: string, key: string) => request<{ key: string; status: string }>("POST", `/company/projects/${encodeURIComponent(slug)}/iniciativas/${encodeURIComponent(key)}/empezar`),
   // PLA-201: «Entregar así» (src/api/entrega-rota.ts).
+  // PLA-I107-3: a way out of a stuck step (taller, po, yo, descartar).
+  destrabar: (slug: string, key: string, salida: "taller" | "po" | "yo" | "descartar") =>
+    request<{ moved: true; key: string; salida: string; status: string }>("POST", `/company/projects/${encodeURIComponent(slug)}/tasks/${encodeURIComponent(key)}/destrabar`, { salida }),
   entregar: (slug: string, key: string) => request<{ delivered: true; key: string }>("POST", `/company/projects/${encodeURIComponent(slug)}/tasks/${encodeURIComponent(key)}/entregar`),
   resumeRun: (id: string) => request<{ woke: boolean; reason: string; ticket: string | null }>("POST", `/company/runs/${encodeURIComponent(id)}/resume`),
   // PLA-I54-3: the Pedido tab (a note uses noteTask, an answer the screen's answer route).
@@ -456,8 +506,24 @@ export const api = {
   // AUDIT-8: his pick on one of the PO's decisions (numbers as the screen shows them, from 1).
   ideaDecision: (slug: string, key: string, input: IdeaDecisionInput) =>
     request<{ key: string; stage: string | null; changed: boolean; wake: string }>("POST", `/company/projects/${encodeURIComponent(slug)}/ideas/${encodeURIComponent(key)}/decision`, input),
+  // PLA-I102-4: a question to Research about the idea; its answer comes back on the idea's read (consultas).
+  ideaInvestigar: (slug: string, key: string, question: string) =>
+    request<{ key: string; consulta: string; wake: "queued" | "busy" | "off" }>("POST", `/company/projects/${encodeURIComponent(slug)}/ideas/${encodeURIComponent(key)}/investigar`, { question }),
+  // PLA-I102-2: he settles an assumption the stages answer differently («No cuadra»).
+  ideaCuadra: (slug: string, key: string, input: { id: string; answer: string }) =>
+    request<{ key: string; id: string; answer: string; wake: string }>("POST", `/company/projects/${encodeURIComponent(slug)}/ideas/${encodeURIComponent(key)}/cuadra`, input),
+  // PLA-I102-3: he adds a source to the idea («+ Agregar una fuente»).
+  ideaFuente: (slug: string, key: string, input: { line: string; url?: string }) =>
+    request<{ key: string; line: string; url: string | null }>("POST", `/company/projects/${encodeURIComponent(slug)}/ideas/${encodeURIComponent(key)}/fuente`, input),
   pedirArreglo: (slug: string, key: string) => request<{ key: string; existing: boolean }>("POST", `/company/projects/${encodeURIComponent(slug)}/initiatives/${encodeURIComponent(key)}/arreglo`),
-  ideaDespertar: (slug: string, key: string) => request<{ key: string; wake: string }>("POST", `/company/projects/${encodeURIComponent(slug)}/ideas/${encodeURIComponent(key)}/despertar`),
+  // PLA-I88-5: Artist exports the frames of a design made before Plania kept them.
+  ideaMarcos: (slug: string, key: string) => request<{ key: string; wake: string }>("POST", `/company/projects/${encodeURIComponent(slug)}/ideas/${encodeURIComponent(key)}/marcos`),
+  // PLA-I111-2: «Pedir diseño», «Pedir investigación» (needed true) and «No hace falta» (needed false).
+  ideaRuta: (slug: string, key: string, input: { stage: "research" | "design"; needed: boolean; text?: string }) =>
+    request<{ key: string; stage: string | null; route: string[]; wake: string }>("POST", `/company/projects/${encodeURIComponent(slug)}/ideas/${encodeURIComponent(key)}/ruta`, input),
+  // PLA-356: signedIn, he says Claude's session is back after a CLAUDE_SIGNED_OUT refusal.
+  ideaDespertar: (slug: string, key: string, signedIn = false) =>
+    request<{ key: string; wake: string }>("POST", `/company/projects/${encodeURIComponent(slug)}/ideas/${encodeURIComponent(key)}/despertar`, signedIn ? { signed_in: true } : undefined),
   noteTask: (slug: string, key: string, text: string) => request<{ noted: true }>("POST", `/company/projects/${encodeURIComponent(slug)}/tasks/${encodeURIComponent(key)}/note`, { text }),
   resendRequest: (slug: string, key: string) => request<{ key: string; wake: "queued" | "busy" | "off" }>("POST", `/company/projects/${encodeURIComponent(slug)}/requests/${encodeURIComponent(key)}/resend`),
   cancelOrder: (slug: string, key: string) => request<{ cancelled: string[] }>("POST", `/company/projects/${encodeURIComponent(slug)}/orders/${encodeURIComponent(key)}/cancel`),
@@ -499,7 +565,7 @@ export type ConsultaView = {
   /** PLA-69: why a queued question waits, when the runner holds it. */
   held?: string | null;
 };
-export type AskResult = { key: string; title: string; po: string; mode?: AskMode; consulta?: string; wake: "queued" | "busy" | "off"; woke: { woke: boolean; reason: string; ticket: string | null; summary: string } | null };
+export type AskResult = { key: string; title: string; po: string; mode?: AskMode; consulta?: string; wake: "queued" | "busy" | "off"; woke: { woke: boolean; reason: string; ticket: string | null; summary: string } | null; hold?: "no_goal" };
 // PLA-I54-1: one of the owner's ideas taking shape, a capsule in the floor's tube (src/api/company-pedidos.ts).
 export type PedidoStop = "buzon" | "entendido" | "investigacion" | "diseno" | "plan" | "lista";
 export type PedidoState = "espera" | "trabajando" | "quieta" | "cola" | "valvula";
@@ -515,8 +581,9 @@ export type PedidoTrailItem = {
 // PLA-I61 (La idea abierta).
 export type IdeaVerdict = "ok" | "deshacer" | "cambios" | "opcion" | "corregir";
 export type IdeaNote = { frame: string; x: number; y: number; text: string };
-export type IdeaAnswerInput = { stop: PedidoStop; verdict: IdeaVerdict; text?: string; option?: number; notes?: IdeaNote[] };
-export type IdeaAnswer = { verdict: Exclude<IdeaVerdict, "deshacer">; text: string | null; option: number | null; notes: IdeaNote[]; at: string };
+// PLA-I119: group is the Diseño option he picks (A, B, C).
+export type IdeaAnswerInput = { stop: PedidoStop; verdict: IdeaVerdict; text?: string; option?: number; group?: string; notes?: IdeaNote[] };
+export type IdeaAnswer = { verdict: Exclude<IdeaVerdict, "deshacer">; text: string | null; option: number | null; group?: string | null; notes: IdeaNote[]; at: string };
 export type IdeaStop = {
   stop: PedidoStop;
   state: "done" | "here" | "todo";
@@ -528,14 +595,21 @@ export type IdeaStop = {
   answer: IdeaAnswer | null;
   // AUDIT-8: what the stage delivered as data; null when its doc was written by hand.
   data?: Record<string, unknown> | null;
+  // PLA-I111-1: the idea's route leaves this stop out (src/api/company-idea.ts): why, who decided and when.
+  skipped?: { why: string | null; by: string | null; at: string | null } | null;
 };
 // AUDIT-8: a decision of the PO's. recommended and chosen are option numbers (from 1); chosen is the one in force.
 export type IdeaDecision = { n: number; question: string; options: string[]; recommended: number; why: string; state: "assumed" | "decided"; chosen: number; at: string | null };
 export type IdeaDecisionInput = { decision: number; option: number; question?: string; text?: string };
 // PLA-I82-12: the server sends the whole step (src/mcp/stage-docs.ts PlanStep); files says whether it migrates.
-export type IdeaPlanStep = { title: string; done_when: string; try_it: string; work_type: string; files?: string[]; esqueleto?: boolean };
-export type IdeaFrame = { id: string; frame: string; name: string; group: string | null; hace: string | null; porque: string | null; url: string; width: number | null; height: number | null };
-export type IdeaDetail = OrgPedido & {
+// PLA-I111-3: cambio (or the older se_ve) says what kind of change the step is; prueba, how to check a se_comporta one.
+export type IdeaPlanStep = { title: string; done_when: string; try_it: string; work_type: string; files?: string[]; esqueleto?: boolean; se_ve?: boolean; cambio?: "se_ve" | "se_comporta" | "no_se_ve"; prueba?: string };
+export type IdeaFrame = { id: string; frame: string; name: string; group: string | null; hace: string | null; porque: string | null; url: string; width: number | null; height: number | null; ronda?: number };
+// PLA-I119-1: every round of Artist's frames, with the answer that closed it (null while it waits, or after «Me gusta»).
+export type DesignRound = { ronda: number; at: string | null; frames: IdeaFrame[]; answer: IdeaAnswer | null };
+export type IdeaDetail = OrgPedido & IdeaTools & {
+  // PLA-I92-6: whether the machine is slow (and cached_at: this is the last good ficha, the new read is late).
+  load?: MachineLoadView;
   summary: string;
   text: string;
   status: string;
@@ -553,8 +627,15 @@ export type IdeaDetail = OrgPedido & {
   plan?: { steps: IdeaPlanStep[]; risks: string[]; size: string | null } | null;
   decisions?: IdeaDecision[];
   frames: IdeaFrame[];
+  // PLA-I119-1: every round, oldest first; frames is the latest one. Older servers send none.
+  rounds?: DesignRound[];
+  // PLA-I88-5: designed before Plania kept frames, and whether «Traer los marcos» was pressed (older servers: absent).
+  frames_old?: boolean;
+  frames_asked?: boolean;
   unseen: number;
   quiet_since: string | null;
+  // PLA-356
+  fallo?: { summary: string; at: string | null } | null;
   queued?: string | null;
   trail: PedidoTrailItem[];
   pictures: { id: string; url: string; at: string }[];
@@ -564,9 +645,43 @@ export type IdeaDetail = OrgPedido & {
   understood_text?: string | null;
   gist?: Partial<Record<PedidoStop, string | null>>;
   built?: IdeaBuilt | null;
+  // PLA-I108-6: once the plan is delivered, whether it will need the owner before the end and at which step.
+  prevision?: Prevision | null;
+};
+// PLA-I102-2..5 (PLA-IDEA46): the idea's tools on its read (src/api/idea-*.ts); an older server sends none.
+// PLA-I102-2: an assumption of the idea and the answer each stage relies on; owner: his pick in «No cuadra».
+export type IdeaAssumption = {
+  id: string;
+  n: number | null;
+  question: string;
+  by: string;
+  importance: "low" | "high" | null;
+  evidence: "low" | "high" | null;
+  answers: { stop: PedidoStop; by: string; answer: string; at: string | null }[];
+  owner: { answer: string; at: string } | null;
+};
+// PLA-I102-3: where the idea's findings come from (parts: the sheet's parts that cite it).
+export type IdeaSourceKind = "pedido" | "app" | "web" | "diseno";
+export type IdeaSource = { n: number; kind: IdeaSourceKind; line: string; url: string | null; secondhand: boolean; parts: ("problem" | "who" | "proposal" | "inout" | "look")[]; stop: PedidoStop | null; by: string; at: string | null };
+// PLA-I102-4: his questions to Research on the idea.
+export type IdeaConsulta = { id: string; question: string; state: "waiting" | "running" | "answered" | "failed"; answer: string | null; sources: { line: string; url: string | null }[]; at: string; answered_at: string | null };
+// PLA-I102-5: what a running stage found so far.
+export type IdeaFinding = { stop: PedidoStop; line: string; source: string | null; url: string | null; by: string; at: string };
+export type IdeaTools = {
+  assumptions?: IdeaAssumption[];
+  sources?: IdeaSource[];
+  consultas?: IdeaConsulta[];
+  findings?: IdeaFinding[];
+  searching?: { stop: PedidoStop; line: string; at: string } | null;
+  usual_ms?: Partial<Record<PedidoStop, number>>;
+  // PLA-I102-5: when the run working on it now started (null when none runs).
+  working_since?: string | null;
+  // PLA-350: the first step could not be built ahead (its run could not start and nothing is trying any more).
+  skeleton_failed?: { summary: string; tries: number; at: string } | null;
 };
 // PLA-I65-1: the initiative the idea became (src/api/company-idea.ts builtOf).
-export type IdeaBuiltStep = { key: string; title: string; status: string; phase: number | null; etapa: EtapaId | null; pr: { number: number; state: string; url: string } | null };
+// PLA-303: sola_at, when it went into the test copy by itself (nobody clicked Aceptar).
+export type IdeaBuiltStep = { key: string; title: string; status: string; phase: number | null; etapa: EtapaId | null; pr: { number: number; state: string; url: string } | null; sola_at?: string | null; /** PLA-341: accepted on an initiative built on one branch; it lands with the initiative. An older server sends none. */ accepted?: boolean; /** PLA-I111-5: changes nothing he sees. */ internal?: boolean };
 export type IdeaBuilt = {
   key: string;
   title: string;
@@ -585,7 +700,13 @@ export type IdeaBuilt = {
   deploy?: IdeaDeploy | null;
   // PLA-I74-1: the run report; an older server sends none.
   informe?: RunReport;
+  // PLA-I94-5: what happened on the initiative and its steps, oldest first (src/api/company-idea.ts); an older server
+  // sends none. machine: a notice from Plania's own machinery (polls, restarts, sweeps), folded unless asked for.
+  activity?: IdeaActivity[];
+  // PLA-I94-4: when the initiative should be done (YYYY-MM-DD, the task's due_on); an older server sends none.
+  due_on?: string | null;
 };
+export type IdeaActivity = { at: string; who: string; kind: string; text: string; step: string | null; pr: number | null; machine: boolean };
 export type IdeaDeploy = { state: "error" | "building" | "checking"; sha: string | null; url: string | null; probe_url: string | null; log: string | null; at: string; fix_key: string | null };
 export type PedidoFicha = { problema: string | null; tamano: string | null; solucion: string | null; riesgos: string | null; fuera: string | null };
 export type PedidoDetail = OrgPedido & {
@@ -614,6 +735,8 @@ export type OrgPedido = {
   // PLA-I61-6: deliveries he has not opened and the newest one (an older server sends neither).
   unseen?: number;
   unseen_stop?: PedidoStop | null;
+  // PLA-356: why its last run failed (null: it did not; an older server sends nothing).
+  fallo?: { summary: string; at: string | null } | null;
 };
 export type OrgLight = "ok" | "needs_owner" | "failed" | "blocked" | "late" | "quiet" | "paused";
 export type OrgLightReason = { text: string; action: { label: string; href: string } | null };
@@ -658,10 +781,10 @@ export type OrgMember = {
   // PLA-I67-1: how many skills its next run carries (its own list, else its role's default kit).
   skills_on?: number;
   // PLA-I59-2 (Motores): what this seat's next run asks for and whether each part is its own; a PO's Preguntar
-  // motor; this week's input + output tokens and share of the project. Optional for older servers.
+  // motor; this week's tokens (every kind), share of the project, runs, minutes and list price (PLA-I96-3). Optional for older servers.
   motor?: MotorView;
   consulta_motor?: MotorView | null;
-  used_week?: { tokens: number; share: number } | null;
+  used_week?: SeatWeek | null;
   // PLA-I71-1: the org chart's facts (its name, who it reports to by slug, its own lessons). Optional for older servers.
   name?: string;
   reports_to?: string | null;
@@ -683,6 +806,42 @@ export type CompanyImportPreview = { company: string; items: CompanyImportItem[]
 export type CatalogHit = { id: string; name: string; source: string; skill: string; publisher: string; installs: number | null };
 export type PuestoView = { slug: string; title: string; line: string; origin: "factory" | "owner"; base: string; taken: boolean };
 export type SeatProposalView = { id: string; role: string; title: string; reason: string; proposed_by: string; state: string; at: string };
+// PLA-I104: a check («revisión») as src/runner/review-checks.ts reads it.
+export type ReviewRunsOn = "product_test" | "plania_step" | "photo";
+export type ReviewCheckState = "proposed" | "active" | "off" | "retired";
+export type ReviewCatchView = { id: string; task_key: string | null; task_title?: string | null; outcome: "caught" | "passed"; detail: string | null; not_useful: { by: string; at: string } | null; at: string };
+// PLA-I104-5
+export type ReviewTotals = { caught_month: number; reached_you: number; off: number };
+export type ReviewSwitchAction = "off" | "on" | "fix" | "retire" | "ask-fix";
+export type ReviewSwitchInput = { with_fix?: boolean; what?: string; command?: string | null; message?: string };
+export type ReviewCheckView = {
+  id: string;
+  name: string;
+  what: string;
+  runs_on: ReviewRunsOn;
+  command: string | null;
+  test_file: string | null;
+  message: string;
+  state: ReviewCheckState;
+  timeout_s: number;
+  lesson: { id: string; text: string; state: string } | null;
+  seat: string | null;
+  task_key: string | null;
+  why?: string | null;
+  seat_role?: string | null;
+  off_reason: "noisy" | "owner" | null;
+  fix: { what?: string; command?: string; message?: string; note: string } | null;
+  fix_asked?: boolean;
+  off_at?: string | null;
+  noise?: { window: number; not_useful: number };
+  postponed: boolean;
+  counts: { caught: number; passed: number; not_useful: number; caught_month: number };
+  last: ReviewCatchView[];
+  created_at: string;
+  approved_at: string | null;
+};
+export type ReviewCheckAction = "approve" | "edit" | "postpone" | "keep-lesson";
+export type ReviewCheckEdit = { name?: string; what?: string; runs_on?: ReviewRunsOn; message?: string; command?: string | null; test_file?: string | null };
 export type EquipoRead = { puestos: PuestoView[]; proposals: SeatProposalView[] };
 // A part null clears it (the seat inherits again); the whole patch null clears both.
 export type MotorPatch = { model?: string | null; effort?: string | null };
@@ -703,6 +862,8 @@ export type OrgThreadRef = { id: string; unread: number; last: { at: string; aut
 export type OrgProject = {
   // F7: the home project while it holds no work; lists leave it out (lib/proyectos-visibles.ts).
   quiet_home?: boolean;
+  // PLA-I111-6: how often its ideas' routes were right lately (lib/ruta-acertada.ts).
+  ruta?: import("./ruta-acertada.js").RutaScore | null;
   // PLA-I60-5: «a la vez» (absent on older servers: Motores then shows the model and effort only).
   runner?: RunnerView;
   slug: string;
@@ -719,7 +880,8 @@ export type OrgProject = {
   // PLA-I35-1: the card as a report.
   plan: OrgPlan | null;
   // PLA-I40-7: the accept-by-itself switch, and why the oldest waiting delivery was not accepted.
-  auto_accept?: { on: boolean; hold: string | null; invisible?: boolean; modulo?: boolean };
+  // PLA-303: entra, the oldest open delivery goes in by itself (hold: what it still waits on).
+  auto_accept?: { on: boolean; hold: string | null; invisible?: boolean; modulo?: boolean; entra?: boolean };
   // PLA-I40-6: what just happened here, and the owner's requests nobody took.
   latest?: OrgLatest[];
   stale_requests?: OrgStaleRequest[];
@@ -748,12 +910,14 @@ export type OrgProject = {
 export type EtapaId = "despues" | "lista" | "en_espera" | "pospuesto" | "bloqueado" | "construyendo" | "devuelto" | "sin_dueno" | "en_qa" | "en_revision" | "te_toca" | "integrado" | "publicado" | "hecho";
 export type EtapaCi = "pending" | "success" | "failure" | "none";
 export type EtapaHolder = { agent: string; role: string };
-export type Etapa = { etapa: EtapaId; qa: "queued" | "running" | null; holder: EtapaHolder | null; live: boolean; since: string | null; ci: EtapaCi | null; reason: string | null };
+// PLA-I88-8: doing, what a builder's live run is doing now (absent when unknown or on an older server).
+export type EtapaDoing = { doing: "writing" | "tests" | "pr"; attempt: number };
+export type Etapa = { etapa: EtapaId; qa: "queued" | "running" | null; holder: EtapaHolder | null; live: boolean; since: string | null; ci: EtapaCi | null; reason: string | null; doing?: EtapaDoing };
 export type AhoraItem = { key: string; title: string; initiative: string | null } & Pick<Etapa, "etapa" | "qa" | "holder" | "live" | "since" | "reason">;
 // PLA-I53-6: zonas, what part of the app a ticket touches (from its areas); none when it has no areas.
 export type Zona = "pantalla" | "servidor" | "datos" | "docs";
 // NEWPROJ-5: arranque, when the step's newest run failed before it started (its summary, when). Optional for older servers.
-// PLA-I3-1: tokens, what the runner measured: used is input + output (the figure to show), the prompt cache apart.
+// PLA-I3-1: tokens, what the runner measured: used is every kind of token (PLA-I96-1, the figure to show); cache_read and cache_write are its share.
 // An initiative's rolls up its tickets, its own runs and the idea it was promoted from. Optional for older servers.
 export type Tokens = { used: number; cache_read: number; cache_write: number; runs: number };
 // PLA-I74-5: whose turn the step is (src/state/turn.ts). Optional so older servers and fixtures render.
@@ -766,7 +930,7 @@ export type Turn =
   | { turn: "nobody"; why: string; agent: string | null };
 // PLA-201: entrega_rota when the step's PR is open and green but its delivery was refused (check: the local check that failed).
 export type EntregaRota = { check: string; line: string | null; at: string; pr: string };
-export type ProjectTicket = { key: string; title: string; status: string; phase: number | null; parent_key: string | null; etapa: Etapa; zonas?: Zona[]; arranque?: { summary: string; at: string | null } | null; tokens?: Tokens; turn?: Turn; entrega_rota?: EntregaRota };
+export type ProjectTicket = { key: string; title: string; status: string; phase: number | null; parent_key: string | null; etapa: Etapa; accepted?: boolean; zonas?: Zona[]; arranque?: { summary: string; at: string | null } | null; tokens?: Tokens; turn?: Turn; entrega_rota?: EntregaRota };
 export type DoneInitiative = { key: string; title: string; done_at: string | null };
 // PLA-I56-1: done counts landed tickets (Merged, Released, Done); closed only Done; can_close when every ticket is Done.
 // An older server sends none of the three (then landed counts as closed, and there is no Cerrar).
@@ -827,13 +991,17 @@ export type DecisionPlan = {
   questions?: PlanQuestion[];
   checklist?: string[];
   later_at?: string | null;
+  // PLA-I88-18: an order's plan (not a leg's): the shape the PO chose, the initiative it joins, and the open
+  // initiatives the owner can pick instead before Empezar. Absent on a leg's plan.
+  shape?: { now: "ticket" | "extend" | "initiative" | null; parent: { key: string; title: string } | null; open: { key: string; title: string }[]; initiative: string | null };
 };
 export type DecisionEvidence = { verdict: string; kind: string; cite: string; pass: number | null; fail: number | null; at: string };
 export type DecisionLink = { kind: "doc" | "pr" | "ticket" | "idea"; ref: string; title: string };
 export type DecisionChecks = { open: number; ci: "pending" | "success" | "failure" | "none" | null };
-export type ReelItem = { key: string; title: string; label: string; kind: "nueva" | "cambio"; image_url: string };
-export type DecisionRelease = { from: string; into: string; env: string; ahead: number | null; tickets: { key: string; title: string }[]; open_checks: number; before: number; reel?: ReelItem[]; migrations?: string[]; migrate?: "auto" | "manual" | null; prod_migrations?: "deploy" | "owner" | "none" | null; prod_fix?: { env: string; name: string; missing: "provider" | null }; alerts?: { critical: number; high: number; url: string }; by_branch?: boolean };
-export type DecisionAction = "elegir" | "responder" | "hecho" | "aplazar" | "aceptar" | "fusionar" | "cambios" | "empezar" | "cambiar" | "cancelar" | "despues" | "aplicar" | "verificar" | "aprobar" | "once" | "rechazar" | "descartar";
+// PLA-I109-2: the builder's newest clean desktop photo of a ticket's change, with the part that changed.
+export type ReelItem = { key: string; title: string; label: string; image_url: string; part?: { x: number; y: number; w: number; h: number } | null; width?: number | null; height?: number | null };
+export type DecisionRelease = { from: string; into: string; env: string; ahead: number | null; tickets: { key: string; title: string }[]; open_checks: number; before: number; reel?: ReelItem[]; steps?: { key: string; frase: string | null; where: string[]; se_ve: boolean | null; tests: { pass: number; total: number } | null }[]; migrations?: string[]; migrate?: "auto" | "manual" | null; prod_migrations?: "deploy" | "owner" | "none" | null; prod_fix?: { env: string; name: string; missing: "provider" | null }; alerts?: { critical: number; high: number; url: string }; by_branch?: boolean; deploy_host?: { provider: string; project: string | null; url: string | null } | null; deploy_host_unread?: { provider: string; project: string | null; url: string | null } | null; extra?: { title: string; reviewed: boolean }[] };
+export type DecisionAction = "elegir" | "responder" | "hecho" | "aplazar" | "aceptar" | "fusionar" | "cambios" | "empezar" | "cambiar" | "cancelar" | "despues" | "aplicar" | "verificar" | "aprobar" | "once" | "rechazar" | "descartar" | "forma";
 // PLA-I46-9/10: GET /api/projects/:slug/qa/:key (src/runner/qa.ts qaEvidence).
 export type QaState = "off" | "none" | "waiting" | "checking" | "reviewing" | "pass" | "fail" | "returned" | "error";
 export type QaAxisRead = { verdict: "pass" | "fail"; notes: string };
@@ -853,16 +1021,15 @@ export type QaRead = {
 export type MuestraVista = { key: string; label: string; path: string; estado?: string; session?: boolean };
 export type Muestra = { frase: string; vistas: MuestraVista[]; pasos: string[] };
 // PLA-158 (F-27): waiting says what a pass in «tomando» waits on, in the owner's words (null while it works).
-export type ProbadorState = { state: "tomando" | "lista" | "fallo"; attempts: number; error: string | null; commit: string | null; at: string; waiting?: string | null };
-export type ParShot = { id: string; image_url: string; width: number; height: number | null; taken_at: string } | null;
-export type ParSide = { still: ParShot; error: string | null; missing: boolean };
-export type DiffBox = { x: number; y: number; w: number; h: number; ratio: number };
-export type ParWidth = { antes: ParSide; despues: ParSide; diff: DiffBox | null };
-export type ParVista = { key: string; label: string; path: string; estado: string | null; kind: "nueva" | "cambio" | "igual" | "sin_antes" | "error"; desktop: ParWidth; phone: ParWidth };
+// PLA-308: detail (the copy's last lines when it failed) and machine (the failure was the machine's, not the change's).
+export type ProbadorState = { state: "tomando" | "lista" | "fallo"; attempts: number; error: string | null; commit: string | null; at: string; waiting?: string | null; detail?: string | null; machine?: boolean; script?: boolean; /** PLA-I108-3: its before and after come once, with its initiative. */ initiative?: boolean };
 export type EntregaRead = { phase: "starting" | "capturing" | "live" | "failed" | "off" | "running" | "unavailable"; port: number | null; url: string | null; error: string | null; key: string | null; branch: string | null; commit: string | null };
 export type VivoRead = { url: string | null; local_url: string | null; tailnet: boolean; signed_in: boolean; user: string | null; error: string | null; hint: string | null };
 export type ProbadorQA = { id: string; text: string; at: string; answer: { text: string; at: string; by: string } | null };
-export type ProbadorRead = { key: string; muestra: Muestra | null; state: ProbadorState | null; vistas: ParVista[]; entrega: EntregaRead | null; preguntas?: ProbadorQA[] };
+// PLA-I105-4: a photo the builder took of its own copy while building; current: clean and of the step's last commit.
+export type MiraFoto = { id: string; key: string; label: string; path: string; viewport: string; image_url: string; width: number | null; height: number | null; part: { x: number; y: number; w: number; h: number } | null; commit: string | null; dirty: boolean; taken_at: string; current: boolean };
+// toca_pantalla: whether the step's own commits touch the screen; null (or absent): nobody can tell.
+export type ProbadorRead = { key: string; muestra: Muestra | null; state: ProbadorState | null; entrega: EntregaRead | null; preguntas?: ProbadorQA[]; toca_pantalla?: boolean | null; mira?: MiraFoto[] };
 export type DecisionState = { action: string; at: string; result: Record<string, unknown> };
 export type Decision = {
   id: string;
@@ -881,8 +1048,16 @@ export type Decision = {
   checks?: DecisionChecks | null;
   release?: DecisionRelease | null;
   cambio?: "se_ve" | "se_comporta" | "no_se_ve" | null;
-  // PLA-I82-13: a module review carries every step's photos.
-  reel?: ReelItem[];
+  // PLA-I99-4: and its initiative's close: the whole photo set and QA's findings (src/api/module-review.ts).
+  cierre?: CierreCard;
+  // PLA-I108-6: a module review is the owner's one card for the initiative: what was assumed for him and how many
+  // steps the product owner approved (lib/al-final.ts).
+  final?: FinalCard;
+  fotos?: import("./fotos-cambio").FotosDelCambio; // PLA-I109-3: the initiative's photos of the change
+  // PLA-303: under the project's accept-by-itself rules. entra: it goes into the test copy by itself (no actions; motivo:
+  // what it still waits on, or null); otherwise it waits for the owner and motivo says why.
+  // PLA-359: a hold of payments, deleting data, sign-in or releases: the owner's question (lib/parada.ts).
+  sola?: { entra: boolean; motivo: string | null; pregunta?: { pregunta: string; si_falla: string | null; detalle: string; propia: boolean } };
   // PLA-I36-7/8/10.
   combinable?: number[][];
   recommended_reason?: string | null;
@@ -891,6 +1066,11 @@ export type Decision = {
   files?: number | null;
   preview_url?: string | null;
   hold?: string | null;
+  // PLA-328: why pictures are missing; a note, never a hold on Aceptar.
+  photos_note?: string | null;
+  photos_pending?: boolean;
+  // PLA-I99-11: a step of an initiative built on one branch: that initiative's title (Aceptar merges nothing).
+  lands_with?: string | null;
   // PLA-I39-1: who asked (null: nobody on a team, e.g. a release).
   asker?: DecisionAsker | null;
   // A step that asks for lines in a file: Plania can commit them to the PR (aplicar).
@@ -899,8 +1079,9 @@ export type Decision = {
   verify?: { state: "queued" | "running"; since: string; role: string | null } | null;
 };
 export type DecisionAsker = { agent: string; role: string };
-export type Marca = { vista: string; side: "antes" | "despues"; width: "desktop" | "phone"; x: number; y: number; note: string };
-export type DecisionInput = { action: DecisionAction; option?: number | number[]; text?: string; path?: string; lines?: string; answers?: number[]; checklist?: string[]; marcas?: Marca[] };
+// PLA-I109-3: a pin on a photo of the change (there is no before any more).
+export type Marca = { vista: string; width: "desktop" | "phone"; x: number; y: number; note: string };
+export type DecisionInput = { action: DecisionAction; option?: number | number[]; text?: string; path?: string; lines?: string; answers?: number[]; checklist?: string[]; marcas?: Marca[]; shape?: "ticket" | "extend" | "initiative"; parent?: string };
 export type DecisionResult = { ok: boolean; state: DecisionState; decision: Decision | null; created?: { kind: string; key: string } | null; wake?: string };
 export type OrgPlumbing = { spend: number; running: number; paused: boolean };
 export type OrgCompany = {
@@ -923,7 +1104,6 @@ export type OrgTemplate = { slug: string; title: string };
 export type HireRole = OrgTemplate & { state: "free" | "taken" | "no_doc" };
 // AUDIT-3: source kit is a skill folder in the Plania repo (no doc); doc is a `Pack: <name>` doc.
 export type PackRef = { slug: string; name: string; when: string; doc_id: string | null; source?: "kit" | "doc"; sha?: string };
-export type OrgProjectDetail = ProjectSheetData & { team: OrgMember[]; thread_id: string; templates: OrgTemplate[]; hire?: HireRole[] };
 
 // PLA-I47-1: La ficha's tabs (GET /api/company/projects/:slug/ficha). Rows only; a doc's body is read on open.
 export type FichaIdea = {
@@ -945,6 +1125,8 @@ export type FichaIdea = {
   question?: { id: string; text: string } | null;
   // PLA-62: when he last said «Constrúyelo».
   ordered_at?: string | null;
+  // PLA-356: its newest run, when it failed (older servers: absent).
+  fallo?: { summary: string; at: string | null } | null;
 };
 export type FichaLienzo = { key: string; title: string; count: number; thumbs: string[]; unseen: number };
 export type FichaPr = { number: number; title: string; url: string; state: string; ci_state: string | null; task_key: string | null; merged_at: string | null; head_branch: string | null };
@@ -964,8 +1146,6 @@ export type OrgFicha = {
 export type HechoDay = { day: string; n: number; steps: { key: string; title: string; parent: string | null }[]; more: number; initiatives: { key: string; title: string }[]; prs: number };
 export type Hecho = { from: string; to: string; tz: string; total: number; days: HechoDay[]; initiatives: { key: string; title: string; done_at: string; steps: number; idea: string | null; origin: string | null }[]; before: string | null };
 export type Pulso = { days: { day: string; n: number }[]; total: number; tz: string };
-export type PanelUsual = { role: string; seconds: number | null; runs: number };
-export type PanelRead = { usual: PanelUsual[] };
 export type ProjectDocBody = { id: string; title: string; version: number; markdown: string; task_key: string | null };
 
 export type ThreadAction = "aceptar" | "cambios" | "responder" | "fusionar";
@@ -981,6 +1161,8 @@ export type ThreadMessage = {
   actions: ThreadAction[];
   action_state: ThreadActionState | null;
   question_id: string | null;
+  // PLA-I99-11: a step of an initiative built on one branch: that initiative's title (its Aceptar merges nothing).
+  lands_with?: string;
 };
 export type Thread = { id: string; kind: "company" | "project"; project: string | null; messages: ThreadMessage[] };
 export type ThreadPostResult = { message: ThreadMessage; created: { kind: string; key: string } | null; wake: string };
@@ -992,11 +1174,15 @@ export type MachinePlumbing = {
   settings: Company["settings"];
   week: Company["week"];
   plan: CompanyPlan;
-  // PLA-I46-5: week is the whole company's, input + output in used, cache reads and writes apart.
+  // PLA-I46-5: week is the whole company's, every kind of token in used (PLA-I96-1), cache reads and writes also apart.
   usage: { asistente: Usage; projects: CompanyProjectRow[]; week?: Usage };
   runs: { live: CompanyRun[]; queued: CompanyRun[] };
   log: RunBrief[];
   viewer?: { can_edit_limits: boolean };
+  // PLA-I92-6: slow writes lately, and whether admission holds new runs for swap or memory pressure.
+  load?: MachineLoadView;
+  // Plania Light (src/light/status.ts): null or absent when it was never set up.
+  light?: LightStatusView | null;
 };
 export type MachineWithPlumbing = Machine & { plumbing?: MachinePlumbing };
 
@@ -1018,7 +1204,6 @@ export type PedidoImage = {
   created_at: string;
 };
 export const PEDIDO_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
-export const PEDIDO_IMAGE_MAX = 6;
 const pedidoImagesPath = (slug: string, key: string) => `/company/projects/${encodeURIComponent(slug)}/tasks/${encodeURIComponent(key)}/images`;
 
 export const listPedidoImages = (slug: string, key: string) =>
@@ -1056,30 +1241,33 @@ export async function uploadPedidoImages(slug: string, key: string, files: Blob[
 export const deletePedidoImage = (slug: string, key: string, id: string) =>
   request<{ deleted: true }>("DELETE", `${pedidoImagesPath(slug, key)}/${encodeURIComponent(id)}`);
 
-// ---- PLA-I3-17: the owner's new screen (src/api/screen.ts). Screen cookie only.
-export type ScreenQuestionCard = Extract<import("./pantalla").CardFacts, { kind: "pregunta" }>;
+// PLA-I86-11: the owner's new screen (src/api/screen.ts): the switch, Te toca's read, «Parar todo», Borrar's check, and
+// the existing route its cards act through (a sketch round's keep).
 export type ScreenRead = {
-  screen: import("./pantalla").Screen;
+  screen: "compania" | "nueva"; // the stored server setting; the screen no longer switches on it (PLA-373)
   now: string;
   stopped: import("./pantalla").StoppedFacts;
   plan: import("./pantalla").PlanFacts;
   watch: import("./pantalla").WatchFacts;
+  projects: { slug: string; title: string }[];
   cards: import("./pantalla").CardFacts[];
   elsewhere: number;
 };
-export type StopAllResult = import("./pantalla").StopResult & { lines: string[]; engine: "asked" | "absent" | "unreachable" };
+export type ScreenQuestionCard = Extract<import("./pantalla").CardFacts, { kind: "pregunta" }>;
+export type StopAllResult = { paused: true; already: boolean; stopped: import("./pantalla").StoppedItem[]; lines: string[] };
 export const screenApi = {
-  setting: () => request<{ screen: import("./pantalla").Screen }>("GET", "/screen/setting"),
-  setSetting: (screen: import("./pantalla").Screen) => request<{ screen: import("./pantalla").Screen }>("PUT", "/screen/setting", { screen }),
   read: () => request<ScreenRead>("GET", "/screen"),
-  // PLA-I3-18: the map of the product, derived from scenario results on the server (src/screen/producto.ts).
-  producto: () => request<import("./producto").MapRead>("GET", "/screen/producto"),
   stopAll: () => request<StopAllResult>("POST", "/screen/stop", {}),
   confirmDelete: (id: string, input: { name: string; code: string }) => request<DecisionResult>("POST", `/screen/delete/${encodeURIComponent(id)}`, input),
-  // El mundo's own routes (src/api/world.ts): approve one behaviour, retire one, or add the owner's words approved.
-  decideBehaviour: (slug: string, key: string, id: string, state: "approved" | "retired") =>
-    request<unknown>("POST", `/projects/${encodeURIComponent(slug)}/world/${encodeURIComponent(key)}/behaviours/${encodeURIComponent(id)}`, { state }),
-  addBehaviour: (slug: string, key: string, text: string) => request<unknown>("POST", `/projects/${encodeURIComponent(slug)}/world/${encodeURIComponent(key)}/behaviours`, { text }),
-  // Tres borradores' own route (src/api/sketches.ts): keep one sketch.
   keepSketch: (slug: string, round: string, sketch: string) => request<unknown>("POST", `/projects/${encodeURIComponent(slug)}/sketches/${encodeURIComponent(round)}/keep`, { sketch, pins: [] }),
 };
+
+// PLA-I96-3: what a step or an initiative spent (src/api/gasto.ts). Tokens are every kind (input, output, cache read,
+// cache write); cost_usd is the list price the CLI reported, notional on a subscription (null: not recorded).
+export type Spent = { input: number; output: number; cacheRead: number; cacheCreate: number; total: number };
+export type RunSpend = Spent & { id: string; task_key: string; agent: string; agent_name: string | null; role: string; model: string | null; status: string; started_at: string | null; minutes: number | null; cost_usd: number | null };
+export type SpendSum = Spent & { runs: number; minutes: number; cost_usd: number | null; cost_partial: boolean };
+export type StepSpend = SpendSum & { key: string; title: string };
+export type Gasto = { key: string; kind: "ticket" | "initiative"; title: string; sum: SpendSum; runs: RunSpend[]; steps?: StepSpend[]; before?: SpendSum };
+// A seat's week (src/api/company-org.ts): runs, minutes and list price are optional for older servers.
+export type SeatWeek = { tokens: number; share: number; runs?: number; minutes?: number; cost_usd?: number | null; cost_partial?: boolean };

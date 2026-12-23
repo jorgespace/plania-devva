@@ -384,6 +384,16 @@ const en: BriefLabels = {
         return `Planning in ${l.project}`;
       case "planned":
         return `Planned as ${l.key}, ${l.tickets === 1 ? "1 ticket" : `${l.tickets} tickets`}, Backlog`;
+      case "ticket":
+        return `Planned as one ticket, ${l.key}, Backlog`;
+      case "extended":
+        return `Added to ${l.key}: ${l.tickets === 1 ? "1 new ticket" : `${l.tickets} new tickets`}, Backlog`;
+      case "researchFirst":
+        return `Research first, as ${l.key}`;
+      case "sketchFirst":
+        return `A sketch first, as ${l.key}`;
+      case "notNow":
+        return l.why ? `Not now: ${l.why}` : "Not now";
       case "duplicate":
         return `Duplicate of ${l.key}`;
       case "proposed":
@@ -693,6 +703,16 @@ const es: BriefLabels = {
         return `Planeando en ${l.project}`;
       case "planned":
         return `Planeada como ${l.key}, ${l.tickets === 1 ? "1 ticket" : `${l.tickets} tickets`}, Backlog`;
+      case "ticket":
+        return `Planeada como un ticket, ${l.key}, Backlog`;
+      case "extended":
+        return `Sumada a ${l.key}: ${l.tickets === 1 ? "1 ticket nuevo" : `${l.tickets} tickets nuevos`}, Backlog`;
+      case "researchFirst":
+        return `Primero investigación, como ${l.key}`;
+      case "sketchFirst":
+        return `Primero un boceto, como ${l.key}`;
+      case "notNow":
+        return l.why ? `Ahora no: ${l.why}` : "Ahora no";
       case "duplicate":
         return `Duplicada de ${l.key}`;
       case "proposed":

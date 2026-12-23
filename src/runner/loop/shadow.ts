@@ -1,19 +1,21 @@
-// PLA-I3-4: the loop in shadow. With PLANIA_LOOP=shadow, admission and the loop's timer (act.ts loopPass) call
-// shadowPass: it reads the plan (loadLoopState), works out the runs that should exist (desired), compares them with the
-// runs there are (diff) and records each new difference as a loop.diff event. It starts nothing, queues nothing and
-// changes no run. PLA-I3-5: with the wake table gone nothing else queues the plan's wakes either, so shadow is for
-// diagnosis only (what the loop would queue); on, the default, queues them (act.ts). Off: it returns at once.
+// PLA-I83-5 (fork PLA-I3-4): the loop in shadow. With PLANIA_LOOP=shadow, admission and the loop's timer (act.ts
+// loopPass) call shadowPass: it reads the plan (loadLoopState), works out the runs that should exist (desired), compares
+// them with the runs there are (diff) and records each new difference as a loop.diff event. It starts nothing, queues
+// nothing and changes no run. PLA-I85-1: with the wake table gone nothing else queues the plan's wakes either, so shadow
+// is for diagnosis only (what the loop would queue); on, the default, queues them (act.ts). Off: it returns at once.
 //
 // Where loop.diff goes: the events log (the events table), beside the wake.queued rows it is compared with, not a
-// domain event. Domain events (src/store/domain-events.ts) are the facts the loop reads; a record of what the loop
-// itself thought would feed it its own output, and it is an observation for the owner's sessions to read with
-// list_events, not a fact about the plan. Like wake.queued it is inserted directly, so no wake rule ever reads it.
+// domain event (src/store/domain-events.ts): it is what the loop itself thought, an observation for the owner's sessions
+// to read with list_events, not a fact about the plan. It is inserted in a write of its own (writeVia), not through
+// writeTx (whose emit would fence and nudge the loop), so it never nudges a pass; the screen's feeds leave it out
+// (src/mcp/summary.ts).
 import type { Db } from "../../db/client.js";
+import { LOOP_DIFF_EVENT } from "../../state/activity.js";
 import { COMPANY, writeVia } from "../limits.js";
 import { desired, diff, diffKey, loopMode, type LoopDiff, type LoopMode, type LoopState } from "./model.js";
 import { loadLoopState } from "./state.js";
 
-export const LOOP_DIFF_EVENT = "loop.diff";
+export { LOOP_DIFF_EVENT };
 // At most this many loop.diff rows in one pass; the rest wait for the next one (they are still differences then).
 const MAX_PER_PASS = 50;
 
@@ -55,14 +57,15 @@ export async function shadowPass(db: Db, now: Date, opts: { env?: NodeJS.Process
   const fresh = differences.filter((d) => !recorded.has(diffKey(d))).slice(0, MAX_PER_PASS);
   if (!fresh.length) return { mode, differences, recorded: [] };
   const projectIds = new Set(state.projects.map((p) => p.id));
-  // A write that belongs to no project: writeVia with COMPANY (PLA-I3-5, the review of PLA-I3-4).
-  await writeVia(db, async (uow) => {
-    for (const d of fresh) {
-      const row = payloadOf(d, state, mode, opts.source ?? "admission");
-      if (!projectIds.has(row.projectId)) continue;
-      await uow.insert("events", { projectId: row.projectId, taskId: null, taskKey: row.taskKey, type: LOOP_DIFF_EVENT, actor: { agent: "plania", session_id: "loop" }, payload: row.payload });
-    }
-  }, COMPANY);
+  const rows = fresh
+    .map((d) => payloadOf(d, state, mode, opts.source ?? "admission"))
+    .filter((row) => projectIds.has(row.projectId))
+    .map((row) => ({ projectId: row.projectId, taskId: null, taskKey: row.taskKey, type: LOOP_DIFF_EVENT, actor: { agent: "plania", session_id: "loop" }, payload: row.payload }));
+  // One write for all of them; it belongs to no single project.
+  if (rows.length)
+    await writeVia(db, async (uow) => {
+      for (const row of rows) await uow.insert("events", row);
+    }, COMPANY);
   for (const d of fresh) recorded.add(diffKey(d));
   return { mode, differences, recorded: fresh };
 }

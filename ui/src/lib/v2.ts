@@ -102,6 +102,8 @@ export function stateText(s: DecisionState, language: Language = getLanguage()):
     case "aplazar":
       return w.postponed;
     case "aceptar":
+      // PLA-I99-11: a step of an initiative built on one branch merges nothing: it lands with its initiative.
+      if (!r.merged && str(r.lands_with)) return w.approvedLandsWith(str(r.lands_with));
       return r.already ? w.alreadyApproved : r.merged ? w.approvedCopy : w.approvedClosed;
     case "fusionar":
       return w.approvedCopy;
@@ -291,11 +293,6 @@ export function todayMessages(messages: ThreadMessage[], now: number, timeZone?:
   const today = dayKey(new Date(now).toISOString(), timeZone);
   return messages.filter((m) => dayKey(m.at, timeZone) === today);
 }
-// Asistente's latest message (the answer or the 07:00 brief), not the owner's.
-export function latestFromAsistente(messages: ThreadMessage[]): ThreadMessage | null {
-  const mine = (m: ThreadMessage) => m.author.agent === "owner" || m.author.role === "ceo" || m.author.role === "owner";
-  return [...messages].sort((a, b) => b.at.localeCompare(a.at)).find((m) => !mine(m)) ?? null;
-}
 export const foldLine = (n: number, language: Language = getLanguage()) => W(language).foldLine(n);
 export const SUGGESTIONS = (projects: OrgProject[], language: Language = getLanguage()) => {
   const w = W(language);
@@ -319,6 +316,7 @@ export const stageReached = (stage: OrderStage | undefined) => (stage ? STAGES.f
 // NEWPROJ-5: starting, the ask answered before the PO's run started (src/api/company-actions.ts askPo).
 export function askText(r: AskResult, language: Language = getLanguage()): string {
   const w = W(language);
+  if (r.hold === "no_goal") return w.sentWhy(w.woke.no_goal!);
   if (r.woke) return r.woke.woke ? w.sentOnIt : w.sentWhy(w.woke[r.woke.reason] ?? r.woke.summary ?? r.woke.reason);
   return r.wake === "queued" ? w.sentTurn : r.wake === "busy" ? w.sentBusy : w.sentLater;
 }
@@ -349,6 +347,14 @@ export function evidenceText(d: Pick<Decision, "evidence" | "files">, language: 
   if (parts.length === 0) return null;
   const red = e && (e.verdict === "fail" || (e.fail ?? 0) > 0);
   return { text: e ? w.tests(parts.join(" · ")) : parts.join(" · "), tone: red ? "stop" : e?.verdict === "pass" ? "ok" : "idle" };
+}
+
+/** PLA-274 (guided test, 2026-12-05): the preview part of a delivery's evidence line. A preview address is a link; with
+ *  none, «Sin vista previa» is said only when the card shows no photos either: it sat right above the card's own
+ *  ANTES / DESPUÉS photos and read as if the owner had nothing to look at. Null: say nothing. */
+export function previewPart(d: Pick<Decision, "preview_url">, photos: boolean): { href: string } | "none" | null {
+  if (d.preview_url) return { href: d.preview_url };
+  return photos ? null : "none";
 }
 
 // Plain words for a link on the main lines: no keys, no "PR de …".

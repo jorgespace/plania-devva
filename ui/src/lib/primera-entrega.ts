@@ -14,11 +14,16 @@ export type GuiaRead = {
   maquina: "lista" | "falta" | "sin_revisar";
   company_paused: boolean;
   project_paused: boolean;
+  /** The project has had a run: started once, so the step stays done when it is paused later. */
+  iniciado: boolean;
   pedido: boolean;
   plan: "nada" | "espera" | "aprobado";
   entrega: "nada" | "espera" | "aceptada";
   fallo: { summary: string; ticket: string | null; at: string | null; por: string; arregla: string } | null;
   est_pct_per_run: number;
+  /** PLA-I88-3: the project has no active goal, so its PO will not start: step 3 asks for one before the task.
+   *  Optional so older servers and fixtures read as «has a goal». */
+  sin_meta?: boolean;
 };
 
 // accion: the step's button acts in place instead of following href (F6: Reanudar resumes the company and the project).
@@ -86,25 +91,44 @@ export const PRIMERA_ENTREGA_WORDS = defineWords({
     },
     // The short card on Inicio and the wizard it opens (steps 1 to 4; 5 and 6 wait for the team).
     tarjeta: {
-      progreso: (hechos: number, total: number) => `${hechos} de ${total} listos`,
       paso: (n: number, total: number) => `Paso ${n} de ${total}`,
       empezar: "Empezar",
       continuar: "Continuar",
       esperando: "Ahora le toca al equipo: te avisamos aquí cuando haya algo que ver.",
       maquina: "Falta revisar los requisitos del entorno.",
       verMaquina: "Revisarlos",
+      // With a project on Inicio the guide is one line until the first task goes out.
+      lineaPausado: (title: string) => `${title} está en pausa. Inícialo y envíale su primera tarea.`,
+      lineaSinTarea: (title: string) => `${title} ya puede trabajar. Envíale su primera tarea.`,
     },
     asistente: {
       titulo: "Prepara tu primera entrega",
       intro: "Tres pasos y el equipo se pone a trabajar. Puedes cerrar y seguir después: cada paso queda hecho.",
       etiquetas: { maquina: "Requisitos", proyecto: "Proyecto", iniciar: "Iniciar" } as Record<PasoAsistente, string>,
+      // Read out after a step passed with something still missing (the requirements).
+      etiquetaFalta: "falta algo",
       atras: "Atrás",
       continuar: "Continuar",
-      cerrar: "Cerrar",
       // Step 1: the requirements' body is always the same sentence; the list shows under it once checked.
       maquinaCuerpo: "Valida los requisitos necesarios para iniciar el proyecto. Esta revisión no impide continuar con los siguientes pasos.",
       revisar: "Revisar",
       reintentar: "Reintentar",
+      // Step 1 leads with the check (the foot's main button); it is optional, so it can be skipped.
+      omitir: "Omitir",
+      revisando: "Revisando…",
+      // What is ready, folded into one line under what is missing.
+      // Step 1's board: the same rows before, during and after the check; the count says where it stands, one line
+      // what comes next.
+      tablero: "Esta máquina",
+      porRevisar: (n: number) => `${n} por revisar`,
+      revisandoCuenta: "Revisando…",
+      listas: (n: number, total: number) => `${n} de ${total} listas`,
+      // The count with its number apart, set in the display face (DESIGN.md, the Numbers Are Names Rule).
+      listasResto: (total: number) => `de ${total} listas`,
+      opcionalMarca: "opcional",
+      maquinaLista: "Lista para trabajar. Siguiente: agrega tu primer proyecto.",
+      maquinaFalta: "Esta revisión no impide seguir: arregla lo que falta cuando puedas y pulsa «Reintentar».",
+      irAProyecto: "Ir a Proyecto",
       // One line per state of the check: running (first time, or again over the last list) and failed.
       revisandoPrimera: "Revisando los requisitos… la prueba de Claude tarda unos segundos.",
       revisandoOtraVez: "Revisando otra vez… la lista aparece al terminar.",
@@ -114,32 +138,64 @@ export const PRIMERA_ENTREGA_WORDS = defineWords({
       // Step 2 once the project exists: what it is, and what is left to set up (none of it stops a start, or some does).
       agregadoCuerpo: (title: string, pausado: boolean) =>
         pausado ? `El proyecto ${title} ya existe y está agregado, pero permanece en pausa junto con su equipo.` : `El proyecto ${title} ya existe y está agregado, con su equipo.`,
-      pendientes: (n: number) => (n === 1 ? "Hay 1 elemento pendiente de configuración." : `Hay ${n} elementos pendientes de configuración.`),
-      pendientesNinguno: "Ninguno impide iniciar el proyecto; pueden completarse posteriormente desde",
-      pendientesAlguno: "Los marcados impiden que el equipo trabaje; complétalos desde",
-      // The places themselves (Ajustes, Despliegue) are links worded in lib/listo.ts; o joins two of them.
-      o: "o",
-      pendientesNingunoSolo: "Ninguno impide iniciar el proyecto.",
-      pendientesAlgunoSolo: "Los marcados impiden que el equipo trabaje.",
+      // Step 2 once added: only what stops the team shows here; the optional settings live in the project's Ajustes
+      // (lib/ajustes-opcionales.ts), named in one line.
+      pendientes: (n: number) => (n === 1 ? "1 ajuste detiene al equipo." : `${n} ajustes detienen al equipo.`),
+      pendientesResumen: "Hazlos antes de iniciar: sin ellos el equipo no puede trabajar.",
+      opcionalesLuego: (n: number) => (n === 1 ? "Queda 1 ajuste opcional: lo encuentras en Ajustes del proyecto cuando quieras." : `Quedan ${n} ajustes opcionales: los encuentras en Ajustes del proyecto cuando quieras.`),
+      irA: (lugar: string) => `Ir a ${lugar}`,
       impide: "impide trabajar",
+      // Step 2's form in three parts, each ticking as it is filled, the next one lit: where the code is, where to find
+      // it (none with no code), its name. The four options say in a few words what each means.
+      partes: { donde: "Dónde está su código", ubicacionTitulo: "Dónde encontrarlo", ubicacion: { carpeta: "La carpeta", github: "El repositorio", ssh: "La dirección SSH" } as Record<string, string>, nombre: "Nombre y meta" },
+      ubicacionAntes: "Primero elige dónde está.",
+      nombreAntes: "Lo nombras al final; se llena solo con la carpeta o el repositorio.",
+      opcionCorta: { carpeta: "En esta máquina", github: "Un repo de GitHub", ssh: "Otro servidor git", ninguno: "Empieza de cero" } as Record<string, string>,
+      // Once added: the project arrives as a card, with its team asleep, and the next move named.
+      agregadoTitulo: "Tu proyecto ya está en Plania",
+      agregadoSigue: "Empieza en pausa, con su equipo. En el siguiente paso lo inicias y le das su primera tarea.",
+      agregadoMarca: "Agregado",
+      irAIniciar: "Ir a Iniciar",
       // Step 3, first part: the project's state, and the button that starts it (and the company).
       iniciarTitulo: "Estado del proyecto",
       iniciarCuerpo: (title: string) => `El proyecto ${title} y su compañía ya están configurados y listos para iniciar su ejecución.`,
       iniciar: "Iniciar proyecto",
       iniciando: "Iniciando",
-      iniciado: "Proyecto iniciado",
       enPausa: "En pausa",
       activo: "Activo",
       // Step 3, second part: the first task.
       tareaTitulo: "Define una primera tarea",
       tareaCuerpo: "Establece una tarea sencilla y corta que permita completar una primera ejecución. El ejemplo puede modificarse.",
       tareaAntes: "Inicia el proyecto para enviarle su primera tarea.",
-      yaPediste: "Ya le pediste algo al equipo. El responsable del proyecto te propondrá un plan.",
-      pedirYTerminar: "Pedir y terminar",
-      pidiendo: "Pidiendo…",
+      metaTitulo: "La meta del proyecto",
+      metaCuerpo: "El PO no empieza sin una meta. Una frase: adónde va este proyecto.",
+      metaFallo: "No se pudo guardar la meta. Inténtalo otra vez.",
+      pedirYTerminar: "Enviar tarea",
+      pidiendo: "Enviando…",
       pedidoFallo: "No se pudo enviar el pedido. Intenta de nuevo.",
-      terminado: "Listo: el equipo tiene tu pedido. Te avisamos en Inicio cuando haya un plan para aprobar.",
       terminar: "Terminar",
+      // Step 3's team: the project's seats as windows, dark while it is paused, lit once it runs (each seat's real state).
+      equipo: "Tu equipo",
+      equipoDuerme: "Duerme hasta que inicies el proyecto.",
+      equipoDespierto: "Despierto, esperando su primera tarea.",
+      equipoVivo: "Cada ventana muestra lo que hace ese puesto ahora.",
+      seatEstado: { paused: "en pausa", idle: "listo", running: "trabajando", waiting_owner: "te espera" } as Record<string, string>,
+      // What comes after the task, so the owner knows the guide ends but the work does not; «Tú» marks their turns.
+      sigue: {
+        titulo: "Lo que sigue",
+        tu: "Tú",
+        pasos: [
+          { titulo: "Envías la tarea", texto: "Aquí mismo.", tuyo: true },
+          { titulo: "El PO propone un plan", texto: "Te llega a la Bandeja.", tuyo: false },
+          { titulo: "Lo apruebas", texto: "Con «Sí, empiecen», el equipo lo construye.", tuyo: true },
+          { titulo: "Aceptas la entrega", texto: "Revisas lo que hizo y pulsas Aceptar.", tuyo: true },
+        ],
+      },
+      // Once the task is sent the step stays open on this: what the team is doing now, read from the seat itself.
+      enviada: "Tu tarea va en camino",
+      poTrabaja: "El PO ya la está leyendo para armar el plan.",
+      poEspera: "El PO la toma en cuanto empiece su próxima corrida.",
+      cierre: "Puedes cerrar: te avisamos en Inicio cuando el plan esté listo para ti.",
     },
   },
   en: {
@@ -196,24 +252,36 @@ export const PRIMERA_ENTREGA_WORDS = defineWords({
       boton: "See the delivery",
     },
     tarjeta: {
-      progreso: (hechos: number, total: number) => `${hechos} of ${total} done`,
       paso: (n: number, total: number) => `Step ${n} of ${total}`,
       empezar: "Start",
       continuar: "Continue",
       esperando: "Now it's the team's turn: you'll see it here when there is something to look at.",
       maquina: "The environment requirements are still to be checked.",
       verMaquina: "Check them",
+      lineaPausado: (title: string) => `${title} is paused. Start it and send its first task.`,
+      lineaSinTarea: (title: string) => `${title} is ready to work. Send its first task.`,
     },
     asistente: {
       titulo: "Get your first delivery going",
       intro: "Three steps and the team gets to work. You can close and come back: each step stays done.",
       etiquetas: { maquina: "Requirements", proyecto: "Project", iniciar: "Start" },
+      etiquetaFalta: "something missing",
       atras: "Back",
       continuar: "Continue",
-      cerrar: "Close",
       maquinaCuerpo: "Checks what is needed to start the project. This check does not stop you from going on to the next steps.",
       revisar: "Check",
       reintentar: "Try again",
+      omitir: "Skip",
+      revisando: "Checking…",
+      tablero: "This machine",
+      porRevisar: (n: number) => `${n} to check`,
+      revisandoCuenta: "Checking…",
+      listas: (n: number, total: number) => `${n} of ${total} ready`,
+      listasResto: (total: number) => `of ${total} ready`,
+      opcionalMarca: "optional",
+      maquinaLista: "Ready to work. Next: add your first project.",
+      maquinaFalta: "This check does not stop you: fix what is missing when you can and press «Try again».",
+      irAProyecto: "Go to Project",
       revisandoPrimera: "Checking the requirements… the Claude test takes a few seconds.",
       revisandoOtraVez: "Checking again… the list shows when it's done.",
       revisarFallo: "The check could not finish. Press «Try again» to run it again.",
@@ -221,29 +289,54 @@ export const PRIMERA_ENTREGA_WORDS = defineWords({
       ejemploO: "No repository at hand?",
       agregadoCuerpo: (title: string, pausado: boolean) =>
         pausado ? `The project ${title} already exists and is added, but it stays paused along with its team.` : `The project ${title} already exists and is added, with its team.`,
-      pendientes: (n: number) => (n === 1 ? "There is 1 item left to set up." : `There are ${n} items left to set up.`),
-      pendientesNinguno: "None of them stops the project from starting; they can be done later from",
-      pendientesAlguno: "The marked ones stop the team from working; finish them from",
-      o: "or",
-      pendientesNingunoSolo: "None of them stops the project from starting.",
-      pendientesAlgunoSolo: "The marked ones stop the team from working.",
+      pendientes: (n: number) => (n === 1 ? "1 setting stops the team." : `${n} settings stop the team.`),
+      pendientesResumen: "Do them before starting: without them the team cannot work.",
+      opcionalesLuego: (n: number) => (n === 1 ? "1 optional setting is left: you find it in the project's Settings whenever you like." : `${n} optional settings are left: you find them in the project's Settings whenever you like.`),
+      irA: (lugar: string) => `Go to ${lugar}`,
       impide: "stops work",
+      partes: { donde: "Where its code is", ubicacionTitulo: "Where to find it", ubicacion: { carpeta: "The folder", github: "The repository", ssh: "The SSH address" } as Record<string, string>, nombre: "Name and goal" },
+      ubicacionAntes: "First choose where it is.",
+      nombreAntes: "You name it last; it fills in by itself from the folder or the repository.",
+      opcionCorta: { carpeta: "On this machine", github: "A GitHub repo", ssh: "Another git server", ninguno: "Start from scratch" } as Record<string, string>,
+      agregadoTitulo: "Your project is in Plania",
+      agregadoSigue: "It starts paused, with its team. In the next step you start it and give it its first task.",
+      agregadoMarca: "Added",
+      irAIniciar: "Go to Start",
       iniciarTitulo: "Project status",
       iniciarCuerpo: (title: string) => `The project ${title} and its company are set up and ready to start running.`,
       iniciar: "Start the project",
       iniciando: "Starting",
-      iniciado: "Project started",
       enPausa: "Paused",
       activo: "Running",
       tareaTitulo: "Set a first task",
       tareaCuerpo: "Set a simple, short task that can finish in a first run. You can change the example.",
       tareaAntes: "Start the project to send it its first task.",
-      yaPediste: "You already asked the team for something. The project's lead will propose a plan to you.",
-      pedirYTerminar: "Ask and finish",
-      pidiendo: "Asking…",
+      metaTitulo: "The project's goal",
+      metaCuerpo: "The PO does not start without a goal. One sentence: where this project is going.",
+      metaFallo: "The goal could not be saved. Try again.",
+      pedirYTerminar: "Send task",
+      pidiendo: "Sending…",
       pedidoFallo: "The request could not be sent. Try again.",
-      terminado: "Done: the team has your request. You'll see it on Inicio when there is a plan to approve.",
       terminar: "Finish",
+      equipo: "Your team",
+      equipoDuerme: "Asleep until you start the project.",
+      equipoDespierto: "Awake, waiting for its first task.",
+      equipoVivo: "Each window shows what that seat is doing now.",
+      seatEstado: { paused: "paused", idle: "ready", running: "working", waiting_owner: "waiting on you" } as Record<string, string>,
+      sigue: {
+        titulo: "What comes next",
+        tu: "You",
+        pasos: [
+          { titulo: "You send the task", texto: "Right here.", tuyo: true },
+          { titulo: "The PO proposes a plan", texto: "It reaches your Inbox.", tuyo: false },
+          { titulo: "You approve it", texto: "With «Yes, go ahead», the team builds it.", tuyo: true },
+          { titulo: "You accept the delivery", texto: "You review what it did and press Accept.", tuyo: true },
+        ],
+      },
+      enviada: "Your task is on its way",
+      poTrabaja: "The PO is already reading it to put the plan together.",
+      poEspera: "The PO picks it up as soon as its next run starts.",
+      cierre: "You can close: we let you know on Inicio when the plan is ready for you.",
     },
   },
 });
@@ -296,8 +389,9 @@ export function pasosDe(r: GuiaRead, language: Language = getLanguage()): Paso[]
       texto: p && r.company_paused && r.project_paused ? w.reanudar.ambos(p.title) : r.company_paused ? w.reanudar.compania : w.reanudar.proyecto,
       href: p ? ceo(`?proyecto=${encodeURIComponent(p.slug)}&hoja=reanudar:${encodeURIComponent(p.slug)}`) : ceo("?nuevo"),
       boton: w.reanudar.boton,
-      ...(p && pausado ? { accion: "reanudar" as const } : {}),
-      hecho: !!p && !pausado,
+      ...(p && pausado && !r.iniciado ? { accion: "reanudar" as const } : {}),
+      // A milestone: once the project has run, pausing it (or the company) later never reopens the step.
+      hecho: !!p && (!pausado || r.iniciado),
     },
     {
       id: "pedido",
@@ -349,8 +443,9 @@ export const asistenteHecho = (a: PasoAsistente, pasos: Paso[]): boolean => PASO
  * The short card, in the wizard's three steps: how many are done, one segment each, and the step to show. Inside a
  * wizard step the card shows the guide step it is on (iniciar: start the project, then the first task). The machine
  * never holds the rest back: once a later step is done the card shows the next open one and keeps the machine as a
- * side note (maquinaPendiente). With the three done the team works: the card shows the plan or the delivery, with no
- * step number (n null) and outside the wizard.
+ * side note (maquinaPendiente). With the three done the guide has ended (terminado): the card says the team works on
+ * the request and what comes next (the plan or the delivery, when one waits), with no step number (n null), outside
+ * the wizard, until the owner closes it.
  */
 export function tarjetaDe(pasos: Paso[]): {
   hechos: number;
@@ -359,6 +454,8 @@ export function tarjetaDe(pasos: Paso[]): {
   actual: Paso | null;
   n: number | null;
   enAsistente: boolean;
+  /** The three steps are done: the card shows the guide's end, what comes next and «Cerrar la guía». */
+  terminado: boolean;
   maquinaPendiente: boolean;
 } {
   const segmentos = PASOS_ASISTENTE.map((id) => ({ id, hecho: asistenteHecho(id, pasos) }));
@@ -375,6 +472,7 @@ export function tarjetaDe(pasos: Paso[]): {
     actual,
     n: i >= 0 ? i + 1 : null,
     enAsistente: i >= 0,
+    terminado: i < 0,
     maquinaPendiente: !maquinaHecha && i !== 0,
   };
 }
@@ -389,6 +487,9 @@ export function pasoInicial(pasos: Paso[]): number {
 }
 
 /** Whether the wizard may go on from a step. The machine never holds the rest back; the others need their step done. */
+/** PLA-I88-3: «Enviar tarea» goes once there is a task and, when the project has no goal, its one sentence too. */
+export const puedeEnviar = (r: Pick<GuiaRead, "sin_meta">, pedido: string, meta: string): boolean => !!pedido.trim() && (!r.sin_meta || !!meta.trim());
+
 export function puedeSeguir(id: PasoAsistente, pasos: Paso[]): boolean {
   if (id === "maquina") return true;
   return asistenteHecho(id, pasos);

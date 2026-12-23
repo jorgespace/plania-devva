@@ -113,7 +113,9 @@ test("I3-5 #3: previous is inert on the first step and next on the last", () => 
   assert.match(z, /aria-label="Paso anterior" aria-disabled="false"/);
   assert.match(z, /aria-label="Paso siguiente" aria-disabled="true"/);
   // The rest of the panel, top to bottom.
-  const order = ["cor-lado-head", "PASO 1 DE 3", "cor-lado-strip", "cor-lado-st", "cor-lado-t", "Qué espera", "Iniciativa", "Prioridad", "Abrir el paso", "Completo: hecho cuando", "← → otro paso"];
+  // Redesign (board TodoPaso): the drawer's head says «Paso 1 de 3» over the initiative, then the strip, the state,
+  // the title, what it waits for, the facts, and the foot.
+  const order = ["td-cajon-h", "Paso 1 de 3", "td-strip", "td-paso-state", "td-paso-t", "Qué espera", "Iniciativa", "Prioridad", "Abrir el paso", "Completo: hecho cuando", "← → otro paso"];
   let at = -1;
   for (const s of order) {
     const i = a.indexOf(s, at + 1);

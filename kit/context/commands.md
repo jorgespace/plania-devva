@@ -23,7 +23,8 @@ what "it worked" looks like.
 | Build | <!-- pnpm build --> |  |  |
 
 The checks Plania runs on every delivery are the project's verify list in Plania. Keep the two in
-step: a check listed here and not there is not enforced.
+step: a check listed here and not there is not enforced. An entry the owner marked for the
+initiative's close runs once, when its last step is delivered, not on every step.
 
 ## Before the first command
 

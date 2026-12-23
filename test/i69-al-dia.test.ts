@@ -6,8 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import type { NewRow } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv } from "./helpers.js";
 
 useTestEnv();
 const STORE = mkdtempSync(path.join(tmpdir(), "plania-i69a-"));
@@ -19,15 +18,6 @@ const marca = await import("../src/brand/marca.js");
 const { logoTheme } = await import("../src/brand/theme.js");
 const { stageUpload, useUpload } = await import("../src/brand/upload.js");
 const { makeDb } = await import("../src/db/client.js");
-const { deleteProject } = await import("../src/mcp/project.js");
-// A fresh «tienda» project and no logo anywhere. The store has no cascade: deleteProject takes every row under the old one.
-const freshTienda = (store: TestStore, extra: Partial<NewRow<"projects">> = {}) =>
-  store.fix(async (uow) => {
-    const old = await uow.get("projects", { slug: "tienda" });
-    if (old) await deleteProject(uow, old.id);
-    await uow.delete("projectLogos", {});
-    return uow.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND", ...extra });
-  });
 const ui = await import("../ui/src/lib/marca.js");
 const { setLanguageForTests: setLanguage } = await import("../ui/src/lib/i18n.js");
 
@@ -56,21 +46,25 @@ const newLogo = async (bg: string) => {
   marca.forgetMarca();
 };
 
-let store: TestStore;
+let raw: Awaited<ReturnType<typeof resetTestDb>>;
 let db: ReturnType<typeof makeDb>["db"];
 let project: import("../src/db/schema.js").Project;
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   db = makeDb().db;
 });
 after(async () => {
-  await store.end();
+  await raw.end();
   rmSync(STORE, { recursive: true, force: true });
 });
 beforeEach(async () => {
   marca.forgetMarca();
   rmSync(path.join(STORE, "_marca", "tienda"), { recursive: true, force: true });
-  project = await freshTienda(store);
+  await raw.query("delete from project_logos");
+  await raw.query("delete from tasks where project_id in (select id from projects where slug = 'tienda')");
+  await raw.query("delete from projects where slug = 'tienda'");
+  await raw.query("insert into projects (slug, title, key_prefix) values ('tienda', 'Tienda', 'TND')");
+  project = (await raw.query("select * from projects where slug = 'tienda'")).rows[0];
   project.settings ??= {};
   await marca.marcaRead(db, "tienda", { git });
 });
@@ -103,9 +97,9 @@ test("#3 the request edits the manifest's colour (never rewrites it) and the sha
   const { data } = await sharp(og.bytes).extract({ left: 4, top: 4, width: 1, height: 1 }).raw().toBuffer({ resolveWithObject: true });
   assert.equal(`#${[data[0]!, data[1]!, data[2]!].map((v) => v.toString(16).padStart(2, "0")).join("")}`, "#1f2b5c");
   const req = await pedido.requestIcons(db, project, "faltan");
-  const t = (await store.get("tasks", { key: req.key }))!;
-  assert.match(t.scope!, /theme_color y background_color con el color de la app \(#1f2b5c\); también viewport\.themeColor/);
-  assert.match(t.scope!, /rows=[a-z0-9_,]*\bman\b/, "the manifest is on its way with the request");
+  const [t] = (await raw.query("select scope from tasks where key = $1", [req.key])).rows;
+  assert.match(t.scope, /theme_color y background_color con el color de la app \(#1f2b5c\); también viewport\.themeColor/);
+  assert.match(t.scope, /rows=[a-z0-9_,]*\bman\b/, "the manifest is on its way with the request");
 });
 
 test("#4 a colour-only change is enough for a request (no files, one edit)", async () => {
@@ -137,15 +131,15 @@ test("#6 the trip: built, PR, QA, your acceptance, start branch, seen; a cancell
   const req = await pedido.requestIcons(db, project, "faltan");
   const step = async () => { marca.forgetMarca(); return (await marca.marcaRead(db, "tienda", { git }))!.trip; };
   assert.equal((await step())!.step, 1, "built; Taller has not opened the PR");
-  await store.fix((uow) => uow.update("tasks", { key: req.key }, { status: "In progress", prUrl: "https://github.com/o/r/pull/7" }));
+  await raw.query("update tasks set status = 'In progress', pr_url = 'https://github.com/o/r/pull/7' where key = $1", [req.key]);
   assert.equal((await step())!.step, 2);
   assert.equal((await step())!.pr, "https://github.com/o/r/pull/7");
-  await store.fix((uow) => uow.update("tasks", { key: req.key }, { status: "In review" }));
+  await raw.query("update tasks set status = 'In review' where key = $1", [req.key]);
   assert.equal((await step())!.step, 3, "waits for the owner");
-  await store.fix((uow) => uow.update("tasks", { key: req.key }, { status: "Merged" }));
+  await raw.query("update tasks set status = 'Merged' where key = $1", [req.key]);
   assert.equal((await step())!.step, 5, "merged; the repo Plania reads does not have the files yet");
   assert.equal(marca.tripStep({ pr: "x", merged: true, review: false }, [{ id: "a192", state: "ok" }] as never, ["a192"]), 6, "seen once every carried row reads ok");
-  await store.fix((uow) => uow.update("tasks", { key: req.key }, { status: "Won't do" }));
+  await raw.query("update tasks set status = 'Won''t do' where key = $1", [req.key]);
   assert.equal((await step())!.cancelled, true);
 });
 

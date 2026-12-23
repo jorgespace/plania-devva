@@ -14,7 +14,7 @@ delete process.env.PLANIA_CEO_NAME;
 const { makeDb } = await import("../src/db/client.js");
 const { createMcpServer } = await import("../src/mcp/register.js");
 const { ERRORS } = await import("../src/mcp/errors.js");
-const { PROTOCOL_VERSION, instructions } = await import("../src/mcp/protocol.js");
+const { PROTOCOL_VERSION, protocolText: instructions } = await import("../src/mcp/protocol.js");
 const owner = await import("../src/owner.js");
 
 type Json = Record<string, any>;
@@ -84,8 +84,10 @@ describe("check 1: a fresh install with another name", () => {
     }
     const proto = client.getInstructions() ?? "";
     assert.doesNotMatch(proto, FIRST);
-    assert.match(proto, /Need Ana to decide\? ask/);
-    assert.match(proto, /a line that starts with "Owner:" becomes one/);
+    assert.match(proto, /Ana decides through ask/);
+    // PLA-I95-1: the whole text, as get_memory and a run's system prompt carry it.
+    assert.match(instructions(false), /Need Ana to decide\? ask/);
+    assert.match(instructions(false), /a line that starts with "Owner:" becomes one/);
     assert.match(tools.find((t) => t.name === "ask")!.description!, /^Ask Ana a question/);
     for (const [code, [, text]] of Object.entries(ERRORS)) assert.doesNotMatch(text, FIRST, code);
     await client.close();
@@ -237,7 +239,7 @@ describe("check 2: migration 0062 (on the store, the data step src/store/owner-n
 });
 
 test("check 4: the protocol version moved and the README tables carry the neutral names", () => {
-  assert.equal(PROTOCOL_VERSION, "2.29");
+  assert.equal(PROTOCOL_VERSION, "2.40");
   const readme = readFileSync(path.join(ROOT, "README.md"), "utf8");
   assert.match(readme, /WAITING_ON_OWNER_FREE_TEXT|Needs owner/);
   assert.doesNotMatch(readme.slice(readme.indexOf("<!-- mcp-tools:start -->"), readme.indexOf("<!-- errors:end -->")), /delegated_by_jorge.*\|.*required|RESERVED_ACTOR.*jorge/i);

@@ -3,7 +3,6 @@
 # without a reason, and on an entry whose file no longer holds one. Only Spanish that is data belongs here.
 src/api/company-pedido.ts | FICHA_HEADINGS are headings read from stored docs; ASKED, SCREEN_NOTE, BUILD_NOTE, ANSWER_NOTE and DROPPED parse old stored notes and scopes; trail kinds and event names are data
 src/api/company-actions.ts | KIND_WORD feeds only ORDER_WORDS.es; "Compañía" is the from-place key placeEn translates; AskMode and OrderKind values are data
-src/api/company-move.ts | MoveVerb values and DecisionAction keys are data; role names are product names
 src/owner.ts | ownerEs is the Spanish owner helper by design: «el dueño» and its contractions are the Spanish half ownerIn uses; no full sentence
 src/pedidos/consultas.ts | «…» in consultaPrompt only quotes the owner's own question inside an English agent-only prompt
 src/lib/scan/wallets.ts | detector data: the diff scanner's finding labels for wallet shapes, a developer tool's report, not the screen
@@ -15,12 +14,9 @@ src/api/places.ts | the Spanish place names are lookup keys (callers pass them i
 src/api/threads.ts | "el hilo del proyecto" is a place key handed to createPoTicket, said in English by placeEn
 src/api/company-pedidos.ts | "Compañía" is the default place key (data, said in English by placeEn), not a sentence
 src/api/understood.ts | the Entendí/Understood marker read back in both languages from stored notes
-src/api/file-step.ts | the PATH regex holds « » characters that read as text; no sentence
-src/api/scoreboard.ts | a comment («Pedir cambios») next to SQL reads as text; no sentence
 src/api/company-idea.ts | headings read back from old docs in both languages (Recomendación, Opciones, Lo que no sabemos, Pasos); the other hits are regex literals
 src/mcp/owner-lines.ts | regexes that parse stored notes in both languages (el dueño, espera a, te toca); they read text, they do not write it
 src/runner/runner.ts | LEGACY_CHANGES_LIKE/LEGACY_CHANGES_PREFIX read old stored notes; the run prompt is agent-only English quoting the owner's words in «»
-src/runner/qa.ts | missLines is agent-only English prompt text that quotes ticket titles in «»
 src/mcp/proposals.ts | the propose tool description is agent-only English quoting «Planea «<title>»»
 src/mcp/threads.ts | the thread_post tool description is agent-only English naming the screen's Compañía
 src/mcp/stage-docs.ts | the hints returned to agents are English with «» examples
@@ -29,8 +25,10 @@ src/mcp/errors.ts | an English error description for agents naming «Constrúyel
 src/mcp/register.ts | an English tool description for agents naming the idea's Diseño stop
 src/mcp/usage.ts | an English tool description for agents naming the Máquina screen
 src/mcp/writes.ts | an English error hint for agents naming «Constrúyelo»
-src/world/recorder.ts | PLA-I3-9: RECORDER_JS is JavaScript run inside the browser, and the secret-field rule lists Spanish field names (contraseña, clave, código, tarjeta) as detector data; no sentence
-src/mcp/world.ts | PLA-I3-8: «Cuando yo… veo…» in a tool description names the form of the owner's own words inside English agent-only text
-src/world/records.ts | PLA-I3-8: «…» in worldBlock only quotes the behaviour's own text (the owner's words) inside an English agent-only prompt
-src/runner/sketch-run.ts | sketchPrompt is agent-only English naming the screen's «Borrador»
-src/sketches/round.ts | keptReason is agent-only English for the planner naming the screen's «Borrador» and quoting the owner's pins
+src/runner/sketch-run.ts | PLA-I86-3: sketchPrompt is agent-only English naming the screen's «Borrador»
+src/sketches/round.ts | PLA-I86-3: keptReason is agent-only English for the planner naming the screen's «Borrador» and quoting the owner's pins
+src/mcp/ask-guard.ts | detector data: TECHNICAL and the PLA-337 pattern match words of a question in both languages («ramas», «reemplazar los cambios»); no sentence the owner or an agent reads
+src/mcp/protocol.ts | PLA-I108-6: the protocol is agent-only English naming the screen's «Al final» level
+src/screen/map/sample.ts | PLA-I110-1: a sample app's part and piece names («Administración», «Tarjeta de producto») are fixture data, shown only on demo projects
+src/mcp/route.ts | PLA-I111-2: detector data: SCREEN_WORDS and BEHAVIOUR_WORDS match an idea's words in both languages; «…» only quotes the matched word or an example inside agent-only English hints
+src/captures/loading.ts | PLA-383: detector data: JavaScript run inside the browser that matches an app's own loading words in both languages («cargando», «loading»); no sentence the owner or an agent reads

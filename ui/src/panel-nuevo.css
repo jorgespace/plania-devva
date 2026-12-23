@@ -1,0 +1,161 @@
+/* Panel redesign (canvas «Panel redesign»): the page around a project's Panel in the new pages' look (ficha-hoja.css):
+   the project bar and its strip, the pause notice, the «⋯» menu opened from the drawer and the toasts. The bar, the
+   menu and the toasts are shared with pages still in the old look, so every rule here is scoped to the Panel's page
+   (.cor:has(.ob-panel)); the map and the drawer are orbitas.css.
+   On that page La corriente's tokens take the new palette, as the idea page's frame does (.fh, .fh-pop): the accent
+   that was violet is the page's blue, amber only waits on the owner, and violet stays for work in progress (orbitas). */
+.cor:has(.ob-panel) {
+  --cor-bg: #0b1222; --cor-surface: rgba(255, 255, 255, 0.045); --cor-raised: rgba(255, 255, 255, 0.07);
+  --cor-line: rgba(255, 255, 255, 0.1); --cor-line-strong: rgba(255, 255, 255, 0.16);
+  --cor-text: #f4f7fc; --cor-body: #c6cfdf; --cor-muted: #8b97ad;
+  --cor-violet: #8fd0ff; --cor-violet-2: #8fd0ff; --cor-violet-3: #a9dcff; --cor-violet-4: #cfeaff;
+  --cor-amber: #ffc46b; --cor-green: #7fe0a8; --cor-red: #ff9a9a;
+  background:
+    radial-gradient(1000px 700px at 50% 35%, #22355c 0%, rgba(34, 53, 92, 0) 72%),
+    radial-gradient(800px 600px at 100% 100%, #1a2a4a 0%, rgba(26, 42, 74, 0) 70%),
+    radial-gradient(700px 500px at 0% 0%, #141f38 0%, rgba(20, 31, 56, 0) 70%),
+    #0b1222;
+}
+.cor:has(.ob-panel) ::selection { background: rgba(143, 208, 255, 0.3); }
+.cor:has(.ob-panel) :is(a, button, input, textarea, select, summary, [tabindex]):focus-visible { outline-color: #8fd0ff; }
+
+/* ---- the strip: back to Corriente and one pill per project, its mark, its name and its mini stream as ticks */
+.cor:has(.ob-panel) .cor-strip { gap: 14px; height: 44px; padding: 8px 40px 0; border-bottom: 0; }
+.cor:has(.ob-panel) .cor-strip > .cor-strip-back { min-height: 32px; gap: 4px; padding: 0; font-size: 13px; font-weight: 500; color: #a9b4c8; }
+.cor:has(.ob-panel) .cor-strip-back:hover { color: #f4f7fc; }
+.cor:has(.ob-panel) .cor-chips { gap: 8px; align-items: center; }
+.cor:has(.ob-panel) .cor-chips > .cor-chip { flex: 0 1 auto; }
+.cor:has(.ob-panel) .cor-chip { flex-direction: row; align-items: center; gap: 10px; min-height: 32px; height: 32px; padding: 0 12px 0 6px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.04); }
+.cor:has(.ob-panel) .cor-chip:hover { background: rgba(255, 255, 255, 0.08); }
+.cor:has(.ob-panel) .cor-chip[aria-current="page"] { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); }
+.cor:has(.ob-panel) .cor-chip-name { gap: 10px; font-size: 13px; font-weight: 500; color: #c6cfdf; }
+.cor:has(.ob-panel) .cor-chip[aria-current="page"] .cor-chip-name { color: #fff; }
+.cor:has(.ob-panel) .cor-chip .cor-logo.sm { width: 20px; height: 20px; }
+.cor:has(.ob-panel) .cor-mini { display: inline-flex; flex: none; gap: 2px; width: auto; height: 10px; }
+.cor:has(.ob-panel) .cor-mini::before, .cor:has(.ob-panel) .cor-mini::after { display: none; }
+.cor:has(.ob-panel) .cor-mini .t { width: 4px; height: 10px; border: 0; border-radius: 2px; transform: none; box-shadow: none; background: rgba(255, 255, 255, 0.12); }
+.cor:has(.ob-panel) .cor-mini .t.on { background: rgba(255, 255, 255, 0.4); }
+.cor:has(.ob-panel) .cor-mini .t.ag { background: #fff; }
+.cor:has(.ob-panel) .cor-mini .t.yo { background: #ffc46b; }
+
+/* ---- the project's bar: its name, the doors as pills, its state and Pausar */
+.cor:has(.ob-panel) .cor-topbar { gap: 0 22px; height: 60px; padding: 0 40px; border-bottom: 0; }
+.cor:has(.ob-panel) .cor-switch-btn { gap: 10px; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: #f4f7fc; }
+.cor:has(.ob-panel) .cor-switch-btn:hover, .cor:has(.ob-panel) .cor-switch-logo:hover { background: rgba(255, 255, 255, 0.05); }
+.cor:has(.ob-panel) .cor-switch-logo .cor-logo.md { width: 28px; height: 28px; }
+/* The project's mark as a filled tile in its own colours with an ink letter (radius 6 on the page), not the outlined
+   letter the older pages keep. A real logo keeps its own picture, in the same corner. */
+.cor:has(.ob-panel) :is(.cor-chip, .cor-switch-logo) svg.cor-logo .pm-frame { x: 0; y: 0; width: 100px; height: 100px; fill: #fff; stroke: none; }
+.cor:has(.ob-panel) .cor-chip svg.cor-logo .pm-frame { rx: 30px; }
+.cor:has(.ob-panel) .cor-switch-logo svg.cor-logo .pm-frame { rx: 21.5px; }
+.cor:has(.ob-panel) :is(.cor-chip, .cor-switch-logo) svg.cor-logo .pm-letter { display: none; }
+.cor:has(.ob-panel) :is(.cor-chip, .cor-switch-logo) svg.cor-logo .pm-letter-ink { display: inline; }
+.cor:has(.ob-panel) :is(.cor-chip, .cor-switch-logo) img.cor-logo { border-radius: 6px; }
+.cor:has(.ob-panel) .cor-topbar .cor-doors { gap: 2px; margin-left: 0; }
+.cor:has(.ob-panel) .cor-topbar .cor-door { min-height: 36px; height: 36px; margin: 0; padding: 0 14px; gap: 8px; border: 1px solid transparent; border-radius: 999px; font-size: 13px; font-weight: 500; color: #a9b4c8; }
+.cor:has(.ob-panel) .cor-topbar .cor-door:hover { color: #f4f7fc; background: rgba(255, 255, 255, 0.05); }
+.cor:has(.ob-panel) .cor-topbar .cor-door[aria-current="page"] { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); color: #fff; }
+.cor:has(.ob-panel) .cor-door .n { font-family: var(--cor-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: #8b97ad; }
+.cor:has(.ob-panel) .cor-topbar-end { gap: 14px; }
+.cor:has(.ob-panel) .cor-topbar-state { gap: 8px; font-family: inherit; font-size: 13px; font-weight: 500; letter-spacing: 0; text-transform: none; color: #dfe6f2; }
+.cor:has(.ob-panel) .cor-topbar-state i { background: #7fe0a8; box-shadow: none; }
+.cor:has(.ob-panel) .cor-topbar-state.off { color: #a9b4c8; }
+.cor:has(.ob-panel) .cor-topbar-state.off i { background: #8b97ad; }
+.cor:has(.ob-panel) .cor-topbar .cor-btn.secondary { min-height: 32px; height: 32px; padding: 0 14px; border-radius: 999px; border-color: rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: #dfe6f2; font-size: 13px; font-weight: 500; }
+.cor:has(.ob-panel) .cor-topbar .cor-btn.secondary:not(:disabled):hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+@media (max-width: 1360px) { .cor:has(.ob-panel) .cor-topbar { gap: 0 16px; } }
+@media (min-width: 900px) and (max-width: 1023px) { .cor:has(.ob-panel) .cor-topbar { padding: 0 20px; } .cor:has(.ob-panel) .cor-strip { padding: 8px 20px 0; } }
+
+/* ---- the pause notice: one amber pill over the map (only when the company is paused too) */
+.cor:has(.ob-panel) > .cor-notice { position: relative; z-index: 4; min-height: 52px; margin: 4px 40px 0; padding: 8px 8px 8px 20px; gap: 8px 16px; border: 1px solid rgba(255, 196, 107, 0.28); border-radius: 999px; background: linear-gradient(180deg, rgba(255, 196, 107, 0.1), rgba(255, 196, 107, 0.04)); font-size: 14px; color: #dfe6f2; }
+.cor:has(.ob-panel) > .cor-notice::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: #ffc46b; box-shadow: 0 0 0 4px rgba(255, 196, 107, 0.15); }
+.cor:has(.ob-panel) > .cor-notice > span { flex: 1; min-width: 200px; }
+.cor:has(.ob-panel) > .cor-notice .cor-btn.amber { flex: none; min-height: 36px; height: 36px; padding: 0 16px; border-radius: 999px; border-color: rgba(255, 196, 107, 0.45); background: rgba(255, 196, 107, 0.08); color: #ffc46b; font-size: 13px; font-weight: 600; }
+.cor:has(.ob-panel) > .cor-notice .cor-btn.amber:not(:disabled):hover { background: rgba(255, 196, 107, 0.16); }
+
+/* ---- a phone: back, the name and the state on one row of 56 px, the doors on a row of their own */
+@media (max-width: 899px) {
+  .cor:has(.ob-panel) .cor-topbar { height: auto; padding: 0 14px; gap: 0 10px; }
+  .cor:has(.ob-panel) .cor-topbar .cor-door { min-height: 44px; height: 36px; }
+}
+@media (max-width: 639px) {
+  .cor:has(.ob-panel) .cor-topbar .cor-strip-back { min-height: 44px; min-width: 32px; color: #a9b4c8; }
+  .cor:has(.ob-panel) .cor-topbar .cor-door { min-height: 44px; }
+  .cor:has(.ob-panel) > .cor-notice { margin: 4px 10px 0; border-radius: var(--fh-r-box, 18px); }
+  .cor:has(.ob-panel) > .cor-notice .cor-btn.amber { min-height: 44px; }
+  /* A narrow phone: the project's name keeps its room. The name takes what it needs up to what the bar's end must keep
+     (the state's dot and its button); the end takes the rest. The state's word shows only when it fits whole: it sits
+     in a one-line row and, short of room, wraps out of sight, leaving the dot (a screen reader still reads it). The
+     tabs row spans every column, so it is kept from sizing them. */
+  .cor:has(.ob-panel) .cor-topbar { grid-template-columns: auto minmax(0, max-content) minmax(min-content, 1fr); column-gap: 8px; }
+  .cor:has(.ob-panel) .cor-topbar > .cor-doors { min-width: 0; contain: inline-size; }
+  .cor:has(.ob-panel) .cor-topbar-end { gap: 10px; min-width: 0; justify-content: flex-end; }
+  .cor:has(.ob-panel) .cor-topbar-state { flex: 1 1 0; contain: inline-size; min-width: 8px; justify-content: flex-end; flex-wrap: wrap; align-content: flex-start; gap: 20px 6px; height: 20px; overflow: hidden; }
+  .cor:has(.ob-panel) .cor-topbar-state > i { flex-shrink: 0; align-self: center; }
+  .cor:has(.ob-panel) .cor-topbar-end > .cor-btn { flex-shrink: 0; }
+}
+
+/* ---- the «⋯» menu opened from the Panel (.fh-pop, through EnHoja): the red stays an outline, never filled */
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-foot .cor-btn.danger { border: 1px solid rgba(255, 154, 154, 0.45); background: rgba(255, 154, 154, 0.07); color: #ff9a9a; }
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-foot .cor-btn.danger:not(:disabled):hover { background: rgba(255, 154, 154, 0.14); }
+/* «Descartar…» in the menu: the new red on a faint red wash when pointed at; its words stay red */
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-item.danger,
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-item.danger:not([aria-disabled="true"]):hover,
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-item.danger:not([aria-disabled="true"]):focus-visible { color: #ff9a9a; }
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-item.danger:not([aria-disabled="true"]):hover,
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-item.danger:not([aria-disabled="true"]):focus-visible { background: rgba(255, 154, 154, 0.08); }
+/* With a sheet open on a phone the toast drops in at the top of the map, under its tools row (the Panel measures it:
+   --ob-toast-top), clear of the sheet and of the picked thing's name */
+body:has(.ob-box.sheet.open) [data-sonner-toaster] { top: var(--ob-toast-top, 200px) !important; bottom: auto !important; }
+body:has(.ob-box.sheet.open) [data-sonner-toaster] [data-sonner-toast] { top: 0 !important; bottom: auto !important; }
+/* there it covers as little of the map as it can: one short line, as wide as its words */
+body:has(.ob-box.sheet.open) [data-sonner-toast] { min-height: 36px; padding: 6px 14px !important; gap: 10px; font-size: 12.5px; }
+body:has(.ob-box.sheet.open) [data-sonner-toast] [data-button] { font-size: 12.5px; }
+body:has(.ob-panel) .cor-mando.fh-pop .cor-btn.quiet { border-color: transparent; background: none; color: #c6cfdf; }
+
+/* ---- toasts on the Panel: a navy glass pill, its action in the accent */
+body:has(.ob-panel) [data-sonner-toast] {
+  --normal-bg: #1a253f; --normal-text: #dfe6f2; --normal-border: rgba(255, 255, 255, 0.1);
+  border-radius: 999px !important; border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: linear-gradient(180deg, rgba(31, 44, 72, 0.97), rgba(19, 28, 50, 0.98)) !important; color: #dfe6f2 !important;
+  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  font-family: "Geist Variable", Geist, system-ui, sans-serif; font-size: 13px; min-height: 44px; padding: 8px 18px !important;
+  /* sized to what it says, centred in its row */
+  left: 0 !important; right: 0 !important; margin-inline: auto; width: fit-content !important; max-width: 100%; gap: 14px; white-space: nowrap;
+}
+/* the row sits at the foot of the map, in the middle: clear of the zoom control (left) and the Pedir button (right) */
+body:has(.ob-panel) [data-sonner-toaster] { --width: min(640px, calc(100vw - 340px)); left: 50% !important; right: auto !important; translate: -50% 0; }
+body:has(.ob-panel) [data-sonner-toast] [data-content] { flex: 0 1 auto; min-width: 0; }
+body:has(.ob-panel) [data-sonner-toast] [data-title] { overflow: hidden; text-overflow: ellipsis; }
+body:has(.ob-panel) [data-sonner-toast] [data-button] { border: 0; background: none !important; color: #8fd0ff !important; font-weight: 600; font-size: 13px; padding: 0; }
+body:has(.ob-panel) [data-sonner-toast] [data-button]:hover { color: #bfe4ff !important; }
+body:has(.ob-panel) [data-sonner-toast][data-type="error"] { color: #ff9a9a !important; }
+/* the menu's measures on a computer (a phone keeps its 44 px rows) */
+@media (min-width: 640px) {
+  body:has(.ob-panel) .cor-mando.fh-pop { width: 320px; }
+  body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-item { min-height: 36px; padding: 5px 10px; font-size: 13px; font-weight: 400; }
+  body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-chip { min-height: 34px; padding: 0 13px; }
+  body:has(.ob-panel) .cor-mando.fh-pop .cor-btn { min-height: 44px; border-radius: 999px; }
+  /* the card's own 8 px frame, rows on a 36 px pitch */
+  body:has(.ob-panel) .cor-mando.fh-pop { padding: 8px; }
+  body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-head { padding: 8px 10px 12px; }
+  body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-body:not(.cor-mando-form) { padding: 0; }
+  body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-list { gap: 0; }
+  body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-form { padding: 10px; }
+}
+/* a reason form (Descartar…): the label, the quick picks (the one chosen lit), the undo note above Volver and the action */
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-form > .cor-label { font-family: var(--cor-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: #8b97ad; }
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-chip { border-color: rgba(255, 255, 255, 0.08); color: #c6cfdf; }
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-chip[data-chosen] { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); color: #fff; }
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-form > .cor-mando-hint { order: 1; font-size: 12px; color: #8b97ad; }
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-form > .cor-mando-foot { order: 2; }
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-foot .cor-btn { font-size: 14px; font-weight: 500; }
+body:has(.ob-panel) .cor-mando.fh-pop .cor-mando-foot .cor-btn:not(.quiet) { padding: 0 18px; }
+/* the key and the shortcut letters */
+body:has(.ob-panel) .cor-mando.fh-pop .cor-key { font-size: 11px; letter-spacing: 0.12em; }
+body:has(.ob-panel) .cor-mando.fh-pop kbd { font-family: var(--cor-mono); font-size: 11px; font-weight: 400; padding: 1px 6px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.12); background: none; color: #8b97ad; }
+
+/* Phone: the toast clears the tab bar and the floating Pedir button (bottom 73 + its 52 px + 12 px of air) */
+@media (max-width: 639px) {
+  body:has(.ob-panel) [data-sonner-toaster] { --width: calc(100vw - 32px); bottom: 137px !important; }
+}

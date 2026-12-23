@@ -12,6 +12,7 @@ import { caminoWords, catalog, findings, serviceName } from "@/lib/camino";
 import { envOpen, envPath, fichaFix, fichaRows, fichaWords, isProblem, proposals, proposeWords, type FichaRow } from "@/lib/camino-ficha";
 import { DATA_OPTS, notLiveYet, varsTable, dbOptions, detectedOf, healthSuggestion, isPath, pageChoices, detectedWhen, momentsFor, entornosWords, envChanges, envFocus, envSources, evidenceLine, KINDS, LISTABLE, newEnv, acceptableId, acceptedNow, acceptFp, prodRecommended, rollbackOf, touch, whoMigrates, type ValueSource } from "@/lib/camino-entornos";
 import { dayOf as fmtDay } from "@/lib/cuarto";
+import { refusalLine } from "@/lib/key-refusal";
 import type { CaminoEnv, CaminoRead, EnvKind, MigrateWhen, ProviderId } from "@/lib/camino-types";
 import { Btn } from "./parts";
 import { Blk, Ed, Experto, Recom, type CaminoLinks } from "./camino";
@@ -60,7 +61,8 @@ const Picker = ({ r, provider, value, onPick, project, label, links }: { r: Cami
   if (q.data.refused)
     return (
       <span className="cam-hint bad-t" role="alert" data-llave-rechazada>
-        {w.keyRefused(serviceName(provider))}{" "}
+        {/* PLA-I92-11: the most likely cause (expired, no access to the team), from the service's own answer. */}
+        {refusalLine(serviceName(provider), q.data.cause)}{" "}
         <Link className="cor-inline" to={links.hrefOf("conn")}>
           {w.connect}
         </Link>
@@ -101,16 +103,15 @@ const Publicado = ({ r, cambios, envs }: { r: CaminoRead; cambios: Cambios; envs
       ? cambios.drop("release_rule")
       : cambios.stage({ key: "release_rule", change: { kind: "release_rule", label: w.publishedLabel, ...next }, dest: "plania", from: say(read), to: say(next) });
   return (
-    <div className="cam-grid2" data-publicado>
+    <div className="cen-grid" data-publicado>
       <label className="cam-field">
-        <span className="cam-lab">
-          {w.published} <i>{w.publishedSub}</i>
-        </span>
+        <span className="cam-lab">{w.published}</span>
         <select className="cor-input" value={cur.on ?? ""} onChange={(ev) => put({ ...cur, on: (ev.target.value || null) as typeof cur.on })} data-campo="cuenta-publicado">
           <option value="">{w.publishedOpts.auto}</option>
           <option value="env">{w.publishedOpts.env}</option>
           <option value="branch">{w.publishedOpts.branch}</option>
         </select>
+        <span className="cen-hint">{w.publishedSub}</span>
       </label>
       <label className="cam-field">
         <span className="cam-lab">{w.target}</span>
@@ -159,14 +160,13 @@ const VercelLee = ({ r, cambios }: { r: CaminoRead; cambios: Cambios }) => {
   };
   const field = (k: string, label: string, hint: string, value: string, placeholder?: string) => (
     <label className="cam-field">
-      <span className="cam-lab">
-        {label} <i>{hint}</i>
-      </span>
+      <span className="cam-lab">{label}</span>
       <input key={`${k}-${cambios.epoch}`} className="cor-input cor-mono" defaultValue={value} placeholder={placeholder} onBlur={(ev) => form(ev.target)} autoComplete="off" spellCheck={false} data-campo={k} />
+      {hint && <span className="cen-hint">{hint}</span>}
     </label>
   );
   return (
-    <div className="cam-field" data-vercel={on ? "si" : "no"}>
+    <div className="cen-sub" data-vercel={on ? "si" : "no"}>
       <Tg
         on={on}
         title={w.vercelRead}
@@ -182,12 +182,10 @@ const VercelLee = ({ r, cambios }: { r: CaminoRead; cambios: Cambios }) => {
       />
       {on && (
         <>
-          <div className="cam-grid3">
+          <div className="cen-grid">
             {field("vercel-proyecto", w.vercelProject, w.vercelProjectHint, cur?.project_id ?? "", "prj_…")}
             {field("vercel-equipo", w.vercelTeam, w.vercelTeamHint, cur?.team_id ?? "", "team_…")}
             {field("vercel-llave", w.vercelKey, w.vercelKeyHint, cur?.token_env ?? "", "VERCEL_TOKEN")}
-          </div>
-          <div className="cam-grid3">
             {field("vercel-produccion", w.vercelProd, "", cur?.targets?.production ?? "", r.settings.release_target ?? "prod")}
             {field("vercel-vista", w.vercelPreview, "", cur?.targets?.preview ?? "", "preview")}
           </div>
@@ -269,10 +267,20 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
   // PLA-I79-10: production with no server: only «elige dónde vivirá». Database, checks and copy wait for a server.
   if (notLiveYet(e, r.plania.envs))
     return (
-      <Ed id={`env-${e.id}`} title={e.name} lead={w.notLiveLead} right={<span className="cam-chip dim" data-aun-no-publicada>{w.notLive}</span>}>
-        <EnvPath r={r} links={links} current={e.id} />
-        <Blk cap={w.notLivePick}>
-          <div className="cam-chips" role="group" aria-label={w.server}>
+      <Ed
+        id={`env-${e.id}`}
+        title={e.name}
+        lead={w.notLiveLead}
+        right={
+          <span className="cpr-tag" data-aun-no-publicada>
+            <i aria-hidden />
+            {w.notLive}
+          </span>
+        }
+      >
+        <section className="cen-card" aria-label={w.notLivePick}>
+          <h3 className="cpr-h">{w.notLivePick}</h3>
+          <div className="cen-pills" role="group" aria-label={w.notLivePick}>
             {cat
               .filter((s) => s.kind === "server")
               .map((s) => (
@@ -282,45 +290,63 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
                 </button>
               ))}
           </div>
-        </Blk>
-        <div className="cam-acts">
-          <Btn
-            kind="quiet"
-            small
-            onClick={() => {
-              setEnvs(envs.filter((x) => x.id !== id), e.name);
-              navigate(links.hrefOf("resumen"));
-            }}
-            data-control="quitar-entorno"
-          >
-            {w.remove}
-          </Btn>
-        </div>
+          <p className="cpr-note">{w.notLivePickNote}</p>
+          <hr className="cpr-sep" />
+          <div className="cpr-acts">
+            <Btn
+              kind="quiet"
+              small
+              className="cfl-del"
+              onClick={() => {
+                setEnvs(envs.filter((x) => x.id !== id), e.name);
+                navigate(links.hrefOf("resumen"));
+              }}
+              data-control="quitar-entorno"
+            >
+              {w.remove}
+            </Btn>
+          </div>
+        </section>
+        <EnvPath r={r} links={links} current={e.id} />
       </Ed>
     );
+  // The lead names the record Plania keeps for this environment, in code.
+  const lead = (
+    <>
+      {w.leadKind[e.kind]}
+      {e.record ? (
+        <>
+          {" · "}
+          {w.recordOf} <code>{e.record}</code>
+        </>
+      ) : null}
+    </>
+  );
   return (
-    <Ed id={`env-${e.id}`} title={e.name} lead={`${w.leadKind[e.kind]}${e.record ? ` · ${w.record(e.record)}` : ""}`} right={<span className={cls("cam-chip", prod && "warn")}>{w.kinds[e.kind]}</span>}>
-      <div className="cam-grid3">
-        <label className="cam-field">
+    <Ed id={`env-${e.id}`} title={e.name} lead={lead}>
+      <section className="cen-card" aria-label={e.name}>
+      <div className="cen-id">
+        <label className="cam-field cen-name">
           <span className="cam-lab">{w.name}</span>
           <input key={`n-${cambios.epoch}`} className="cor-input" defaultValue={e.name} onBlur={(ev) => ev.target.value.trim() && ev.target.value.trim() !== e.name && set({ name: ev.target.value.trim() })} data-campo="nombre-entorno" />
         </label>
         <div className="cam-field">
           <span className="cam-lab">{w.kind}</span>
-          <div className="cam-chips" role="group" aria-label={w.kind}>
+          {/* PLA-I91-5: one segmented control on one line; its meaning is the section's lead. */}
+          <div className="cen-pills" role="group" aria-label={w.kind}>
             {KINDS.map((k) => (
               <button key={k} type="button" className="cam-pill" aria-pressed={e.kind === k} onClick={() =>
                 // PLA-I70-18: the migration moment follows the kind: production has no «al llegar a la rama», the others no «dentro del build».
                 set({ kind: k, ...(e.database ? { database: { ...e.database, migrate_when: momentsFor(e).includes(e.database.migrate_when) ? e.database.migrate_when : momentsFor(e)[0]! } } : {}) })
               }>
-                {w.kinds[k]}
+                {w.kindName[k]}
               </button>
             ))}
           </div>
         </div>
       </div>
-
-      <EnvPath r={r} links={links} current={e.id} />
+      <EnvPath r={r} links={links} current={e.id} inCard />
+      </section>
       {expert !== true && <Ficha rows={fichaRows(e, r, new Date())} e={e} onFix={(next) => setEnvs(envs.map((x) => (x.id === id ? next : x)), e.name)} />}
       {prod && e.database && rec && (
         <Recom
@@ -335,7 +361,7 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
       )}
       <Experto id={`env-${e.id}`} open={expert} onToggle={setExpert}>
       <Blk cap={w.runs} hint={<SrcTag s={src.runs} />}>
-        <div className="cam-grid3">
+        <div className="cen-grid">
           <label className="cam-field">
             <span className="cam-lab">{w.runs}</span>
             <select
@@ -385,11 +411,11 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
             </label>
           )}
         </div>
-        {e.runs.kind === "promote" && <p className="cam-hint">{w.promoteNote}</p>}
+        {e.runs.kind === "promote" && <p className="cpr-note">{w.promoteNote}</p>}
       </Blk>
 
       <Blk cap={w.server} hint={<>{server && <span className={cls("cam-bdg", server.badge)}>{cw.conn.badge[server.badge]}</span>} <SrcTag s={src.server} /></>}>
-        <div className="cam-chips" role="group" aria-label={w.server}>
+        <div className="cen-pills" role="group" aria-label={w.server}>
           <button type="button" className="cam-pill" aria-pressed={!e.server.provider} onClick={() => set({ server: { provider: null, project: null, note: null } })}>
             {w.none}
           </button>
@@ -404,26 +430,27 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
         </div>
         {server && (
           <>
-            <ul className="cam-verbs">
+            <ul className="cen-does">
               {server.does.map((t) => (
                 <li key={t}>
-                  <span className="ok-t" aria-hidden>✓</span>
+                  <span className="ok-t" aria-hidden>
+                    ✓
+                  </span>
                   {t}
                 </li>
               ))}
             </ul>
-            {server.paid && <p className="cam-hint bad-t">{server.paid}</p>}
+            {server.paid && <p className="cpr-note bad-t">{server.paid}</p>}
             {rollbackOf(server.id) && (
-              <dl className="cam-kv">
-                <dt>{w.rollback}</dt>
-                <dd>{rollbackOf(server.id)!.rollback}</dd>
-              </dl>
+              <p className="cpr-note" data-volver-atras>
+                {w.rollback}: {rollbackOf(server.id)!.rollback}
+              </p>
             )}
             {LISTABLE.includes(server.id) &&
               (saved(server.id) || server.id === "github_releases" ? (
                 <Picker r={r} provider={server.id} value={e.server.project} onPick={(v, url) => set({ server: { ...e.server, project: v || null }, ...(url && !e.url ? { url } : {}) })} label={w.project} links={links} />
               ) : (
-                <p className="cam-hint">
+                <p className="cpr-note">
                   {w.connectToPick(server.name)}{" "}
                   <Link className="cor-inline" to={links.hrefOf("conn")}>
                     {w.connect}
@@ -435,9 +462,9 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
         {server?.id === "vercel" && <VercelLee r={r} cambios={cambios} />}
         {server?.badge === "manual" && (
           // PLA-I70-19: a Manual service's own commands and checklist. Stored and shown; Plania never runs them.
-          <div className="cam-field" data-manual={server.id}>
-            <span className="cam-lab">{w.manualTitle}</span>
-            <span className="cam-hint">{w.manualLead}</span>
+          <div className="cen-sub" data-manual={server.id}>
+            <span className="cpr-cap">{w.manualTitle}</span>
+            <p className="cpr-note">{w.manualLead}</p>
             <label className="cam-field">
               <span className="cam-lab">{w.manualDeploy}</span>
               <input
@@ -477,17 +504,18 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
             </label>
           </div>
         )}
-        <label className="cam-field">
+        <label className="cam-field cen-url">
           <span className="cam-lab">
-            {w.url} <i>{w.urlHint}</i> <SrcTag s={src.url} />
+            {w.url} <SrcTag s={src.url} />
           </span>
           <input className="cor-input cor-mono" defaultValue={e.url ?? ""} key={`${e.url ?? ""}-${cambios.epoch}`} onBlur={(ev) => (ev.target.value.trim() || null) !== e.url && set({ url: ev.target.value.trim() || null })} placeholder="https://" data-campo="url-entorno" />
+          <span className="cen-hint">{w.urlHint}</span>
         </label>
       </Blk>
 
       {e.kind !== "versiones" && (
         <Blk id={envFocus(e.id, "base")} tabIndex={-1} cap={w.db} hint={<>{dbInfo && <span className={cls("cam-bdg", dbInfo.badge)}>{cw.conn.badge[dbInfo.badge]}</span>} <SrcTag s={src.db} /></>}>
-          <div className="cam-chips" role="group" aria-label={w.db}>
+          <div className="cen-pills" role="group" aria-label={w.db}>
             <button type="button" className="cam-pill" aria-pressed={!e.database} onClick={() => set({ database: null })}>
               {w.noneDb}
             </button>
@@ -502,14 +530,11 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
           </div>
           {e.database && (
             <>
-              {dbInfo?.paid && <p className="cam-hint bad-t">{dbInfo.paid}</p>}
+              {dbInfo?.paid && <p className="cpr-note bad-t">{dbInfo.paid}</p>}
               {dbInfo && rollbackOf(dbInfo.id) && (
-                <dl className="cam-kv">
-                  <dt>{w.rollback}</dt>
-                  <dd>{rollbackOf(dbInfo.id)!.rollback}</dd>
-                  <dt>{w.window}</dt>
-                  <dd>{rollbackOf(dbInfo.id)!.window}</dd>
-                </dl>
+                <p className="cpr-note" data-volver-atras>
+                  {w.rollback}: {rollbackOf(dbInfo.id)!.rollback} · {w.window}: {rollbackOf(dbInfo.id)!.window}
+                </p>
               )}
               {e.database.provider === "local_postgres" &&
                 (() => {
@@ -518,9 +543,7 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
                   const pg = mac?.postgres;
                   return (
                     <label className="cam-field">
-                      <span className="cam-lab">
-                        {w.dbName} <i>{w.dbNameHint}</i>
-                      </span>
+                      <span className="cam-lab">{w.dbName}</span>
                       <select
                         className="cor-input cor-mono"
                         value={o.current}
@@ -550,9 +573,10 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
                           </optgroup>
                         )}
                       </select>
-                      {pg?.own_at && !pg.own_at.local && <span className="cam-hint" data-base-remota>{w.dbRemote(pg.own_at.host)}</span>}
+                      <span className="cen-hint">{w.dbNameHint}</span>
+                      {pg?.own_at && !pg.own_at.local && <span className="cen-hint" data-base-remota>{w.dbRemote(pg.own_at.host)}</span>}
                       {pg?.servers?.filter((x) => !x.ok).map((x) => (
-                        <span key={x.port} className="cam-hint warn-t">
+                        <span key={x.port} className="cen-hint warn-t">
                           {w.dbDown(`${x.host}:${x.port}`)}
                         </span>
                       ))}
@@ -560,12 +584,12 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
                   );
                 })()}
               {e.database.provider === "neon" &&
-                (saved("neon") ? <Picker r={r} provider="neon" value={e.database.name} onPick={(v) => setDb({ name: v || null })} label={w.project} links={links} /> : <p className="cam-hint">{w.connectToPick("Neon")}</p>)}
+                (saved("neon") ? <Picker r={r} provider="neon" value={e.database.name} onPick={(v) => setDb({ name: v || null })} label={w.project} links={links} /> : <p className="cpr-note">{w.connectToPick("Neon")}</p>)}
               <div className="cam-field" data-datos={e.database.data}>
                 <span className="cam-lab">
                   {w.data} <SrcTag s={src.data} />
                 </span>
-                <div className="cam-chips" role="group" aria-label={w.data}>
+                <div className="cen-pills" role="group" aria-label={w.data}>
                   {DATA_OPTS.map((v) => (
                     <button key={v} type="button" className="cam-pill" aria-pressed={e.database!.data === v} onClick={() => setDb({ data: v })} data-dato={v}>
                       {w.dataOpts[v]}
@@ -574,40 +598,41 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
                 </div>
                 {localDb &&
                   (evidence.isPending ? (
-                    <span className="cam-hint">{w.evidence.reading}</span>
+                    <span className="cen-hint">{w.evidence.reading}</span>
                   ) : evidence.data ? (
                     (() => {
                       const l = evidenceLine(evidence.data, e.database.data);
                       return (
-                        <span className={cls("cam-hint", l.tone === "warn" && "warn-t")} data-evidencia={evidence.data.ok ? evidence.data.other : "none"}>
-                          {l.text} <i>{w.evidence.privacy}</i>
+                        <span className={cls("cen-hint", l.tone === "warn" && "warn-t")} data-evidencia={evidence.data.ok ? evidence.data.other : "none"}>
+                          {l.text} {w.evidence.privacy}
                         </span>
                       );
                     })()
                   ) : null)}
-                {e.database.data === "real" && <span className="cam-hint">{w.realNote}</span>}
-                {e.database.data === "copia_real" && <span className="cam-hint warn-t">{w.copiaRealNote}</span>}
+                {e.database.data === "real" && <p className="cam-box warn">{w.realNote}</p>}
+                {e.database.data === "copia_real" && <p className="cam-box warn">{w.copiaRealNote}</p>}
               </div>
               <Migraciones r={r} e={e} />
-              <div className="cam-field" id={envFocus(e.id, "cuando")} tabIndex={-1}>
-                <span className="cam-lab">
+              <hr className="cpr-sep" />
+              <div className="cam-field cen-when" id={envFocus(e.id, "cuando")} tabIndex={-1}>
+                <span className="cpr-cap">
                   {w.when} <SrcTag s={src.when} />
                 </span>
-                <div className="cam-grid3" role="group" aria-label={w.when}>
+                <div className="cen-choices" role="group" aria-label={w.when}>
                   {/* PLA-I79-2: only the moments this server has; the one the code shows is the recommended one. */}
                   {[...new Set([...momentsFor(e), ...(momentsFor(e).includes(e.database.migrate_when) ? [] : [e.database.migrate_when])])].map((k) => (
-                    <button key={k} type="button" className="cam-choice" aria-pressed={e.database!.migrate_when === k} onClick={() => setDb({ migrate_when: k })} data-migrar={k}>
-                      <b>
-                        {w.whenOpts[k].name}
-                        {seenWhen?.value === k && <span className="cam-bdg rec">{w.recommended}</span>}
-                        {orig?.database?.migrate_when === k && <span className="cam-bdg">{w.today}</span>}
-                      </b>
-                      <span>{w.whenOpts[k].sub}</span>
+                    <button key={k} type="button" className="cen-choice" aria-pressed={e.database!.migrate_when === k} onClick={() => setDb({ migrate_when: k })} data-migrar={k}>
+                      <span className="cen-choice-h">
+                        <b>{w.whenOpts[k].name}</b>
+                        {seenWhen?.value === k && <span className="cen-bdg rec">{w.recommended}</span>}
+                        {orig?.database?.migrate_when === k && <span className="cen-bdg ok">{w.today}</span>}
+                      </span>
+                      <span className="cen-choice-s">{w.whenOpts[k].sub}</span>
                     </button>
                   ))}
                 </div>
                 {seenWhen ? (
-                  <span className={cls("cam-hint", seenWhen.value !== e.database.migrate_when && "warn-t")} data-migra-visto={seenWhen.value}>
+                  <span className={cls("cen-hint", seenWhen.value !== e.database.migrate_when && "warn-t")} data-migra-visto={seenWhen.value}>
                     {seenWhen.value !== e.database.migrate_when && seenWhen.file
                       ? w.whenDiffers(w.whenOpts[e.database.migrate_when].name, w.whenOpts[seenWhen.value].name, seenWhen.file)
                       : seenWhen.file
@@ -616,7 +641,7 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
                     {seenWhen.value !== e.database.migrate_when && seenWhen.file && seenWhen.line ? <code className="cor-mono"> {seenWhen.line}</code> : null}
                   </span>
                 ) : (
-                  r.discovery?.repo && e.runs.kind === "branch" && r.discovery.repo[e.runs.branch]?.ok && <span className="cam-hint">{w.whenNone}</span>
+                  r.discovery?.repo && e.runs.kind === "branch" && r.discovery.repo[e.runs.branch]?.ok && <span className="cen-hint">{w.whenNone}</span>
                 )}
                 {prod && e.database.provider && (e.database.migrate_when === "build" || e.database.migrate_when === "mano") && (
                   <Accept r={r} cambios={cambios} kind={e.database.migrate_when === "build" ? "build-lock" : "by-hand"} env={e} envs={envs} seen={seenWhen?.value ?? null} />
@@ -624,7 +649,8 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
               </div>
               {prod && (
                 <>
-                  <div className="cam-grid2">
+                  <hr className="cpr-sep" />
+                  <div className="cen-tgs">
                     <Tg on={e.database.sql_review} title={<>{w.sqlReview} <SrcTag s={src.sql} /></>} sub={w.sqlReviewSub} onClick={() => setDb({ sql_review: !e.database!.sql_review })} data-control="revisar-sql" />
                     <Tg on={e.database.approve_destructive} title={<>{w.approve} <SrcTag s={src.approve} /></>} sub={w.approveSub} onClick={() => setDb({ approve_destructive: !e.database!.approve_destructive })} data-control="aprobar-borrado" />
                   </div>
@@ -640,23 +666,19 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
                       ))}
                     </select>
                   </label>
-                  {dbInfo && rollbackOf(dbInfo.id) && <p className="cam-hint" data-historia-servicio>{w.provHistory(rollbackOf(dbInfo.id)!.window, !dbInfo.paid)}</p>}
+                  {dbInfo && rollbackOf(dbInfo.id) && <p className="cpr-note" data-historia-servicio>{w.provHistory(rollbackOf(dbInfo.id)!.window, !dbInfo.paid)}</p>}
                   {(e.database.backup === "dump" || e.assumed?.includes("backup")) && (
-                    <div className="cam-box info" data-copia-mac>
-                      <p>{w.dumpWhere(r.settings.backup_dir ?? "~/plania-backups")}</p>
-                      <p>
-                        <b>{w.dumpPrivacy}</b> {w.dumpKeep} {w.dumpDelete(r.settings.backup_dir ?? "~/plania-backups")}
-                      </p>
-                      <p>{w.dumpFail}</p>
+                    <div className="cam-box warn" data-copia-mac>
+                      {w.dumpWhere(r.settings.backup_dir ?? "~/plania-backups")} <b>{w.dumpPrivacy}</b> {w.dumpKeep} {w.dumpDelete(r.settings.backup_dir ?? "~/plania-backups")} {w.dumpFail}
                     </div>
                   )}
-                  <div className="cam-box info">{w.restoreNote}</div>
+                  <p className="cam-box info">{w.restoreNote}</p>
                 </>
               )}
             </>
           )}
           {prod && who && (
-            <p className="cam-hint" data-quien-migra={who}>
+            <p className="cpr-note" data-quien-migra={who}>
               {w.publicar(w.who[who]!)}
             </p>
           )}
@@ -668,7 +690,7 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
       {e.kind !== "versiones" && <Salud r={r} e={e} set={set} prod={prod} src={src} />}
 
       <Blk cap={w.whoPublishes}>
-        <p className="cam-line">{w.onlyYou}</p>
+        <p className="cpr-lead">{w.onlyYou}</p>
         {prod && <Publicado r={r} cambios={cambios} envs={envs} />}
         {prod && release && (
           <Tg
@@ -679,15 +701,22 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
             data-control="fusionar-desde-plania"
           />
         )}
-        <div className="cam-acts">
-          <Btn kind="quiet" small onClick={() => {
+        <hr className="cpr-sep" />
+        <div className="cpr-acts">
+          <Btn
+            kind="quiet"
+            small
+            className="cfl-del"
+            onClick={() => {
               setEnvs(envs.filter((x) => x.id !== id), e.name);
               // PLA-I70-39: the page this URL named is gone; go to Resumen.
               navigate(links.hrefOf("resumen"));
-            }} data-control="quitar-entorno">
+            }}
+            data-control="quitar-entorno"
+          >
             {w.remove}
           </Btn>
-          <span className="cam-hint">{w.removeNote}</span>
+          <span className="cpr-note">{w.removeNote}</span>
         </div>
       </Blk>
       </Experto>
@@ -697,7 +726,8 @@ export const Entorno = ({ r, cambios, id, links }: { r: CaminoRead; cambios: Cam
 
 /** PLA-I79-11: the environment as the owner reads it: one row per question, its verdict and the evidence under it.
  * «Corregir» lists every write it would make; nothing is staged until the owner says so, and the change review still
- * comes before saving. */
+ * comes before saving. Ajustes y Despliegue redesign: a card with its title in view and a table; the confirm box takes
+ * the footer's place. */
 const Ficha = ({ rows, e, onFix }: { rows: FichaRow[]; e: CaminoEnv; onFix: (next: CaminoEnv) => void }) => {
   const w = fichaWords();
   const [asking, setAsking] = useState(false);
@@ -705,40 +735,66 @@ const Ficha = ({ rows, e, onFix }: { rows: FichaRow[]; e: CaminoEnv; onFix: (nex
   const open = rows.filter((x) => isProblem(x.verdict)).length;
   const accepted = rows.filter((x) => x.verdict === "aceptado").length;
   return (
-    <section className="cam-ficha" aria-label={w.title} data-ficha={e.id}>
-      <p className="cam-hint">{w.lead}</p>
-      <ul className="cam-ficha-rows">
-        {rows.map((x) => (
-          <li key={x.key} className="cam-ficha-row" data-fila={x.key} data-veredicto={x.verdict}>
-            <span className="cam-ficha-k">{x.label}</span>
-            <span className="cam-ficha-v">
-              <span>{x.value}</span>
-              {x.evidence && <span className="cam-ficha-ev">{x.evidence}</span>}
-            </span>
-            <span className={cls("cam-verdict", x.verdict)}>{w.verdict[x.verdict]}</span>
-          </li>
-        ))}
-      </ul>
-      {(open > 0 || accepted > 0) && (
-        <div className="cam-ficha-foot">
-          <span className="cam-hint">{w.open(open, accepted)}</span>
-          {fix.lines.length > 0 && !asking && (
-            <Btn kind="secondary" small onClick={() => setAsking(true)} data-control="corregir">
+    <section className="cen-card cen-ficha" aria-labelledby={`cen-ficha-${e.id}`} data-ficha={e.id}>
+      <h3 className="cpr-h" id={`cen-ficha-${e.id}`}>
+        {w.title}
+      </h3>
+      <p className="cpr-lead">{w.lead}</p>
+      <div className="cen-tw">
+        <table className="cen-tbl" aria-labelledby={`cen-ficha-${e.id}`}>
+          <thead>
+            <tr>
+              <th scope="col">
+                <span className="sr-only">{w.colQuestion}</span>
+              </th>
+              <th scope="col">{w.colRead}</th>
+              <th scope="col">
+                <span className="sr-only">{w.colVerdict}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((x) => (
+              <tr key={x.key} data-fila={x.key} data-veredicto={x.verdict}>
+                <th scope="row">{x.label}</th>
+                <td>
+                  <span className="cen-v">{x.value}</span>
+                  {x.evidence && <span className="cen-ev">{x.evidence}</span>}
+                </td>
+                {/* PLA-I91-5: only what is not certain carries a mark; a fact that holds needs none. */}
+                <td>
+                  {x.verdict === "cierto" || x.verdict === "activo" ? null : (
+                    <span className={cls("cpr-tag cen-verdict", x.verdict)}>
+                      <i aria-hidden />
+                      {w.verdict[x.verdict]}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {(open > 0 || accepted > 0) && !asking && (
+        <div className="cen-ficha-foot">
+          <span>{w.open(open, accepted)}</span>
+          {fix.lines.length > 0 && (
+            <Btn kind="primary" small onClick={() => setAsking(true)} data-control="corregir">
               {w.fixN(fix.lines.length)}
             </Btn>
           )}
         </div>
       )}
       {asking && (
-        <div className="cam-box info" data-corregir={fix.lines.length}>
-          <b>{w.fixTitle}</b>
-          <ul className="cam-verbs">
+        <div className="cex-ask" role="group" aria-label={w.fixTitle} data-corregir={fix.lines.length}>
+          <h4 className="cpr-h">{w.fixTitle}</h4>
+          <ul className="cen-fix-l">
             {fix.lines.map((l) => (
               <li key={l}>{l}</li>
             ))}
           </ul>
-          <p className="cam-hint">{w.fixLead}</p>
-          <div className="cam-acts">
+          <p className="cpr-note">{w.fixLead}</p>
+          <div className="cpr-acts">
             <Btn kind="primary" small onClick={() => (onFix(fix.next), setAsking(false))} data-control="corregir-preparar">
               {w.fixDo}
             </Btn>
@@ -752,54 +808,81 @@ const Ficha = ({ rows, e, onFix }: { rows: FichaRow[]; e: CaminoEnv; onFix: (nex
   );
 };
 
+/** PLA-I91-5: the verb an open item's button says: what the fix does, not «Abrir el entorno». */
+const verbOf = (f: { id: string; fix: { label: string } | null }, w: ReturnType<typeof fichaWords>): string => {
+  const kind = f.id.split(":")[0]!;
+  if (kind in w.pathVerb) return w.pathVerb[kind as keyof typeof w.pathVerb];
+  return f.fix && f.fix.label !== caminoWords().fix.env ? f.fix.label : w.pathSee;
+};
+
 /** PLA-I79-11: the whole path on the Entornos group: branch → environment → branch → production, each with its server,
- * database and one status, and the environments' open items underneath, failing first. */
-const EnvPath = ({ r, links, current }: { r: CaminoRead; links: CaminoLinks; current: string }) => {
+ * database and one status, and the environments' open items underneath, failing first. In the environment's first
+ * card (`inCard`), or as its own card when the environment is not published yet. */
+const EnvPath = ({ r, links, current, inCard }: { r: CaminoRead; links: CaminoLinks; current: string; inCard?: boolean }) => {
   const w = fichaWords();
   const F = findings(r, new Date());
   const nodes = envPath(r, F);
   const open = envOpen(F);
   if (!nodes.some((n) => n.kind === "env")) return null;
-  return (
-    <div className="cam-path" aria-label={w.pathTitle} data-camino-entornos>
-      <span className="cam-cap">{w.pathTitle}</span>
-      <ol className="cam-path-nodes">
-        {nodes.map((n) =>
+  const body = (
+    <>
+      <h3 className="cpr-h">{w.pathTitle}</h3>
+      <ol className="cen-path" aria-label={w.pathTitle} data-camino-entornos>
+        {nodes.map((n, i) =>
           n.kind === "branch" ? (
-            <li key={`b-${n.name}`} className="cam-path-branch" data-rama={n.name}>
-              <span className="cor-mono">{n.name}</span>
+            <li key={`b-${n.name}`} className="cen-node branch" data-rama={n.name}>
+              <code>{n.name}</code>
               <small>
                 {w.pathBranch}
-                {n.protected ? " · 🔒" : ""}
+                {n.protected ? " · " + w.pathProtected : ""}
               </small>
             </li>
           ) : (
-            <li key={n.id} className={cls("cam-path-env", n.id === current && "here", n.notLive && "off")}>
-              <Link to={links.hrefOf(`env:${n.id}`)} data-entorno={n.id}>
+            <li key={n.id} className={cls("cen-node env", n.id === current && "here", n.notLive && "off", nodes[i - 1]?.kind === "branch" && "after-branch")}>
+              <Link to={links.hrefOf(`env:${n.id}`)} data-entorno={n.id} aria-current={n.id === current ? "page" : undefined}>
                 <b>
-                  <span className={cls("cam-path-dot", n.dot)} aria-hidden />
+                  <i className={cls("cen-dot", n.dot)} aria-hidden />
                   {n.name}
                 </b>
                 <small>{n.where}</small>
-                {n.db && <small className="cor-mono">{n.db}</small>}
+                {n.db && <small>{n.db}</small>}
               </Link>
             </li>
           ),
         )}
       </ol>
       {open.length ? (
-        <ul className="cam-path-open" aria-label={w.pathOpen}>
-          {open.slice(0, 5).map((f) => (
-            <li key={f.id} data-sev={f.sev}>
-              <span className={cls("cam-path-dot", f.sev === "info" ? "ok" : f.sev)} aria-hidden />
-              <Link to={links.hrefOf(f.sec)}>{f.title}</Link>
+        // PLA-I91-5: each open item is a callout in its own colour (blocks red, warns amber, to know grey) with its verb.
+        <ul className="cen-open" aria-label={w.pathOpen}>
+          {open.slice(0, 6).map((f) => (
+            <li key={f.id} data-sev={f.sev} className={f.sev === "bad" ? "bad" : f.sev === "warn" ? "warn" : undefined}>
+              <i aria-hidden />
+              <span className="cen-open-t">
+                <b>{f.title}</b>
+                {f.detail && <small>{f.detail}</small>}
+              </span>
+              <Link className="cor-btn secondary small" to={`${links.hrefOf(f.fix?.go ?? f.sec)}${f.fix?.focus ? `#${f.fix.focus}` : ""}`}>
+                {verbOf(f, w)}
+              </Link>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="cam-hint">{w.pathNothing}</p>
+        <p className="cpr-note">{w.pathNothing}</p>
       )}
-    </div>
+    </>
+  );
+  if (inCard)
+    return (
+      <>
+        <hr className="cpr-sep" />
+        {body}
+      </>
+    );
+  return (
+    <section className="cen-card" aria-label={w.pathTitle}>
+      {body}
+    </section>
   );
 };
 
@@ -814,36 +897,36 @@ const Variables = ({ r, e, set, src, service, connected }: { r: CaminoRead; e: C
   return (
     <Blk cap={w.vars} hint={<>{w.varsHint} <SrcTag s={src.vars} /></>}>
       {rows.length === 0 ? (
-        <p className="cam-hint">{w.varsNone}</p>
+        <p className="cpr-note">{w.varsNone}</p>
       ) : (
         <>
-          {!service && (e.server.provider === "vercel" && vercelKey && !connected ? <p className="cam-hint">{w.varPickProject}</p> : !service && <p className="cam-hint">{w.varsNoKey}</p>)}
-          {facts?.ok && e.runs.kind === "branch" && (
-            <p className="cam-hint">
-              {w.varsCode(facts.vars.length, e.runs.branch)} · {w.varScanned(facts.scanned.read, facts.scanned.total)}
-            </p>
-          )}
-          <div className="cam-chips" data-variables={missing}>
+          {!service && (e.server.provider === "vercel" && vercelKey && !connected ? <p className="cpr-note">{w.varPickProject}</p> : !service && <p className="cpr-note">{w.varsNoKey}</p>)}
+          <div className="cen-vars" data-variables={missing}>
             {rows.map((x) => {
               const label = `${x.name}${x.kind !== "needed" ? ` · ${w.varKind[x.kind]}` : ""}${!x.in_code ? ` · ${w.varOnlyExample}` : ""}`;
               if (service)
                 return (
-                  <span key={x.name} className={cls("cam-chip", x.kind !== "needed" ? "dim" : x.present ? "ok" : "warn")} title={x.files.join(", ") || undefined} data-variable={x.name} data-estado={x.kind !== "needed" ? x.kind : x.present ? "ok" : "falta"}>
+                  <span key={x.name} className={cls("cen-var", x.kind !== "needed" ? "dim" : x.present ? "ok" : "warn")} title={x.files.join(", ") || undefined} data-variable={x.name} data-estado={x.kind !== "needed" ? x.kind : x.present ? "ok" : "falta"}>
                     {x.kind !== "needed" ? label : x.present ? `✓ ${label}` : w.missing(label)}
                   </span>
                 );
               const ok = e.vars.includes(x.name);
               return x.kind !== "needed" ? (
-                <span key={x.name} className="cam-chip dim" data-variable={x.name} data-estado={x.kind}>
+                <span key={x.name} className="cen-var dim" data-variable={x.name} data-estado={x.kind}>
                   {label}
                 </span>
               ) : (
-                <button key={x.name} type="button" className="cam-pill" aria-pressed={ok} title={x.files.join(", ") || undefined} onClick={() => set({ vars: ok ? e.vars.filter((n) => n !== x.name) : [...e.vars, x.name] })} data-variable={x.name}>
+                <button key={x.name} type="button" className="cam-pill cen-var-b" aria-pressed={ok} title={x.files.join(", ") || undefined} onClick={() => set({ vars: ok ? e.vars.filter((n) => n !== x.name) : [...e.vars, x.name] })} data-variable={x.name}>
                   {label}
                 </button>
               );
             })}
           </div>
+          {facts?.ok && e.runs.kind === "branch" && (
+            <p className="cpr-note">
+              {w.varsCode(facts.vars.length, e.runs.branch)} · {w.varScanned(facts.scanned.read, facts.scanned.total)}
+            </p>
+          )}
         </>
       )}
     </Blk>
@@ -865,24 +948,27 @@ const Salud = ({ r, e, set, prod, src }: { r: CaminoRead; e: CaminoEnv; set: (p:
   const togglePage = (pg: string) => set({ health: { ...e.health, pages: e.health.pages.includes(pg) ? e.health.pages.filter((x) => x !== pg) : [...e.health.pages, pg] } });
   return (
     <Blk cap={w.health}>
-      <label className="cam-field">
+      <label className="cam-field cen-url">
         <span className="cam-lab">
-          {w.healthUrl} <i>{w.healthHint}</i> <SrcTag s={src.health} />
+          {w.healthUrl} <SrcTag s={src.health} />
         </span>
         <input key={`h-${e.health.url ?? ""}`} className="cor-input cor-mono" defaultValue={e.health.url ?? ""} onBlur={(ev) => (ev.target.value.trim() || null) !== e.health.url && set({ health: { ...e.health, url: ev.target.value.trim() || null } })} placeholder={seen ?? ""} data-campo="salud" />
-        {seen && seen !== e.health.url ? (
-          <Btn kind="link" small onClick={() => set({ health: { ...e.health, url: seen } })} data-control="usar-salud">
+        <span className="cen-hint">{w.healthHint}</span>
+      </label>
+      {seen && seen !== e.health.url ? (
+        <div className="cpr-acts">
+          <Btn kind="secondary" small onClick={() => set({ health: { ...e.health, url: seen } })} data-control="usar-salud">
             {w.healthSeen(seen)}
           </Btn>
-        ) : !seen && facts?.ok ? (
-          <span className="cam-hint">{w.healthNone}</span>
-        ) : null}
-      </label>
+        </div>
+      ) : !seen && facts?.ok ? (
+        <p className="cpr-note">{w.healthNone}</p>
+      ) : null}
       <div className="cam-field">
         <span className="cam-lab">
-          {w.pages} <i>{w.pagesHint}</i> <SrcTag s={src.pages} />
+          {w.pages} <SrcTag s={src.pages} />
         </span>
-        <div className="cam-chips" role="group" aria-label={w.pages}>
+        <div className="cen-pills" role="group" aria-label={w.pages}>
           {choices
             .filter((c) => c.offered)
             .map((c) => (
@@ -892,9 +978,12 @@ const Salud = ({ r, e, set, prod, src }: { r: CaminoRead; e: CaminoEnv; set: (p:
               </button>
             ))}
         </div>
-        {prod && choices.some((c) => c.session) && <span className="cam-hint">{w.pageSessionProd}</span>}
+        <span className="cen-hint">
+          {w.pagesHint}
+          {prod && choices.some((c) => c.session) ? ` · ${w.pageSessionProd}` : ""}
+        </span>
         <form
-          className="cam-add-form"
+          className="cen-addpage"
           onSubmit={(ev) => {
             ev.preventDefault();
             const v = path.trim();
@@ -909,30 +998,33 @@ const Salud = ({ r, e, set, prod, src }: { r: CaminoRead; e: CaminoEnv; set: (p:
             {w.pageAdd}
           </Btn>
         </form>
-        {bad && <span className="cam-hint bad-t" role="alert">{w.pageBad}</span>}
+        {bad && (
+          <span className="cen-hint bad-t" role="alert">
+            {w.pageBad}
+          </span>
+        )}
       </div>
-      <div className="cam-field" data-comprobar>
-        <div className="cam-acts">
+      <div className="cen-sub" data-comprobar>
+        <div className="cpr-acts">
           <Btn kind="secondary" small disabled={busy || !e.url} onClick={() => (setBusy(true), api.caminoCheck(r.slug, e.id).then(setOut).finally(() => setBusy(false)))} data-control="comprobar-ahora">
             {busy ? w.checking : w.check}
           </Btn>
-          <span className="cam-hint">{e.url ? w.checkNote : w.checkNoUrl}</span>
+          <span className="cpr-note">{e.url ? w.checkNote : w.checkNoUrl}</span>
         </div>
         {out && (
           <>
-            <ul className="cam-verbs" data-comprobado={out.items.length}>
+            <ul className="cen-checked" data-comprobado={out.items.length}>
               {out.items.map((it) => (
-                <li key={`${it.what}-${it.url}`} data-resultado={it.result}>
-                  <span className={it.result === "ok" ? "ok-t" : "warn-t"} aria-hidden>{it.result === "ok" ? "✓" : "!"}</span>
-                  {w.checkWhat[it.what]} <span className="cor-mono">{it.url.replace(/^https?:\/\//, "")}</span> · {it.status ?? "—"} · {w.checkResult[it.result]}
+                <li key={`${it.what}-${it.url}`} data-resultado={it.result} className={it.result === "ok" ? undefined : "warn-t"}>
+                  {w.checkWhat[it.what]} <span>{it.url.replace(/^https?:\/\//, "")}</span> · {it.status ?? "—"} · {w.checkResult[it.result]}
                   {it.ms !== null ? ` · ${it.ms} ms` : ""}
-                  {it.location && it.result !== "ok" ? <span className="cam-hint"> → {it.location.replace(/^https?:\/\//, "")}</span> : null}
+                  {it.location && it.result !== "ok" ? <span> → {it.location.replace(/^https?:\/\//, "")}</span> : null}
                 </li>
               ))}
             </ul>
-            <span className="cam-hint">{w.checkAt(new Date(out.at).toLocaleTimeString())}</span>
+            <p className="cpr-note">{w.checkAt(new Date(out.at).toLocaleTimeString())}</p>
             {out.suggestion && (
-              <p className="cam-hint warn-t" data-alias>
+              <p className="cpr-note warn-t" data-alias>
                 {w.checkAlias(out.suggestion)}{" "}
                 <Btn kind="link" small onClick={() => set({ url: out.suggestion })} data-control="usar-alias">
                   {w.useAlias}
@@ -942,6 +1034,7 @@ const Salud = ({ r, e, set, prod, src }: { r: CaminoRead; e: CaminoEnv; set: (p:
           </>
         )}
       </div>
+      {prod && <hr className="cpr-sep" />}
       {prod && <Tg on={e.freeze} title={<>{w.freeze} <SrcTag s={src.freeze} /></>} sub={w.freezeSub} onClick={() => set({ freeze: !e.freeze })} data-control="congelar" />}
     </Blk>
   );
@@ -965,33 +1058,39 @@ const Migraciones = ({ r, e }: { r: CaminoRead; e: CaminoEnv }) => {
   const tool = code?.tool ?? local?.tool ?? null;
   if (!code && !local && !rec) return null;
   return (
-    <div className="cam-field" data-migraciones>
+    <div className="cen-sub" data-migraciones>
+      <hr className="cpr-sep" />
+      <span className="cpr-cap">{w.migrations}</span>
       {code && branch ? (
-        <p className="cam-line">
-          <span className="cor-mono">{w.codeCount(code.count, branch, code.tool ?? "SQL")}</span> <span className="cam-vsrc detectado">{w.src.detectado}</span>
+        <p className="cpr-note">
+          {w.codeCount(code.count, branch, code.tool ?? "SQL")} <span className="cam-vsrc detectado">{w.src.detectado}</span>
         </p>
       ) : local ? (
-        <p className="cam-line">
-          <span className="cor-mono">{w.codeLocal(local.count, local.tool ?? "SQL")}</span>
-        </p>
+        <p className="cpr-note">{w.codeLocal(local.count, local.tool ?? "SQL")}</p>
       ) : null}
-      {head && branch && head.branch === branch && (head.behind ?? 0) > 0 && <span className="cam-hint warn-t" data-carpeta-atras={head.behind}>{w.folderBehind(head.behind!, branch)}</span>}
-      {head && branch && head.branch === branch && head.behind == null && head.remote_sha && head.remote_sha !== head.sha && <span className="cam-hint warn-t">{w.folderOther(branch)}</span>}
-      <p className="cam-line" data-aplicadas={applied?.ok ? applied.source : rec?.migrations_applied != null ? "registro" : "no"}>
+      {head && branch && head.branch === branch && (head.behind ?? 0) > 0 && (
+        <p className="cpr-note warn-t" data-carpeta-atras={head.behind}>
+          {w.folderBehind(head.behind!, branch)}
+        </p>
+      )}
+      {head && branch && head.branch === branch && head.behind == null && head.remote_sha && head.remote_sha !== head.sha && <p className="cpr-note warn-t">{w.folderOther(branch)}</p>}
+      <p className="cpr-note" data-aplicadas={applied?.ok ? applied.source : rec?.migrations_applied != null ? "registro" : "no"}>
         {applied?.ok ? (
           <span className={total !== null && applied.count < total ? "warn-t" : "ok-t"}>{w.appliedRead(applied.count, total, applied.where)}</span>
         ) : applied && !applied.ok ? (
-          <span className="cam-hint">{w.appliedNot[applied.reason] ?? w.appliedNot.unreachable}</span>
+          <span>{w.appliedNot[applied.reason] ?? w.appliedNot.unreachable}</span>
         ) : rec?.migrations_applied != null ? (
           <span>{w.appliedRecord(rec.migrations_applied, total)}</span>
-        ) : null}{" "}
-        {tool && (e.database?.provider === "local_postgres" || e.database?.provider === "neon") && e.database.name && !applied?.ok && (
-          <Btn kind="link" small disabled={busy} onClick={() => (setBusy(true), api.caminoApplied(r.slug, e.id).then(setApplied).finally(() => setBusy(false)))} data-control="leer-migraciones">
+        ) : null}
+      </p>
+      {e.database?.provider === "neon" && <p className="cpr-note">{w.appliedNeon}</p>}
+      {tool && (e.database?.provider === "local_postgres" || e.database?.provider === "neon") && e.database.name && !applied?.ok && (
+        <div className="cpr-acts">
+          <Btn kind="secondary" small disabled={busy} onClick={() => (setBusy(true), api.caminoApplied(r.slug, e.id).then(setApplied).finally(() => setBusy(false)))} data-control="leer-migraciones">
             {busy ? w.loading : w.historyRead}
           </Btn>
-        )}
-      </p>
-      {e.database?.provider === "neon" && <span className="cam-hint">{w.appliedNeon}</span>}
+        </div>
+      )}
     </div>
   );
 };
@@ -1017,7 +1116,7 @@ const Accept = ({ r, cambios, kind, env, envs, seen }: { r: CaminoRead; cambios:
   };
   if (live || pending)
     return (
-      <p className="cam-hint" data-aceptado={id}>
+      <p className="cpr-note" data-aceptado={id}>
         {pending ? w.line(cur[id]!.reason, "—") : w.line(live!.reason, fmtDay(live!.until))}{" "}
         <Btn kind="quiet" small onClick={drop} data-control={`quitar-aceptado-${kind}`}>
           {w.remove}
@@ -1031,17 +1130,16 @@ const Accept = ({ r, cambios, kind, env, envs, seen }: { r: CaminoRead; cambios:
       </Btn>
     );
   return (
-    <div className="cam-field" data-aceptar={kind}>
-      <span className="cam-lab">
-        {w.title} <i>{w.lead}</i>
-      </span>
+    <div className="cex-ask" role="group" aria-label={w.title} data-aceptar={kind}>
+      <h4 className="cpr-h">{w.title}</h4>
+      <p className="cpr-note">{w.lead}</p>
       <label className="cam-field">
         <span className="cam-lab">{w.reasonLabel}</span>
         <textarea className="cor-input cam-ta" value={reason} maxLength={300} onChange={(ev) => setReason(ev.target.value)} data-campo={`razon-${kind}`} />
       </label>
-      <div className="cam-acts">
+      <div className="cpr-acts">
         <Btn
-          kind="secondary"
+          kind="primary"
           small
           disabled={!reason.trim()}
           onClick={() => {
@@ -1063,99 +1161,110 @@ const Accept = ({ r, cambios, kind, env, envs, seen }: { r: CaminoRead; cambios:
   );
 };
 
-/** «+ Agregar entorno»: a name and a kind, staged; the new environment opens. */
-export const AddEnv = ({ r, cambios, onAdded }: { r: CaminoRead; cambios: Cambios; onAdded: (id: string) => void }) => {
+/** «+ Agregar entorno»: what the repo and the saved keys suggest, or a name and a kind; staged, and the new
+ * environment opens. Ajustes y Despliegue redesign: it opens as its own stop. `AgregarEntorno` is that stop's whole
+ * section; the shell mounts it where the stop is current. */
+const AgregarBody = ({ r, cambios, onAdded, onCancel }: { r: CaminoRead; cambios: Cambios; onAdded: (id: string) => void; onCancel: () => void }) => {
   const w = entornosWords();
-  const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<EnvKind>("permanente");
   const setEnvs = useSetEnvs(r, cambios);
   const pw = proposeWords();
   // PLA-I79-12: what the saved keys open, to match the repo's project on Vercel and Neon (names and addresses only).
-  const vercel = useQuery({ queryKey: ["camino-list", r.slug, "vercel", ""], queryFn: () => api.caminoProviderList(r.slug, "vercel"), enabled: open && !!r.config.connections.vercel, staleTime: 60_000 });
-  const neon = useQuery({ queryKey: ["camino-list", r.slug, "neon", ""], queryFn: () => api.caminoProviderList(r.slug, "neon"), enabled: open && !!r.config.connections.neon, staleTime: 60_000 });
-  const found = open ? proposals(r, envsOf(r, cambios), { vercel: vercel.data?.items, neon: neon.data?.items }) : [];
+  const vercel = useQuery({ queryKey: ["camino-list", r.slug, "vercel", ""], queryFn: () => api.caminoProviderList(r.slug, "vercel"), enabled: !!r.config.connections.vercel, staleTime: 60_000 });
+  const neon = useQuery({ queryKey: ["camino-list", r.slug, "neon", ""], queryFn: () => api.caminoProviderList(r.slug, "neon"), enabled: !!r.config.connections.neon, staleTime: 60_000 });
+  const found = proposals(r, envsOf(r, cambios), { vercel: vercel.data?.items, neon: neon.data?.items });
   const add = (e: CaminoEnv) => {
     const envs = envsOf(r, cambios);
     setEnvs([...envs, e], e.name);
-    setOpen(false);
     setName("");
     onAdded(e.id);
   };
-  useEffect(() => {
-    const on = () => setOpen(true);
-    window.addEventListener("camino:add-env", on);
-    return () => window.removeEventListener("camino:add-env", on);
-  }, []);
-  if (!open)
-    return (
-      <button type="button" className="cam-sec cam-add-env" onClick={() => setOpen(true)} data-control="agregar-entorno">
-        <span />
-        <b>{w.add}</b>
-      </button>
-    );
+  const cancel = () => {
+    setName("");
+    onCancel();
+  };
   return (
-    <div className="cam-add" data-agregar>
+    <div className="cen-add" data-agregar>
       {found.length > 0 && (
-        <div className="cam-add-props" data-propuestas={found.length}>
-          <span className="cam-cap">{pw.title}</span>
-          <ul className="cam-list">
-            {found.map((p) => (
-              <li key={p.id} className="cam-add-prop" data-propuesta={p.id}>
-                <div>
-                  <b>{p.title}</b>
-                  <ul className="cam-verbs">
-                    {p.evidence.map((x) => (
-                      <li key={x}>
-                        <span className="ok-t" aria-hidden>✓</span>
-                        {x}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <Btn kind="secondary" small onClick={() => add(p.env)} data-control={`agregar-${p.id}`}>
-                  {pw.add}
-                </Btn>
-              </li>
-            ))}
-          </ul>
-          <p className="cam-hint">{pw.onlyPlania}</p>
-          <span className="cam-cap">{pw.blank}</span>
-        </div>
+        <section className="cen-card cen-props" aria-label={pw.title} data-propuestas={found.length}>
+          <span className="cpr-cap">{pw.title}</span>
+          {found.map((p) => (
+            <div key={p.id} className="cen-prop" data-propuesta={p.id}>
+              <div className="cen-prop-b">
+                <h3 className="cpr-h">{p.title}</h3>
+                <ul className="cen-does">
+                  {p.evidence.map((x) => (
+                    <li key={x}>
+                      <span className="ok-t" aria-hidden>
+                        ✓
+                      </span>
+                      {x}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <Btn kind="primary" small onClick={() => add(p.env)} data-control={`agregar-${p.id}`}>
+                {pw.add}
+              </Btn>
+            </div>
+          ))}
+          <p className="cpr-note">{pw.onlyPlania}</p>
+        </section>
       )}
-    <form
-      className="cam-add-form"
-      aria-label={w.addTitle}
-      onKeyDown={(ev) => {
-        // PLA-I70-36: Esc closes the form.
-        if (ev.key === "Escape") {
-          ev.stopPropagation();
-          setOpen(false);
-          setName("");
-        }
-      }}
-      onSubmit={(ev) => {
-        ev.preventDefault();
-        if (!name.trim()) return;
-        add(newEnv(envsOf(r, cambios), kind, name.trim(), kind === "produccion" ? r.config.branches.published : (r.config.branches.integration ?? r.config.branches.published)));
-      }}
-    >
-      <input className="cor-input" value={name} onChange={(ev) => setName(ev.target.value)} placeholder={w.addName} aria-label={w.addName} autoFocus data-campo="nuevo-entorno" />
-      <select className="cor-input" value={kind} onChange={(ev) => setKind(ev.target.value as EnvKind)} aria-label={w.kind}>
-        {KINDS.map((k) => (
-          <option key={k} value={k}>
-            {w.kinds[k]}
-          </option>
-        ))}
-      </select>
-      <Btn kind="secondary" small type="submit" disabled={!name.trim()} data-control="crear-entorno">
-        {w.addCreate}
-      </Btn>
-      <Btn kind="quiet" small onClick={() => (setOpen(false), setName(""))} data-control="cancelar-entorno">
-        {w.addCancel}
-      </Btn>
-    </form>
-    {found.length === 0 && <p className="cam-hint">{pw.onlyPlania}</p>}
+      <form
+        className="cen-card cen-blank"
+        aria-label={w.addTitle}
+        onKeyDown={(ev) => {
+          // PLA-I70-36: Esc closes the form.
+          if (ev.key === "Escape") {
+            ev.stopPropagation();
+            cancel();
+          }
+        }}
+        onSubmit={(ev) => {
+          ev.preventDefault();
+          if (!name.trim()) return;
+          add(newEnv(envsOf(r, cambios), kind, name.trim(), kind === "produccion" ? r.config.branches.published : (r.config.branches.integration ?? r.config.branches.published)));
+        }}
+      >
+        {found.length > 0 && <span className="cpr-cap">{pw.blank}</span>}
+        <label className="cam-field cen-name">
+          <span className="cam-lab">{w.addName}</span>
+          <input className="cor-input" value={name} onChange={(ev) => setName(ev.target.value)} placeholder={w.addName} autoFocus data-campo="nuevo-entorno" />
+        </label>
+        {/* PLA-I91-5: the four kinds as cards with what each one is for. */}
+        <div className="cen-kinds" role="radiogroup" aria-label={w.kind}>
+          {KINDS.map((k) => (
+            <button key={k} type="button" role="radio" aria-checked={kind === k} className="cen-kind" onClick={() => setKind(k)} data-tipo={k}>
+              <b>{w.kindName[k]}</b>
+              <span>{w.leadKind[k]}</span>
+            </button>
+          ))}
+        </div>
+        <div className="cpr-acts">
+          <Btn kind="secondary" small type="submit" disabled={!name.trim()} data-control="crear-entorno">
+            {w.addCreate}
+          </Btn>
+          <Btn kind="quiet" small onClick={cancel} data-control="cancelar-entorno">
+            {w.addCancel}
+          </Btn>
+        </div>
+        {found.length === 0 && <p className="cpr-note">{pw.onlyPlania}</p>}
+      </form>
     </div>
   );
 };
+
+/** The «+ Agregar entorno» stop: its head and its body. The shell renders it in the main column when the stop
+ * «add-env» is current; `onAdded` opens the new environment's stop, `onCancel` leaves the stop (back in history
+ * when not given). */
+export const AgregarEntorno = ({ r, cambios, onAdded, onCancel }: { r: CaminoRead; cambios: Cambios; onAdded: (id: string) => void; onCancel?: () => void }) => {
+  const w = entornosWords();
+  return (
+    <Ed id="add-env" title={w.addTitle} lead={w.addLead}>
+      <AgregarBody r={r} cambios={cambios} onAdded={onAdded} onCancel={onCancel ?? (() => window.history.back())} />
+    </Ed>
+  );
+};
+

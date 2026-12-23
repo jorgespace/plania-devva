@@ -58,6 +58,7 @@ export const SUMAR_PAGE_WORDS = defineWords({
     retirePo: "El PO no se retira: cada proyecto tiene uno.",
     // a proposal on the chart
     proposalLine: "Lo propone el PO · espera tu sí",
+    proposedBy: "Lo propone el PO",
     proposalWhy: "Por qué",
     quoted: (t: string) => `«${t}»`,
   },
@@ -115,6 +116,7 @@ export const SUMAR_PAGE_WORDS = defineWords({
     retireNo: "No",
     retirePo: "The PO is not retired: every project has one.",
     proposalLine: "The PO proposes it · waits for your yes",
+    proposedBy: "The PO proposes it",
     proposalWhy: "Why",
     quoted: (t: string) => `“${t}”`,
   },

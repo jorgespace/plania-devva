@@ -22,23 +22,19 @@ test("the screen has no gate UI: no Compuertas panel, gate chip or gate option w
     assert.equal(existsSync(path.resolve(import.meta.dirname, gone)), false, gone);
   }
   const files = [
-    "../ui/src/components/resume.tsx",
-    "../ui/src/components/home/te-toca.tsx",
-    "../ui/src/components/task-sheet.tsx",
     "../ui/src/pages/inbox.tsx",
     "../ui/src/lib/inbox.ts",
-    "../ui/src/lib/ahora.ts",
     "../ui/src/lib/types.ts",
   ];
   for (const rel of files) {
     const source = readFileSync(path.resolve(import.meta.dirname, rel), "utf8");
     assert.equal(/\bgates?\b|Compuerta|Puerta [ABC]|Solo tú|Seguir|Soltar|Después/.test(source), false, rel);
   }
-  // A question card is still its options plus a free answer, on the screen session.
-  const resume = readFileSync(path.resolve(import.meta.dirname, "../ui/src/components/resume.tsx"), "utf8");
-  assert.match(resume, /handleChoose/);
-  assert.match(resume, /handleSubmitFree/);
-  assert.match(resume, /useQuestionAnswer/);
+  // A question card is still its options plus a free answer, on the screen session (the Bandeja's).
+  const inbox = readFileSync(path.resolve(import.meta.dirname, "../ui/src/pages/inbox.tsx"), "utf8");
+  assert.match(inbox, /handleChoose/);
+  assert.match(inbox, /handleSubmitFree/);
+  assert.match(inbox, /useQuestionAnswer/);
 });
 
 test("src/gate does not spawn security", () => {

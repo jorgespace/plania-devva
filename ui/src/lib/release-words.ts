@@ -52,6 +52,8 @@ export const RELEASE = defineWords({
     mergedLabel: "Fusionado",
     waitDeploy: (into: string, env: string) => `; espera a que ${into} llegue a ${env}`,
     youRunIt: "Lo corres tú; Plania no hace merge",
+    // PLA-I89-3: the branch takes pull requests only and the owner cannot skip that rule.
+    youRunItPr: (into: string) => `Lo corres tú. ${into} no acepta empujones directos, tampoco tuyos: va como propuesta y se fusiona con commit de fusión`,
   },
   en: {
     tickets: enTickets,
@@ -90,5 +92,6 @@ export const RELEASE = defineWords({
     mergedLabel: "Merged",
     waitDeploy: (into: string, env: string) => `; waiting for ${into} to reach ${env}`,
     youRunIt: "You run it; Plania does not merge",
+    youRunItPr: (into: string) => `You run it. ${into} refuses direct pushes, yours too: it goes as a PR merged with a merge commit`,
   },
 });

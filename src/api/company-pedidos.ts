@@ -7,6 +7,7 @@
 //           it), quieta (the rest). PLA-I54-4 adds valvula (the owner said «Constrúyelo»; not promoted yet).
 // The trail is the idea's own event log, docs and questions: no new table (only F2's images have one).
 // An idea that was promoted (promoted_to set), dropped (Won't do) or done leaves the tube.
+import { fallosOf, type IdeaFallo } from "./idea-fallo.js";
 import { ownerName } from "../owner.js";
 import { defineWords, say } from "../words.js";
 import { placeEn } from "./places.js";
@@ -43,6 +44,8 @@ export type Pedido = {
   // PLA-I61-6: deliveries he has not opened (Entendido, Investigación, Diseño, Plan; Lista is not one) and the newest.
   unseen: number;
   unseen_stop: PedidoStop | null;
+  // PLA-356: its newest run, when it failed (src/api/idea-fallo.ts).
+  fallo: IdeaFallo | null;
 };
 
 // Event types the screen writes on an idea (src/api/company-pedido.ts reads them back for the trail).
@@ -113,7 +116,7 @@ export async function createPoIdea(db: Db, slug: string, po: Agent, text: string
     // origin is a ticket field on create_task; on screen an idea the owner asked for carries it too (the tube's filter).
     const [t] = await uowOf(tx).update("tasks", { projectId: p.id, key: out.key }, { origin: "owner" });
     if (!eventWakesEnabled()) return { key: out.key, title, wake: "off" as const };
-    const w = await queueWake(tx, p, { id: t!.id, key: t!.key }, { agent: po, taskKey: out.key, reason: say(IDEA_SCOPE_WORDS).wakeReason() }, "company.ask");
+    const w = await queueWake(tx, p, t!, { agent: po, taskKey: out.key, reason: say(IDEA_SCOPE_WORDS).wakeReason() }, "company.ask", "owner"); // PLA-I92-5: the owner's request goes first
     return { key: out.key, title, wake: w.kind === "queued" ? ("queued" as const) : ("busy" as const) };
   });
 }
@@ -170,7 +173,7 @@ export async function unseenOf(db: Db, taskId: string): Promise<{ count: number;
   return { count, newest };
 }
 
-export async function pedidoOf(db: Db, projectId: string, t: Task, facts?: { running: Map<string, string>; taken: Set<string>; shelf: Set<string>; built: Set<string> }): Promise<Pedido> {
+export async function pedidoOf(db: Db, projectId: string, t: Task, facts?: { running: Map<string, string>; taken: Set<string>; shelf: Set<string>; built: Set<string>; fallos: Map<string, IdeaFallo> }): Promise<Pedido> {
   const f = facts ?? (await factsOf(db, projectId, [t]));
   const understood = await understoodOf(db, t);
   const r = readerOf(db);
@@ -195,6 +198,7 @@ export async function pedidoOf(db: Db, projectId: string, t: Task, facts?: { run
     at: t.createdAt.toISOString(),
     unseen: unseen.count,
     unseen_stop: unseen.newest,
+    fallo: f.fallos.get(t.key) ?? null,
   };
 }
 
@@ -206,6 +210,7 @@ export async function factsOf(db: Db, projectId: string, rows: Task[]) {
     taken: new Set(runs.filter((r) => r.status !== "queued" && r.status !== "skipped").map((r) => r.key!)),
     shelf: await shelved(db, rows.map((t) => t.id)),
     built: await ordered(db, rows.map((t) => t.id)),
+    fallos: await fallosOf(db, projectId, keys),
   };
 }
 

@@ -59,6 +59,25 @@ export function readLogoFile(slug: string, file: string): Buffer | null {
   return existsSync(p) ? readFileSync(p) : null;
 }
 
+/** Whether the stored file is on disk: the captures folder can be moved or wiped while the rows stay. */
+export function hasLogoFile(slug: string, file: string): boolean {
+  return FILE.test(file) && existsSync(path.join(logoDir(slug), file));
+}
+
+/**
+ * A logo whose stored file is gone, written again from the repo: first from the commit and path it was read from,
+ * else from any logo-looking file at the start commit (an upload or an Artist mark that was later put in the repo).
+ * The file is content-addressed, so only bytes with the same hash are put back; anything else is left.
+ */
+async function restoreLogoFile(git: Git, repo: string, slug: string, l: ProjectLogo, commit: string): Promise<boolean> {
+  const same = (b: Buffer | null): b is Buffer => !!b && `${createHash("sha256").update(b).digest("hex")}.${EXT[l.mime]}` === l.file;
+  let bytes = l.sourceCommit && l.sourcePath ? await readBlob(git, repo, l.sourceCommit, l.sourcePath) : null;
+  if (!same(bytes)) bytes = (await filesAt(git, repo, commit, slug)).find((f) => same(f.bytes))?.bytes ?? null;
+  if (!same(bytes)) return false;
+  putLogoFile(slug, bytes, l.mime);
+  return true;
+}
+
 /** The commit the logo is read from: the start branch as GitHub has it, the local one, or HEAD when the repo has neither.
  * PLA-120: origin first, so a checkout nobody pulled still shows what was merged. */
 export async function startCommit(git: Git, repo: string, branch: string): Promise<{ sha: string; ref: string } | null> {
@@ -152,6 +171,10 @@ export async function scanProjectLogo(db: Db, project: Project, deps: LogoDeps =
   await fetchStart(git, repo, startBranchOf(project.settings), (deps.now ?? Date.now)(), !!deps.fresh);
   const commit = (await startCommit(git, repo, startBranchOf(project.settings)))?.sha ?? null;
   if (!commit) return { status: "no_repo", logo: current, commit: null };
+  // The captures folder lost the file while the row stayed: put it back from the repo, else the screen shows a broken picture.
+  if (current && !hasLogoFile(project.slug, current.file) && (await restoreLogoFile(git, repo, project.slug, current, commit))) {
+    bus.publish({ type: "project", project: project.slug });
+  }
   // PLA-I66-3: a logo the owner chose (an upload, a candidate, an Artist mark, a version gone back to) stays.
   if (current?.chosen) return { status: "kept", logo: current, commit };
   if (current?.sourceCommit === commit) return { status: "same", logo: current, commit };
@@ -216,9 +239,10 @@ export async function logosRead(db: Db): Promise<Record<string, LogoRef>> {
   const slugOf = new Map((await r.find("projects")).map((p) => [p.id, p.slug]));
   const rows = await r.find("projectLogos", { active: true }, { orderBy: [{ column: "version", desc: true }] });
   const out: Record<string, LogoRef> = {};
+  // A row whose file is gone is left out, so the screen draws the project's letter instead of a broken picture.
   for (const l of rows) {
     const slug = slugOf.get(l.projectId);
-    if (slug) out[slug] = { v: l.version, file: l.file, mime: l.mime, variant: l.variant, colors: l.colors, source: l.source, path: l.sourcePath };
+    if (slug && hasLogoFile(slug, l.file)) out[slug] = { v: l.version, file: l.file, mime: l.mime, variant: l.variant, colors: l.colors, source: l.source, path: l.sourcePath };
   }
   return out;
 }

@@ -4,11 +4,15 @@
 // («Enséñale»: a rule, active at once; or a skill, which opens the new skill form).
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router";
 import { ApiError, api } from "@/lib/api";
+import { linkTo } from "@/lib/corriente";
 import { words } from "@/lib/i18n";
+import { askError, lessonCheckOffer } from "@/lib/revisiones";
+import { REVISIONES_WORDS } from "@/lib/revisiones-words";
 import { dayLabel, skillWords, type Oficio } from "@/lib/oficio";
 import { LESSON_WORDS } from "@/lib/oficio-lesson-words";
-import { budgetShare, historyLine, lessonError, type Budget, type LessonAction, type LessonView, type LessonsRead } from "@/lib/oficio-lessons";
+import { budgetShare, historyLine, lessonError, pastLine, suggestedLine, type Budget, type LessonAction, type LessonView, type LessonsRead } from "@/lib/oficio-lessons";
 import { Btn, Label, Opt, useSingleFlight } from "./parts";
 
 function useDecide(o: Oficio) {
@@ -152,6 +156,12 @@ const LessonItem = ({ o, x, skills }: { o: Oficio; x: LessonView; skills: { slug
   const confirm = useMutation({ mutationFn: useSingleFlight(({ rid, yes }: { rid: string; yes: boolean }) => api.confirmRepeat(o.project, o.agent, rid, yes)), onSuccess: refresh });
   const merge = useMutation({ mutationFn: useSingleFlight((skill: string | null) => api.mergeLesson(o.project, o.agent, x.id, skill)), onSuccess: refresh });
   const keep = useMutation({ mutationFn: useSingleFlight(() => api.keepLesson(o.project, o.agent, x.id)), onSuccess: refresh });
+  // PLA-I104-3: «Volverla revisión» queues the project's PO once; the proposal shows up in Equipo › Revisiones.
+  const rw = words(REVISIONES_WORDS);
+  const ask = useMutation({ mutationFn: useSingleFlight(() => api.askCheck(o.project, x.id)), onSuccess: refresh });
+  const notQueued = ask.isSuccess && !ask.data.queued && !ask.data.request && !ask.data.check;
+  const offer = ask.isSuccess && !notQueued && !x.check ? ({ kind: "asked" } as const) : lessonCheckOffer(x);
+  const checkLink = (id: string) => linkTo({ slug: o.project, ver: { kind: "revisiones", check: id } });
   const busy = decide.isPending || repeat.isPending || confirm.isPending || merge.isPending || keep.isPending;
   const err = errOf(decide.error ?? repeat.error ?? confirm.error ?? merge.error ?? keep.error);
   const r = x.repeats;
@@ -173,8 +183,8 @@ const LessonItem = ({ o, x, skills }: { o: Oficio; x: LessonView; skills: { slug
         </span>
       </span>
       {r?.suggested.map((s) => (
-        <span key={s.id} className="ofi-lesson-ask" data-suggested={s.id}>
-          <span className="cor-cap">{w.suggested(s.task_key)}</span>
+        <span key={s.id} className="ofi-lesson-ask" data-suggested={s.id} data-source={s.source ?? "owner"}>
+          <span className="cor-cap">{suggestedLine(s)}</span>
           <Btn kind="link" disabled={busy} onClick={() => confirm.mutate({ rid: s.id, yes: true })} data-control={`repite-si-${s.id}`}>
             {w.yes}
           </Btn>
@@ -183,11 +193,46 @@ const LessonItem = ({ o, x, skills }: { o: Oficio; x: LessonView; skills: { slug
           </Btn>
         </span>
       ))}
+      {/* PLA-I104-2 (frame A1): the lesson's history, the owner's corrections and QA's send-backs told apart. Behind a
+          click, so the list stays short. */}
+      {!!r?.past?.length && (
+        <details className="ofi-past" data-past={x.id}>
+          <summary aria-label={w.pastOf(x.text)}>{w.pastTitle}</summary>
+          <ul>
+            {r.past.map((h) => (
+              <li key={h.id} data-source={h.source ?? "owner"}>
+                <span className={`cor-cap ofi-past-src ${h.source === "qa" ? "qa" : ""}`}>{pastLine(h, h.at ? dayLabel(h.at, Date.now()) : "")}</span>
+                {h.words && <span className="ofi-past-words">{w.quote(h.words)}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {r?.flagged && (
         <div className="ofi-flag" data-flagged={x.id}>
           <p className="cor-cap">
             <b>{w.notHolding(r.confirmed)}</b>
           </p>
+          {offer.kind === "ask" && (
+            <div className="ofi-tocheck" data-tocheck={x.id}>
+              <Btn kind="primary" disabled={busy || ask.isPending} onClick={() => ask.mutate()} data-control={`revision-${x.id}`}>
+                {rw.toCheck}
+              </Btn>
+              <span className="cor-cap">{rw.toCheckLine}</span>
+            </div>
+          )}
+          {offer.kind === "asked" && (
+            <p className="cor-cap" role="status" data-check-asked={x.id}>
+              {rw.asked}
+            </p>
+          )}
+          {offer.kind === "proposal" && (
+            <Link className="cor-btn primary" to={checkLink(offer.id)} data-control={`ver-propuesta-${x.id}`}>
+              {rw.seeProposal}
+            </Link>
+          )}
+          {notQueued && <span className="cor-state warn" role="status">{rw.notQueued}</span>}
+          {ask.error && <span className="cor-state bad">{askError(ask.error instanceof ApiError ? ask.error.code : "NETWORK")}</span>}
           <div className="ofi-actions">
             {skills.length > 0 && (
               <>
@@ -208,6 +253,11 @@ const LessonItem = ({ o, x, skills }: { o: Oficio; x: LessonView; skills: { slug
             </Btn>
           </div>
         </div>
+      )}
+      {offer.kind === "check" && (
+        <Link className="cor-btn link ofi-check-link" to={checkLink(offer.id)} data-control={`ver-revision-${x.id}`}>
+          {rw.seeCheck(offer.name)}
+        </Link>
       )}
       {x.retire_due && (
         <div className="ofi-flag" data-retire-due={x.id}>
@@ -292,7 +342,7 @@ export const HistoryPanel = ({ l, onClose, now, timeZone }: { l: LessonsRead | u
         ) : (
           <ul className="ofi-history">
             {list.map((h, i) => (
-              <li key={i}>
+              <li key={i} data-kind={h.kind}>
                 <span className="cor-cap ofi-history-at">{dayLabel(h.at, now, timeZone)}</span>
                 <span>{historyLine(h)}</span>
               </li>

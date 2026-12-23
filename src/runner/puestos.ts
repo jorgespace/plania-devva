@@ -4,7 +4,8 @@
 //   moveSeat      a new manager: the owner (the company's ceo seat) or a teammate; a loop is MANAGER_LOOP.
 //   pauseSeat     paused_at set or cleared; admission holds a paused seat's runs (runner.ts, held seat_paused).
 //   retireSeat    status retired (its runs, lessons and skills stay); its reports move up to its manager.
-//   addSeat       from the catalog or an owner role; it arrives paused; at most eight seats (TEAM_FULL).
+//   addSeat       from the catalog or an owner role; it arrives paused. PLA-I88-12: no seat cap (it was eight, with no
+//                 reason written); one seat per role still holds (SEAT_TAKEN), and a seat runs only once unpaused.
 //   proposeSeat / decideProposal   the PO's proposal, then the owner's yes (a paused seat) or no.
 import type { Db } from "../db/client.js";
 import type { Agent, Project, PuestoRow, SeatProposal } from "../db/schema.js";
@@ -15,7 +16,6 @@ import { ne } from "../store/types.js";
 import { isRunnerRole, roleOf, writeVia } from "./limits.js";
 import { RUNNER_CONFIG, TEAM_TEMPLATES, TEMPLATE_ROWS, ensureMember, isTeamTemplate, teamOf, teamSlug, type TeamTemplate } from "./team.js";
 
-export const TEAM_MAX = 8;
 const COMPANY = "ceo";
 
 export type PuestoView = { slug: string; title: string; line: string; origin: "factory" | "owner"; base: string; taken: boolean };
@@ -92,7 +92,6 @@ export async function addSeat(db: Db, project: string, role: string, opts: { fro
     const tx = uow.sql;
     const p = await projectOf(tx, project);
     const team = await teamOf(tx, p.id);
-    if (team.length >= TEAM_MAX) throw new ToolError("TEAM_FULL", { max: TEAM_MAX });
     const po = team.find((a) => a.roleTemplate === "product-owner");
     const paused = opts.paused === false ? null : uow.now;
     if (isTeamTemplate(role)) {

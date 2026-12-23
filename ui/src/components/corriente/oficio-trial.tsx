@@ -206,44 +206,36 @@ export const ImportPanel = ({ o, seat, onClose, onOpen }: { o: Oficio; seat: str
   return (
     <section className="cor-card ofi-side-card ofi-skill" aria-label={w.title} data-import>
       <SideHead label={w.title} onClose={onClose} closeLabel={words(TRIAL_WORDS).close} />
-      <div className="ofi-shelf-scroll ofi-skill-body">
-        <p className="cor-cap">{w.lead}</p>
-        <form
-          className="ofi-import-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (url.trim()) {
-              setShown(null);
-              look.mutate();
-            }
-          }}
-        >
-          <div className="ofi-field">
-            <label htmlFor="ofi-import-url"><Label>{w.url}</Label></label>
-            <input id="ofi-import-url" className="cor-input" type="url" inputMode="url" value={url} placeholder={w.urlPlaceholder} maxLength={2048} onChange={(e) => setUrl(e.target.value)} />
-          </div>
-          <Btn kind="secondary" className="ofi-wide" type="submit" disabled={!url.trim() || look.isPending} data-control="traer-enlace">
-            {w.fetch}
-          </Btn>
-        </form>
-        <p className="cor-cap" role="status">
-          {look.isPending ? w.fetching : save.isPending ? w.saving : err ? <span className="cor-state bad">{err}</span> : ""}
-        </p>
-        {shown && (
-          <div className="ofi-import-preview" data-import-preview={shown.slug}>
-            <h4 className="ofi-puesto-seat">{shown.name}</h4>
-            <p className="cor-cap">{shown.description}</p>
-            <Label as="p">{w.files(shown.files.length)}</Label>
-            {shown.files.map((f) => (
-              <figure key={f.path} className="ofi-import-file" data-import-file={f.path}>
-                <figcaption className="cor-cap ofi-mono">{f.path}</figcaption>
-                <pre className="ofi-diff">{f.content}</pre>
-              </figure>
-            ))}
-            {shown.taken ? (
+      {/* Board FichaImportar: the link, «Para quién» and Guardar on the left; what the link holds on the right. */}
+      <div className={`ofi-shelf-scroll ofi-skill-body ofi-import ${shown ? "read" : ""}`}>
+        <div className="ofi-import-left">
+          <p className="cor-cap">{w.lead}</p>
+          <form
+            className="ofi-import-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (url.trim()) {
+                setShown(null);
+                look.mutate();
+              }
+            }}
+          >
+            <div className="ofi-field">
+              <label htmlFor="ofi-import-url"><Label>{w.url}</Label></label>
+              <input id="ofi-import-url" className="cor-input" type="url" inputMode="url" value={url} placeholder={w.urlPlaceholder} maxLength={2048} onChange={(e) => setUrl(e.target.value)} />
+            </div>
+            <Btn kind="secondary" className="ofi-wide" type="submit" disabled={!url.trim() || look.isPending} data-control="traer-enlace">
+              {w.fetch}
+            </Btn>
+          </form>
+          <p className="cor-cap" role="status">
+            {look.isPending ? w.fetching : save.isPending ? w.saving : err ? <span className="cor-state bad">{err}</span> : ""}
+          </p>
+          {shown &&
+            (shown.taken ? (
               <p className="cor-cap cor-state warn">{w.taken}</p>
             ) : (
-              <>
+              <div className="ofi-import-save" data-import-save>
                 <div className="ofi-field">
                   <label htmlFor="ofi-import-scope"><Label>{words(SKILL_CARD_WORDS).forWhom}</Label></label>
                   <select id="ofi-import-scope" className="cor-select" value={scope} onChange={(e) => setScope(e.target.value as SkillScope)}>
@@ -258,8 +250,30 @@ export const ImportPanel = ({ o, seat, onClose, onOpen }: { o: Oficio; seat: str
                 <Btn kind="primary" className="ofi-wide" disabled={save.isPending} onClick={() => save.mutate()} data-control="guardar-importada">
                   {w.save}
                 </Btn>
-              </>
-            )}
+              </div>
+            ))}
+          <div className="ofi-import-cant">
+            <Label as="p">{w.cantHead}</Label>
+            <ul>
+              {w.cant.map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+            </ul>
+          </div>
+        </div>
+        {shown && (
+          <div className="ofi-import-preview" data-import-preview={shown.slug}>
+            <span className="ofi-import-preview-head">
+              <h4 className="ofi-puesto-seat">{shown.name}</h4>
+              <Label>{w.files(shown.files.length)}</Label>
+            </span>
+            <p className="cor-cap">{shown.description}</p>
+            {shown.files.map((f) => (
+              <figure key={f.path} className="ofi-import-file" data-import-file={f.path}>
+                <figcaption className="cor-cap ofi-mono">{f.path}</figcaption>
+                <pre className="ofi-diff">{f.content}</pre>
+              </figure>
+            ))}
           </div>
         )}
       </div>

@@ -292,3 +292,21 @@ test("I74-1 #1/#2/#3: screen writes leave owner.click with their control, and th
   assert.ok(r.gap === null || r.gap.ms >= 0);
   assert.equal(r.stops.length, 7);
 });
+
+test("PLA-I87-16: the report shows how long the team's local checks took before delivering", () => {
+  const s = seeded();
+  const none = runReport(s);
+  assert.deepEqual(none.verify, { ms: 0, runs: 0, refused: 0 });
+  assert.equal(ui.informeView(none as never)!.verify, null, "no line when no finish ran them");
+  const r = runReport({
+    ...s,
+    events: [
+      ...s.events,
+      agent("verify.failed", 200, "T-I1-1", { name: "test", duration_s: 330 }),
+      agent("verify.local", 215, "T-I1-1", { duration_s: 870, checks: [{ name: "test", duration_s: 870, attempts: 2, flaky: true }] }),
+      agent("verify.local", 300, "T-OTRO", { duration_s: 999 }),
+    ],
+  });
+  assert.deepEqual(r.verify, { ms: 1200_000, runs: 2, refused: 1 }, "another initiative's step does not count");
+  assert.equal(ui.informeView(r as never)!.verify, "Las pruebas del equipo antes de entregar tardaron 20 min en 2 entregas (1 no pasó)");
+});

@@ -2,15 +2,20 @@
 // role prompt, a kit or a model makes the agents build better or worse.
 //
 // Usage:
-//   tsx scripts/replay.ts [--case id]... [--trials k] [--role-prompt path] [--kit dir] [--model m]
-//                         [--max-turns n] [--timeout-minutes n] [--dry-run]
+//   tsx scripts/replay.ts [--case id]... [--trials k] [--role-prompt path] [--kit dir] [--kit-dir dir] [--model m]
+//                         [--effort e] [--max-turns n] [--timeout-minutes n] [--cases-dir dir] [--results-dir dir]
+//                         [--dry-run]
 //   tsx scripts/replay.ts --compare a.json b.json
+//   tsx scripts/replay.ts --check [--case id]... [--cases-dir dir]   (each case's verify list on its delivered commit)
 //
 // Per case and trial:
 //   1. a temporary git worktree of the case's repo at base_sha, in the system temp folder (outside every repo)
-//   2. one `claude -p` there, with the role prompt appended (kit/roles/<role>.md when it exists), the kit folder as
-//      --plugin-dir when given, a prompt made from the ticket's title, scope and checks, and a turn cap. No MCP
-//      server and none of Plania's env: a replay never reads or writes the plan
+//   2. one `claude -p` there, started as the runner starts a run (PLA-I96-6: the runner's claudeArgs, its system
+//      prompt from kit/roles/<role>.md, the role's default skills as --plugin-dir, the deny settings and isolation),
+//      with the runner's prompt for the ticket and a turn cap. Its Plania is a fake MCP server
+//      (scripts/replay-plania.ts) that answers from the case and records the calls; none of Plania's env: a replay
+//      never reads or writes the real plan. --kit-dir points the role prompt and skills at another kit/ tree (the
+//      compare command, scripts/kit-compare.ts, checks one out per commit)
 //   3. the case's verify commands in that worktree
 //   4. the worktree is removed, whatever happened
 // A trial passes when the run ended without an error and every verify command passed. The run writes
@@ -20,17 +25,44 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { resolveClaudeBin } from "../src/lib/claude-bin.js";
+import { createRequire } from "node:module";
+import { NO_COUNTS, costOf, sumTokens, totalOf, type TokenCounts } from "../src/lib/run-tokens.js";
+import { defaultSkills, repoSkills, roleFile, writeKitPlugin, type KitWritten } from "../src/runner/kit.js";
+import { claudeArgs as runnerClaudeArgs, isolationOf, userPrompt } from "../src/runner/runner.js";
+import { readCalls } from "./replay-plania.js";
+import { parseStream } from "../src/runner/stream.js";
 import { denySettings } from "../src/runner/deny.js";
 import { childEnv } from "../src/runner/process.js";
 import { defaultGit, expandHome, type GitFn } from "../src/runner/worktree.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// PLA-I96-6: the fake Plania server a replayed run is given, started with this repo's tsx loader (the run's folder is
+// another repo, where `--import tsx` would not resolve).
+const FAKE_PLANIA = path.join(ROOT, "scripts", "replay-plania.ts");
+const TSX_LOADER = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
 
 export type VerifyItem = { name: string; command: string; timeout_minutes?: number };
-export type ReplayCase = { id: string; project: string; repo: string; base_sha: string; role: string; title: string; scope: string; checks: string[]; verify: VerifyItem[] };
+// PLA-I96-6: ticket_key is the key the run is told (default: the id in capitals); plania.answers replaces what the fake
+// Plania server answers for a tool (scripts/replay-plania.ts).
+export type ReplayCase = {
+  id: string;
+  project: string;
+  repo: string;
+  base_sha: string;
+  role: string;
+  title: string;
+  scope: string;
+  checks: string[];
+  verify: VerifyItem[];
+  ticket_key?: string;
+  plania?: { answers?: Record<string, unknown> };
+  // PLA-I96-5: the commit the delivery landed as (its merge, else its PR's head). `--check` runs the verify list there:
+  // a case is only worth replaying when its own delivery passes it.
+  delivered_sha?: string;
+};
 
 export type VerifyResult = { name: string; ok: boolean; exit_code: number | null; duration_s: number; tail: string };
 export type TrialResult = {
@@ -39,7 +71,12 @@ export type TrialResult = {
   claude: { ok: boolean; exit_code: number | null; subtype: string | null; timed_out: boolean };
   verify: VerifyResult[];
   turns: number;
-  tokens: { input: number; output: number; total: number };
+  // PLA-I96-1: every kind of token the trial's run used (src/lib/run-tokens.ts), total included.
+  tokens: TokenCounts & { total: number };
+  // PLA-I96-2: the run's own list-price cost (notional on a subscription), null when the line carried none.
+  cost_usd: number | null;
+  // PLA-I96-6: what the run did with the (fake) plan: its calls by tool, and whether it called finish.
+  plania: { calls: Record<string, number>; finished: boolean };
   duration_s: number;
   error: string | null;
 };
@@ -47,7 +84,7 @@ export type CaseResult = { id: string; project: string; trials: TrialResult[]; p
 export type ReplayResult = {
   stamp: string;
   started_at: string;
-  options: { trials: number; role_prompt: string | null; kit: string | null; model: string | null; max_turns: number };
+  options: { trials: number; role_prompt: string | null; kit: string | null; model: string | null; max_turns: number; kit_dir?: string; effort?: string | null; isolation?: string | null };
   cases: CaseResult[];
   totals: { cases: number; trials: number; passed: number; pass_rate: number | null; pass_k_cases: number; turns: number; tokens: number; duration_s: number };
 };
@@ -57,7 +94,11 @@ export type ReplayOptions = {
   trials?: number;
   rolePrompt?: string;
   kit?: string;
+  // PLA-I96-6: the kit/ tree the run's role prompt and skills come from (default: this repo's kit/). The compare report
+  // points it at a kit/ checked out at another commit.
+  kitDir?: string;
   model?: string;
+  effort?: string;
   maxTurns?: number;
   timeoutMinutes?: number;
   dryRun?: boolean;
@@ -79,6 +120,7 @@ export function parseCase(raw: unknown, file: string): ReplayCase {
   if (typeof c.id !== "string" || !CASE_ID.test(c.id)) bad("id must be lowercase letters, digits, dots and dashes");
   for (const k of ["project", "repo", "role", "title", "scope"] as const) if (typeof c[k] !== "string" || !c[k]) bad(`${k} is missing`);
   if (typeof c.base_sha !== "string" || !SHA.test(c.base_sha)) bad("base_sha must be a commit sha");
+  if (c.delivered_sha !== undefined && (typeof c.delivered_sha !== "string" || !SHA.test(c.delivered_sha))) bad("delivered_sha must be a commit sha");
   if (!Array.isArray(c.checks) || c.checks.some((x) => typeof x !== "string")) bad("checks must be a list of strings");
   if (!Array.isArray(c.verify) || c.verify.length === 0) bad("verify is empty: there is nothing to grade the run with");
   for (const v of c.verify!) if (!v || typeof v.name !== "string" || typeof v.command !== "string" || !v.command.trim()) bad("each verify item needs a name and a command");
@@ -91,7 +133,7 @@ export function loadCases(dir: string, only: string[] = []): ReplayCase[] {
     .filter((f) => f.endsWith(".json"))
     .sort()
     .map((f) => [f, JSON.parse(readFileSync(path.join(dir, f), "utf8"))] as const)
-    // PLA-I3-19: a prompt case ("kind": "prompt") belongs to the prompt trial (scripts/kit-trial.ts), not to this replay.
+    // PLA-I86-8: a prompt case ("kind": "prompt") belongs to the prompt trial (scripts/kit-trial.ts), not to this replay.
     .filter(([, raw]) => (raw as { kind?: unknown })?.kind !== "prompt")
     .map(([f, raw]) => parseCase(raw, f));
   const missing = only.filter((id) => !all.some((c) => c.id === id));
@@ -111,12 +153,73 @@ export const claudeBin = (env: NodeJS.ProcessEnv): string => resolveClaudeBin(en
 // A script given as the binary (the tests' fake) is started with node, so it also runs where a shebang does not.
 const launch = (bin: string, args: string[]): [string, string[]] => (/\.[cm]?js$/.test(bin) ? [process.execPath, [bin, ...args]] : [bin, args]);
 
-export function claudeArgs(input: { prompt: string; settingsPath: string; mcpConfigPath: string; maxTurns: number; rolePrompt: string | null; kit: string | null; model: string | null }): string[] {
-  const args = ["-p", input.prompt, "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", "--permission-prompts", "none", "--settings", input.settingsPath, "--mcp-config", input.mcpConfigPath, "--strict-mcp-config", "--max-turns", String(input.maxTurns)];
-  if (input.rolePrompt) args.push("--append-system-prompt-file", input.rolePrompt);
-  if (input.kit) args.push("--plugin-dir", input.kit);
-  if (input.model) args.push("--model", input.model);
-  return args;
+// PLA-I96-6: what a replayed run is started with, built the runner's way: its claudeArgs (src/runner/runner.ts), the
+// role prompt it would append, the skills its role carries as a plugin, its isolation, and Plania as an MCP server
+// (here the fake, over stdio). Everything a run of that role is given, except the plan's live state.
+export type RunSetup = { prompt: string; settingsPath: string; mcpConfigPath: string; systemPromptPath: string | null; pluginDir: string | null; kit: KitWritten[] };
+export function replayArgs(setup: RunSetup, o: { maxTurns: number; model: string | null; effort: string | null; isolation: "project" | "bare" | null }): string[] {
+  return runnerClaudeArgs({
+    prompt: setup.prompt,
+    settingsPath: setup.settingsPath,
+    mcpConfigPath: setup.mcpConfigPath,
+    systemPromptPath: setup.systemPromptPath,
+    maxTurns: o.maxTurns,
+    resume: null,
+    model: o.model,
+    effort: o.effort,
+    pluginDir: setup.pluginDir,
+    isolation: o.isolation,
+  });
+}
+
+// The kit/ tree a replay reads (an option, else this repo's), as the env kit.ts reads it from.
+const kitEnv = (options: ReplayOptions, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => (options.kitDir ? { ...env, PLANIA_KIT_DIR: path.resolve(options.kitDir) } : { ...env, PLANIA_KIT_DIR: path.join(ROOT, "kit") });
+
+/** Writes a run's role prompt, plugin and MCP config in scratch and builds its prompt, the runner's way. */
+export function setupRun(c: ReplayCase, n: number, options: ReplayOptions, env: NodeJS.ProcessEnv, scratch: string, worktree: string, casePath: string, callsPath: string): RunSetup {
+  const kEnv = kitEnv(options, env);
+  const settingsPath = path.join(scratch, "settings.json");
+  const mcpConfigPath = path.join(scratch, "mcp.json");
+  // The runner's deny rules, and nothing that leaves the machine: a replay never pushes or opens a pull request.
+  writeFileSync(settingsPath, JSON.stringify(denySettings(["Bash(git push*)", "Bash(git -C * push*)", "Bash(gh *)"])));
+  // Plania is the fake server: the real instructions and tools, answers from the case, every call recorded.
+  writeFileSync(casePath, JSON.stringify(c));
+  writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: { plania: { type: "stdio", command: process.execPath, args: ["--import", TSX_LOADER, FAKE_PLANIA, "--case", casePath, "--record", callsPath] } } }));
+  // The role prompt: --role-prompt, else the kit's roles/<role>.md (what the runner appends when Plania has no doc).
+  let systemPromptPath: string | null = options.rolePrompt ? path.resolve(options.rolePrompt) : null;
+  if (!systemPromptPath) {
+    const text = roleFile(c.role, kEnv);
+    if (text) {
+      systemPromptPath = path.join(scratch, "role-prompt.md");
+      writeFileSync(systemPromptPath, `${text}\n`);
+    }
+  }
+  // The skills the role carries by default, as the run's plugin (a --kit folder replaces it).
+  let pluginDir: string | null = options.kit ? path.resolve(options.kit) : null;
+  let kit: KitWritten[] = [];
+  if (!pluginDir) {
+    const wanted = new Set(defaultSkills(c.role, kEnv));
+    const skills = repoSkills(kEnv).filter((sk) => wanted.has(sk.slug));
+    if (skills.length) {
+      pluginDir = path.join(scratch, "kit");
+      kit = writeKitPlugin(pluginDir, skills.map((sk) => ({ slug: sk.slug, name: sk.name, when: sk.when, markdown: sk.markdown, sha: sk.sha, dir: sk.dir })));
+    }
+  }
+  const prompt = [
+    userPrompt({
+      agent: `${c.role}-${c.project}`,
+      role: c.role,
+      project: { slug: c.project, title: c.project },
+      goal: null,
+      task: { key: c.ticket_key ?? c.id.toUpperCase(), title: c.title },
+      workspace: { path: worktree, branch: null },
+      sessionId: `replay-${c.id}-t${n}`,
+      kit,
+      verify: c.verify.map((v) => ({ name: v.name, command: v.command })),
+    }),
+    promptOf(c),
+  ].join("\n\n");
+  return { prompt, settingsPath, mcpConfigPath, systemPromptPath, pluginDir, kit };
 }
 
 // The run's env: the run allow-list (childEnv, PLA-I2-13: Claude's own sign-in kept, Plania's secrets dropped),
@@ -152,26 +255,11 @@ function run(command: string, args: string[] | null, opts: { cwd: string; env: N
   });
 }
 
-// The stream's result line: how the run ended, its turns and its tokens.
-export function readResult(stdout: string): { subtype: string | null; isError: boolean; turns: number; input: number; output: number } {
-  let result: Record<string, unknown> | null = null;
-  for (const line of stdout.split("\n")) {
-    if (!line.includes('"result"')) continue;
-    try {
-      const o = JSON.parse(line) as Record<string, unknown>;
-      if (o.type === "result") result = o;
-    } catch {
-      // a partial or non-JSON line: not the result
-    }
-  }
-  if (!result) return { subtype: null, isError: true, turns: 0, input: 0, output: 0 };
-  let input = 0;
-  let output = 0;
-  for (const u of Object.values((result.modelUsage ?? {}) as Record<string, { inputTokens?: number; outputTokens?: number }>)) {
-    input += Number(u.inputTokens ?? 0);
-    output += Number(u.outputTokens ?? 0);
-  }
-  return { subtype: typeof result.subtype === "string" ? result.subtype : null, isError: result.is_error === true, turns: Number(result.num_turns ?? 0), input, output };
+// The stream's result line: how the run ended, its turns and its own tokens, every kind (PLA-I96-1).
+export function readResult(stdout: string): { subtype: string | null; isError: boolean; turns: number; costUsd: number | null } & TokenCounts {
+  const result = parseStream(stdout).result;
+  if (!result) return { subtype: null, isError: true, turns: 0, costUsd: null, ...NO_COUNTS };
+  return { subtype: result.subtype === "unknown" ? null : result.subtype, isError: result.isError, turns: result.numTurns, costUsd: costOf(result.models), ...sumTokens(result.models) };
 }
 
 const tail = (text: string): string => text.trim().split("\n").slice(-15).join("\n").slice(-1200);
@@ -179,7 +267,7 @@ const quote = (a: string): string => (/^[A-Za-z0-9_./:=@-]+$/.test(a) ? a : `'${
 const seconds = (ms: number): number => Math.round(ms / 100) / 10;
 
 function resolved(options: ReplayOptions, c: ReplayCase): { rolePrompt: string | null; kit: string | null } {
-  const byRole = path.join(ROOT, "kit", "roles", `${c.role}.md`);
+  const byRole = path.join(options.kitDir ? path.resolve(options.kitDir) : path.join(ROOT, "kit"), "roles", `${c.role}.md`);
   return { rolePrompt: options.rolePrompt ? path.resolve(options.rolePrompt) : existsSync(byRole) ? byRole : null, kit: options.kit ? path.resolve(options.kit) : null };
 }
 
@@ -188,7 +276,7 @@ async function trial(c: ReplayCase, n: number, options: Required<Pick<ReplayOpti
   const repo = path.resolve(expandHome(c.repo));
   const scratch = mkdtempSync(path.join(tmpRoot, `${c.id}-t${n}-`));
   const worktree = path.join(scratch, "wt");
-  const out: TrialResult = { n, passed: false, claude: { ok: false, exit_code: null, subtype: null, timed_out: false }, verify: [], turns: 0, tokens: { input: 0, output: 0, total: 0 }, duration_s: 0, error: null };
+  const out: TrialResult = { n, passed: false, claude: { ok: false, exit_code: null, subtype: null, timed_out: false }, verify: [], turns: 0, tokens: { ...NO_COUNTS, total: 0 }, cost_usd: null, plania: { calls: {}, finished: false }, duration_s: 0, error: null };
   let added = false;
   try {
     if (!existsSync(repo)) throw new Error(`repo not found: ${c.repo}`);
@@ -196,26 +284,64 @@ async function trial(c: ReplayCase, n: number, options: Required<Pick<ReplayOpti
     if (add.code !== 0) throw new Error(`git worktree add failed: ${add.stderr.trim().split("\n")[0]}`);
     added = true;
 
-    const settingsPath = path.join(scratch, "settings.json");
-    const mcpConfigPath = path.join(scratch, "mcp.json");
-    // The runner's deny rules, and nothing that leaves the machine: a replay never pushes or opens a pull request.
-    writeFileSync(settingsPath, JSON.stringify(denySettings(["Bash(git push*)", "Bash(git -C * push*)", "Bash(gh *)"])));
-    writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }));
-    const { rolePrompt, kit } = resolved(options, c);
-    const [bin, args] = launch(claudeBin(deps.env), claudeArgs({ prompt: promptOf(c), settingsPath, mcpConfigPath, maxTurns: options.maxTurns, rolePrompt, kit, model: options.model ?? null }));
+    const callsPath = path.join(scratch, "plania-calls.jsonl");
+    const setup = setupRun(c, n, options, deps.env, scratch, worktree, path.join(scratch, "case.json"), callsPath);
+    const [bin, args] = launch(claudeBin(deps.env), replayArgs(setup, { maxTurns: options.maxTurns, model: options.model ?? null, effort: options.effort ?? null, isolation: isolationOf(deps.env) }));
     const ran = await run(bin, args, { cwd: worktree, env: replayEnv(deps.env), timeoutMs: options.timeoutMinutes * 60_000 });
     const r = readResult(ran.stdout);
     out.claude = { ok: ran.code === 0 && !ran.timedOut && !r.isError, exit_code: ran.code, subtype: r.subtype, timed_out: ran.timedOut };
     out.turns = r.turns;
-    out.tokens = { input: r.input, output: r.output, total: r.input + r.output };
+    const own = { input: r.input, output: r.output, cacheRead: r.cacheRead, cacheCreate: r.cacheCreate };
+    out.tokens = { ...own, total: totalOf(own) };
+    out.cost_usd = r.costUsd;
+    const calls = readCalls(callsPath);
+    for (const call of calls) out.plania.calls[call.tool] = (out.plania.calls[call.tool] ?? 0) + 1;
+    out.plania.finished = calls.some((call) => call.tool === "finish");
 
     // The verify list always runs, also after a failed run: what broke is worth reading.
-    for (const v of c.verify) {
-      const at = Date.now();
-      const vr = await run(v.command, null, { cwd: worktree, env: replayEnv(deps.env), timeoutMs: (v.timeout_minutes ?? 15) * 60_000 });
-      out.verify.push({ name: v.name, ok: vr.code === 0 && !vr.timedOut, exit_code: vr.code, duration_s: seconds(Date.now() - at), tail: tail(`${vr.stdout}\n${vr.stderr}`) });
-    }
+    out.verify = await verifyIn(c, worktree, deps.env);
     out.passed = out.claude.ok && out.verify.every((v) => v.ok);
+  } catch (e) {
+    out.error = e instanceof Error ? e.message : String(e);
+  } finally {
+    if (added) {
+      await deps.git(["worktree", "remove", "--force", worktree], repo);
+      await deps.git(["worktree", "prune"], repo);
+    }
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+  }
+  out.duration_s = seconds(Date.now() - started);
+  return out;
+}
+
+async function verifyIn(c: ReplayCase, worktree: string, env: NodeJS.ProcessEnv): Promise<VerifyResult[]> {
+  const out: VerifyResult[] = [];
+  for (const v of c.verify) {
+    const at = Date.now();
+    const vr = await run(v.command, null, { cwd: worktree, env: replayEnv(env), timeoutMs: (v.timeout_minutes ?? 15) * 60_000 });
+    out.push({ name: v.name, ok: vr.code === 0 && !vr.timedOut, exit_code: vr.code, duration_s: seconds(Date.now() - at), tail: tail(`${vr.stdout}\n${vr.stderr}`) });
+  }
+  return out;
+}
+
+// PLA-I96-5: a case's verify list on its own delivered commit, no run. Green means the case can grade a replay.
+export type CaseCheck = { id: string; sha: string | null; ok: boolean; verify: VerifyResult[]; error: string | null; duration_s: number };
+export async function checkCase(c: ReplayCase, deps: Pick<Required<ReplayDeps>, "git" | "env">, tmpRoot: string): Promise<CaseCheck> {
+  const started = Date.now();
+  const out: CaseCheck = { id: c.id, sha: c.delivered_sha ?? null, ok: false, verify: [], error: null, duration_s: 0 };
+  const repo = path.resolve(expandHome(c.repo));
+  mkdirSync(tmpRoot, { recursive: true });
+  const scratch = mkdtempSync(path.join(tmpRoot, `${c.id}-check-`));
+  const worktree = path.join(scratch, "wt");
+  let added = false;
+  try {
+    if (!c.delivered_sha) throw new Error("the case names no delivered_sha");
+    if (!existsSync(repo)) throw new Error(`repo not found: ${c.repo}`);
+    const add = await deps.git(["worktree", "add", "--detach", worktree, c.delivered_sha], repo);
+    if (add.code !== 0) throw new Error(`git worktree add failed: ${add.stderr.trim().split("\n")[0]}`);
+    added = true;
+    out.verify = await verifyIn(c, worktree, deps.env);
+    out.ok = out.verify.every((v) => v.ok);
   } catch (e) {
     out.error = e instanceof Error ? e.message : String(e);
   } finally {
@@ -231,10 +357,10 @@ async function trial(c: ReplayCase, n: number, options: Required<Pick<ReplayOpti
 
 const pad = (s: string, n: number) => (s.length >= n ? s : s + " ".repeat(n - s.length));
 const padLeft = (s: string, n: number) => (s.length >= n ? s : " ".repeat(n - s.length) + s);
-const pctOf = (n: number | null): string => (n === null ? "—" : `${Math.round(n * 100)} %`);
-const avg = (xs: number[]): number => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+export const pctOf = (n: number | null): string => (n === null ? "—" : `${Math.round(n * 100)} %`);
+export const avg = (xs: number[]): number => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
-function table(head: string[], rows: string[][]): string {
+export function table(head: string[], rows: string[][]): string {
   const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)));
   const line = (r: string[]) => r.map((cell, i) => (i === 0 ? pad(cell, widths[i]!) : padLeft(cell, widths[i]!))).join("  ");
   return [line(head), widths.map((w) => "-".repeat(w)).join("  "), ...rows.map(line)].join("\n");
@@ -299,7 +425,8 @@ export async function runReplay(options: ReplayOptions = {}, deps: ReplayDeps = 
       const { rolePrompt, kit } = resolved(options, c);
       const worktree = path.join(tmpRoot, `${c.id}-t<n>-<random>`, "wt");
       const scratch = path.dirname(worktree);
-      const [bin, args] = launch(claudeBin(d.env), claudeArgs({ prompt: "<prompt>", settingsPath: path.join(scratch, "settings.json"), mcpConfigPath: path.join(scratch, "mcp.json"), maxTurns: o.maxTurns, rolePrompt, kit, model: options.model ?? null }));
+      const setup: RunSetup = { prompt: "<prompt>", settingsPath: path.join(scratch, "settings.json"), mcpConfigPath: path.join(scratch, "mcp.json"), systemPromptPath: rolePrompt, pluginDir: kit ?? (defaultSkills(c.role, kitEnv(options, d.env)).length ? path.join(scratch, "kit") : null), kit: [] };
+      const [bin, args] = launch(claudeBin(d.env), replayArgs(setup, { maxTurns: o.maxTurns, model: options.model ?? null, effort: options.effort ?? null, isolation: isolationOf(d.env) }));
       d.log(`# ${c.id} (${c.project}, ${c.role}), ${trials} trial${trials === 1 ? "" : "s"}`);
       d.log(`git -C ${quote(path.resolve(expandHome(c.repo)))} worktree add --detach ${quote(worktree)} ${c.base_sha}`);
       d.log(`(cd ${quote(worktree)} && ${[bin, ...args].map(quote).join(" ")})`);
@@ -330,7 +457,7 @@ export async function runReplay(options: ReplayOptions = {}, deps: ReplayDeps = 
     done.push({ c, trials: results });
   }
   const first = cases[0]!;
-  const result = summarize(stamp, startedAt, { trials, role_prompt: options.rolePrompt ? path.resolve(options.rolePrompt) : resolved(options, first).rolePrompt, kit: options.kit ? path.resolve(options.kit) : null, model: options.model ?? null, max_turns: o.maxTurns }, done);
+  const result = summarize(stamp, startedAt, { trials, role_prompt: options.rolePrompt ? path.resolve(options.rolePrompt) : resolved(options, first).rolePrompt, kit: options.kit ? path.resolve(options.kit) : null, model: options.model ?? null, max_turns: o.maxTurns, kit_dir: options.kitDir ? path.resolve(options.kitDir) : path.join(ROOT, "kit"), effort: options.effort ?? null, isolation: isolationOf(d.env) }, done);
   const dir = options.resultsDir ?? path.join(ROOT, "replay", "results");
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${stamp}.json`);
@@ -382,8 +509,26 @@ async function main(): Promise<void> {
       "tmp-dir": { type: "string" },
       "dry-run": { type: "boolean" },
       compare: { type: "boolean" },
+      "kit-dir": { type: "string" },
+      effort: { type: "string" },
+      "cases-dir": { type: "string" },
+      "results-dir": { type: "string" },
+      check: { type: "boolean" },
     },
   });
+  if (values.check) {
+    const cases = loadCases(values["cases-dir"] ?? path.join(ROOT, "replay", "cases"), values.case);
+    const tmpRoot = path.resolve(values["tmp-dir"] ?? path.join(tmpdir(), "plania-replay"));
+    let bad = 0;
+    for (const c of cases) {
+      const r = await checkCase(c, { git: defaultGit, env: process.env }, tmpRoot);
+      if (!r.ok) bad++;
+      console.log(`${r.ok ? "green" : "RED  "} ${c.id} at ${(r.sha ?? "?").slice(0, 12)} (${r.duration_s.toFixed(0)} s)${r.error ? `: ${r.error}` : r.ok ? "" : `: ${r.verify.filter((v) => !v.ok).map((v) => v.name).join(", ")} failed`}`);
+    }
+    console.log(`${cases.length - bad}/${cases.length} green on their own delivered commit`);
+    if (bad) process.exitCode = 1;
+    return;
+  }
   if (values.compare) {
     if (positionals.length !== 2) throw new Error("Usage: replay.ts --compare a.json b.json");
     const [a, b] = positionals.map((f) => JSON.parse(readFileSync(f, "utf8")) as ReplayResult);
@@ -402,6 +547,10 @@ async function main(): Promise<void> {
     timeoutMinutes: num(values["timeout-minutes"]),
     tmpDir: values["tmp-dir"],
     dryRun: values["dry-run"],
+    kitDir: values["kit-dir"],
+    effort: values.effort,
+    casesDir: values["cases-dir"],
+    resultsDir: values["results-dir"],
   });
   // Like a test run: a replay that did not pass everywhere ends non-zero.
   if (result && result.totals.passed < result.totals.trials) process.exitCode = 1;

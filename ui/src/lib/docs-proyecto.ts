@@ -49,14 +49,6 @@ export function initials(role: string): string {
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 export const docMatches = (d: { title: string; first: string }, q: string): boolean => !q.trim() || fold(`${d.title} ${d.first}`).includes(fold(q.trim()));
 
-/** The wires between the notes, the seats and the library: y centres for n cards of height h with gap g, centred in
- *  a column of height H. */
-export function centres(n: number, h: number, g: number, H: number): number[] {
-  const total = n * h + Math.max(0, n - 1) * g;
-  const top = Math.max(0, (H - total) / 2);
-  return Array.from({ length: n }, (_, i) => Math.round(top + i * (h + g) + h / 2));
-}
-
 export const DOCS_WORDS = defineWords({
   es: {
     titulo: "Docs del proyecto",
@@ -112,7 +104,9 @@ export const DOCS_WORDS = defineWords({
     leyendo: "Leyendo el doc",
     elDoc: "el doc",
     nuevoTitulo: "Doc nuevo",
-    paginaVieja: "Abrir la página anterior del proyecto ↗",
+    // Ajustes redesign: on the phone the reader's index folds under the page (canvas board AjMovilLector).
+    todos: (n: number) => `Todos los docs · ${n}`,
+    sobre: "Sobre este doc",
   },
   en: {
     titulo: "Project docs",
@@ -167,7 +161,8 @@ export const DOCS_WORDS = defineWords({
     leyendo: "Reading the doc",
     elDoc: "the doc",
     nuevoTitulo: "New doc",
-    paginaVieja: "Open the project's previous page ↗",
+    todos: (n: number) => `All docs · ${n}`,
+    sobre: "About this doc",
   },
 });
 

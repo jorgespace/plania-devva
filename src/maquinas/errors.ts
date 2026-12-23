@@ -19,6 +19,8 @@ export const MAQUINA_ERRORS = {
   VALUE_NOT_WRITABLE: 400, // empty, more than one line, too long, or quotes an env file cannot hold
   ENV_FILE_TRACKED: 409, // the env file is in git: a value there would be committed
   NO_APP_DIR: 409, // neither the test copy nor the repo checkout exists on this machine
+  // PLA-298: «La usan las compilaciones».
+  KEY_NOT_ALLOWED: 400, // one of Plania's own names, or a name builds always get (a TEST name)
   // PLA-I72-1: the copies.
   COPY_NOT_FOUND: 404, // no start copy or open initiative by that id
   COPY_NOT_DELETABLE: 403, // Borrar on the start copy

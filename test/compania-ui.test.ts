@@ -1,6 +1,6 @@
 // PLA-I30 blocks that PLA-I33 kept, rendered with fake data: Máquina's plumbing (the week's tokens per project
-// and for Asistente, plan guard, switches, En marcha, run log) with the 5e/5h banners, the per-block error, the
-// 5i stop sheet and the nav (NEWPROJ-1: the unused new-project dialog left). Mover guardia shows only with canEdit. PLA-21: no budgets.
+// and for Asistente, plan guard, switches, En marcha, run log) with the 5e/5h banners and the nav (NEWPROJ-1: the
+// unused new-project dialog left). Mover guardia shows only with canEdit. PLA-21: no budgets.
 // Server-rendered with react-dom/server; no browser, no database.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -13,7 +13,6 @@ import type { CompanyProjectRow, CompanyRun, RunBrief } from "../ui/src/lib/comp
 (globalThis as { React?: unknown }).React = React;
 // Loaded by URL so the root typecheck (NodeNext, no JSX) does not follow them; `pnpm build` checks them.
 const ui = async (p: string) => (await import(new URL(`../ui/src/${p}`, import.meta.url).href)) as Record<string, React.FC<any>>;
-const parts = await ui("components/compania/parts.tsx");
 const sheets = await ui("components/compania/sheets.tsx");
 const plumbingUi = await ui("components/compania/plumbing.tsx");
 const nav = await ui("components/main-nav.tsx");
@@ -103,11 +102,7 @@ test("PLA-25: the Guardia block has a switch to go on past the guard, saying so 
   assert.ok(box(page(plumbing({ plan: { override: true } }), false)).includes("disabled"));
 });
 
-test("5b/5c a block that failed says so and offers Reintentar; unknown plan usage reads as high", () => {
-  const err = html(h(parts.BlockError!, { what: "la compañía", onRetry: noop }));
-  assert.ok(err.includes("No se pudo cargar la compañía."));
-  assert.ok(err.includes("Si la máquina está dormida, nada corre hasta que despierte."));
-  assert.ok(err.includes("Reintentar"));
+test("5b unknown plan usage reads as high", () => {
   const unknown = page(plumbing({ plan: { five_hour_pct: null, state: "unknown" } }));
   assert.ok(unknown.includes("Desconocido = alto"));
 });
@@ -145,15 +140,6 @@ test("5h plan guard: amber banner, Ver gasto, Mover guardia for Jorge only", () 
   assert.equal(page(p, false).includes("Mover guardia"), false);
 });
 
-test("5i stop sheet names what closes, what stops starting and what is kept; no typing", () => {
-  const live = [run("r1", "taller", "mianovia", "running", "2026-11-08T14:45:28Z")];
-  const out = html(h(parts.StopBody!, { scope: { kind: "company" }, runs: live, projectTitle: (s: string) => s, onConfirm: noop, onCancel: noop }));
-  for (const t of ["Se detiene ahora", "Taller en mianovia", "sin terminar su paso", "Deja de arrancar", "Se queda", "No se borra nada", "Detener la compañía", "Seguir en marcha"]) assert.ok(out.includes(t), t);
-  assert.equal(out.includes("<input"), false);
-  const proj = html(h(parts.StopBody!, { scope: { kind: "project", slug: "mianovia", title: "Mianovia" }, runs: live, projectTitle: (s: string) => s, onConfirm: noop, onCancel: noop }));
-  assert.ok(proj.includes("Pausar Mianovia"));
-});
-
 test("limit editor: only the guard is left (PLA-21)", () => {
   assert.equal((sheets.limitTitle as unknown as (t: unknown) => string)({ kind: "guard", current: 70 }), "Mover guardia");
   const form = html(h(sheets.LimitForm!, { target: { kind: "guard", current: 70 }, onSave: noop, onCancel: noop }));
@@ -161,16 +147,13 @@ test("limit editor: only the guard is left (PLA-21)", () => {
   assert.equal(/Límite semanal|aviso al 80|código del dueño/i.test(form), false);
 });
 
-test("nav: the logo is Inicio and the header has exactly three links (PLA-I63-5: Brief is a tab of Compañía; PLA-I1-1: Progreso is gone); the phone tab bar has the same three on grid-cols-3", () => {
-  const counts = { inbox: 3, chores: 2 };
-  const header = html(h(React.Fragment, null, h(nav.Logo!, {}), h(nav.HeaderNav!, { counts })));
-  assert.equal(count(header, /<a /g), 4);
-  const links = [...header.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(links, ["/", "/ceo", "/inbox", "/machine"]);
-  for (const gone of ["/ahora", "/goals", "/equipo", "/tokens", "/progreso"]) assert.equal(header.includes(`href="${gone}"`), false, gone);
-  const tabs = html(h(nav.TabBar!, { counts }));
-  assert.deepEqual([...tabs.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ["/ceo", "/inbox", "/machine"]);
+test("nav (PLA-373): the logo is Inicio; the header and the phone tab bar are Proyectos then Te toca, with its count", () => {
+  const header = html(h(React.Fragment, null, h(nav.Logo!, {}), h(nav.ScreenHeaderNav!, { waiting: 3 })));
+  assert.deepEqual([...header.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ["/", "/ceo", "/te-toca"]);
+  for (const gone of ["/inbox", "/progreso", "/machine", "/pedir"]) assert.equal(header.includes(`href="${gone}"`), false, gone);
+  assert.match(header, /data-badge="te-toca"/);
+  const tabs = html(h(nav.ScreenTabBar!, { waiting: 3 }));
+  assert.deepEqual([...tabs.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ["/ceo", "/te-toca"]);
   assert.ok(tabs.includes("sm:hidden"));
-  assert.ok(tabs.includes("grid-cols-3"));
-  assert.ok(!header.includes(">Brief<") && !tabs.includes(">Brief<"));
+  assert.ok(tabs.includes("grid-cols-2"));
 });

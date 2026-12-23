@@ -36,8 +36,9 @@ test("where an agent may set Done depends on the work type", () => {
   assert.deepEqual(doneFrom("code"), ["Merged", "Released"]);
   assert.deepEqual(doneFrom("bug"), ["Merged", "Released"]);
   assert.deepEqual(doneFrom("debt"), ["Merged", "Released"]);
-  assert.deepEqual(doneFrom("ops"), ["In review", "Merged", "Released"]);
-  assert.deepEqual(doneFrom("research"), ["In review", "Merged", "Released"]);
+  // PLA-I87-4: ops and research close from any open status (the evidence and checks still hold it).
+  assert.deepEqual(doneFrom("ops"), ["Backlog", "In progress", "In review", "Merged", "Ready", "Released"]);
+  assert.deepEqual(doneFrom("research"), ["Backlog", "In progress", "In review", "Merged", "Ready", "Released"]);
   assert.deepEqual(doneFrom("decision-needed"), ["Backlog", "In progress", "Ready"]);
 });
 

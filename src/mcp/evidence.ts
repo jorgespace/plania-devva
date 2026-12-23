@@ -8,6 +8,8 @@ import { lt, type Row } from "../store/types.js";
 import { UUID_TEXT, setMetricInTx } from "./blockers.js";
 import { ToolError, findProject, requireTask, writeReply } from "./queries.js";
 import { iso, writeTx, type Ctx, type Emit, type Q } from "./tx.js";
+import { isVisualCheck } from "./visual-check.js";
+import { photoProof, photoRuleApplies, VISUAL_NEEDS_PHOTO_HINT } from "./visual-proof.js";
 
 // Evidence as records. Anyone may add a result (the owner, a QA session, CI); In review needs one
 // that fits the ticket's work_type and was recorded during the current claim.
@@ -220,14 +222,16 @@ export type AddResultInput = {
 const SHA = /^[0-9a-f]{7,40}$/;
 const SCAN_SHA = /^[0-9a-f]{40}$/;
 
-export async function addResultInTx(tx: Q, emit: Emit, p: Project, input: AddResultInput, ctx: Ctx) {
+// PLA-I105-3: opts.visualFree: finish found that the delivery changes no screen, so no photo can prove its
+// visual-looking items and they tick like any other.
+export async function addResultInTx(tx: Q, emit: Emit, p: Project, input: AddResultInput, ctx: Ctx, opts: { visualFree?: boolean } = {}) {
   if (!(RESULT_KINDS as readonly string[]).includes(input.kind)) throw new ToolError("INVALID_RESULT", { field: "kind", allowed: RESULT_KINDS });
   if (!(VERDICTS as readonly string[]).includes(input.verdict)) throw new ToolError("INVALID_RESULT", { field: "verdict", allowed: VERDICTS });
   if (!input.cite.trim()) throw new ToolError("INVALID_RESULT", { field: "cite" });
   if (input.check_ns?.length && input.verdict !== "pass") throw new ToolError("INVALID_RESULT", { field: "check_ns", hint: "only a pass ticks checks" });
   const commit = input.commit?.trim().toLowerCase();
   if (input.kind === "scan") {
-    if (!commit || !SCAN_SHA.test(commit)) throw new ToolError("INVALID_RESULT", { field: "commit", hint: "scan commit is 40 hex" });
+    if (!commit || !SCAN_SHA.test(commit)) throw new ToolError("INVALID_RESULT", { field: "commit", hint: "scan commit is 40 hex", fix: "pass the full sha: git rev-parse HEAD" });
   } else if (commit !== undefined && !SHA.test(commit)) throw new ToolError("INVALID_RESULT", { field: "commit", hint: "7-40 hex" });
   if (input.exit_code !== undefined && !Number.isInteger(input.exit_code)) throw new ToolError("INVALID_RESULT", { field: "exit_code" });
   if (input.duration_s !== undefined && (!Number.isInteger(input.duration_s) || input.duration_s < 0)) throw new ToolError("INVALID_RESULT", { field: "duration_s" });
@@ -236,7 +240,20 @@ export async function addResultInTx(tx: Q, emit: Emit, p: Project, input: AddRes
       if (!["pass", "fail", "skip"].includes(k) || !Number.isInteger(v) || (v as number) < 0) throw new ToolError("INVALID_RESULT", { field: "counts", hint: "{pass, fail, skip} as counts" });
     }
   }
-  if (input.attachments?.some((a) => !/^https?:\/\//.test(a))) throw new ToolError("INVALID_RESULT", { field: "attachments", hint: "links only (https://...)" });
+  // PLA-I97-3: runs put local screenshot paths in attachments 12 times. Plania stores no files and the owner cannot open
+  // a path on another machine, so a local path moves into the cite (where it is a fact about the run) with a warning;
+  // anything else that is not a link is still refused.
+  const isLink = (a: string) => /^https?:\/\//.test(a);
+  const isLocal = (a: string) => /^(?:file:\/\/)?(?:\/|~\/)\S/.test(a.trim());
+  const bad = input.attachments?.find((a) => !isLink(a) && !isLocal(a));
+  if (bad !== undefined) throw new ToolError("INVALID_RESULT", { field: "attachments", hint: "links only (https://...)", value: bad, fix: "put a link the owner can open (https://...); a local file path goes in cite" });
+  const local = (input.attachments ?? []).filter((a) => !isLink(a)).map((a) => a.trim().replace(/^file:\/\//, ""));
+  const warnings: { code: string; field: string; moved: string[]; fix_hint: string }[] = [];
+  if (local.length) {
+    const line = `Local files: ${local.join(", ")}`;
+    input = { ...input, attachments: input.attachments!.filter(isLink), cite: `${input.cite.trimEnd()}\n${line}`.slice(0, 2_000) };
+    warnings.push({ code: "ATTACHMENT_LOCAL", field: "attachments", moved: local, fix_hint: "attachments take links (https://...); local paths were added to cite" });
+  }
   if (input.metrics) {
     for (const [k, v] of Object.entries(input.metrics)) {
       if (!/^[a-z][a-z0-9_-]{0,39}$/.test(k) || !Number.isInteger(v)) throw new ToolError("INVALID_RESULT", { field: "metrics", hint: "{name: integer}" });
@@ -266,9 +283,18 @@ export async function addResultInTx(tx: Q, emit: Emit, p: Project, input: AddRes
   // Reported metrics feed metric_gte blockers.
   for (const [name, value] of Object.entries(input.metrics ?? {})) await setMetricInTx(tx, emit, p.id, name, value, ctx.actor);
   const ticked: number[] = [];
-  for (const n of new Set(input.check_ns ?? [])) {
+  // PLA-I105-3: a builder's run ticks a visual item only with photos (src/mcp/visual-proof.ts); else it stays open.
+  const asked = [...new Set(input.check_ns ?? [])];
+  const needPhoto: number[] = [];
+  if (asked.length && !opts.visualFree && (await photoRuleApplies(tx, p, ctx)) && !(await photoProof(tx, t, { kind: input.kind, attachments: input.attachments, commit })))  {
+    const rows = await uow.find("checks", { taskId: t.id, n: asked });
+    needPhoto.push(...rows.filter((c) => !c.done && isVisualCheck(c.text)).map((c) => c.n));
+    if (needPhoto.length) warnings.push({ code: "VISUAL_NEEDS_PHOTO", field: "check_ns", moved: needPhoto.map(String), fix_hint: VISUAL_NEEDS_PHOTO_HINT });
+  }
+  for (const n of asked) {
+    if (needPhoto.includes(n)) continue;
     // A missing n names no check (the port would read a missing value as "every check").
-    const [c] = n == null ? [] : await uow.update("checks", { taskId: t.id, n }, { done: true, doneAt: uow.now, doneBy: ctx.actor, evidenceId: r.id });
+    const [c] = n == null ? [] : await uow.update("checks", { taskId: t.id, n }, { done: true, doneAt: uow.now, doneBy: ctx.actor, evidenceId: r.id, waitingPhotosAt: null });
     if (!c) throw new ToolError("CHECK_NOT_FOUND", { n });
     ticked.push(n);
   }
@@ -285,7 +311,7 @@ export async function addResultInTx(tx: Q, emit: Emit, p: Project, input: AddRes
   });
   const rb = r.branch ?? t.branch ?? null;
   const head = await headFor(tx, t, rb);
-  return writeReply(tx, u, ctx, ticked.length ? ["results", "checks"] : ["results"], { result: { ...resultShape(r, head), stale_for_head: await staleFor(tx, t, r, head, rb) } });
+  return writeReply(tx, u, ctx, ticked.length ? ["results", "checks"] : ["results"], { result: { ...resultShape(r, head), stale_for_head: await staleFor(tx, t, r, head, rb) }, ...(warnings.length ? { warnings } : {}) });
 }
 
 export async function addResult(db: Db, input: AddResultInput, ctx: Ctx) {

@@ -18,6 +18,9 @@ import { readerOf } from "../src/store/port.js";
 import { update, UpdateError } from "../src/update/index.js";
 import { PASOS, type KitHeldRole } from "../ui/src/lib/actualizar.js";
 import { kitStatus, kitSync } from "./kit.js";
+import { installLanguage } from "../src/language.js";
+import { isolationOf } from "../src/runner/isolation.js";
+import { machineWords } from "../ui/src/lib/falta.js";
 
 const { values, positionals } = parseArgs({
   options: { "no-service": { type: "boolean", default: false }, port: { type: "string", default: "3737" } },
@@ -85,6 +88,11 @@ try {
     port: Number(values.port),
   });
   await closeStore().catch(() => {});
+  // PLA-I95-2: an install older than run isolation has it unset; say so once the update is done, in one sentence.
+  if (!isolationOf(process.env)) {
+    const said = machineWords("isolation", "off", {}, installLanguage());
+    console.log(`\n${said.sentence}\n    ${said.fix}`);
+  }
 } catch (e) {
   await closeStore().catch(() => {});
   if (e instanceof UpdateError) {

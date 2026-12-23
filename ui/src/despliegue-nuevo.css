@@ -1,0 +1,609 @@
+/* Despliegue redesign (canvas «Ajustes y Despliegue redesign», page Despliegue): the rail, Todo el camino, Conexiones,
+   Repositorio, Commits, Propuestas, Historial and the change bar and review. Every rule is scoped under .ad-page, the
+   class the door's root (.cor-camino) carries. This file is imported after camino.css, camino-pruebas.css and
+   camino-secciones.css, so a rule here with the same weight wins.
+
+   ==== 1. The shared layer =====================================================================================
+   The pieces every section of the door draws with, on the class names Despliegue already uses. Pruebas and the
+   environments (despliegue-pruebas-nuevo.css) lean on these; restyle a piece here, not there.
+     section head .cam-ed / .cam-ed-h · cards .cam-blk, .cam-card, .ad-card · labels .cam-lab, .ad-label
+     buttons .cor-btn primary|secondary|quiet|link|danger|amber · chips .cam-chip ok|warn|bad|live|dim|violet
+     fields .cor-input, .cor-select, .cor-textarea, .cam-field · switches .cam-tg (Tg), .cor-switch (Switch)
+     choices .cam-choice · tables .cam-tw + .cam-tbl · Recomendado .cam-rec3, .cam-rec-done
+     Modo experto .cam-expert (closed and open) · hints .cam-hint · notes and alerts .cam-box, .cam-callout,
+     [role="alert"] · lists .cam-verbs, .cam-list, .cam-kv · empty .cam-empty · details .cam-why */
+
+/* ---- the palette, for this file */
+.ad-page {
+  --ad-text: #f4f7fc; --ad-body: #dfe6f2; --ad-soft: #c6cfdf; --ad-muted: #a9b4c8; --ad-faint: #8b97ad;
+  --ad-accent: #8fd0ff; --ad-amber: #ffc46b; --ad-violet: #a78bfa; --ad-red: #ff9a9a; --ad-green: #7fe0a8;
+  --ad-line: rgba(255, 255, 255, 0.08); --ad-line-2: rgba(255, 255, 255, 0.06); --ad-line-3: rgba(255, 255, 255, 0.1);
+  --ad-card: rgba(255, 255, 255, 0.035); --ad-field: rgba(255, 255, 255, 0.045); --ad-ink: #0f182c;
+  --ad-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
+  --ad-sans: "Geist Variable", Geist, system-ui, sans-serif;
+  color: var(--ad-body);
+  font-family: var(--ad-sans);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.ad-page code { font-family: var(--ad-mono); font-size: 0.93em; color: inherit; }
+.ad-page a:not(.cor-btn):not(.cam-stop):not(.cam-pr-a) { color: var(--ad-accent); }
+.ad-page a:not(.cor-btn):not(.cam-stop):not(.cam-pr-a):hover { color: #bfe4ff; }
+.ad-page .ok-t { color: var(--ad-green); }
+.ad-page .warn-t { color: var(--ad-amber); }
+.ad-page .bad-t { color: var(--ad-red); }
+.ad-page .cam-mono, .ad-page .cor-mono { font-family: var(--ad-mono); }
+
+/* ---- the section head: its title (24 px) and one line of lead; the section itself is no card, its blocks are */
+.ad-page .cam-ed { padding: 0; border: 0; border-radius: 0; background: none; gap: 16px; }
+.ad-page .cam-ed-h { gap: 12px 24px; align-items: flex-start; }
+.ad-page .cam-ed-h > div { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 6px; }
+.ad-page .cam-ed-h h2 { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; color: var(--ad-text); }
+.ad-page .cam-ed-h p { margin: 0; max-width: 760px; font-size: 14px; line-height: 1.5; color: var(--ad-muted); }
+
+/* ---- cards: radius 22, a 1 px border, a breath of white. A block (Blk) is a card; a block inside a card is not. */
+.ad-page .cam-blk, .ad-page .ad-card { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 22px 24px; border: 1px solid var(--ad-line); border-top: 1px solid var(--ad-line); border-radius: 22px; background: var(--ad-card); }
+.ad-page :is(.cam-blk, .ad-card, .cam-card) .cam-blk { padding: 0; border: 0; border-radius: 0; background: none; }
+.ad-page .cam-blk-h { gap: 4px 14px; align-items: baseline; }
+.ad-page .cam-cap, .ad-page .cam-blk .cam-cap, .ad-page .cam-blk-h h3 { margin: 0; padding: 0; font-family: var(--ad-sans); font-size: 15px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--ad-text); }
+.ad-page .cam-card { gap: 12px; padding: 18px 20px; border: 1px solid var(--ad-line); border-radius: 22px; background: var(--ad-card); }
+.ad-page .cam-sep { height: 1px; margin: 0; background: var(--ad-line-2); }
+
+/* ---- labels: mono, uppercase, 11 px */
+.ad-page .cam-lab, .ad-page .ad-label { font-family: var(--ad-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ad-faint); }
+.ad-page .cam-lab i { font-family: var(--ad-sans); font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--ad-faint); }
+
+/* ---- hints, notes and alerts */
+.ad-page .cam-hint { font-size: 12.5px; line-height: 1.5; color: var(--ad-muted); }
+.ad-page p.cam-hint { margin: 0; }
+.ad-page [role="alert"]:not(.cam-box):not(.cam-callout) { font-size: 13px; line-height: 1.45; }
+.ad-page .cam-box { padding: 12px 14px; border: 1px solid var(--ad-line-3); border-radius: 14px; background: var(--ad-card); font-size: 13.5px; line-height: 1.5; color: var(--ad-body); }
+.ad-page .cam-box.info { border-color: rgba(143, 208, 255, 0.22); background: rgba(143, 208, 255, 0.05); color: var(--ad-body); }
+.ad-page .cam-box.warn { border-color: rgba(255, 196, 107, 0.3); background: rgba(255, 196, 107, 0.06); color: var(--ad-body); }
+.ad-page .cam-box.ok { border-color: rgba(127, 224, 168, 0.3); background: rgba(127, 224, 168, 0.06); color: var(--ad-body); }
+.ad-page .cam-box.bad { border-color: rgba(255, 154, 154, 0.4); background: rgba(255, 154, 154, 0.06); color: var(--ad-red); }
+.ad-page .cam-callout { gap: 10px 14px; padding: 12px 14px; border: 1px solid var(--ad-line-3); border-radius: 14px; background: var(--ad-card); font-size: 13.5px; color: var(--ad-body); }
+.ad-page .cam-callout.warn { border-color: rgba(255, 196, 107, 0.3); background: rgba(255, 196, 107, 0.06); }
+.ad-page .cam-callout.bad { border-color: rgba(255, 154, 154, 0.4); background: rgba(255, 154, 154, 0.06); }
+.ad-page .cam-callout.ok { border-color: rgba(127, 224, 168, 0.3); background: rgba(127, 224, 168, 0.05); }
+.ad-page .cam-callout > b:first-child { color: var(--ad-text); }
+/* the amber pill notice (GitHub did not answer, someone changed the path): a dot, the sentence, its one button */
+.ad-page .ad-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 52px; padding: 8px 8px 8px 20px; border: 1px solid rgba(255, 196, 107, 0.28); border-radius: 26px; background: linear-gradient(180deg, rgba(255, 196, 107, 0.1), rgba(255, 196, 107, 0.04)); font-size: 14px; color: var(--ad-body); }
+.ad-page .ad-notice::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ad-amber); box-shadow: 0 0 0 3px rgba(255, 196, 107, 0.18); }
+.ad-page .ad-notice > span { flex: 1; min-width: 200px; }
+
+/* ---- buttons: pills. One white button per card (primary); the rest glass (secondary), bare (quiet) or a link. */
+.ad-page .cor-btn { gap: 8px; min-height: 44px; height: auto; padding: 0 18px; border-radius: 999px; border: 1px solid transparent; font-family: var(--ad-sans); font-size: 14px; font-weight: 500; text-decoration: none; }
+.ad-page .cor-btn.small { min-height: 44px; padding: 0 14px; font-size: 13px; }
+.ad-page .cor-btn.primary { padding: 0 22px; border: 0; color: #0b1222; font-weight: 600; background: linear-gradient(180deg, #ffffff 0%, #dbe9f8 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(11, 18, 34, 0.12), 0 6px 18px rgba(143, 208, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.35); }
+.ad-page .cor-btn.primary.small { padding: 0 18px; }
+.ad-page .cor-btn.primary:not(:disabled):hover { background: linear-gradient(180deg, #ffffff 0%, #e8f2fc 100%); }
+.ad-page .cor-btn.primary:disabled { opacity: 0.55; box-shadow: none; }
+.ad-page .cor-btn.secondary { border-color: var(--ad-line-3); background: rgba(255, 255, 255, 0.05); color: var(--ad-body); }
+.ad-page .cor-btn.secondary:not(:disabled):hover { border-color: rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.1); color: #fff; }
+.ad-page .cor-btn.quiet { padding: 0 12px; border: 0; background: none; color: var(--ad-soft); }
+.ad-page .cor-btn.quiet:not(:disabled):hover { background: rgba(255, 255, 255, 0.05); color: #fff; }
+.ad-page .cor-btn.link { min-height: 32px; padding: 0; border: 0; background: none; color: var(--ad-accent); font-weight: 400; }
+.ad-page .cor-btn.link:not(:disabled):hover { color: #bfe4ff; }
+.ad-page .cor-btn.danger { border-color: rgba(255, 154, 154, 0.45); background: rgba(255, 154, 154, 0.07); color: var(--ad-red); }
+.ad-page .cor-btn.danger:not(:disabled):hover { background: rgba(255, 154, 154, 0.14); }
+.ad-page .cor-btn.amber { border-color: rgba(255, 196, 107, 0.45); background: rgba(255, 196, 107, 0.08); color: var(--ad-amber); }
+.ad-page .cor-btn:disabled { cursor: not-allowed; }
+.ad-page .cam-acts { gap: 8px; }
+
+/* ---- chips: mono, uppercase, a dot of their colour */
+.ad-page .cam-chip { display: inline-flex; align-items: center; gap: 7px; height: 24px; min-height: 0; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--ad-faint) 38%, transparent); border-style: solid; border-radius: 999px; background: color-mix(in srgb, var(--ad-faint) 9%, transparent); font-family: var(--ad-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ad-muted); white-space: nowrap; }
+.ad-page .cam-chip::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ad-faint); }
+.ad-page .cam-chip.ok { border-color: color-mix(in srgb, var(--ad-green) 38%, transparent); background: color-mix(in srgb, var(--ad-green) 9%, transparent); color: var(--ad-green); }
+.ad-page .cam-chip.ok::before { background: var(--ad-green); }
+.ad-page .cam-chip.warn { border-color: color-mix(in srgb, var(--ad-amber) 38%, transparent); background: color-mix(in srgb, var(--ad-amber) 9%, transparent); color: var(--ad-amber); }
+.ad-page .cam-chip.warn::before { background: var(--ad-amber); }
+.ad-page .cam-chip.bad { border-color: color-mix(in srgb, var(--ad-red) 38%, transparent); background: color-mix(in srgb, var(--ad-red) 9%, transparent); color: var(--ad-red); }
+.ad-page .cam-chip.bad::before { background: var(--ad-red); }
+.ad-page .cam-chip.live { border-color: color-mix(in srgb, var(--ad-accent) 38%, transparent); background: color-mix(in srgb, var(--ad-accent) 9%, transparent); color: var(--ad-accent); }
+.ad-page .cam-chip.live::before { background: var(--ad-accent); }
+.ad-page .cam-chip.violet { border-color: color-mix(in srgb, var(--ad-violet) 38%, transparent); background: color-mix(in srgb, var(--ad-violet) 9%, transparent); color: var(--ad-violet); }
+.ad-page .cam-chip.violet::before { background: var(--ad-violet); }
+.ad-page .cam-chip.dim { color: var(--ad-muted); }
+/* a key's scopes and other plain values as chips: no dot, no uppercase */
+.ad-page .cam-chips .cam-chip.dim { text-transform: none; letter-spacing: 0.02em; }
+.ad-page .cam-chips .cam-chip.dim::before { display: none; }
+.ad-page .cam-chip.btn { height: auto; min-height: 44px; cursor: pointer; }
+/* a small tag next to a name («recomendado», «hoy», «propuesto»): an outline, no dot */
+.ad-page .ad-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border: 1px solid rgba(143, 208, 255, 0.33); border-radius: 999px; font-family: var(--ad-mono); font-size: 10px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ad-accent); white-space: nowrap; }
+.ad-page .ad-tag.ok { border-color: rgba(127, 224, 168, 0.33); color: var(--ad-green); }
+.ad-page .ad-tag.warn { border-color: rgba(255, 196, 107, 0.33); color: var(--ad-amber); }
+
+/* ---- fields: 44 px, radius 14, a faint fill; the label above is mono */
+.ad-page .cam-field { gap: 6px; }
+.ad-page :is(.cor-input, .cor-select, .cor-textarea) { min-height: 44px; border: 1px solid var(--ad-line-3); border-radius: 14px; background-color: var(--ad-field); color: var(--ad-text); font-family: var(--ad-sans); font-size: 14px; line-height: 1.5; }
+.ad-page .cor-input { padding: 0 14px; }
+.ad-page .cor-input.cor-mono, .ad-page .cor-input.cam-mono { font-family: var(--ad-mono); font-size: 13px; }
+.ad-page .cor-select { padding: 0 38px 0 14px; font-size: 13.5px; background-position: calc(100% - 19px) 50%, calc(100% - 14px) 50%; }
+.ad-page .cor-select option { background: #131c32; color: var(--ad-body); }
+.ad-page .cor-textarea { padding: 12px 14px; }
+.ad-page :is(.cor-input, .cor-textarea)::placeholder { color: var(--ad-faint); }
+.ad-page :is(.cor-input, .cor-select, .cor-textarea):focus { border-color: rgba(143, 208, 255, 0.55); outline: none; }
+.ad-page :is(.cor-input, .cor-select, .cor-textarea)[aria-invalid="true"] { border-color: rgba(255, 154, 154, 0.55); }
+.ad-page .cam-check input { accent-color: var(--ad-accent); }
+
+/* ---- switches. Tg (.cam-tg) and Switch (.cor-switch) draw the same: a 44×26 track, its knob, the title and
+   «· encendido» or «· apagado» in grey; Tg's line under it. */
+.ad-page .cam-tg { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-height: 44px; padding: 9px 0; border: 0; border-radius: 0; background: none; color: var(--ad-body); font-family: var(--ad-sans); font-size: 14px; text-align: left; }
+.ad-page .cam-tg:hover:not(:disabled) { border: 0; }
+.ad-page .cam-tg-inline { width: auto; }
+.ad-page :is(.cam-sw, .cor-switch > i) { position: relative; flex: none; width: 44px; height: 26px; margin: 0; box-sizing: border-box; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px; background: rgba(255, 255, 255, 0.05); transition: background-color 0.15s, border-color 0.15s; }
+.ad-page .cam-tg > .cam-sw { margin-top: -1px; }
+.ad-page :is(.cam-sw, .cor-switch > i)::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--ad-faint); transition: left 0.15s, background-color 0.15s; }
+.ad-page .cam-tg[aria-pressed="true"] .cam-sw, .ad-page .cor-switch[aria-checked="true"] > i { border-color: rgba(143, 208, 255, 0.55); background: rgba(143, 208, 255, 0.28); }
+.ad-page .cam-tg[aria-pressed="true"] .cam-sw::after, .ad-page .cor-switch[aria-checked="true"] > i::after { left: 21px; background: #fff; }
+.ad-page .cam-tg b { display: inline; font-size: 14px; font-weight: 500; color: var(--ad-body); }
+.ad-page .cam-tg-w { font-weight: 400; color: var(--ad-muted); }
+.ad-page .cam-tg-s { display: block; margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--ad-muted); }
+.ad-page .cor-switch { gap: 12px; min-height: 44px; font-size: 14px; font-weight: 500; color: var(--ad-body); }
+
+/* ---- choices: radio cards with a title, an optional tag and a line */
+.ad-page .cam-choice { gap: 6px; min-width: 0; padding: 14px 16px; border: 1px solid var(--ad-line); border-radius: 16px; background: var(--ad-card); color: var(--ad-body); }
+.ad-page .cam-choice:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.16); }
+.ad-page .cam-choice[aria-pressed="true"], .ad-page .cam-choice[aria-checked="true"] { border-color: rgba(143, 208, 255, 0.45); background: rgba(143, 208, 255, 0.08); box-shadow: none; }
+.ad-page .cam-choice b { gap: 6px 8px; font-size: 14.5px; font-weight: 600; color: var(--ad-text); }
+.ad-page .cam-choice span { font-size: 13px; line-height: 1.45; color: var(--ad-muted); }
+.ad-page .cam-choice .cam-ex { font-family: var(--ad-mono); font-size: 12px; color: var(--ad-soft); }
+
+/* ---- tables: a card that scrolls sideways; mono heads, 13.5 px rows, the last row has no line */
+.ad-page .cam-tw { overflow-x: auto; border: 1px solid var(--ad-line); border-radius: 16px; background: rgba(255, 255, 255, 0.03); }
+.ad-page .cam-tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
+.ad-page .cam-tbl th { padding: 10px 14px; border-bottom: 1px solid var(--ad-line-3); font-family: var(--ad-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; text-align: left; color: var(--ad-faint); }
+.ad-page .cam-tbl tbody th { font-family: var(--ad-sans); font-size: 13.5px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--ad-text); }
+.ad-page .cam-tbl :is(td, tbody th) { padding: 12px 14px; border-bottom: 1px solid var(--ad-line-2); line-height: 1.4; vertical-align: top; color: var(--ad-soft); }
+.ad-page .cam-tbl tbody tr:last-child :is(td, th) { border-bottom: 0; }
+.ad-page .cam-tbl code { font-size: 12.5px; color: var(--ad-soft); }
+
+/* ---- lists */
+.ad-page .cam-verbs { gap: 6px; font-size: 13.5px; line-height: 1.45; color: var(--ad-soft); }
+.ad-page .cam-verbs li { gap: 10px; align-items: baseline; }
+.ad-page .cam-list { gap: 8px; }
+.ad-page .cam-kv { gap: 8px 16px; font-size: 13.5px; }
+.ad-page .cam-kv dt { color: var(--ad-faint); }
+.ad-page .cam-kv dd { color: var(--ad-body); }
+
+/* ---- «Recomendado»: one card in every section. Its label, how many changes and where, a line per change (an amber
+   ring while it waits, a green one with ✓ when it is already so), one white button. Folded when all is done. */
+.ad-page .cam-rec.cam-rec3 { flex-direction: column; align-items: stretch; gap: 14px; padding: 18px 22px; border: 1px solid rgba(143, 208, 255, 0.22); border-radius: 22px; background: rgba(143, 208, 255, 0.05); }
+.ad-page .cam-rec3-b { flex: none; }
+.ad-page .cam-rec3-h { gap: 4px 14px; }
+.ad-page .cam-rec3-h b { font-family: var(--ad-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ad-accent); }
+.ad-page .cam-rec3-h .cam-hint { font-size: 12.5px; color: var(--ad-muted); }
+.ad-page .cam-rec3-l { margin: 14px 0 0; gap: 10px; font-size: 14px; line-height: 1.45; color: var(--ad-body); }
+.ad-page .cam-rec3-l li { align-items: flex-start; gap: 12px; }
+.ad-page .cam-rec3-l li[data-linea="hecha"] { color: var(--ad-muted); }
+.ad-page .cam-rec3-l li[data-linea="hecha"] .cam-hint { font-size: inherit; color: var(--ad-green); }
+.ad-page .cam-ring, .ad-page .cam-rec3-m { flex: none; display: grid; place-items: center; width: 16px; height: 16px; margin: 2px 0 0; box-sizing: border-box; border: 1.5px solid var(--ad-amber); border-radius: 50%; transform: none; font-size: 9px; font-weight: 700; line-height: 1; text-align: center; color: var(--ad-green); }
+.ad-page .cam-rec3-m { border-color: var(--ad-green); }
+.ad-page .cam-rec.cam-rec3 > .cor-btn { align-self: flex-start; }
+.ad-page .cam-rec-done { padding: 0; border: 0; border-radius: 0; background: none; }
+.ad-page .cam-rec-done > summary { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 20px; border: 1px solid var(--ad-line); border-radius: 18px; background: rgba(255, 255, 255, 0.03); font-size: 14px; color: var(--ad-muted); }
+.ad-page .cam-rec-done > summary b { font-weight: 600; color: var(--ad-body); }
+.ad-page .cam-rec-done > summary .cam-hint { font-size: 14px; }
+.ad-page .cam-rec-done > summary .ok-t { color: var(--ad-green); }
+.ad-page .cam-rec-done[open] > .cam-verbs { margin: 12px 20px 4px; }
+
+/* ---- «Modo experto»: closed, a row with its title and line; open, the row goes accent and its blocks follow as cards */
+.ad-page .cam-expert { display: flex; flex-direction: column; gap: 16px; border: 0; border-radius: 0; }
+.ad-page .cam-expert > summary { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 20px; border: 1px solid var(--ad-line); border-radius: 18px; background: rgba(255, 255, 255, 0.03); color: var(--ad-body); }
+.ad-page .cam-expert > summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 4px 0 2px; border-right: 1.6px solid var(--ad-faint); border-bottom: 1.6px solid var(--ad-faint); transform: rotate(-45deg); transition: transform 0.15s; }
+.ad-page .cam-expert[open] > summary { border-color: rgba(143, 208, 255, 0.28); background: rgba(143, 208, 255, 0.05); }
+.ad-page .cam-expert[open] > summary::before { content: ""; border-color: var(--ad-accent); transform: rotate(45deg); }
+.ad-page .cam-expert > summary b { font-size: 14px; font-weight: 600; }
+.ad-page .cam-expert > summary .cam-hint { font-size: 12.5px; }
+.ad-page .cam-expert > summary:hover { background: rgba(255, 255, 255, 0.05); }
+.ad-page .cam-expert-b { gap: 16px; padding: 0; }
+
+/* ---- «Detalle» and «Por qué» disclosures */
+.ad-page .cam-why { font-size: 13.5px; line-height: 1.5; color: var(--ad-soft); }
+.ad-page .cam-why summary { min-height: 44px; color: var(--ad-accent); }
+
+/* ---- an empty section: a card that says what will appear */
+.ad-page .cam-empty { align-items: flex-start; text-align: left; gap: 14px; padding: 22px 24px; border: 1px solid var(--ad-line); border-style: solid; border-radius: 22px; background: var(--ad-card); }
+.ad-page .cam-empty b { font-size: 15px; font-weight: 600; color: var(--ad-text); }
+.ad-page .cam-empty span { max-width: 760px; font-size: 14px; line-height: 1.5; color: var(--ad-muted); }
+
+/* ---- the read error and the skeleton inside the door */
+.ad-page .cor-skel { border-radius: 22px; background: linear-gradient(90deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.03)); }
+
+@media (max-width: 639px) {
+  .ad-page .cam-blk, .ad-page .ad-card { padding: 16px 14px; }
+  .ad-page .cam-card { padding: 16px 14px; }
+  .ad-page .cam-rec.cam-rec3 { padding: 16px 16px; }
+  .ad-page .cam-expert > summary { padding: 10px 16px; }
+}
+
+/* ==== 2. The door: the rail on the left (the status on top, then a stop per section), the open stop on the right == */
+.ad-page.cor-camino { gap: 16px; padding-bottom: 8px; }
+.ad-page .cam-cfg { display: flex; align-items: flex-start; gap: 24px; }
+.ad-page .cam-rail { flex: none; width: 300px; gap: 0; top: 16px; border: 1px solid var(--ad-line); border-radius: 22px; background: rgba(255, 255, 255, 0.03); }
+.ad-page .cam-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+
+/* ---- how it is: one sentence, its dot, the reason, when it was checked and «Volver a comprobar» */
+.ad-page .cam-status { gap: 4px; padding: 12px 14px 14px; border: 0; border-bottom: 1px solid var(--ad-line-2); border-radius: 22px 22px 0 0; background: none; }
+.ad-page .cam-status.bad, .ad-page .cam-status.warn { border-color: var(--ad-line-2); background: none; }
+.ad-page .cam-status-h { gap: 10px; font-size: 16px; }
+.ad-page .cam-status-h b, .ad-page .cam-status.bad .cam-status-h b, .ad-page .cam-status.warn .cam-status-h b, .ad-page .cam-status.ok .cam-status-h b { font-weight: 600; color: var(--ad-text); }
+.ad-page .cam-status-o { width: 7px; height: 7px; background: var(--ad-green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ad-green) 18%, transparent); }
+.ad-page .cam-status-o.warn { background: var(--ad-amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ad-amber) 18%, transparent); }
+.ad-page .cam-status-o.bad { background: var(--ad-red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ad-red) 18%, transparent); }
+.ad-page .cam-status-o.off, .ad-page .cam-status-o.info { background: var(--ad-faint); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ad-faint) 18%, transparent); }
+.ad-page .cam-status-o.pulse { animation: ad-pulse 2s ease-out infinite; }
+@keyframes ad-pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 154, 154, 0.55); } 100% { box-shadow: 0 0 0 8px rgba(255, 154, 154, 0); } }
+.ad-page .cam-status-m { padding: 0; font-size: 13px; color: var(--ad-muted); }
+.ad-page .cam-status-m.bad-t { color: var(--ad-red); }
+.ad-page .cam-status .cam-checked { gap: 2px 10px; padding: 0; font-size: 12.5px; color: var(--ad-faint); }
+.ad-page .cam-status .cor-btn.link { min-height: 32px; font-size: 12.5px; }
+.ad-page .cam-status .cor-btn.link:disabled { opacity: 0.45; }
+.ad-page .cam-spin { width: 12px; height: 12px; box-sizing: border-box; border: 2px solid rgba(255, 255, 255, 0.18); border-top-color: var(--ad-accent); }
+
+/* ---- the stops: a ring of the stop's colour with its dot, the name, one line and an amber count, on one line */
+.ad-page .cam-route { gap: 2px; padding: 8px; }
+.ad-page .cam-route::before { left: 28px; top: 30px; bottom: 30px; width: 2px; border-radius: 1px; background: var(--ad-line); }
+.ad-page .cam-route-gap { height: 10px; }
+.ad-page .cam-stop { gap: 12px; min-height: 54px; padding: 8px 12px 8px 13px; border: 1px solid transparent; border-radius: 14px; color: var(--ad-body); }
+.ad-page .cam-stop:hover { background: rgba(255, 255, 255, 0.04); }
+.ad-page .cam-stop[aria-current="page"] { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); }
+.ad-page .cam-stop-o, .ad-page .cam-stop[aria-current="page"] .cam-stop-o { display: grid; place-items: center; width: 16px; height: 16px; border: 2px solid var(--ad-green); background: var(--ad-ink); box-shadow: none; }
+.ad-page .cam-stop-o::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ad-green); }
+.ad-page :is(.cam-stop.warn, .cam-stop[aria-current="page"].warn) .cam-stop-o { border-color: var(--ad-amber); background: var(--ad-ink); }
+.ad-page .cam-stop.warn .cam-stop-o::after { background: var(--ad-amber); }
+.ad-page :is(.cam-stop.bad, .cam-stop[aria-current="page"].bad) .cam-stop-o { border-color: var(--ad-red); background: var(--ad-ink); }
+.ad-page .cam-stop.bad .cam-stop-o::after { background: var(--ad-red); }
+.ad-page :is(.cam-stop.ok, .cam-stop[aria-current="page"].ok) .cam-stop-o { background: var(--ad-ink); }
+.ad-page :is(.cam-stop.off, .cam-stop.info, .cam-stop[aria-current="page"].off, .cam-stop[aria-current="page"].info) .cam-stop-o { border-color: var(--ad-faint); background: var(--ad-ink); }
+.ad-page :is(.cam-stop.off, .cam-stop.info) .cam-stop-o::after { display: none; }
+.ad-page .cam-stop-t { gap: 1px; }
+.ad-page .cam-stop-t b { font-size: 14px; font-weight: 500; line-height: 1.3; color: var(--ad-body); }
+.ad-page .cam-stop[aria-current="page"] .cam-stop-t b { font-weight: 600; color: #fff; }
+.ad-page .cam-stop-t small { font-size: 12.5px; line-height: 1.35; color: var(--ad-muted); }
+.ad-page .cam-stop-n { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--ad-amber); color: #2a1a04; font: 700 12px/1 var(--ad-sans); }
+.ad-page .cam-stop-n.bad { background: var(--ad-red); color: #3a0d12; }
+/* «+ Agregar entorno»: a dashed violet ring and violet words */
+.ad-page .cam-add-env { min-height: 44px; }
+.ad-page .cam-add-env .cam-stop-o, .ad-page .cam-add-env[aria-current="page"] .cam-stop-o { border: 2px dashed var(--ad-violet); background: var(--ad-ink); }
+.ad-page .cam-add-env .cam-stop-o::after { display: none; }
+.ad-page .cam-add-env .cam-stop-t b, .ad-page .cam-add-env[aria-current="page"] .cam-stop-t b { color: var(--ad-violet); font-weight: 500; }
+@media (max-height: 780px) and (min-width: 901px) {
+  .ad-page .cam-stop { min-height: 40px; padding-top: 5px; padding-bottom: 5px; }
+  .ad-page .cam-route::before { top: 24px; bottom: 24px; }
+  .ad-page .cam-status .cam-checked > span:not(.sr-only) { display: inline; }
+}
+
+/* ---- Todo el camino: the live path, a card */
+.ad-page .cam-live { gap: 14px; display: flex; flex-direction: column; padding: 22px 24px; border: 1px solid var(--ad-line); border-radius: 22px; background: var(--ad-card); }
+.ad-page .cam-live-h { gap: 8px 20px; padding: 0; justify-content: space-between; }
+.ad-page .cam-live-h .cam-cap { flex: none; }
+.ad-page .cam-live-key { gap: 6px 18px; flex-wrap: wrap; font-size: 12.5px; color: var(--ad-muted); }
+.ad-page .cam-live-key span { gap: 8px; }
+.ad-page .cam-live-key i { width: 22px; border-top: 2px solid rgba(255, 255, 255, 0.14); }
+.ad-page .cam-live-key i.live { border-top-color: var(--ad-green); }
+.ad-page .cam-live-key i.blocked { border-top: 2px dashed var(--ad-red); }
+.ad-page .cam-seg { top: 26px; border-top: 2px solid rgba(255, 255, 255, 0.14); }
+.ad-page .cam-seg.live { border-top-color: var(--ad-green); }
+.ad-page .cam-seg.blocked { border-top: 2px dashed var(--ad-red); }
+.ad-page .cam-seg > i { background: #d6f7e4; box-shadow: 0 0 8px var(--ad-green); }
+.ad-page .cam-seg > b { border-color: rgba(255, 154, 154, 0.6); background: #2a1520; color: var(--ad-red); }
+.ad-page .cam-live-stop > a, .ad-page .cam-live-stop > span { gap: 6px; padding: 4px 2px; }
+.ad-page .cam-live-o { width: 44px; height: 44px; margin: 0; border: 1.5px solid var(--ad-green); background: color-mix(in srgb, var(--ad-green) 9%, var(--ad-ink)); color: var(--ad-green); }
+.ad-page .cam-live-o svg { width: 18px; height: 18px; stroke-width: 2; }
+.ad-page .cam-live-o.warn { border-color: var(--ad-amber); background: color-mix(in srgb, var(--ad-amber) 9%, var(--ad-ink)); color: var(--ad-amber); }
+.ad-page .cam-live-o.bad { border-color: var(--ad-red); background: color-mix(in srgb, var(--ad-red) 9%, var(--ad-ink)); color: var(--ad-red); box-shadow: none; }
+.ad-page .cam-live-o.off, .ad-page .cam-live-o.info { border: 1.5px dashed rgba(255, 255, 255, 0.22); background: var(--ad-ink); color: var(--ad-faint); }
+.ad-page .cam-live-stop b { font-size: 13.5px; font-weight: 600; color: var(--ad-text); }
+.ad-page .cam-live-stop b .cam-mono, .ad-page .cam-live-stop small.cam-mono { font-family: var(--ad-mono); }
+.ad-page .cam-live-stop small, .ad-page .cam-live-stop small.cam-live-l2 { font-size: 12px; line-height: 1.35; color: var(--ad-muted); }
+
+/* ---- Todo el camino: what Plania found. The head, then a card per finding: its grade, where, title, line, verb. */
+.ad-page .cam-finds { gap: 16px; }
+.ad-page .cam-finds-h { gap: 6px 20px; justify-content: flex-start; }
+.ad-page .cam-finds-h h3 { flex: 1; font-size: 15px; font-weight: 600; color: var(--ad-text); }
+.ad-page .cam-finds-h .cor-btn.link { min-height: 44px; font-size: 13.5px; color: var(--ad-accent); }
+.ad-page .cam-finds-h .cor-btn.link.ok-t { color: var(--ad-green); }
+.ad-page .cam-good { gap: 6px 22px; font-size: 13.5px; color: var(--ad-soft); }
+.ad-page .cam-fgrid { display: flex; flex-wrap: wrap; align-items: stretch; gap: 14px; }
+.ad-page .cam-fcard { flex: 1 1 0; min-width: 240px; gap: 8px; padding: 16px 18px; border: 1px solid color-mix(in srgb, var(--ad-amber) 32%, transparent); border-radius: 18px; background: color-mix(in srgb, var(--ad-amber) 5%, transparent); }
+.ad-page .cam-fcard.bad { border-color: color-mix(in srgb, var(--ad-red) 32%, transparent); background: color-mix(in srgb, var(--ad-red) 5%, transparent); }
+.ad-page .cam-fcard.info { border-color: color-mix(in srgb, var(--ad-accent) 32%, transparent); background: color-mix(in srgb, var(--ad-accent) 5%, transparent); }
+.ad-page .cam-fcard-i { width: 20px; height: 20px; border-radius: 50%; background: var(--ad-amber); color: #0b1222; font: 700 12px/1 var(--ad-sans); }
+.ad-page .cam-fcard-i.bad { background: var(--ad-red); color: #0b1222; }
+.ad-page .cam-fcard-i.info { background: var(--ad-accent); color: #0b1222; }
+.ad-page .cam-fcard-s { font-family: var(--ad-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ad-amber); }
+.ad-page .cam-fcard-s.bad { color: var(--ad-red); }
+.ad-page .cam-fcard-s.info { color: var(--ad-accent); }
+.ad-page .cam-fcard-w { flex: 1; text-align: right; font-size: 12px; color: var(--ad-faint); }
+.ad-page .cam-fcard-t { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; color: var(--ad-text); }
+.ad-page .cam-fcard-d { margin: 0; flex: 1; font-size: 13.5px; line-height: 1.5; color: var(--ad-muted); }
+.ad-page .cam-fcard-a { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.ad-page .cam-fcard-a .cam-chip { align-self: center; }
+.ad-page .cam-finds-more { align-self: flex-start; min-height: 44px; }
+/* «Para saber» opened, and other plain rows of findings */
+.ad-page .cam-find { gap: 4px 12px; padding: 12px 0; border: 0; border-top: 1px solid var(--ad-line-2); border-radius: 0; background: none; }
+.ad-page .cam-list > .cam-find:first-child { border-top: 0; padding-top: 0; }
+.ad-page .cam-find-t { font-size: 14px; font-weight: 500; color: var(--ad-text); }
+.ad-page .cam-find-s { font-size: 13px; color: var(--ad-muted); }
+.ad-page .cam-dot { width: 7px; height: 7px; background: var(--ad-green); box-shadow: none; }
+.ad-page .cam-dot.warn { background: var(--ad-amber); box-shadow: none; }
+.ad-page .cam-dot.bad { background: var(--ad-red); box-shadow: none; }
+.ad-page .cam-dot.info { background: var(--ad-accent); }
+.ad-page .cam-dot.off { background: var(--ad-faint); }
+
+/* ---- Todo el camino, a project that does not publish yet: «Para empezar», one row per piece, each with «Abrir» */
+.ad-page [data-camino-setup] > .cam-blk-h .cam-cap { font-family: var(--ad-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ad-faint); }
+.ad-page [data-camino-setup] .cam-list { gap: 0; }
+.ad-page .cam-task { grid-template-columns: 22px minmax(0, 1fr) auto; gap: 2px 14px; min-height: 64px; padding: 8px 0; border: 0; border-top: 1px solid var(--ad-line-2); border-radius: 0; background: none; }
+.ad-page .cam-task > span:nth-child(2) { font-size: 14.5px; font-weight: 600; color: var(--ad-text); }
+.ad-page .cam-task.done > span:nth-child(2) { color: var(--ad-muted); }
+.ad-page .cam-task small { font-size: 12.5px; color: var(--ad-muted); }
+.ad-page .cam-mark { width: 22px; height: 22px; border: 1.5px solid rgba(255, 255, 255, 0.3); border-radius: 50%; font: 700 11px/1 var(--ad-sans); }
+.ad-page .cam-mark.ok { border-color: var(--ad-green); color: var(--ad-green); }
+.ad-page .cam-mark.warn, .ad-page .cam-mark.warn:empty { border: 1.5px solid rgba(255, 255, 255, 0.3); }
+.ad-page .cam-mark.later { border-style: dashed; }
+.ad-page .ad-skel { width: 100%; }
+
+/* ---- the phone, and anything narrower than the rail and a stop side by side: the status as a card, then the stops in
+   one sliding row of pills (each keeps its ring and its count), then the open stop */
+@media (max-width: 900px) {
+  .ad-page .cam-cfg { flex-direction: column; align-items: stretch; gap: 14px; }
+  .ad-page .cam-rail { position: static; width: auto; gap: 14px; border: 0; border-radius: 0; background: none; }
+  .ad-page .cam-status { border: 1px solid var(--ad-line); border-radius: 20px; background: rgba(255, 255, 255, 0.03); }
+  .ad-page .cam-route { flex-direction: row; gap: 6px; margin: 0 -14px; padding: 0 14px 2px; overflow-x: auto; scrollbar-width: none; }
+  .ad-page .cam-route::-webkit-scrollbar { display: none; }
+  .ad-page .cam-route::before, .ad-page .cam-route-gap, .ad-page .cam-route .cam-stop-t small { display: none; }
+  .ad-page .cam-route .cam-stop { flex: none; gap: 8px; min-height: 44px; height: 44px; padding: 0 14px; border: 1px solid var(--ad-line); border-radius: 999px; background: rgba(255, 255, 255, 0.04); }
+  .ad-page .cam-route .cam-stop[aria-current="page"] { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); }
+  .ad-page .cam-route .cam-stop-t b { font-size: 13px; white-space: nowrap; color: var(--ad-soft); }
+  .ad-page .cam-route .cam-stop[aria-current="page"] .cam-stop-t b { font-weight: 500; color: #fff; }
+  .ad-page .cam-route .cam-stop-n { min-width: 20px; height: 20px; padding: 0 6px; font-size: 11px; }
+  .ad-page .cam-main { gap: 14px; }
+}
+@media (max-width: 639px) {
+  .ad-page .cam-live { padding: 16px 14px; }
+  .ad-page .cam-live-row { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; row-gap: 16px; column-gap: 12px; }
+  .ad-page .cam-seg, .ad-page .cam-live-key { display: none; }
+  .ad-page .cam-fcard { flex: 1 1 100%; min-width: 0; }
+  .ad-page .cam-task { grid-template-columns: 22px minmax(0, 1fr); }
+  .ad-page .cam-task .cor-btn { grid-row: auto; grid-column: 2; justify-self: start; margin-top: 6px; }
+}
+@media (prefers-reduced-motion: reduce) { .ad-page .cam-status-o.pulse { animation: none; } }
+
+/* ==== 3. Conexiones y llaves ================================================================================== */
+.ad-page .cam-cards { display: flex; flex-wrap: wrap; align-items: stretch; gap: 14px; }
+.ad-page .cam-card.cam-conn { flex: 1 1 300px; gap: 12px; padding: 18px 20px; }
+.ad-page .cam-conn-h { gap: 12px; }
+.ad-page .cam-conn-n { gap: 0; }
+.ad-page .cam-conn-n b { font: 600 15px/1.35 var(--ad-sans); color: var(--ad-text); }
+.ad-page .cam-conn-n small { font-size: 12.5px; color: var(--ad-muted); }
+.ad-page .cam-svc { width: 36px; height: 36px; box-sizing: border-box; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--svc, #c6cfdf) 40%, transparent); background: color-mix(in srgb, var(--svc, #c6cfdf) 18%, transparent); color: var(--svc, #c6cfdf); font: 700 15px/1 var(--ad-sans); }
+.ad-page .cam-svc.small { width: 30px; height: 30px; border-radius: 8px; font-size: 13px; }
+.ad-page .cam-conn .cam-kv { grid-template-columns: 92px minmax(0, 1fr); gap: 6px 12px; font-size: 13px; align-items: baseline; }
+.ad-page .cam-conn .cam-kv dd.cam-chips { display: block; }
+.ad-page .cam-conn .cam-verbs { gap: 4px; font-size: 13px; }
+.ad-page .cam-conn .cam-verbs li { gap: 8px; }
+.ad-page .cam-conn .ad-notice.cam-conn-warn { min-height: 0; padding: 10px 14px 10px 16px; border-radius: 18px; font-size: 13px; color: var(--ad-body); }
+.ad-page .cam-tested { font-size: 13px; line-height: 1.45; }
+.ad-page .cam-tested.ok-t { font-size: 12.5px; }
+.ad-page .cam-tested .cam-why summary { color: var(--ad-muted); font-size: 13px; }
+.ad-page .cam-keyform { gap: 12px; }
+.ad-page .cam-keyform .cam-field .cor-input:focus { border-color: rgba(143, 208, 255, 0.45); }
+.ad-page .cam-keyform [role="alert"] { font-size: 13px; line-height: 1.45; }
+.ad-page .cam-confirm { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-color: rgba(255, 154, 154, 0.35); background: rgba(255, 154, 154, 0.06); color: var(--ad-body); }
+.ad-page .cam-confirm p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ad-body); }
+.ad-page .cam-confirm .cor-btn.secondary { border-color: rgba(143, 208, 255, 0.45); }
+/* the Neon organization pick: a question and one radio per organization */
+.ad-page .cam-box.cam-orgs { gap: 2px; padding: 0; border: 0; background: none; }
+.ad-page .cam-orgs p { padding: 0 0 6px; font-size: 13.5px; line-height: 1.45; color: var(--ad-body); }
+.ad-page .cam-orgs-opt { gap: 10px; min-height: 44px; font-size: 14px; color: var(--ad-body); }
+.ad-page .cam-orgs-opt input { width: 18px; height: 18px; margin: 0; accent-color: var(--ad-accent); }
+.ad-page .cam-orgs .cam-acts { margin-top: 10px; }
+/* the GitHub key's variable */
+.ad-page [data-llave-variable] .cor-input { font-family: var(--ad-mono); font-size: 13px; }
+/* «Agregar una conexión»: the catalog as plain tiles, five per row */
+.ad-page .cam-blk > .cam-field .cam-tiles { margin-top: 2px; }
+.ad-page .cam-tiles { gap: 8px; }
+.ad-page .cam-tile { gap: 10px; min-height: 56px; padding: 8px 12px; border: 1px solid var(--ad-line); border-radius: 14px; background: rgba(255, 255, 255, 0.04); color: var(--ad-body); }
+.ad-page button.cam-tile:hover, .ad-page button.cam-tile[aria-pressed="true"] { border-color: rgba(143, 208, 255, 0.45); background: rgba(143, 208, 255, 0.06); }
+.ad-page .cam-tile.still { border: 1px dashed rgba(255, 255, 255, 0.18); background: transparent; }
+.ad-page .cam-tile.still.on { border: 1px solid var(--ad-line); background: rgba(255, 255, 255, 0.04); }
+.ad-page .cam-tile-t b { font-size: 13.5px; font-weight: 500; color: var(--ad-body); }
+.ad-page .cam-tile-t small { font-size: 12px; color: var(--ad-muted); }
+.ad-page .cam-tile-t small .warn-t { color: var(--ad-muted); }
+.ad-page .cam-tile-plus { font-size: 15px; color: var(--ad-faint); }
+.ad-page .cam-tile-plus.ok-t { font-size: 15px; color: var(--ad-green); }
+@media (max-width: 639px) {
+  .ad-page .cam-card.cam-conn { flex-basis: 100%; padding: 16px 14px; }
+  .ad-page .cam-conn .cam-kv { grid-template-columns: 84px minmax(0, 1fr); }
+}
+
+/* ==== 4. Repositorio y ramas, Preparar el código (DesRepo, DesRepoFalta, DesSinCodigo, DesPreparar, DesExpRepo) ==== */
+/* A red notice: something is missing and blocks the team (a branch, a folder). Shared: .ad-notice.bad. */
+.ad-page .ad-notice.bad { border-color: rgba(255, 154, 154, 0.28); background: linear-gradient(180deg, rgba(255, 154, 154, 0.1), rgba(255, 154, 154, 0.04)); }
+.ad-page .ad-notice.bad::before { background: var(--ad-red); box-shadow: 0 0 0 3px rgba(255, 154, 154, 0.18); }
+.ad-page .ad-notice b { color: var(--ad-text); font-weight: 600; }
+.ad-page .ad-notice code { font-family: var(--ad-mono); font-size: 12.5px; color: var(--ad-soft); }
+.ad-page .ad-notice .cor-btn { min-height: 44px; }
+.ad-page .cam-branch .cam-branch-t { flex: 1; min-width: 200px; }
+.ad-page .ad-lead { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ad-muted); }
+
+/* «Cómo viaja un cambio»: a card; boxes r14, the arrow's words over a line with its head. */
+.ad-page .cam-flow { display: flex; flex-direction: column; gap: 14px; padding: 22px 24px; border: 1px solid var(--ad-line); border-radius: 22px; background: var(--ad-card); }
+.ad-page .cam-flow > .cam-cap { margin: 0; color: var(--ad-text); }
+.ad-page .cam-flow-row { gap: 8px; }
+.ad-page .cam-flow-step { gap: 8px; }
+.ad-page .cam-flow-box { flex: 1 1 0; min-width: 130px; max-width: none; padding: 12px 14px; border: 1px solid var(--ad-line-3); border-radius: 14px; background: rgba(255, 255, 255, 0.04); }
+.ad-page .cam-flow-box b { font-size: 13.5px; color: var(--ad-text); }
+.ad-page .cam-flow-box small { font-size: 12.5px; color: var(--ad-muted); }
+.ad-page .cam-flow-box.gap { border: 1px dashed var(--ad-amber); }
+.ad-page .cam-flow-box.gap b { color: var(--ad-text); }
+.ad-page .cam-flow-box.gap small { color: var(--ad-amber); }
+.ad-page .cam-flow-box.bad { border: 1px dashed var(--ad-red); }
+.ad-page .cam-flow-box.bad small { color: var(--ad-red); }
+.ad-page .cam-flow-box.live { border-color: rgba(127, 224, 168, 0.45); background: rgba(127, 224, 168, 0.06); }
+.ad-page .cam-flow-box.live b { color: var(--ad-text); }
+.ad-page .cam-flow-box.live small { color: var(--ad-green); }
+.ad-page .cam-flow-arrow { flex: none; width: 150px; min-width: 0; padding: 0; font-size: 12px; color: var(--ad-muted); }
+.ad-page .cam-flow-arrow i { height: 0; border-top: 2px solid rgba(255, 255, 255, 0.22); background: none; }
+.ad-page .cam-flow-arrow i::after { top: -5px; border-color: var(--ad-faint); }
+
+/* Where the code is: one card, repository and folder side by side, then «Todavía no hay código». */
+.ad-page .cam-where { display: flex; flex-direction: column; gap: 14px; }
+.ad-page .cam-where .cam-grid2 { display: flex; flex-wrap: wrap; gap: 14px 20px; }
+.ad-page .cam-where .cam-grid2 > .cam-field { flex: 1 1 300px; }
+.ad-page .cam-where .cam-paste { display: flex; flex-wrap: nowrap; gap: 8px; }
+.ad-page .cam-where .cam-paste .cor-input { flex: 1; min-width: 0; }
+.ad-page .cam-folder-ok { font-size: 13px; font-weight: 500; }
+.ad-page .cam-folder-ok.ok-t::before { content: "✓ "; }
+.ad-page .cam-hint[data-bypass] { margin: 0; }
+
+/* Modo experto: the model cards wrap, the four branch fields share one grid. */
+.ad-page .cam-grid3[role="group"] { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.ad-page .ad-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 20px; align-items: start; }
+.ad-page .cam-bdg.ad-tag { border-radius: 999px; }
+
+/* Preparar el código: a card with the form (max 620px), then a card with each step's result. */
+.ad-page .ad-prep { display: flex; flex-direction: column; gap: 14px; }
+.ad-page .ad-prep > .cam-hint { margin: 0; }
+.ad-page .ad-prep-form { display: flex; flex-direction: column; gap: 14px; }
+.ad-page .ad-prep-form .cam-cap { margin: 0; }
+.ad-page .ad-prep-fields { display: flex; flex-direction: column; gap: 14px; max-width: 620px; }
+.ad-page .ad-prep-form > p:not(.ad-lead) { margin: 0; font-size: 13px; }
+.ad-page .ad-prep-done { display: flex; flex-direction: column; gap: 14px; padding: 18px 22px; }
+.ad-page .ad-prep-done [role="status"] { display: flex; flex-direction: column; gap: 10px; }
+.ad-page .ad-prep-steps { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--ad-soft); }
+.ad-page .ad-prep-steps b { font-weight: 600; color: var(--ad-muted); }
+.ad-page .ad-prep-done p { margin: 0; font-size: 13px; line-height: 1.45; }
+
+@media (max-width: 639px) {
+  .ad-page .cam-flow { padding: 18px; }
+  .ad-page .cam-flow-arrow { width: auto; padding: 6px 0 6px 14px; }
+  .ad-page .cam-flow-arrow i { width: 0; height: 18px; border-top: 0; border-left: 2px solid rgba(255, 255, 255, 0.22); }
+  .ad-page .cam-flow-box { width: 100%; }
+  .ad-page .ad-notice { border-radius: 20px; padding: 12px 12px 12px 16px; }
+}
+
+/* ==== 5. Commits (DesCommits, DesCommitsElegido, DesExpCommits, DesMovilCommits) ================================ */
+.ad-page .ad-tag.bad { border-color: rgba(255, 154, 154, 0.33); color: var(--ad-red); }
+.ad-page .cam-fmts-w { display: flex; flex-direction: column; gap: 14px; margin: 0; }
+.ad-page .cam-fmts-w > .cam-lab { margin: 0; padding: 0; color: var(--ad-faint); }
+.ad-page .cam-fmts { display: flex; flex-wrap: wrap; align-items: stretch; gap: 12px; }
+.ad-page .cam-fmt { flex: 1 1 220px; min-width: 0; gap: 8px; padding: 16px 18px; border: 1px solid var(--ad-line); border-radius: 18px; background: var(--ad-card); color: var(--ad-body); }
+.ad-page .cam-fmt:hover { border-color: rgba(255, 255, 255, 0.16); }
+.ad-page .cam-fmt:focus-visible { outline: 2px solid var(--ad-accent); outline-offset: 2px; }
+.ad-page .cam-fmt[aria-pressed="true"] { border-color: rgba(143, 208, 255, 0.45); background: rgba(143, 208, 255, 0.08); box-shadow: none; }
+.ad-page .cam-fmt-h { align-items: center; }
+.ad-page .cam-fmt-h b { font: 600 15px var(--ad-sans); color: var(--ad-text); }
+.ad-page .cam-fmt-tag { font-family: var(--ad-mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ad-accent); }
+.ad-page .cam-fmt-ok { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--ad-accent); color: var(--ad-ink); font-size: 12px; }
+.ad-page .cam-fmt-d { font-size: 13px; line-height: 1.45; color: var(--ad-muted); }
+.ad-page .cam-fmt-ex { margin-top: auto; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.22); font: 12px var(--ad-mono); color: var(--ad-soft); }
+
+/* Modo experto: the history bars, the type pills, the preview and the agents' instructions. */
+.ad-page .cam-bars { gap: 8px; }
+.ad-page .cam-bar { grid-template-columns: minmax(110px, 160px) 1fr 48px; font-size: 13px; color: var(--ad-soft); }
+.ad-page .cam-bar-tr { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); }
+.ad-page .cam-bar-fl { height: 8px; border-radius: 999px; background: var(--ad-accent); }
+.ad-page .cam-bar .cor-mono { font-family: var(--ad-mono); font-size: 12px; color: var(--ad-muted); text-align: right; }
+.ad-page .cam-pill { min-height: 36px; padding: 0 14px; border: 1px solid var(--ad-line-3); border-radius: 999px; background: transparent; font-family: inherit; font-size: 13px; font-weight: 500; color: var(--ad-soft); }
+.ad-page .cam-pill[aria-pressed="true"] { border-color: rgba(143, 208, 255, 0.55); background: rgba(143, 208, 255, 0.14); color: var(--ad-text); font-weight: 500; }
+.ad-page :is(.cam-preview, .cam-instr) { padding: 12px 14px; border: 1px solid var(--ad-line); border-radius: 14px; background: rgba(0, 0, 0, 0.22); font-family: var(--ad-mono); font-size: 12.5px; line-height: 1.55; color: var(--ad-soft); }
+.ad-page .cam-instr { border-color: rgba(143, 208, 255, 0.22); background: rgba(143, 208, 255, 0.05); color: var(--ad-body); }
+.ad-page .cam-ta { min-height: 110px; padding: 10px 14px; }
+.ad-page .cam-ladder { gap: 8px; }
+.ad-page .cam-line { margin: 0; font-size: 13px; }
+
+@media (max-width: 639px) {
+  .ad-page .cam-fmt { flex-basis: 100%; }
+  .ad-page .cam-bar { grid-template-columns: 1fr 48px; }
+  .ad-page .cam-bar > span:first-child { grid-column: 1 / -1; }
+}
+
+/* ==== 6. Propuestas y Historial (DesPropuestas, DesHistorial, DesMovilPropuestas, DesMovilHistorial) ============= */
+.ad-page [data-propuestas-hacia] .cam-list { gap: 0; }
+.ad-page .cam-pr { gap: 6px 14px; min-height: 56px; padding: 6px 0; border: 0; border-top: 1px solid var(--ad-line-2); border-radius: 0; background: none; }
+.ad-page .cam-pr:first-child { border-top: 0; }
+.ad-page .cam-pr-a { gap: 10px; color: var(--ad-text); }
+.ad-page .cam-pr-a .cor-key { font-family: var(--ad-mono); font-size: 12.5px; color: var(--ad-accent); }
+.ad-page .cam-pr-a .cor-ellipsis { font-size: 14px; font-weight: 500; color: var(--ad-text); }
+.ad-page .cam-pr-ci { flex: none; width: 128px; font-size: 13px; color: var(--ad-faint); }
+.ad-page .cam-pr-br { flex: none; width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ad-mono); font-size: 12.5px; color: var(--ad-soft); }
+.ad-page [data-historial] { min-width: 640px; }
+.ad-page [data-historial] tbody th { white-space: nowrap; }
+
+@media (max-width: 639px) {
+  .ad-page .cam-pr-a { flex-basis: 100%; }
+  .ad-page .cam-pr-ci:empty { display: none; }
+  .ad-page .cam-pr-ci, .ad-page .cam-pr-br { width: auto; }
+}
+
+/* ==== 7. The change bar and «Revisar y aplicar» (DesCambios, DesRevisar, DesAplicado, DesRevisarBloquea, DesMovilRevisar) */
+.ad-page .cam-pbar { gap: 8px 14px; min-height: 60px; padding: 8px 8px 8px 22px; border: 1px solid rgba(143, 208, 255, 0.3); border-radius: 30px; background: linear-gradient(180deg, rgba(31, 44, 72, 0.97), rgba(19, 28, 50, 0.98)); box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06); backdrop-filter: blur(12px); }
+.ad-page .cam-pbar-c { flex: 1; min-width: 120px; gap: 6px 14px; }
+.ad-page .cam-pbar-c b { font-size: 14px; font-weight: 600; color: var(--ad-text); }
+.ad-page .cam-pbar .cor-btn { min-height: 44px; padding: 0 18px; font-size: 14px; }
+.ad-page .cam-wtag { --tag: var(--ad-faint); display: inline-flex; align-items: center; gap: 7px; height: 24px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--tag) 38%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--tag) 9%, transparent); font-family: var(--ad-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ad-muted); }
+.ad-page .cam-wtag::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tag); }
+.ad-page .cam-wtag.github { --tag: var(--ad-accent); color: var(--ad-accent); }
+.ad-page .cam-wtag.proveedor { --tag: var(--ad-amber); color: var(--ad-amber); }
+.ad-page .cam-wtag.pr { --tag: var(--ad-green); color: var(--ad-green); }
+
+.ad-page .cam-review { align-items: flex-start; padding: 110px 16px 32px; background: rgba(7, 12, 24, 0.66); }
+.ad-page .cam-rv { display: flex; flex-direction: column; gap: 14px; width: min(720px, 100%); padding: 22px 28px; border: 1px solid var(--ad-line-3); border-radius: 28px; background: linear-gradient(180deg, rgba(31, 44, 72, 0.99), rgba(19, 28, 50, 1)); box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06); color: var(--ad-body); }
+.ad-page .cam-rv:focus { outline: none; }
+.ad-page .cam-rv-h { align-items: flex-start; gap: 12px; padding: 0; border: 0; }
+.ad-page .cam-rv-h > div { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.ad-page .cam-rv-h h3 { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.01em; color: var(--ad-text); }
+.ad-page .cam-rv-h .cam-hint { font-size: 14px; color: var(--ad-muted); }
+.ad-page .cam-rv-x { flex: none; width: 44px; min-height: 44px; padding: 0; border-radius: 50%; color: var(--ad-faint); font-size: 16px; }
+.ad-page .cam-rv-b { gap: 14px; padding: 0; }
+.ad-page .cam-rv-b > .cam-box.bad { border-color: rgba(255, 154, 154, 0.4); background: rgba(255, 154, 154, 0.07); color: var(--ad-body); }
+.ad-page .cam-rvs h4 { gap: 0; margin: 0; font-family: var(--ad-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ad-faint); }
+.ad-page .cam-rvs h4 span { font: inherit; color: inherit; }
+.ad-page .cam-rvs h4 span::before { content: "— "; }
+.ad-page .cam-rvs > ul { gap: 0; margin: 6px 0 0; }
+.ad-page .cam-rvs > ul > li { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 3px 12px; padding: 12px 0; border: 0; border-top: 1px solid var(--ad-line-2); border-radius: 0; background: none; font-size: 14px; font-weight: 500; color: var(--ad-text); }
+.ad-page .cam-rvs > ul > li > .cor-btn { grid-column: 3; grid-row: 1; align-self: start; min-height: 44px; margin-top: -12px; padding: 0 6px; }
+.ad-page .cam-st { padding-top: 1px; font: 700 14px var(--ad-sans); text-align: center; color: var(--ad-faint); }
+.ad-page .cam-d { font-size: 13px; font-weight: 400; color: var(--ad-muted); }
+.ad-page .cam-rvs li.done .cam-st { color: var(--ad-green); }
+.ad-page :is(.cam-rvs li.fail .cam-st, .cam-rvs li.fail .cam-d) { color: var(--ad-red); }
+.ad-page .cam-rvs li.skip .cam-d { color: var(--ad-amber); }
+.ad-page .cam-diff { margin-top: 8px; padding: 8px 0; border: 1px solid var(--ad-line); border-radius: 12px; background: rgba(0, 0, 0, 0.22); font-family: var(--ad-mono); font-size: 12px; }
+.ad-page .cam-dl { color: var(--ad-muted); }
+.ad-page .cam-dl.add { background: rgba(127, 224, 168, 0.08); color: var(--ad-green); }
+.ad-page .cam-dl.del { background: rgba(255, 154, 154, 0.08); color: var(--ad-red); }
+.ad-page .cam-rv-f { gap: 8px; padding: 14px 0 0; border-top: 1px solid var(--ad-line-2); }
+.ad-page .cam-rv-f .cor-btn { min-height: 44px; padding: 0 18px; font-size: 14px; }
+.ad-page .cam-rv-f .cam-hint { font-size: 13px; line-height: 1.45; }
+
+@media (max-width: 639px) {
+  .ad-page .cam-pbar { bottom: 8px; padding: 10px 10px 10px 16px; border-radius: 24px; }
+  .ad-page .cam-pbar .cam-acts { width: 100%; justify-content: flex-end; }
+  /* On the phone the review rises as a sheet from the bottom. */
+  .ad-page .cam-review { align-items: flex-end; padding: 0; }
+  .ad-page .cam-rv { width: 100%; max-height: 92vh; overflow-y: auto; padding: 20px 16px 22px; border-radius: 24px 24px 0 0; border-bottom: 0; }
+  .ad-page .cam-rv-f .cor-btn { flex: 1 1 auto; }
+}
+
+/* ==== 8. Shared, for the Pruebas and environment stops: sub-tabs, segmented choices, where a value came from ==== */
+.ad-page .cam-subtabs { gap: 4px; border-bottom: 1px solid var(--ad-line-2); }
+.ad-page .cam-subtab { min-height: 44px; padding: 0 14px; border-bottom: 2px solid transparent; font-family: var(--ad-sans); font-size: 14px; font-weight: 500; color: var(--ad-muted); }
+.ad-page .cam-subtab:hover { color: var(--ad-body); }
+.ad-page .cam-subtab[aria-selected="true"] { border-bottom-color: var(--ad-accent); color: var(--ad-text); font-weight: 600; }
+.ad-page .cam-subtab:focus-visible { outline: 2px solid var(--ad-accent); outline-offset: -2px; border-radius: 10px 10px 0 0; }
+.ad-page .cam-segs { gap: 2px; padding: 3px; border: 1px solid var(--ad-line-3); border-radius: 999px; background: rgba(255, 255, 255, 0.03); }
+.ad-page .cam-segb { min-height: 38px; padding: 0 16px; border-radius: 999px; font: 500 13px var(--ad-sans); color: var(--ad-soft); }
+.ad-page .cam-segb:hover { color: var(--ad-text); }
+.ad-page .cam-segb[aria-pressed="true"] { background: #fff; color: var(--ad-ink); font-weight: 600; }
+.ad-page .cam-vsrc { height: 20px; align-items: center; padding: 0 8px; border: 1px solid var(--ad-line-3); border-radius: 999px; font-family: var(--ad-mono); font-size: 10px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ad-muted); }
+.ad-page .cam-vsrc.detectado { border-color: rgba(143, 208, 255, 0.33); color: var(--ad-accent); }
+.ad-page .cam-vsrc.elegido { border-color: rgba(167, 139, 250, 0.38); color: var(--ad-violet); }
+.ad-page .cam-vsrc.supuesto { border-style: dashed; color: var(--ad-faint); opacity: 1; }
+.ad-page .cam-vsrc-f { color: var(--ad-faint); text-transform: none; letter-spacing: 0; font-family: var(--ad-sans); }
+
+/* One rule card (a single role branch) takes the whole row, as in the canvas; two sit side by side. */
+.ad-page .cam-cards > [data-regla]:only-child { flex: 1 1 100%; max-width: none; }

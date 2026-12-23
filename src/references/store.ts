@@ -23,7 +23,8 @@ import { sniffImage } from "../pedidos/images.js";
 import { defineWords, say } from "../words.js";
 
 export const MAX_REFERENCE_BYTES = 5 * 1024 * 1024;
-export const MAX_REFERENCES_PER_SEAT = 40;
+// PLA-I88-14: no count of references per seat (it was 40, with no reason written). What reaches a run is capped by the
+// prompt's size (MAX_CARRIED_REFERENCES in src/runner/references.ts); the file and text limits here stay.
 export const SNAPSHOT_MAX_CHARS = 60_000;
 export const NOTE_MAX = 600;
 
@@ -43,7 +44,6 @@ export const REFERENCE_WORDS = defineWords({
     REFERENCE_FILE_EMPTY: "No llegó ningún archivo.",
     REFERENCE_FILE_TYPE: "Solo sirven imágenes PNG, JPEG o WebP y archivos PDF.",
     REFERENCE_FILE_TOO_LARGE: "El archivo pesa más de 5 MB.",
-    REFERENCE_LIMIT: (n: number) => `Este puesto ya guarda ${n} referencias. Quita una antes de agregar otra.`,
     REFERENCE_NOT_FOUND: "No encontré esa referencia.",
     PROJECT_NOT_FOUND: "No encontré ese proyecto.",
     AGENT_NOT_FOUND: "Este puesto ya no está en el equipo.",
@@ -65,7 +65,6 @@ export const REFERENCE_WORDS = defineWords({
     REFERENCE_FILE_EMPTY: "No file arrived.",
     REFERENCE_FILE_TYPE: "Only PNG, JPEG or WebP images and PDF files work.",
     REFERENCE_FILE_TOO_LARGE: "The file is larger than 5 MB.",
-    REFERENCE_LIMIT: (n: number) => `This seat already keeps ${n} references. Remove one before adding another.`,
     REFERENCE_NOT_FOUND: "I could not find that reference.",
     PROJECT_NOT_FOUND: "I could not find that project.",
     AGENT_NOT_FOUND: "This seat is no longer on the team.",
@@ -84,8 +83,6 @@ export function referenceMessage(code: string, detail: Record<string, unknown> =
       return w.FETCH_REDIRECT_REFUSED(typeof detail.location === "string" && detail.location ? detail.location : null);
     case "FETCH_HTTP_STATUS":
       return w.FETCH_HTTP_STATUS(typeof detail.status === "number" ? detail.status : null);
-    case "REFERENCE_LIMIT":
-      return w.REFERENCE_LIMIT(MAX_REFERENCES_PER_SEAT);
     default: {
       const v = (w as Record<string, unknown>)[code];
       return typeof v === "string" ? v : w.FETCH_FAILED;
@@ -371,11 +368,6 @@ function fields(input: ReferenceFields): Partial<AgentReference> {
   return out;
 }
 
-async function roomFor(db: Db, seat: Seat): Promise<void> {
-  const n = await readerOf(db).count("agentReferences", { agentId: seat.agentId });
-  if (n >= MAX_REFERENCES_PER_SEAT) throw new ReferenceError("REFERENCE_LIMIT", { max: MAX_REFERENCES_PER_SEAT });
-}
-
 // ---- Files in
 
 export type StoredFile = { file: string; mime: ReferenceMime; bytes: number; width: number | null; height: number | null; originalBytes: number };
@@ -406,7 +398,6 @@ export async function addFileReference(
 ): Promise<ReferenceView> {
   const seat = await seatOf(db, input.slug, input.agent);
   const set = fields(input);
-  await roomFor(db, seat);
   const stored = await storeReferenceFile(input.slug, input.bytes, { reduce: deps.reduce });
   const w = say(REFERENCE_WORDS);
   const row = await writeVia(
@@ -491,7 +482,6 @@ export async function addLinkReference(
     if (e instanceof ReferenceError) throw e;
     throw new ReferenceError("FETCH_URL_INVALID");
   }
-  await roomFor(db, seat);
   const got = await fetchLink(input.slug, url, deps);
   const host = hostOf(url) ?? url;
   // PLA-136: the same link saved twice for one seat (a double click) stays one reference. Writes are serialized, so

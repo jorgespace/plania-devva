@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 for (const k of ["PLANIA_PASSWORD_HASH", "PLANIA_TZ", "PLANIA_LOCALE", "PLANIA_CEO_NAME", "PLANIA_PROJECTS_ROOT", "PLANIA_WORKTREES_ROOT"]) delete process.env[k];
@@ -15,12 +15,13 @@ const { firstStart } = await import("../src/auth/first-start.js");
 const { issueSetupCode } = await import("../src/db/install.js");
 const state = await import("../src/install-state.js");
 const { resetOwnerName } = await import("../src/owner.js");
-const { screenTz, screenLocale, FALLBACK_TZ } = await import("../src/locale.js");
+const { screenTz, screenLocale, machineTz } = await import("../src/locale.js");
 const { defaultFolders } = await import("../src/folders.js");
 const { projectsRoot, worktreeRoot } = await import("../src/runner/worktree.js");
 const { progressSummary, clearProgressCache, dayInTz } = await import("../src/mcp/progress.js");
 const { projectName } = await import("../src/mcp/ceo-signals.js");
-const { instructions } = await import("../src/mcp/protocol.js");
+const { protocolText: instructions } = await import("../src/mcp/protocol.js");
+const { projectColor } = await import("../ui/src/lib/progress.js");
 const { pickLocale, FALLBACK_LOCALE } = await import("../ui/src/lib/locale.js");
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -36,15 +37,14 @@ const ALLOW: { path: string; why: string }[] = [
   { path: "docs/company-mockups/", why: "design mockups drawn with the first install's data, history" },
   { path: "docs/progress-mockups/", why: "design mockups drawn with the first install's data, history" },
   { path: "src/owner.ts", why: "PLA-I2-14: the old spellings, read on input until protocol 2.25" },
-  { path: "ui/src/lib/city.ts", why: "PLA-I2-14: a next step written with the old name still counts until protocol 2.25" },
-  { path: "ui/src/lib/ahora.ts", why: "PLA-I2-14: waits from a server before protocol 2.24 still read" },
   { path: "src/store/owner-neutral.ts", why: "PLA-I2-14: migration 0062 as a data step on the devva store; it reads the old values to rewrite them" },
   { path: "scripts/devva-owner-neutral.ts", why: "PLA-I2-14: the command that runs that data step, and says what it rewrites" },
+  { path: "ui/src/lib/city.ts", why: "PLA-I2-14: a next step written with the old name still counts until protocol 2.25" },
 ];
 const TEXT = /\.(ts|tsx|js|mjs|md|css|html|json|sql|py|sh|toml|txt|ya?ml)$/;
 // The product's own home: releases are published from this GitHub repository, so its address may appear (the
 // installers' default download address, the README's one-liners). Only the full repository address is let through.
-const RELEASE_HOME = /github\.com\/jorgespace\/plania-devva\b/gi;
+const RELEASE_HOME = /github\.com\/(jorg3l3on\/plania|jorgespace\/plania-devva)\b/gi;
 
 function walk(rel: string): string[] {
   const abs = path.join(ROOT, rel);
@@ -53,15 +53,16 @@ function walk(rel: string): string[] {
   return readdirSync(abs).flatMap((f) => (f === "node_modules" ? [] : walk(path.posix.join(rel, f))));
 }
 
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 before(async () => {
-  store = await resetTestStore(); // check 3: a fresh store has no project before the helper adds its four
+  raw = await resetTestDb(); // check 3: every migration ran on a database with no projects before the helper adds its four
   db = makeDb().db;
 });
 after(async () => {
   resetOwnerName(null);
   state.resetInstallState();
+  await raw.end();
 });
 
 test("check 1: the scan finds none of the first owner's words outside the allow-list", () => {
@@ -83,20 +84,18 @@ test("check 1: the scan finds none of the first owner's words outside the allow-
 
 describe("a fresh install", () => {
   test("check 2: first start shows no project and no person's name it was not given", async () => {
-    await store.fix(async (uow) => {
-      await uow.delete("projects", {});
-      await uow.delete("agents", {});
-    });
+    await raw.query("delete from projects");
+    await raw.query("delete from agents");
     const envFile = path.join(mkdtempSync(path.join(tmpdir(), "plania-i2-3-")), ".env");
-    const code = await issueSetupCode(db, envFile, () => "ABCD-EFGH-JKMN");
+    const code = await issueSetupCode(makeDb().db, envFile, () => "ABCD-EFGH-JKMN");
     const env: NodeJS.ProcessEnv = { ...process.env };
     const out = await firstStart(db, { code: code!, name: "Ana", password: "una contraseña larga", time_zone: "Asia/Tokyo", projects_root: "~/codigo", worktrees_root: "" }, { loopback: true, env });
     assert.deepEqual(out, { ok: true, home: "plania" });
-    const projects = (await store.find("projects")).map((r) => ({ slug: r.slug, title: r.title }));
+    const projects = (await raw.query("select slug, title from projects")).rows;
     assert.deepEqual(projects, [{ slug: "plania", title: "Plania" }]);
-    const agents = await store.find("agents", {}, { orderBy: [{ column: "slug" }] });
+    const agents = (await raw.query("select slug, name from agents order by slug")).rows;
     for (const a of agents) assert.doesNotMatch(`${a.slug} ${a.name}`, WORDS);
-    assert.equal((await store.get("ownerProfile", { id: 1 }))!.displayName, "Ana");
+    assert.equal((await raw.query("select display_name from owner_profile")).rows[0].display_name, "Ana");
     assert.doesNotMatch(instructions(false), WORDS);
     assert.match(instructions(false), /Need Ana to decide/);
 
@@ -114,15 +113,19 @@ describe("a fresh install", () => {
 });
 
 test("check 4: two projects with made-up slugs get an order, a colour and a mark without a code change", async () => {
-  await store.fix(async (uow) => {
-    const q = await uow.insert("projects", { slug: "quokka", title: "Quokka", keyPrefix: "QKK", settings: { identity: { order: 1 } } as never });
-    const a = await uow.insert("projects", { slug: "arbol-azul", title: "Árbol azul", keyPrefix: "ARB", settings: {} });
-    for (const [p, key] of [[q, "QKK-1"], [a, "ARB-1"]] as const) await uow.insert("tasks", { projectId: p.id, key, title: "Hecho", kind: "ticket", status: "Done", resolvedAt: uow.now });
-  });
+  await raw.query(`insert into projects (slug, title, key_prefix, settings) values
+    ('quokka', 'Quokka', 'QKK', '{"identity":{"order":1}}'), ('arbol-azul', 'Árbol azul', 'ARB', '{}')`);
+  for (const [slug, key] of [["quokka", "QKK-1"], ["arbol-azul", "ARB-1"]]) {
+    await raw.query(`insert into tasks (project_id, key, title, kind, status, resolved_at) select id, $2, 'Hecho', 'ticket', 'Done', now() from projects where slug = $1`, [slug, key]);
+  }
   clearProgressCache();
   const day = await progressSummary(db, { range: "day" });
   const order = (day as unknown as { by_project: { slug: string }[] }).by_project.map((p) => p.slug).filter((s) => s !== "plania");
   assert.deepEqual(order, ["quokka", "arbol-azul"], "the row's order first, then the slug");
+  for (const slug of ["quokka", "arbol-azul"]) {
+    assert.match(projectColor(slug), /^#[0-9a-f]{6}$/);
+    assert.equal(projectColor(slug), projectColor(slug), "stable");
+  }
   assert.equal(projectName("arbol-azul"), "Arbol-azul");
   const mark = readFileSync(path.join(ROOT, "ui/src/components/plania-mark.tsx"), "utf8");
   assert.match(mark, /const brand = PROJECTS\[slug\] \?\? monogram\(slug, name\);/, "every project gets a mark: its monogram");
@@ -130,7 +133,7 @@ test("check 4: two projects with made-up slugs get an order, a colour and a mark
 });
 
 test("check 5: time zone and locale are read from one place", () => {
-  assert.equal(screenTz({}), FALLBACK_TZ);
+  assert.equal(screenTz({}), machineTz()); // PLA-I108-7: the machine's own zone, not UTC
   assert.equal(screenTz({ PLANIA_TZ: "Europe/Madrid" }), "Europe/Madrid");
   assert.equal(screenLocale({ PLANIA_LOCALE: "es-AR" }), "es-AR");
   assert.equal(pickLocale("es-ES"), "es-ES");

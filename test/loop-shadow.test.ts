@@ -1,50 +1,73 @@
-// PLA-I3-4: the loop in shadow against a real (throwaway, t_*) store. It records each difference as a loop.diff event,
-// once while it lasts, and starts, queues or changes no run. With PLANIA_LOOP off it does nothing, from admission or by
-// hand. PLA-I3-5: on (the default) queues; that is test/loop-on.test.ts. Every outside call is injected: no claude, no usage probe, no spawn.
+// PLA-I83-5 (fork PLA-I3-4): the loop in shadow against a throwaway Postgres database. It records each difference as a
+// loop.diff event, once while it lasts, and starts, queues or changes no run. With PLANIA_LOOP off it does nothing, from
+// admission or by hand. PLA-I85-1: on (the default) queues; that is test/loop-on.test.ts. Every outside call is
+// injected: no claude, no usage probe, no spawn.
 import assert from "node:assert/strict";
-import { before, beforeEach, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { after, before, beforeEach, test } from "node:test";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { makeDb } = await import("../src/db/client.js");
 const { admit } = await import("../src/runner/runner.js");
 const { shadowPass, resetShadowForTests, LOOP_DIFF_EVENT } = await import("../src/runner/loop/shadow.js");
 
-let store: TestStore;
+let raw: TestDb;
 let pid: string;
 let tallerId: string;
-const db = () => makeDb().db;
+let closeDb: () => Promise<void>;
+let dbi: ReturnType<typeof makeDb>["db"];
+const db = () => dbi;
 const SHADOW = { PLANIA_LOOP: "shadow" } as NodeJS.ProcessEnv;
 const noSpawn = () => {
   throw new Error("the shadow loop must never spawn");
 };
 const deps = (env: NodeJS.ProcessEnv) => ({ env, probeUsage: async () => null, spawn: noSpawn as never, spawnDetached: noSpawn as never });
+const queueRun = (key: string) =>
+  raw.query(
+    `insert into agent_runs (agent_id, project_id, task_key, work_key, role, status, trigger, reason, not_before)
+     values ($1, $2, $3, 'task:' || $3, 'taller', 'queued', 'event', 'ticket ready', now() + interval '1 hour')`,
+    [tallerId, pid, key],
+  );
 
 before(async () => {
-  store = await resetTestStore();
-  pid = await store.projectId("zigzag");
+  raw = await resetTestDb();
+  const made = makeDb();
+  dbi = made.db;
+  closeDb = made.close;
+  pid = (await raw.query(`select id from projects where slug = 'zigzag'`)).rows[0].id;
   // A project's runs start paused; this one runs.
-  await store.fix((uow) => uow.update("projects", { id: pid }, { runsPaused: false }));
+  await raw.query(`update projects set runs_paused = false where id = $1`, [pid]);
+});
+after(async () => {
+  await closeDb?.();
+  await raw?.end();
 });
 
 beforeEach(async () => {
   resetShadowForTests();
-  await store.fix(async (uow) => {
-    for (const t of await uow.find("events", { type: LOOP_DIFF_EVENT })) await uow.delete("events", { id: t.id });
-    for (const r of await uow.find("agentRuns", { projectId: pid })) await uow.delete("agentRuns", { id: r.id });
-    for (const t of await uow.find("tasks", { projectId: pid })) await uow.delete("tasks", { id: t.id });
-    for (const a of await uow.find("agents", { slug: "loop-taller" })) await uow.delete("agents", { id: a.id });
-    tallerId = (await uow.insert("agents", { slug: "loop-taller", name: "Taller", role: "taller", kind: "coder", adapter: "claude_code", projectId: pid, roleTemplate: "taller" })).id;
-    // A standalone, unowned code ticket written straight into Ready: no move, so no wake rule queued anything for it.
-    await uow.insert("tasks", { projectId: pid, kind: "ticket", key: "ZIG-L1", title: "Ready, nobody woken", status: "Ready", workType: "code", statusChangedAt: new Date(Date.now() - 60_000) });
-    // A Done ticket with a wake still queued for it (not before an hour from now, so admission leaves it queued).
-    await uow.insert("tasks", { projectId: pid, kind: "ticket", key: "ZIG-L2", title: "Done already", status: "Done", workType: "code" });
-    await uow.insert("agentRuns", { agentId: tallerId, projectId: pid, taskKey: "ZIG-L2", workKey: "task:ZIG-L2", role: "taller", status: "queued", trigger: "event", reason: "ticket ready", notBefore: new Date(Date.now() + 3_600_000) });
-  });
+  // Foreign-key order: runs, events, tasks, then the agent.
+  await raw.query(`delete from agent_runs where project_id = $1`, [pid]);
+  await raw.query(`delete from events where type = $1 or project_id = $2`, [LOOP_DIFF_EVENT, pid]);
+  await raw.query(`delete from tasks where project_id = $1`, [pid]);
+  await raw.query(`delete from agents where slug = 'loop-taller'`);
+  tallerId = (
+    await raw.query(
+      `insert into agents (slug, name, role, kind, adapter, project_id, role_template) values ('loop-taller', 'Taller', 'taller', 'coder', 'claude_code', $1, 'taller') returning id`,
+      [pid],
+    )
+  ).rows[0].id;
+  // A standalone, unowned code ticket written straight into Ready: no move, so no wake rule queued anything for it.
+  await raw.query(
+    `insert into tasks (project_id, kind, key, title, status, work_type, status_changed_at) values ($1, 'ticket', 'ZIG-L1', 'Ready, nobody woken', 'Ready', 'code', now() - interval '1 minute')`,
+    [pid],
+  );
+  // A Done ticket with a wake still queued for it (not before an hour from now, so admission leaves it queued).
+  await raw.query(`insert into tasks (project_id, kind, key, title, status, work_type) values ($1, 'ticket', 'ZIG-L2', 'Done already', 'Done', 'code')`, [pid]);
+  await queueRun("ZIG-L2");
 });
 
-const diffs = async () => (await store.find("events", { type: LOOP_DIFF_EVENT, projectId: pid })).map((e) => e.payload as Record<string, unknown>);
-const runs = async () => (await store.find("agentRuns", { projectId: pid })).map((r) => `${r.taskKey}:${r.status}`).sort();
+const diffs = async () => (await raw.query(`select payload from events where type = $1 and project_id = $2 order by id`, [LOOP_DIFF_EVENT, pid])).rows.map((e) => e.payload as Record<string, unknown>);
+const runs = async () => (await raw.query(`select task_key, status from agent_runs where project_id = $1`, [pid])).rows.map((r) => `${r.task_key}:${r.status}`).sort();
 
 test("in shadow the loop logs each difference once and starts no run", async () => {
   const runsBefore = await runs();
@@ -67,7 +90,7 @@ test("admission runs the shadow pass first, and it starts nothing of its own", a
   assert.deepEqual((await diffs()).map((p) => `${p.kind}:${p.task_key}:${p.source}`).sort(), ["extra:ZIG-L2:admission", "missing:ZIG-L1:admission"]);
 });
 
-// PLA-I3-5: rewritten. on is the default and queues (loop-on.test.ts); here, with wakes off (PLANIA_JOBS unset, no
+// PLA-I85-1: rewritten. on is the default and queues (loop-on.test.ts); here, with wakes off (PLANIA_JOBS unset, no
 // PLANIA_EVENT_WAKES), admission's pass in on queues nothing and records nothing, as the wake table did with wakes off.
 test("on with wakes off: admission's pass queues nothing and records nothing", async () => {
   const runsBefore = await runs();
@@ -88,14 +111,29 @@ test("PLANIA_LOOP off: no pass, no event, from admission or by hand", async () =
 test("a difference that goes away and comes back is logged again", async () => {
   await shadowPass(db(), new Date(), { env: SHADOW });
   // The wake table catches up: a run is queued for ZIG-L1, so it is no longer missing.
-  await store.fix((uow) => uow.insert("agentRuns", { agentId: tallerId, projectId: pid, taskKey: "ZIG-L1", workKey: "task:ZIG-L1", role: "taller", status: "queued", trigger: "event", reason: "ticket ready", notBefore: new Date(Date.now() + 3_600_000) }));
+  await queueRun("ZIG-L1");
   const settled = await shadowPass(db(), new Date(), { env: SHADOW });
   assert.deepEqual(settled.differences.filter((d) => d.kind === "missing" && d.want.taskKey === "ZIG-L1"), []);
   // It ends without having its turn (a crash): missing again, and logged again.
-  await store.fix(async (uow) => {
-    const r = (await uow.find("agentRuns", { taskKey: "ZIG-L1" }))[0]!;
-    await uow.update("agentRuns", { id: r.id }, { status: "fail", stopReason: "worker_lost", endedAt: new Date() });
-  });
+  await raw.query(`update agent_runs set status = 'fail', stop_reason = 'worker_lost', ended_at = now() where task_key = 'ZIG-L1'`);
   await shadowPass(db(), new Date(), { env: SHADOW });
   assert.equal((await diffs()).filter((p) => p.kind === "missing" && p.task_key === "ZIG-L1").length, 2);
+});
+
+// PLA-I83-5 (ticket check 9, pinned default): loop.diff is not activity. The rows stay readable with list_events, and
+// out of what the owner's screens read: get_resume's recent list and last movement, the projects' activity bars.
+test("loop.diff rows stay out of get_resume's recent list and the activity counts, and list_events still returns them", async () => {
+  const { resumeDigest } = await import("../src/mcp/resume.js");
+  const { findProject, listEvents } = await import("../src/mcp/queries.js");
+  const { isActivity } = await import("../src/state/activity.js");
+  await raw.query(`delete from events where project_id = $1`, [pid]);
+  await shadowPass(db(), new Date(), { env: SHADOW });
+  assert.equal((await diffs()).length, 2);
+  const digest = (await resumeDigest(db(), await findProject(db(), "zigzag"))) as { recent: { type: string }[] };
+  assert.deepEqual(digest.recent.filter((e) => e.type === LOOP_DIFF_EVENT), []);
+  const active = (await raw.store.find("events", { projectId: pid })).filter((e) => isActivity(e.type));
+  assert.equal(active.length, 0, "no activity counted for the project");
+  const listed = (await listEvents(db(), pid, { types: ["loop"] })) as unknown as { events?: { type: string }[] } | { type: string }[];
+  const rows = Array.isArray(listed) ? listed : (listed.events ?? []);
+  assert.equal(rows.filter((e) => e.type === LOOP_DIFF_EVENT).length, 2, "list_events still returns them");
 });

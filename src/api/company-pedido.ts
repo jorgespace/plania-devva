@@ -10,6 +10,7 @@
 // screen's answer route (POST /api/projects/:slug/questions/:id/answer, which wakes the PO that asked).
 // PLA-I54-5: the detail's pictures come from task_images (src/pedidos/images.ts); the tab hangs each under the
 // owner's trail item it was sent with.
+import { ST } from "../state/status.js";
 import { isUnderstood } from "./understood.js";
 import type { Db } from "../db/client.js";
 import type { Actor, Task } from "../db/schema.js";
@@ -85,9 +86,10 @@ export const PEDIDO_WORDS = defineWords({
     build: "Dijiste «Constrúyelo».",
     frames: (n: number) => `Subió ${n} ${n === 1 ? "marco" : "marcos"} del diseño.`,
     woke: "La despertaste.",
+    framesAsked: "Pediste a Artist los marcos del lienzo.",
     notFound: "Ese pedido no está en este proyecto.",
     closed: "Ese pedido ya está cerrado.",
-    promotedRefusal: (k: string) => `Ya pasó la válvula: es ${k}.`,
+    promotedRefusal: (k: string) => `Esta idea ya pasó a ser ${k}: ciérrala desde ahí.`,
     alreadySaved: "Ya está en Guardadas.",
     notSaved: "No está en Guardadas.",
     droppedNote: (reason: string) => `Descartada ${ownerEs("por")} desde Compañía${reason ? `: ${reason}` : "."}`,
@@ -126,9 +128,10 @@ export const PEDIDO_WORDS = defineWords({
     build: "You said «Build it».",
     frames: (n: number) => `Uploaded ${n} design ${n === 1 ? "frame" : "frames"}.`,
     woke: "You woke it.",
+    framesAsked: "You asked Artist for the canvas frames.",
     notFound: "That request is not in this project.",
     closed: "That request is already closed.",
-    promotedRefusal: (k: string) => `It already passed the valve: it is ${k}.`,
+    promotedRefusal: (k: string) => `This idea already became ${k}: close it from there.`,
     alreadySaved: "It is already in Guardadas.",
     notSaved: "It is not in Guardadas.",
     droppedNote: (reason: string) => `Dropped by ${ownerName("en")} from Compañía${reason ? `: ${reason}` : "."}`,
@@ -300,17 +303,22 @@ export async function trailOf(db: Db, t: Task): Promise<TrailItem[]> {
     } else if (e.type === DECISION) push("veredicto", decisionLine(p), { stop: "entendido" });
     else if (e.type === "frames.attached") push("marcos", w.frames(Number(p.count ?? 0)), { stop: "diseno" });
     else if (e.type === DESPERTAR) push("despertar", w.woke);
+    else if (e.type === "idea.marcos") push("despertar", w.framesAsked); // PLA-I88-5
   }
   return out;
 }
 
-// A request of the owner's in this project: an idea with origin owner.
-async function ideaOf(db: Db, slug: string, key: string): Promise<{ project: { id: string; slug: string }; t: Task } | Refusal> {
+// A request of the owner's in this project: an idea with origin owner. PLA-I88-1: Descartar takes any idea of the
+// project (anyOrigin): ideas an agent made (PO, Asistente, create_task) have no origin and could not be closed from
+// anywhere. Guardar / Restaurar stay the owner's (the shelf lists only his requests). PLA-I82-37: Constrúyelo takes any
+// idea too: an agent's idea at Lista showed «Falta tu Constrúyelo» and the button was refused as PEDIDO_NOT_FOUND, so
+// nothing promoted it. The order wakes the PO either way; writes.ts PEDIDO_SIN_ORDEN still guards only origin owner.
+async function ideaOf(db: Db, slug: string, key: string, anyOrigin = false): Promise<{ project: { id: string; slug: string }; t: Task } | Refusal> {
   const r = readerOf(db);
   const p = slug == null ? undefined : await r.get("projects", { slug });
   if (!p) return { error: "PROJECT_NOT_FOUND", status: 404, hint: "no such project" };
   const t = key == null ? undefined : await r.get("tasks", { projectId: p.id, key });
-  if (!t || t.kind !== "idea" || t.origin !== "owner") return { error: "PEDIDO_NOT_FOUND", status: 404, hint: say(PEDIDO_WORDS).notFound };
+  if (!t || t.kind !== "idea" || (!anyOrigin && t.origin !== "owner")) return { error: "PEDIDO_NOT_FOUND", status: 404, hint: say(PEDIDO_WORDS).notFound };
   return { project: { id: p.id, slug: p.slug }, t };
 }
 const open = (t: Task): Refusal | null => (t.status !== "Open" ? { error: "PEDIDO_CLOSED", status: 409, hint: say(PEDIDO_WORDS).closed } : t.promotedTo ? { error: "PEDIDO_PROMOTED", status: 409, hint: say(PEDIDO_WORDS).promotedRefusal(t.promotedTo) } : null);
@@ -353,9 +361,12 @@ async function mark(db: Db, slug: string, key: string, type: string, want: (guar
 export const guardarPedido = (db: Db, slug: string, key: string) => mark(db, slug, key, GUARDADA, (g) => (g ? { error: "ALREADY_SAVED", status: 409, hint: say(PEDIDO_WORDS).alreadySaved } : null));
 export const restaurarPedido = (db: Db, slug: string, key: string) => mark(db, slug, key, RESTAURADA, (g) => (!g ? { error: "NOT_SAVED", status: 409, hint: say(PEDIDO_WORDS).notSaved } : null));
 
-export async function descartarPedido(db: Db, slug: string, key: string, reason?: string): Promise<{ key: string; status: "Won't do" } | Refusal> {
-  const found = await ideaOf(db, slug, key);
+export async function descartarPedido(db: Db, slug: string, key: string, reason?: string): Promise<{ key: string; status: typeof ST.wontDo; already?: true } | Refusal> {
+  const found = await ideaOf(db, slug, key, true);
   if ("error" in found) return found;
+  // PLA-I88-7: a second Descartar (a double press, a list that had not caught up) finds it already discarded: that is
+  // what was asked, so it answers so and writes nothing, instead of a refusal that read as «not discarded».
+  if (found.t.status === ST.wontDo) return { key, status: ST.wontDo, already: true };
   const closed = open(found.t);
   if (closed) return closed;
   const note = say(PEDIDO_WORDS).droppedNote(reason?.trim() ?? "");
@@ -364,8 +375,8 @@ export async function descartarPedido(db: Db, slug: string, key: string, reason?
 }
 
 // Still an open request (for routes that act on one).
-export async function openPedido(db: Db, slug: string, key: string): Promise<{ project: { id: string; slug: string }; t: Task } | Refusal> {
-  const found = await ideaOf(db, slug, key);
+export async function openPedido(db: Db, slug: string, key: string, anyOrigin = false): Promise<{ project: { id: string; slug: string }; t: Task } | Refusal> {
+  const found = await ideaOf(db, slug, key, anyOrigin);
   if ("error" in found) return found;
   return open(found.t) ?? found;
 }
@@ -378,21 +389,27 @@ export async function openPedido(db: Db, slug: string, key: string): Promise<{ p
 export const buildNoteText = () => say(PEDIDO_WORDS).buildNote();
 export const buildReason = () => say(PEDIDO_WORDS).buildReason();
 
+const poRunOn = async (db: Db, agentId: string, key: string): Promise<boolean> =>
+  (await readerOf(db).count("agentRuns", { agentId, taskKey: key, status: ["queued", "starting", "running"] })) > 0;
+
 export async function construirPedido(db: Db, slug: string, key: string): Promise<{ key: string; state: "valvula"; wake: "queued" | "busy" | "off" } | Refusal> {
-  const found = await openPedido(db, slug, key);
+  const found = await openPedido(db, slug, key, true);
   if ("error" in found) return found;
   const now = await pedidoOf(db, found.project.id, found.t);
-  if (now.state === "valvula") return { error: "ALREADY_ORDERED", status: 409, hint: say(PEDIDO_WORDS).alreadyOrdered };
   if (now.guardada) return { error: "SAVED", status: 409, hint: say(PEDIDO_WORDS).savedRefusal };
   const owner = found.t.ownerAgent ? await readerOf(db).get("agents", { id: found.t.ownerAgent }) : undefined;
   const po = owner ?? (await projectPo(db, found.project));
+  // PLA-I88-2: a second order is refused only while the PO has a run on the idea (queued or working). An order with
+  // no run of the PO on it is stuck: pressing again records it anew and queues the PO.
+  if (now.state === "valvula" && (!po || (await poRunOn(db, po.id, key)))) return { error: "ALREADY_ORDERED", status: 409, hint: say(PEDIDO_WORDS).alreadyOrdered };
+  const again = now.state === "valvula";
   const p = await findProject(db, slug);
   const t = { id: found.t.id, key: found.t.key };
   return writeTx(db, p, { ...webCtx, tool: "company.pedido" }, async (tx, emit) => {
-    await emit(CONSTRUIR, t, { stage: found.t.stage });
-    await emit("note", t, { text: buildNoteText(), kind: "build" });
+    await emit(CONSTRUIR, t, again ? { stage: found.t.stage, again: true } : { stage: found.t.stage });
+    if (!again) await emit("note", t, { text: buildNoteText(), kind: "build" });
     if (!eventWakesEnabled() || !po) return { key, state: "valvula" as const, wake: "off" as const };
-    const w = await queueWake(tx, p, t, { agent: po, taskKey: key, reason: buildReason() }, CONSTRUIR);
+    const w = await queueWake(tx, p, t, { agent: po, taskKey: key, reason: buildReason() }, CONSTRUIR, "owner"); // PLA-I92-5: the owner's order goes first
     return { key, state: "valvula" as const, wake: w.kind === "queued" ? ("queued" as const) : ("busy" as const) };
   });
 }

@@ -1,4 +1,4 @@
-// PLA-I3-13: the dry run «Qué va a pasar» shows for data work: on a throwaway copy of the app's database, never the
+// PLA-I86-3 (fork PLA-I3-13): the dry run «Qué va a pasar» shows for data work: on a throwaway copy of the app's database, never the
 // database itself, the rows of every table are counted, the change's migrations are applied, and they are counted
 // again. The copy is <db>_ensayo (entregaUrl, src/captures/prueba.ts), made from the app's database the same way the
 // test copies are (create, then pg_dump into it), on a local Postgres only, and dropped when the counts are read. The
@@ -7,6 +7,8 @@
 //
 // Nothing here starts on its own: the owner's route asks for it (src/api/sketches.ts). A project with no copy settings
 // (settings.capture.database), Plania itself, or a change with no worktree yet gets a record that says so.
+// PLA-I86-3: a second guard on top of the self-project one: a source or copy database named like Plania's live one
+// (liveDatabaseName(DATABASE_URL)) is refused too, so the dry run never reads or drops Plania's own data.
 import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import type { Db } from "../db/client.js";
@@ -15,7 +17,7 @@ import { appBaseUrl, entregaUrl, pgPathFor } from "../captures/prueba.js";
 import { checkoutEnv, shellExec, type Exec } from "../captures/run.js";
 import { registerFootprint, releaseFootprint } from "../mcp/footprint.js";
 import { SYSTEM_ACTOR, type Ctx } from "../mcp/tx.js";
-import { isSelfProject, serverRoot } from "../self/plania-self.js";
+import { isSelfProject, liveDatabaseName, serverRoot } from "../self/plania-self.js";
 import { repoPathOf } from "../runner/worktree.js";
 import { defineWords, say } from "../words.js";
 
@@ -76,6 +78,8 @@ export async function dataDryRun(db: Db, project: Project, wt: string | null, de
   if (!base) return empty("no_copy", w.noCopy);
   const target = entregaUrl(base, "_ensayo");
   if (!target) return empty("not_local", w.notLocal);
+  const live = liveDatabaseName(env.DATABASE_URL);
+  if (live && (liveDatabaseName(base) === live || target.name === live)) return empty("no_copy", w.self);
   if (!wt || !existsSync(wt)) return empty("no_change", w.noChange, target.name);
   const exec = deps.exec ?? shellExec;
   const pgPath = await (deps.pgPath ?? pgPathFor)(base).catch(() => "");

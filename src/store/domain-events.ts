@@ -9,7 +9,7 @@
 //     says (a run's startedAt was set, a ticket moved to In review). Every writer of those rows is covered without
 //     each one having to remember, and a copy or a restore (replicate, restore) derives nothing: it replays commits
 //     that already hold their events.
-// The types with no writer yet (change.approved, run.wanted, scenario.*) are in the list so readers can be written
+// The types with no writer yet (change.approved, run.wanted) are in the list so readers can be written
 // against it; nothing emits them until the step that owns them does.
 import type { DomainEventRow } from "../db/schema.js";
 import { ST } from "../state/status.js";
@@ -25,10 +25,6 @@ export const DOMAIN_EVENT_TYPES = [
   "run.started",
   // A run that existed ended (ok, fail, skipped, stopped). payload {status, started, stop_reason}.
   "run.ended",
-  // A hidden scenario passed or failed against a change. payload {scenario_id, behaviour_id, version, commit}: ids only,
-  // never a step (PLA-I3-8, recordScenarioResult in src/world/records.ts).
-  "scenario.passed",
-  "scenario.failed",
   // A ticket moved to In review: its work was delivered. payload {from, pr_url, branch}.
   "change.delivered",
   // The owner's Aceptar (or the automatic accept) merged a delivery. payload {by, pr, url, merge_sha}.

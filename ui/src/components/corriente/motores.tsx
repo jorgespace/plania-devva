@@ -176,22 +176,23 @@ export const Motores = ({ p, def, signIn, onSave, planTo, acts, now = Date.now()
   const companyOpen = open === "compania";
   const planPct = r?.plan.pct ?? null;
   return (
-    <div className="cor-motores" data-motores={p.slug}>
+    <div className="cor-motores eqn nv-page" data-motores={p.slug}>
       <div className="cor-motores-main">
         <div className="cor-pedidos-head" style={{ borderBottom: 0, paddingBottom: 0 }}>
           <span>
             <h2 className="cor-h3" style={{ fontSize: 22 }}>
               {w.title}
             </h2>
-            <span className="cor-text">{w.lead}</span>
-            <span className="cor-cap" data-motores-paso style={{ display: "block" }}>
-              {w.stepEffort}
+            <span className="cor-text mot-lead">{w.lead}</span>
+            <span className="cor-cap mot-more">
+              <span data-motores-paso>{w.stepEffort}</span>
+              {signIn && (
+                <>
+                  {" "}
+                  <span data-motores-sign-in>{signIn}</span>
+                </>
+              )}
             </span>
-            {signIn && (
-              <span className="cor-cap" data-motores-sign-in style={{ display: "block" }}>
-                {signIn}
-              </span>
-            )}
           </span>
           <span className="cor-acts" style={{ marginTop: 0 }} role="group" aria-label={w.setAll}>
             <Label>{w.setAll}</Label>

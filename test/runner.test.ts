@@ -1,5 +1,5 @@
 // PLA-I29: the runner, its limits and kill switches. Every process is a fake child; git is a fake;
-// no real claude, no real worktree, no live database (test/helpers.ts throwaway store).
+// no real claude, no real worktree, no live database (test/helpers.ts throwaway DB).
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,13 +7,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, beforeEach, test } from "node:test";
-import type { NewRow, UnitOfWork } from "../src/store/types.js";
-import { TEST_BEARER, ownerCode, resetTestStore, useOwnerCode, useTestEnv, type TestStore } from "./helpers.js";
+import { TEST_BEARER, ownerCode, resetTestDb, useOwnerCode, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 await useOwnerCode();
 const { makeDb } = await import("../src/db/client.js");
-const { ne } = await import("../src/store/types.js");
 const { app } = await import("../src/app.js");
 const { createSession, SESSION_COOKIE } = await import("../src/auth/session.js");
 const { seedLegacyOrg: seedOrg } = await import("./fixtures/legacy-org.js");
@@ -28,7 +26,7 @@ const { companyState } = await import("../src/runner/company.js");
 const prueba = await import("../src/captures/prueba.js");
 
 type Db = ReturnType<typeof makeDb>["db"];
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
 let closeDb: () => Promise<void>;
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-runner-test-"));
@@ -148,120 +146,77 @@ const rateLimit = (status: string, five: number, resetsAt = 1794126000) => ({
 // ---- DB helpers
 
 async function agentId(slug: string): Promise<string> {
-  const agent = await store.get("agents", { slug });
-  if (!agent) throw new Error(`no agent ${slug}`);
-  return agent.id;
+  return (await raw.query(`select id from agents where slug = $1`, [slug])).rows[0].id as string;
 }
 async function projectId(slug: string): Promise<string> {
-  return store.projectId(slug);
+  return (await raw.query(`select id from projects where slug = $1`, [slug])).rows[0].id as string;
 }
 async function freshReading(five = 10, status = "allowed"): Promise<void> {
-  await store.fix(async (uow) => {
-    await uow.delete("planReadings", {});
-    const now = Date.now();
-    await uow.insert("planReadings", { at: new Date(now), source: "stream", status, fiveHourPct: five, sevenDayPct: 19, fiveHourResetsAt: new Date(now + 3 * 3_600_000) });
-  });
+  await raw.query(`delete from plan_readings`);
+  await raw.query(
+    `insert into plan_readings (at, source, status, five_hour_pct, seven_day_pct, five_hour_resets_at) values (now(), 'stream', $1, $2, 19, now() + interval '3 hours')`,
+    [status, five],
+  );
 }
 // A finished run this week that used `tokens` in the project (role product-owner unless given).
 async function usedTokens(project: string, tokens: number, role = "research"): Promise<void> {
-  const [agent, projectRow] = [await agentId("research"), await projectId(project)];
-  const minuteAgo = new Date(Date.now() - 60_000);
-  await store.fix((uow) =>
-    uow.insert("agentRuns", { agentId: agent, projectId: projectRow, role, status: "ok", startedAt: minuteAgo, endedAt: minuteAgo, inputTokens: tokens, tokensTotal: tokens, queuedAt: minuteAgo }),
+  await raw.query(
+    `insert into agent_runs (agent_id, project_id, role, status, started_at, ended_at, input_tokens, tokens_total, queued_at)
+     values ($1, $2, $3, 'ok', now() - interval '1 minute', now() - interval '1 minute', $4, $4, now() - interval '1 minute')`,
+    [await agentId("research"), await projectId(project), role, tokens],
   );
-}
-// The one runner_settings row (the migration seeds it on Postgres; on devva the first fix makes it).
-async function settings(patch: Partial<NewRow<"runnerSettings">>): Promise<void> {
-  await store.fix(async (uow) => {
-    if (!(await uow.get("runnerSettings", { id: 1 }))) await uow.insert("runnerSettings", { id: 1 });
-    await uow.update("runnerSettings", { id: 1 }, patch);
-  });
-}
-// `delete from tasks` took with it, through the foreign keys, every row that pointed at the tickets. The store
-// does not cascade, so those rows go first, children before parents, and the pointers a set null cleared are cleared.
-async function deleteTasks(uow: UnitOfWork, ids: string[]): Promise<void> {
-  if (!ids.length) return;
-  await deleteTasks(uow, (await uow.find("tasks", { parentId: ids })).map((t) => t.id));
-  const questions = (await uow.find("questions", { taskId: ids })).map((q) => q.id);
-  const docs = (await uow.find("docs", { taskId: ids })).map((d) => d.id);
-  const results = (await uow.find("results", { taskId: ids })).map((r) => r.id);
-  if (questions.length) {
-    await uow.delete("delegatedAnswers", { questionId: questions });
-    await uow.update("threadMessages", { questionId: questions }, { questionId: null });
-  }
-  if (docs.length) await uow.update("decisions", { docId: docs }, { docId: null });
-  if (results.length) await uow.update("checks", { evidenceId: results }, { evidenceId: null });
-  await uow.delete("questions", { taskId: ids });
-  await uow.delete("docs", { taskId: ids });
-  await uow.delete("checks", { taskId: ids });
-  await uow.delete("results", { taskId: ids });
-  await uow.delete("blockers", { taskId: ids });
-  await uow.delete("taskComments", { taskId: ids });
-  await uow.delete("taskAliases", { taskId: ids });
-  await uow.delete("taskBlockers", { taskId: ids });
-  await uow.delete("taskBlockers", { blockerId: ids });
-  await uow.update("decisions", { taskId: ids }, { taskId: null });
-  await uow.update("sequenceReservations", { taskId: ids }, { taskId: null });
-  await uow.update("branches", { ownerTaskId: ids }, { ownerTaskId: null });
-  await uow.update("footprints", { taskId: ids }, { taskId: null });
-  await uow.update("pullRequests", { taskId: ids }, { taskId: null });
-  await uow.update("events", { taskId: ids }, { taskId: null });
-  await uow.delete("tasks", { id: ids });
 }
 async function ready(project: string, key: string, title = "Example ticket"): Promise<void> {
   await writes.createTask(db, { project, key, title, scope: "Scope", checks: ["Done"], status: "Ready" } as never, ctx);
 }
 async function runsOf(slug: string): Promise<{ status: string; summary: string; task_key: string | null }[]> {
-  const agent = await store.get("agents", { slug });
-  if (!agent) return [];
-  const runs = await store.find("heartbeatRuns", { agentId: agent.id }, { orderBy: [{ column: "startedAt" }, { column: "id" }] });
-  return runs.map((r) => ({ status: r.status, summary: r.summary, task_key: r.taskKey }));
+  return (
+    await raw.query(
+      `select hr.status, hr.summary, hr.task_key from heartbeat_runs hr join agents a on a.id = hr.agent_id where a.slug = $1 order by hr.started_at, hr.id`,
+      [slug],
+    )
+  ).rows;
 }
 const wake = (slug: string, deps: unknown, taskKey?: string, trigger?: "cadence" | "owner") =>
   wakeAgent(db, { agent: slug, taskKey, now: new Date(), trigger }, { runner: deps as never });
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
   await seedOrg(db);
   mkdirSync(repo, { recursive: true });
   mkdirSync(repoWorkia, { recursive: true });
-  const [micasa, workia] = [await projectId("micasa"), await projectId("workia")];
-  await store.fix(async (uow) => {
-    await uow.update("agents", {}, { heartbeatMinutes: null, adapter: "none", adapterConfig: {} });
-    // housi = PO of micasa, workia = PO of workia, taller = Taller. All claude_code, no cadence lock.
-    await uow.update("agents", { slug: ["housi", "workia", "taller", "zigzag"] }, { adapter: "claude_code" });
-    await uow.update("projects", { slug: "micasa" }, { settings: { local: { repo_path: repo } } });
-    await uow.update("projects", { slug: "workia" }, { settings: { local: { repo_path: repoWorkia } } });
-    const actor = { agent: "test", session_id: "s" };
-    for (const title of ["Prompt: Product owner", "Prompt: Taller", "Prompt: Research", "Prompt: Artist", "Prompt: Asistente"]) {
-      await uow.insert("docs", { projectId: micasa, title, markdown: `# ${title}\nNever main.`, actor });
-    }
-    await uow.insert("goals", { projectId: micasa, title: "Ship the MiCasa beta", why: "first users" });
-    await uow.insert("goals", { projectId: workia, title: "Workia goal", why: "" });
-  });
+  await raw.query(`update agents set heartbeat_minutes = null, adapter = 'none', adapter_config = '{}'::jsonb`);
+  // housi = PO of micasa, workia = PO of workia, taller = Taller. All claude_code, no cadence lock.
+  await raw.query(`update agents set adapter = 'claude_code' where slug in ('housi', 'workia', 'taller', 'zigzag')`);
+  await raw.query(`update projects set settings = jsonb_build_object('local', jsonb_build_object('repo_path', $1::text)) where slug = 'micasa'`, [repo]);
+  await raw.query(`update projects set settings = jsonb_build_object('local', jsonb_build_object('repo_path', $1::text)) where slug = 'workia'`, [repoWorkia]);
+  const actor = JSON.stringify({ agent: "test", session_id: "s" });
+  for (const title of ["Prompt: Product owner", "Prompt: Taller", "Prompt: Research", "Prompt: Artist", "Prompt: Asistente"]) {
+    await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, $2, $3, $4)`, [await projectId("micasa"), title, `# ${title}\nNever main.`, actor]);
+  }
+  await raw.query(`insert into goals (project_id, title, why) values ($1, 'Ship the MiCasa beta', 'first users'), ($2, 'Workia goal', '')`, [
+    await projectId("micasa"),
+    await projectId("workia"),
+  ]);
 });
 
 beforeEach(async () => {
   await runner.waitForAllRuns();
   runner.resetRunnerForTests();
-  await store.fix(async (uow) => {
-    await uow.delete("agentRuns", {});
-    await uow.delete("agentSessions", {});
-    await uow.delete("heartbeatRuns", {});
-  });
-  await settings({ companyPaused: false, maxConcurrent: 1, cooldownMinutes: 0, planGuardPct: 70, guardOverride: false, reserveTokens: 1000 });
-  await store.fix(async (uow) => {
-    await uow.update("projects", { slug: ["micasa", "workia"] }, { runsPaused: false });
-    await deleteTasks(uow, (await uow.find("tasks")).filter((t) => t.key.startsWith("RUN-")).map((t) => t.id));
-  });
+  await raw.query(`delete from agent_runs`);
+  await raw.query(`delete from agent_sessions`);
+  await raw.query(`delete from heartbeat_runs`);
+  await raw.query(`update runner_settings set company_paused = false, max_concurrent = 1, cooldown_minutes = 0, plan_guard_pct = 70, guard_override = false, reserve_tokens = 1000`);
+  await raw.query(`update projects set runs_paused = false where slug in ('micasa', 'workia')`);
+  await raw.query(`delete from tasks where key like 'RUN-%'`);
   await freshReading(10);
 });
 
 after(async () => {
   await runner.waitForAllRuns();
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -298,6 +253,35 @@ test("I29-2 #1 / I2-13 #1 #2: the child env keeps Claude's sign-in, holds no Pla
   await runner.waitForAllRuns();
 });
 
+// PLA-334 check 1: a product owner's work run plans and never writes the app's code. Its settings refuse editing a
+// file, committing, pushing and opening a PR, and keep the plan writes it needs; Taller's run keeps editing.
+test("PLA-334 #1: a product owner work run that tries to edit a file of the app is refused by the run's wall", async () => {
+  const denyOf = (args: string[]) => (JSON.parse(readFileSync(args[args.indexOf("--settings") + 1]!, "utf8")) as { permissions: { deny: string[] } }).permissions.deny;
+  const f = fakes();
+  await ready("micasa", "PO-WALL");
+  await wake("housi", f.deps, "PO-WALL");
+  const deny = denyOf(f.spawned[0]!.args);
+  for (const [t, c] of [["Edit", "src/app/vista.tsx"], ["Write", "src/app/nueva.tsx"], ["Bash", "git add -A"], ["Bash", "git commit -m x"], ["Bash", "git push -u origin jl/po-wall"], ["Bash", "gh pr create --title x"], ["Bash", "sed -i s/a/b/ src/app/vista.tsx"], ["mcp__plania__open_pr", null], ["mcp__plania__finish", null]] as const) {
+    assert.notEqual(deniedBy(t, c, deny), null, `${t} ${c ?? ""}`);
+  }
+  for (const [t, c] of [["mcp__plania__set_task", null], ["mcp__plania__create_task", null], ["mcp__plania__propose", null], ["Read", "src/app/vista.tsx"], ["Bash", "git status"], ["Bash", "git diff"]] as const) {
+    assert.equal(deniedBy(t, c, deny), null, `${t} ${c ?? ""} stays open to the PO`);
+  }
+  f.spawned[0]!.child.write([resultEvent({ "claude-opus-5-5[1m]": OPUS })]);
+  f.spawned[0]!.child.exit(0);
+  await runner.waitForAllRuns();
+
+  // Taller's run on the same project still edits, commits and pushes.
+  const g = fakes();
+  await ready("micasa", "PO-WALL-T");
+  await wake("taller", g.deps, "PO-WALL-T");
+  const tallerDeny = denyOf(g.spawned[0]!.args);
+  for (const [t, c] of [["Edit", "src/app/vista.tsx"], ["Bash", "git commit -m x"], ["Bash", "git push -u origin jl/po-wall-t"]] as const) assert.equal(deniedBy(t, c, tallerDeny), null, `${t} ${c}`);
+  g.spawned[0]!.child.write([resultEvent({ "claude-opus-5-5[1m]": OPUS })]);
+  g.spawned[0]!.child.exit(0);
+  await runner.waitForAllRuns();
+});
+
 // PLA-I2-9 check 3: a run of Plania itself (the project's repo is the running server's checkout) carries the rules
 // that keep it off the live database, and does not start when its folder points at that database.
 test("I2-9 #3: a run of Plania itself gets the live-database rules, and refuses to start pointed at the live database", async () => {
@@ -310,7 +294,14 @@ test("I2-9 #3: a run of Plania itself gets the live-database rules, and refuses 
   const { args, env } = f.spawned[0]!;
   const deny = (JSON.parse(readFileSync(args[args.indexOf("--settings") + 1]!, "utf8")) as { permissions: { deny: string[] } }).permissions.deny;
   for (const cmd of ["psql plania", "pnpm db:migrate", "pnpm server:restart", "DATABASE_URL=postgres://localhost/plania pnpm dev"]) assert.notEqual(deniedBy("Bash", cmd, deny), null, cmd);
+  // PLA-I103-16: the run's environment has no route to the live store: its prefix is the run folder's own throwaway
+  // store, and a dev server it starts runs no jobs and wakes nobody.
+  const { runStorePrefix } = await import("../src/self/plania-self.js");
+  const own = runStorePrefix(f.spawned[0]!.cwd);
+  assert.match(own, /^t_run_[0-9a-f]{6}$/);
+  assert.deepEqual([env.PLANIA_DEVVA_PREFIX, env.PLANIA_JOBS, env.PLANIA_EVENT_WAKES], [own, "0", "0"]);
   assert.equal(env.DATABASE_URL, undefined);
+  for (const k of ["MCP_BEARER_TOKEN", "SESSION_SECRET"]) assert.equal(env[k], undefined, k);
   f.spawned[0]!.child.write([resultEvent({ "claude-opus-5-5[1m]": OPUS })]);
   f.spawned[0]!.child.exit(0);
   await runner.waitForAllRuns();
@@ -322,6 +313,8 @@ test("I2-9 #3: a run of Plania itself gets the live-database rules, and refuses 
   const otherArgs = g.spawned[0]!.args;
   const otherDeny = (JSON.parse(readFileSync(otherArgs[otherArgs.indexOf("--settings") + 1]!, "utf8")) as { permissions: { deny: string[] } }).permissions.deny;
   assert.equal(deniedBy("Bash", "pnpm db:migrate", otherDeny), null);
+  // PLA-I103-16: and no store name of Plania's choosing: another project's run is as before.
+  for (const k of ["PLANIA_DEVVA_PREFIX", "PLANIA_JOBS"]) assert.equal(g.spawned[0]!.env[k], undefined, k);
   g.spawned[0]!.child.write([resultEvent({ "claude-opus-5-5[1m]": OPUS })]);
   g.spawned[0]!.child.exit(0);
   await runner.waitForAllRuns();
@@ -334,7 +327,7 @@ test("I2-9 #3: a run of Plania itself gets the live-database rules, and refuses 
   writeFileSync(path.join(cwd, ".env"), "PLANIA_DEVVA_PREFIX=plania\n");
   const bad = await wake("taller", { ...h.deps, serverRoot: repo, env: { ...h.deps.env, DATABASE_URL: LIVE } }, "SELF-BAD");
   assert.equal(h.spawned.length, 0, "no process started");
-  const [row] = await store.find("agentRuns", { taskKey: "SELF-BAD" }, { orderBy: [{ column: "queuedAt", desc: true }], limit: 1 });
+  const [row] = (await raw.query(`select status, summary from agent_runs where task_key = 'SELF-BAD' order by queued_at desc limit 1`)).rows as { status: string; summary: string }[];
   assert.equal(row!.status, "fail", JSON.stringify(bad));
   assert.match(row!.summary, /\.env in the run's folder points at the live store/);
 });
@@ -356,10 +349,8 @@ test("PLA-158 F-31: a Taller run gets the app's database variable pointed at <db
     },
   } as never);
   writeFileSync(path.join(repo, ".env"), `DATABASE_URL=${APP}\n`);
-  const plain = (await store.get("projects", { slug: "micasa" }))!.settings;
-  await store.fix((uow) =>
-    uow.update("projects", { slug: "micasa" }, { settings: { ...plain, capture: { base_url: "http://localhost:3000", pages: [{ path: "/" }], database: { env_var: "DATABASE_URL", migrate_command: "pnpm db:migrate" } } } as never }),
-  );
+  const plain = (await raw.query(`select settings from projects where slug = 'micasa'`)).rows[0].settings;
+  await raw.query(`update projects set settings = settings || $1::jsonb where slug = 'micasa'`, [JSON.stringify({ capture: { base_url: "http://localhost:3000", pages: [{ path: "/" }], database: { env_var: "DATABASE_URL", migrate_command: "pnpm db:migrate" } } })]);
   try {
     const f = fakes();
     await ready("micasa", "RUN-TALLER-DB");
@@ -398,11 +389,11 @@ test("PLA-158 F-31: a Taller run gets the app's database variable pointed at <db
     await ready("micasa", "RUN-TALLER-DB4");
     await wake("taller", k.deps, "RUN-TALLER-DB4");
     assert.equal(k.spawned.length, 0, "no process started");
-    const [row] = await store.find("agentRuns", { taskKey: "RUN-TALLER-DB4" }, { orderBy: [{ column: "queuedAt", desc: true }], limit: 1 });
+    const [row] = (await raw.query(`select status, summary from agent_runs where task_key = 'RUN-TALLER-DB4' order by queued_at desc limit 1`)).rows as { status: string; summary: string }[];
     assert.equal(row!.status, "fail");
     assert.match(row!.summary, /no taller database/);
   } finally {
-    await store.fix((uow) => uow.update("projects", { slug: "micasa" }, { settings: plain }));
+    await raw.query(`update projects set settings = $1::jsonb where slug = 'micasa'`, [JSON.stringify(plain)]);
     rmSync(path.join(repo, ".env"), { force: true });
     prueba.setPruebaDeps({});
   }
@@ -484,20 +475,37 @@ test("I29-2 #3: modelUsage for 2 models gives one report_tokens call per model w
     { input: 120, output: 45, cr: 300, cc: 0 },
   );
   assert.notEqual(f.reports[0]!.run_id, f.reports[1]!.run_id);
-  const [row] = await store.find("agentRuns");
-  const run = { status: row!.status, summary: row!.summary, turns: row!.turns, tokens_total: row!.tokensTotal, claude_session_id: row!.claudeSessionId };
+  const [run] = (await raw.query(`select status, summary, turns, tokens_total, claude_session_id, cost_usd from agent_runs`)).rows;
   assert.equal(run.status, "ok");
   assert.equal(Number(run.tokens_total), 2 + 4 + 10835 + 16161 + 120 + 45 + 300);
   assert.equal(run.turns, 3);
   assert.equal(run.claude_session_id, "sess-aaaa-1111");
-  assert.equal(JSON.stringify(run).includes("0.13"), false);
+  // PLA-I96-2: the row holds the run's list-price cost, the sum of its models' figures; the summary does not.
+  assert.equal(run.cost_usd, 0.14);
+  assert.equal(String(run.summary).includes("0.1"), false);
   const hb = await runsOf("taller");
   assert.equal(hb.at(-1)!.status, "ok");
   assert.match(hb.at(-1)!.summary, /^ok: success, 3 turns, session sess-aaa/);
   // The stream's rate_limit_event became the plan reading.
-  const [last] = await store.find("planReadings", {}, { orderBy: [{ column: "at", desc: true }], limit: 1 });
-  const reading = { status: last!.status, five_hour_pct: last!.fiveHourPct, seven_day_pct: last!.sevenDayPct, source: last!.source };
+  const reading = (await raw.query(`select status, five_hour_pct, seven_day_pct, source from plan_readings order by at desc limit 1`)).rows[0];
   assert.deepEqual({ ...reading, five_hour_pct: Number(reading.five_hour_pct) }, { status: "allowed", five_hour_pct: 21, seven_day_pct: 19, source: "stream" });
+});
+
+test("PLA-I96-2: a resumed session's run records its own tokens and cost, not the session's running total", async () => {
+  const f = fakes();
+  await ready("micasa", "RUN-OWN");
+  await wake("taller", f.deps, "RUN-OWN");
+  const child = f.spawned[0]!.child;
+  const own = { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 300, cacheCreationInputTokens: 40, costUSD: 0.02 };
+  child.write([
+    { type: "system", subtype: "init", session_id: "sess-own-1" },
+    resultEvent({ "claude-opus-5-5": { ...OPUS, costUSD: 0.5 } }, { session_id: "sess-own-1", model_usage_since_last_result: { "claude-opus-5-5": own } }),
+  ]);
+  child.exit(0);
+  await runner.waitForAllRuns();
+  const run = (await raw.query(`select tokens_total, cache_read_tokens, cost_usd from agent_runs where task_key = 'RUN-OWN'`)).rows[0];
+  assert.deepEqual({ total: Number(run.tokens_total), cacheRead: Number(run.cache_read_tokens), cost: run.cost_usd }, { total: 343, cacheRead: 300, cost: 0.02 });
+  assert.deepEqual(f.reports.filter((r) => r.run_id.includes("/claude-opus-5-5") && r.input === 1).map((r) => [r.input, r.output, r.cache_read, r.cache_create]), [[1, 2, 300, 40]]);
 });
 
 test("I29-2 #4: exit 143 with no result is 'fail: no result' with 0 tokens reported", async () => {
@@ -509,8 +517,7 @@ test("I29-2 #4: exit 143 with no result is 'fail: no result' with 0 tokens repor
   child.exit(143);
   await runner.waitForAllRuns();
   assert.equal(f.reports.length, 0);
-  const [row] = await store.find("agentRuns");
-  const run = { status: row!.status, summary: row!.summary, tokens_total: row!.tokensTotal, usage_known: row!.usageKnown, exit_code: row!.exitCode };
+  const [run] = (await raw.query(`select status, summary, tokens_total, usage_known, exit_code from agent_runs`)).rows;
   assert.deepEqual({ ...run, tokens_total: Number(run.tokens_total) }, { status: "fail", summary: "fail: no result", tokens_total: 0, usage_known: true, exit_code: 143 });
   const hb = await runsOf("taller");
   assert.equal(hb.at(-1)!.status, "fail");
@@ -518,8 +525,10 @@ test("I29-2 #4: exit 143 with no result is 'fail: no result' with 0 tokens repor
 });
 
 test("I29-2: the orphan sweep stops a run left by an earlier server and closes it", async () => {
-  const [taller, micasa] = [await agentId("taller"), await projectId("micasa")];
-  await store.fix((uow) => uow.insert("agentRuns", { agentId: taller, projectId: micasa, role: "taller", status: "running", pid: 99999, startedAt: new Date(), taskKey: "RUN-ORPH" }));
+  await raw.query(
+    `insert into agent_runs (agent_id, project_id, role, status, pid, started_at, task_key) values ($1, $2, 'taller', 'running', 99999, now(), 'RUN-ORPH')`,
+    [await agentId("taller"), await projectId("micasa")],
+  );
   const signals: string[] = [];
   let alive = true;
   const n = await runner.sweepOrphans(db, {
@@ -532,8 +541,7 @@ test("I29-2: the orphan sweep stops a run left by an earlier server and closes i
   });
   assert.equal(n, 1);
   assert.deepEqual(signals, ["SIGINT"]);
-  const [row] = await store.find("agentRuns");
-  const run = { status: row!.status, summary: row!.summary, usage_known: row!.usageKnown };
+  const [run] = (await raw.query(`select status, summary, usage_known from agent_runs`)).rows;
   assert.deepEqual(run, { status: "fail", summary: "fail: orphaned (usage unknown)", usage_known: false });
 });
 
@@ -555,7 +563,7 @@ test("I29-2: stream and /usage parsers read the spike's real shapes", () => {
 
 // ---- PLA-I29-3: role prompts, goal and ticket
 
-test("I29-3 #2: --append-system-prompt-file on a session's first run, --resume and no prompt file after", async () => {
+test("I29-3 #2 (PLA-I95-6): --append-system-prompt-file on a session's first run, and with --resume after", async () => {
   const f = fakes();
   await ready("micasa", "RUN-RES", "Resume me");
   await wake("taller", f.deps, "RUN-RES");
@@ -572,7 +580,9 @@ test("I29-3 #2: --append-system-prompt-file on a session's first run, --resume a
 
   await wake("taller", f.deps, "RUN-RES");
   const second = f.spawned[1]!;
-  assert.equal(second.args.includes("--append-system-prompt-file"), false);
+  // PLA-I95-6: the CLI ignores it until the resumed session is compacted; after that the session's prompt is rendered
+  // from it, so it is passed every time.
+  assert.equal(second.args.includes("--append-system-prompt-file"), true);
   assert.deepEqual(second.args.slice(second.args.indexOf("--resume"), second.args.indexOf("--resume") + 2), ["--resume", "sess-aaaa-1111"]);
   second.child.write([resultEvent({ "claude-opus-5-5[1m]": OPUS })]);
   second.child.exit(0);
@@ -581,12 +591,12 @@ test("I29-3 #2: --append-system-prompt-file on a session's first run, --resume a
 
 test("I29-3 #3: a PO whose project has no goal is 'skipped: no goal'", async () => {
   const f = fakes();
-  await store.fix((uow) => uow.update("projects", { slug: "zigzag" }, { runsPaused: false }));
+  await raw.query(`update projects set runs_paused = false where slug = 'zigzag'`);
   const res = await wake("zigzag", f.deps);
   assert.equal(res.run!.status, "skipped");
   assert.equal(res.run!.summary, "skipped: no goal");
   assert.equal(f.spawned.length, 0);
-  await store.fix((uow) => uow.update("projects", { slug: "zigzag" }, { runsPaused: true }));
+  await raw.query(`update projects set runs_paused = true where slug = 'zigzag'`);
 });
 
 // ---- PLA-I29-4: worktrees outside the repo
@@ -615,7 +625,7 @@ test("I29-4 #3: a runner worktree is removed once its ticket is Done", async () 
     return { code: 0, stdout: "", stderr: "" };
   };
   assert.equal(await runner.cleanupWorktrees(db, { ...f.deps, git }), 0);
-  await store.fix((uow) => uow.update("tasks", { key: "RUN-DONE" }, { status: "Done" }));
+  await raw.query(`update tasks set status = 'Done' where key = 'RUN-DONE'`);
   assert.equal(await runner.cleanupWorktrees(db, { ...f.deps, git }), 1);
   assert.deepEqual(removed[0]!.slice(0, 2), ["worktree", "remove"]);
   // PLA-I82-31: forced, so a build's leftovers no longer keep the folder.
@@ -662,7 +672,7 @@ test("I29-5 #1: every command on the A4 list is denied by the --settings rules",
 test("I29-5 #2: a ticket on branch main is 'fail: base not allowed' and nothing spawns", async () => {
   const f = fakes();
   await ready("micasa", "RUN-MAIN");
-  await store.fix((uow) => uow.update("tasks", { key: "RUN-MAIN" }, { branch: "main" }));
+  await raw.query(`update tasks set branch = 'main' where key = 'RUN-MAIN'`);
   const res = await wake("taller", f.deps, "RUN-MAIN");
   assert.equal(res.run!.status, "fail");
   assert.equal(res.run!.summary, "fail: base not allowed");
@@ -685,11 +695,66 @@ test("PLA-213: a step under an initiative based on main starts from the start br
   await runner.waitForAllRuns();
 
   await ready("micasa", "RUN-OWN-MAIN");
-  await store.fix((uow) => uow.update("tasks", { key: "RUN-OWN-MAIN" }, { baseBranch: "main" }));
+  await raw.query(`update tasks set base_branch = 'main' where key = 'RUN-OWN-MAIN'`);
   const g = fakes();
   const own = await wake("taller", g.deps, "RUN-OWN-MAIN");
   assert.equal(own.run!.summary, "fail: base not allowed");
   assert.equal(g.spawned.length, 0);
+});
+
+// PLA-I89-2: an initiative's base follows the rule the runner applies to its steps. On a project whose work collects
+// on another branch, no base gives the start branch, a refused one is BASE_NOT_ALLOWED naming it, and a step starts.
+test("PLA-I89-2: an initiative without a base gets the start branch, a refused base is BASE_NOT_ALLOWED, and its step starts", async () => {
+  const { initiativeBaseAllowed, initiativeBases, defaultInitiativeBase } = await import("../src/runner/worktree.js");
+  const integ = { model: "integ", published: "main", integration: "staging" };
+  const trunk = { model: "trunk", published: "main", integration: null };
+  assert.equal(defaultInitiativeBase("sandbox", integ), "sandbox");
+  assert.equal(defaultInitiativeBase("sandbox", trunk), "main");
+  assert.deepEqual(initiativeBases("sandbox", integ), ["sandbox"]);
+  assert.deepEqual(initiativeBases("sandbox", trunk), ["sandbox", "main"]);
+  for (const b of ["main", "staging", "origin/main", "production"]) assert.equal(initiativeBaseAllowed(b, "sandbox", integ), false, b);
+  assert.equal(initiativeBaseAllowed("sandbox", "sandbox", integ), true);
+  assert.equal(initiativeBaseAllowed("main", "sandbox", trunk), true);
+  assert.equal(initiativeBaseAllowed("production", "sandbox", trunk), false);
+  assert.equal(initiativeBaseAllowed("develop", "sandbox", trunk), false);
+
+  const id = await projectId("workia");
+  const saved = (await raw.query(`select settings from projects where id = $1`, [id])).rows[0].settings;
+  // The old default here was the integration branch (staging), which the runner refuses: its start branch is sandbox.
+  await raw.query(`update projects set settings = settings || jsonb_build_object('release', jsonb_build_object('from', 'staging', 'into', 'main', 'env', 'production')) where id = $1`, [id]);
+  try {
+    const ini = (await writes.createTask(db, { project: "workia", kind: "initiative", title: "No base", scope: "s" } as never, ctx)) as { key: string };
+    assert.equal((await raw.query(`select base_branch from tasks where project_id = $1 and key = $2`, [id, ini.key])).rows[0].base_branch, "sandbox");
+
+    const refused = (e: { code?: string; detail?: { base?: string; allowed?: string[] } }, base: string) =>
+      e.code === "BASE_NOT_ALLOWED" && e.detail?.base === base && JSON.stringify(e.detail?.allowed) === JSON.stringify(["sandbox"]);
+    for (const base of ["main", "staging"]) {
+      await assert.rejects(() => writes.createTask(db, { project: "workia", kind: "initiative", title: "Bad base", scope: "s", base_branch: base } as never, ctx), (e) => refused(e as never, base));
+    }
+    const version = async () => (await raw.query(`select version from tasks where project_id = $1 and key = $2`, [id, ini.key])).rows[0].version as number;
+    const v = await version();
+    await assert.rejects(() => writes.setTask(db, { project: "workia", key: ini.key, base_branch: "main", version: v } as never, ctx), (e) => refused(e as never, "main"));
+    await writes.setTask(db, { project: "workia", key: ini.key, base_branch: "sandbox", version: await version() } as never, ctx);
+
+    const step = (await writes.createTask(db, { project: "workia", parent_key: ini.key, phase: 1, title: "Paso", scope: "s", checks: ["c"], status: "Ready" } as never, ctx)) as { key: string };
+    const f = fakes();
+    const res = await wake("taller", f.deps, step.key);
+    assert.notEqual(res.run?.summary, "fail: base not allowed", JSON.stringify(res));
+    assert.equal(f.spawned.length, 1);
+    f.spawned[0]!.child.write([resultEvent({ "claude-opus-5-5[1m]": OPUS })]);
+    f.spawned[0]!.child.exit(0);
+    await runner.waitForAllRuns();
+  } finally {
+    await raw.query(`update projects set settings = $2::jsonb where id = $1`, [id, JSON.stringify(saved)]);
+  }
+
+  // A trunk project (no integration branch) keeps its published branch as the default, and may name it.
+  const trunkIni = (await writes.createTask(db, { project: "micasa", kind: "initiative", title: "Trunk", scope: "s" } as never, ctx)) as { key: string };
+  assert.equal((await raw.query(`select base_branch from tasks where key = $1`, [trunkIni.key])).rows[0].base_branch, "main");
+  await assert.rejects(
+    () => writes.createTask(db, { project: "micasa", kind: "initiative", title: "Other", scope: "s", base_branch: "develop" } as never, ctx),
+    (e: { code?: string; detail?: { allowed?: string[] } }) => e.code === "BASE_NOT_ALLOWED" && JSON.stringify(e.detail?.allowed) === JSON.stringify(["sandbox", "main"]),
+  );
 });
 
 // ---- PLA-21: no token budgets (Jorge, 2026-11-12). The week's tokens are shown, never checked.
@@ -701,7 +766,7 @@ test("PLA-21 #1: however many tokens a project used this week, a new run starts 
   const a = await wake("taller", f.deps, "RUN-NOLIMIT");
   assert.equal(a.run!.status, "running");
   assert.doesNotMatch(a.run!.summary, /BUDGET/);
-  assert.equal(await store.count("events", { type: "budget.warning" }), 0);
+  assert.equal(Number((await raw.query(`select count(*) from events where type = 'budget.warning'`)).rows[0].count), 0);
   f.spawned[0]!.child.write([resultEvent({ m: { inputTokens: 1000, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } })]);
   f.spawned[0]!.child.exit(0);
   await runner.waitForAllRuns();
@@ -714,8 +779,10 @@ test("PLA-21 #1: however many tokens a project used this week, a new run starts 
 
 test("PLA-21 #2: a live run is never stopped for tokens; a run whose usage is unknown blocks nothing", async () => {
   const f = fakes();
-  const [taller, micasa] = [await agentId("taller"), await projectId("micasa")];
-  await store.fix((uow) => uow.insert("agentRuns", { agentId: taller, projectId: micasa, role: "taller", status: "fail", startedAt: uow.now, endedAt: uow.now, usageKnown: false }));
+  await raw.query(
+    `insert into agent_runs (agent_id, project_id, role, status, started_at, ended_at, usage_known) values ($1, $2, 'taller', 'fail', now(), now(), false)`,
+    [await agentId("taller"), await projectId("micasa")],
+  );
   await ready("micasa", "RUN-UNK");
   const res = await wake("taller", f.deps, "RUN-UNK");
   assert.equal(res.run!.status, "running");
@@ -755,7 +822,7 @@ test("I29-6 #4 and I29-8 #4: an agent token on any switch or settings write gets
   assert.equal(asAgent.status, 403);
   const on = await app.request("/api/company/settings", { method: "PUT", headers: jorge, body: JSON.stringify({ guard_override: true }) });
   assert.equal(((await on.json()) as Record<string, unknown>).guard_override, true);
-  await settings({ guardOverride: false });
+  await raw.query(`update runner_settings set guard_override = false`);
 });
 
 // ---- PLA-25: the screen switch that goes on past the plan guard
@@ -766,7 +833,7 @@ test("PLA-25 #1: with guard_override on, a wake starts at 77% over a 70% guard; 
   await freshReading(77);
   const off = await wake("taller", f.deps, "RUN-OVR");
   assert.match(off.run!.summary, /^skipped: plan guard \(five_hour 77% >= 70%/);
-  await settings({ guardOverride: true });
+  await raw.query(`update runner_settings set guard_override = true`);
   const on = await wake("taller", f.deps, "RUN-OVR");
   assert.equal(on.run!.status, "running");
   assert.equal(f.spawned.length, 1);
@@ -777,12 +844,12 @@ test("PLA-25 #1: with guard_override on, a wake starts at 77% over a 70% guard; 
 test("PLA-25 #2: with guard_override on, a rejected plan still stops, and an unknown reading does not", async () => {
   const f = fakes();
   await ready("micasa", "RUN-OVR2");
-  await settings({ guardOverride: true });
+  await raw.query(`update runner_settings set guard_override = true`);
   await freshReading(10, "rejected");
   const rejected = await wake("taller", f.deps, "RUN-OVR2");
   assert.equal(rejected.run!.status, "skipped");
   assert.match(rejected.run!.summary, /^skipped: plan guard \(status rejected/);
-  await store.fix((uow) => uow.delete("planReadings", {}));
+  await raw.query(`delete from plan_readings`);
   const unknown = await wake("taller", f.deps, "RUN-OVR2");
   assert.equal(unknown.run!.status, "running");
   f.spawned[0]!.child.exit(143);
@@ -802,7 +869,7 @@ test("I29-7 #1: with cap 1 and one live run, a second wake is queued, not spawne
   // Coalescing: the same agent again writes nothing.
   const again = await wake("taller", f.deps, "RUN-CAP");
   assert.equal(again.reason, "coalesced");
-  assert.equal(await store.count("agentRuns"), 2);
+  assert.equal(Number((await raw.query(`select count(*) from agent_runs`)).rows[0].count), 2);
   f.spawned[0]!.child.write([resultEvent({ m: { inputTokens: 1, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } })]);
   f.spawned[0]!.child.exit(0);
   await runner.waitForAllRuns();
@@ -815,7 +882,7 @@ test("I29-7 #1: with cap 1 and one live run, a second wake is queued, not spawne
 
 test("I29-7 #2: a rate_limit_event allowed_warning makes the next wake 'skipped: plan guard' with resetsAt", async () => {
   const f = fakes();
-  await store.fix((uow) => uow.delete("planReadings", {}));
+  await raw.query(`delete from plan_readings`);
   await ready("micasa", "RUN-PG");
   await wake("taller", f.deps, "RUN-PG").catch(() => undefined);
   // No reading at all is unknown = stop, and the free probe found nothing.
@@ -823,21 +890,22 @@ test("I29-7 #2: a rate_limit_event allowed_warning makes the next wake 'skipped:
   await freshReading(10);
   await wake("taller", f.deps, "RUN-PG");
   const resets = Math.floor(Date.now() / 1000) + 3600;
-  f.spawned[0]!.child.write([rateLimit("allowed_warning", 0.5, resets), resultEvent({ m: { inputTokens: 1, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } })]);
+  // PLA-264: a warning stops runs when the window it warns about is at or over the guard (a lower one holds nothing).
+  f.spawned[0]!.child.write([rateLimit("allowed_warning", 0.75, resets), resultEvent({ m: { inputTokens: 1, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } })]);
   f.spawned[0]!.child.exit(0);
   await runner.waitForAllRuns();
   await new Promise((r) => setTimeout(r, 20));
   const next = await wake("taller", f.deps, "RUN-PG");
   assert.equal(next.run!.status, "skipped");
-  assert.equal(next.run!.summary, `skipped: plan guard (status allowed_warning, resetsAt ${new Date(resets * 1000).toISOString()})`);
+  assert.equal(next.run!.summary, `skipped: plan guard (status allowed_warning five_hour, resetsAt ${new Date(resets * 1000).toISOString()})`);
   // Over the 70% guard.
-  await store.fix((uow) => uow.delete("planReadings", {}));
+  await raw.query(`delete from plan_readings`);
   await freshReading(71);
   const over = await wake("taller", f.deps, "RUN-PG");
   assert.match(over.run!.summary, /^skipped: plan guard \(five_hour 71% >= 70%/);
   assert.equal(f.spawned.length, 1);
   // The free /usage probe fills an unknown reading.
-  await store.fix((uow) => uow.delete("planReadings", {}));
+  await raw.query(`delete from plan_readings`);
   runner.resetRunnerForTests();
   const probed = await wake("taller", { ...f.deps, probeUsage: async () => "Current session: 12% used · resets x\nCurrent week (all models): 3% used" }, "RUN-PG");
   assert.equal(probed.run!.status, "running");
@@ -847,7 +915,7 @@ test("I29-7 #2: a rate_limit_event allowed_warning makes the next wake 'skipped:
 
 test("I29-7 #3: a periodic wake inside the cooldown is 'skipped: cooldown' (PLA-I60: the rest paces cadence runs only)", async () => {
   const f = fakes();
-  await settings({ cooldownMinutes: 30 });
+  await raw.query(`update runner_settings set cooldown_minutes = 30`);
   await ready("micasa", "RUN-CD");
   await wake("taller", f.deps, "RUN-CD", "cadence");
   f.spawned[0]!.child.exit(143);
@@ -872,20 +940,20 @@ test("I29-8 #1: company off: live runs get SIGINT and the heartbeat job spawns 0
   assert.deepEqual(await off.json(), { paused: true, stopped: 1 });
   assert.deepEqual(f.signals[0], { pid, signal: "SIGINT" });
   await runner.waitForAllRuns();
-  assert.equal((await store.find("agentRuns"))[0]!.status, "stopped");
+  assert.equal((await raw.query(`select status from agent_runs`)).rows[0].status, "stopped");
 
-  await store.fix((uow) => uow.update("agents", { slug: ["taller", "housi", "workia"] }, { heartbeatMinutes: 1, lastHeartbeatAt: null }));
+  await raw.query(`update agents set heartbeat_minutes = 1, last_heartbeat_at = null where slug in ('taller', 'housi', 'workia')`);
   const before = f.spawned.length;
   const counts = await runHeartbeat(db, new Date(Date.now() + 5 * 60_000), { runner: f.deps as never });
   assert.equal(f.spawned.length, before);
   assert.equal(counts.woken, 0);
   assert.equal((await runsOf("housi")).at(-1)!.summary, "skipped: company paused");
-  await store.fix((uow) => uow.update("agents", { slug: ["taller", "housi", "workia"] }, { heartbeatMinutes: null }));
+  await raw.query(`update agents set heartbeat_minutes = null where slug in ('taller', 'housi', 'workia')`);
 });
 
 test("I29-8 #2: with only micasa off, workia still runs; its live run is stopped by the switch", async () => {
   const f = fakes({ onSignal: (child, signal) => signal === "SIGINT" && child.exit(130) });
-  await settings({ maxConcurrent: 2 });
+  await raw.query(`update runner_settings set max_concurrent = 2`);
   await ready("micasa", "RUN-PP");
   await wake("taller", f.deps, "RUN-PP");
   const off = await app.request("/api/company/projects/micasa/switch", { method: "POST", headers: jorge(), body: JSON.stringify({ paused: true }) });
@@ -901,30 +969,29 @@ test("I29-8 #2: with only micasa off, workia still runs; its live run is stopped
 
 test("I36-9 #2, #3: Detener ends that one run as stopped and frees its ticket; the project keeps running; Seguir queues the same ticket", async () => {
   const f = fakes({ onSignal: (child, signal) => signal === "SIGINT" && child.exit(130) });
-  await settings({ maxConcurrent: 2 });
+  await raw.query(`update runner_settings set max_concurrent = 2`);
   await app.request("/api/company/projects/micasa/switch", { method: "POST", headers: jorge(), body: JSON.stringify({ paused: false }) });
   await ready("micasa", "RUN-STOP");
   const started = await wake("taller", f.deps, "RUN-STOP");
-  const runId = (await store.get("agentRuns", { taskKey: "RUN-STOP", status: "running" }))?.id as string;
+  const runId = (await raw.query(`select id from agent_runs where task_key = 'RUN-STOP' and status = 'running'`)).rows[0]?.id as string;
   assert.ok(runId, JSON.stringify(started));
   const res = await app.request(`/api/company/runs/${runId}/stop`, { method: "POST", headers: jorge() });
   assert.equal(res.status, 200, await res.clone().text());
   await runner.waitForAllRuns();
-  assert.equal((await store.get("agentRuns", { id: runId }))!.status, "stopped");
-  assert.equal((await store.get("projects", { slug: "micasa" }))!.runsPaused, false, "the project keeps running");
+  assert.equal((await raw.query(`select status from agent_runs where id = $1`, [runId])).rows[0].status, "stopped");
+  assert.equal((await raw.query(`select runs_paused from projects where slug = 'micasa'`)).rows[0].runs_paused, false, "the project keeps running");
   assert.ok(f.signals.some((s) => s.signal === "SIGINT"));
-  const [noteEvent] = await store.find("events", { taskKey: "RUN-STOP", type: "note" }, { orderBy: [{ column: "id", desc: true }], limit: 1 });
-  const note = { text: noteEvent!.payload.text as string };
+  const note = (await raw.query(`select payload->>'text' as text from events where task_key = 'RUN-STOP' and type = 'note' order by id desc limit 1`)).rows[0];
   assert.match(note.text, /Se detuvo la corrida/);
   // Seguir: the same agent on the same ticket again (cap 0 queues it instead of spawning a real process).
-  await settings({ maxConcurrent: 0 });
+  await raw.query(`update runner_settings set max_concurrent = 0`);
   const again = await app.request(`/api/company/runs/${runId}/resume`, { method: "POST", headers: jorge() });
   assert.equal(again.status, 200, await again.clone().text());
-  const [queued] = await store.find("agentRuns", { taskKey: "RUN-STOP", id: ne(runId) }, { orderBy: [{ column: "queuedAt", desc: true }], limit: 1 });
-  assert.equal(queued!.status, "queued");
+  const queued = (await raw.query(`select status from agent_runs where task_key = 'RUN-STOP' and id <> $1 order by queued_at desc limit 1`, [runId])).rows[0];
+  assert.equal(queued.status, "queued");
   assert.equal((await app.request(`/api/company/runs/${runId}/stop`, { method: "POST", headers: jorge() })).status, 409, "a stopped run cannot be stopped again");
-  await store.fix((uow) => uow.delete("agentRuns", { taskKey: "RUN-STOP", status: "queued" }));
-  await settings({ maxConcurrent: 1 });
+  await raw.query(`delete from agent_runs where task_key = 'RUN-STOP' and status = 'queued'`);
+  await raw.query(`update runner_settings set max_concurrent = 1`);
 });
 
 test("I29-8 #3: resuming the company leaves a self-paused project paused; new projects start paused", async () => {
@@ -946,19 +1013,19 @@ test("I29-8 #3: resuming the company leaves a self-paused project paused; new pr
   assert.equal(state.week.timezone, "UTC");
   const machine = (await (await app.request("/api/machine", { headers: cookie })).json()) as { plumbing: Awaited<ReturnType<typeof companyState>> & { usage: unknown; log: unknown } };
   const plan = machine.plumbing.plan;
-  assert.deepEqual(Object.keys(plan).sort(), ["five_hour_pct", "guard_pct", "override", "read_at", "resets_at", "seven_day_pct", "seven_day_resets_at", "source", "state", "status"]);
+  assert.deepEqual(Object.keys(plan).sort(), ["five_hour_pct", "guard_pct", "hold_until", "override", "read_at", "resets_at", "seven_day_pct", "seven_day_resets_at", "source", "state", "status", "warning_window"]);
   assert.equal(plan.guard_pct, 70);
   assert.equal("roles" in machine.plumbing, false, "no role budgets anywhere");
   // A project created now starts paused (the column default PLA-I31-3 relies on).
-  await store.fix((uow) => uow.insert("projects", { slug: "nuevo", title: "Nuevo", keyPrefix: "NUE" }));
-  assert.equal((await store.get("projects", { slug: "nuevo" }))!.runsPaused, true);
+  await raw.query(`insert into projects (slug, title, key_prefix) values ('nuevo', 'Nuevo', 'NUE')`);
+  assert.equal((await raw.query(`select runs_paused from projects where slug = 'nuevo'`)).rows[0].runs_paused, true);
 });
 
 // ---- PLA-I59-1 (Motores)
 
 test("I59-1: a seat with motor sonnet/high runs with --model sonnet --effort high and the run records them", async () => {
   const f = fakes();
-  await store.fix((uow) => uow.update("agents", { slug: "taller" }, { motorModel: "sonnet", motorEffort: "high" }));
+  await raw.query(`update agents set motor_model = 'sonnet', motor_effort = 'high' where slug = 'taller'`);
   try {
     await ready("micasa", "RUN-MOTOR");
     const res = await wake("taller", f.deps, "RUN-MOTOR");
@@ -966,24 +1033,19 @@ test("I59-1: a seat with motor sonnet/high runs with --model sonnet --effort hig
     const { args } = f.spawned[0]!;
     assert.deepEqual(args.slice(args.indexOf("--model"), args.indexOf("--model") + 2), ["--model", "sonnet"]);
     assert.deepEqual(args.slice(args.indexOf("--effort"), args.indexOf("--effort") + 2), ["--effort", "high"]);
-    assert.deepEqual(await lastRequested(), { requested_model: "sonnet", requested_effort: "high" });
+    const row = (await raw.query(`select requested_model, requested_effort from agent_runs order by queued_at desc limit 1`)).rows[0];
+    assert.deepEqual(row, { requested_model: "sonnet", requested_effort: "high" });
     f.spawned[0]!.child.write([resultEvent({ "claude-sonnet-5-5": OPUS })]);
     f.spawned[0]!.child.exit(0);
     await runner.waitForAllRuns();
   } finally {
-    await store.fix((uow) => uow.update("agents", { slug: "taller" }, { motorModel: null, motorEffort: null }));
+    await raw.query(`update agents set motor_model = null, motor_effort = null where slug = 'taller'`);
   }
 });
 
-// The motor the newest run asked for.
-async function lastRequested(): Promise<{ requested_model: string | null; requested_effort: string | null }> {
-  const [row] = await store.find("agentRuns", {}, { orderBy: [{ column: "queuedAt", desc: true }], limit: 1 });
-  return { requested_model: row!.requestedModel, requested_effort: row!.requestedEffort };
-}
-
 test("I59-1: the company default reaches a seat with nothing of its own; with nothing set, neither flag is passed", async () => {
   const f = fakes();
-  await settings({ defaultModel: "opus", defaultEffort: "medium" });
+  await raw.query(`update runner_settings set default_model = 'opus', default_effort = 'medium'`);
   try {
     await ready("micasa", "RUN-MOTOR-CO");
     await wake("taller", f.deps, "RUN-MOTOR-CO");
@@ -994,14 +1056,15 @@ test("I59-1: the company default reaches a seat with nothing of its own; with no
     f.spawned[0]!.child.exit(0);
     await runner.waitForAllRuns();
   } finally {
-    await settings({ defaultModel: null, defaultEffort: null });
+    await raw.query(`update runner_settings set default_model = null, default_effort = null`);
   }
   const g = fakes();
   await ready("micasa", "RUN-MOTOR-NONE");
   await wake("taller", g.deps, "RUN-MOTOR-NONE");
   assert.equal(g.spawned[0]!.args.includes("--model"), false);
   assert.equal(g.spawned[0]!.args.includes("--effort"), false);
-  assert.deepEqual(await lastRequested(), { requested_model: null, requested_effort: null });
+  const row = (await raw.query(`select requested_model, requested_effort from agent_runs order by queued_at desc limit 1`)).rows[0];
+  assert.deepEqual(row, { requested_model: null, requested_effort: null });
   g.spawned[0]!.child.write([resultEvent({ "claude-opus-5-5": OPUS })]);
   g.spawned[0]!.child.exit(0);
   await runner.waitForAllRuns();
@@ -1018,8 +1081,8 @@ test("I59-1: set_agent stores, refuses with field + hint, and clears a motor; li
   assert.deepEqual(listed.motor, { model: "sonnet", effort: "high" });
   // The org seed's repair only looks at adapter fields: a seat with a motor and a blank adapter is still repaired.
   const { untouchedAdapter } = await import("../src/runner/team.js");
-  const row = (await store.get("agents", { slug: "research" }))!;
-  assert.equal(untouchedAdapter({ ...row, adapter: "none", status: "idle", kind: "bot", wakeUrl: null } as never), true);
+  const row = (await raw.query(`select * from agents where slug = 'research'`)).rows[0];
+  assert.equal(untouchedAdapter({ ...row, adapterConfig: row.adapter_config, heartbeatMinutes: row.heartbeat_minutes, adapter: "none", status: "idle", kind: "bot", wakeUrl: null } as never), true);
   const cleared = await setAgent(db, { slug: "research", motor: null, consulta_motor: { model: null } });
   assert.deepEqual(cleared.motor, { model: null, effort: null });
   assert.deepEqual(cleared.consulta_motor, { model: null, effort: null });
@@ -1035,4 +1098,110 @@ test("I59-1: PUT /settings takes the company default and refuses a bad model", a
   assert.equal((await put({ default_model: "gpt-4" })).status, 400);
   const cleared = (await (await put({ default_model: null, default_effort: null })).json()) as { default_model: null };
   assert.equal(cleared.default_model, null);
+});
+
+// ---- PLA-I83-7: Trabajo encerrado (settings.sealed), the Mac wall in the run's settings
+
+const planiaCheckout = path.join(scratch, "plania-checkout");
+const LIVE_DB = "postgres://owner@localhost:5432/plania";
+// A run that may be sealed: the subscription sign-in (no API key) and a checkout. PLA-I93-5: no scenarios folder any more.
+const sealedDeps = (f: ReturnType<typeof fakes>) => {
+  const env: NodeJS.ProcessEnv = { ...f.deps.env, DATABASE_URL: LIVE_DB };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.anthropic_auth_token;
+  // PLA-257: the other Plania places come from a fixed list here, never this machine's home.
+  return { ...f.deps, env, serverRoot: planiaCheckout, planiaPlaces: () => [OTHER_PLANIA] };
+};
+const OTHER_PLANIA = "/Users/x/other-plania";
+// Without El motor the wall is the Mac's own sandbox (wallOf in src/runner/sealed.ts).
+const macWall = { skip: process.platform !== "darwin" && "the Mac wall needs macOS" };
+const setSealed = async (value: unknown) =>
+  raw.query(`update projects set settings = (settings - 'sealed') || $1::jsonb where slug = 'micasa'`, [JSON.stringify(value === undefined ? {} : { sealed: value })]);
+const settingsOf = (s: Spawned) => readFileSync(s.args[s.args.indexOf("--settings") + 1]!, "utf8");
+const finish = async (s: Spawned) => {
+  s.child.write([resultEvent({ "claude-opus-5-5[1m]": OPUS })]);
+  s.child.exit(0);
+  await runner.waitForAllRuns();
+};
+const sealedEvents = async (key: string) =>
+  (await raw.query(`select payload from events where type = 'run.sealed' and task_key = $1`, [key])).rows.map((r) => r.payload as Record<string, unknown>);
+
+test("I83-7 check 7: with sealed off a run's command, args, env and settings are what they were", async () => {
+  // The same ticket woken with the setting absent and with {runs: "off"}: the same run, byte for byte, and no event.
+  const seen: { text: string; args: string[]; env: string[]; command: string }[] = [];
+  for (const [i, value] of [undefined, { runs: "off" }, { runs: "verifiers" }].entries()) {
+    await setSealed(value);
+    const f = fakes();
+    const key = `SEAL-OFF-${i}`;
+    await ready("micasa", key);
+    await wake("taller", sealedDeps(f), key);
+    const s = f.spawned[0]!;
+    const tmp = path.dirname(s.args[s.args.indexOf("--settings") + 1]!);
+    // The folder's own name: its path is escaped differently inside the JSON on Windows.
+    const norm = (v: string) => v.split(path.basename(tmp)).join("<tmp>").split(key).join("<key>").split(key.toLowerCase()).join("<key>").replace(/run-[0-9a-f]{16}/g, "<run>");
+    seen.push({ text: norm(settingsOf(s)), args: s.args.map(norm), env: Object.keys(s.env).sort(), command: s.command });
+    assert.equal(JSON.parse(settingsOf(s)).sandbox, undefined);
+    assert.deepEqual(await sealedEvents(key), []);
+    await finish(s);
+  }
+  assert.deepEqual(seen[1], seen[0]);
+  assert.deepEqual(seen[2], seen[0], "verifiers leaves a builder's run as it was");
+  await setSealed(undefined);
+});
+
+test("I83-7 checks 8 and 9: a sealed worker's settings carry the Mac wall, the live-database rules, no connections, no resume", macWall, async () => {
+  const f = fakes();
+  const deps = sealedDeps(f);
+  await ready("micasa", "SEAL-W", "Sealed work");
+  // First an ordinary run, so there is a session to resume.
+  await wake("taller", deps, "SEAL-W");
+  await finish(f.spawned[0]!);
+  await setSealed({ runs: "all" });
+  await wake("taller", deps, "SEAL-W");
+  const s = f.spawned[1]!;
+  assert.equal(s.args.includes("--resume"), false, "a sealed run is never resumed");
+  const settings = JSON.parse(settingsOf(s)) as { permissions: { deny: string[] }; sandbox: { enabled: boolean; failIfUnavailable: boolean; allowUnsandboxedCommands: boolean; filesystem: { denyRead: string[]; allowRead: string[] } } };
+  assert.equal(settings.sandbox.enabled, true);
+  assert.equal(settings.sandbox.failIfUnavailable, true);
+  assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+  assert.deepEqual(settings.sandbox.filesystem.denyRead, [planiaCheckout, OTHER_PLANIA]);
+  assert.ok(settings.sandbox.filesystem.allowRead.every((p) => !p.startsWith(planiaCheckout) || p.endsWith("heavy-shim.mjs")));
+  const deny = settings.permissions.deny;
+  for (const [t, c] of [["Read", `${planiaCheckout}/.env`], ["Read", `${planiaCheckout}/.env.local`], ["Read", `${OTHER_PLANIA}/.env`]] as const) {
+    assert.notEqual(deniedBy(t, c, deny), null, `${t} ${c}`);
+  }
+  // Check 9: the live database, as for a run of Plania itself.
+  for (const cmd of ["psql plania", "pnpm db:migrate", "DATABASE_URL=postgres://localhost/plania pnpm dev"]) assert.notEqual(deniedBy("Bash", cmd, deny), null, cmd);
+  assert.equal(deniedBy("Read", `${s.cwd}/src/a.ts`, deny), null, "its own copy stays readable");
+  // No connection: the MCP config holds Plania's server only.
+  const mcp = JSON.parse(readFileSync(s.args[s.args.indexOf("--mcp-config") + 1]!, "utf8")) as { mcpServers: Record<string, unknown> };
+  assert.deepEqual(Object.keys(mcp.mcpServers), ["plania"]);
+  // One event, names only.
+  const ev = await sealedEvents("SEAL-W");
+  assert.equal(ev.length, 1);
+  assert.deepEqual(Object.keys(ev[0]!).sort(), ["kind", "run_id"]);
+  assert.equal(ev[0]!.kind, "worker");
+  await finish(s);
+  await setSealed(undefined);
+});
+
+test("I83-7: a sealed run with an API-key sign-in, or a folder inside a hidden one, never starts", macWall, async () => {
+  await setSealed({ runs: "all" });
+  const f = fakes();
+  await ready("micasa", "SEAL-KEY");
+  // The fakes' env carries ANTHROPIC_API_KEY (and no strip): a key sign-in.
+  await wake("taller", { ...f.deps, env: { ...f.deps.env }, serverRoot: planiaCheckout }, "SEAL-KEY");
+  assert.equal(f.spawned.length, 0, "no process started");
+  const [row] = (await raw.query(`select status, summary from agent_runs where task_key = 'SEAL-KEY' order by queued_at desc limit 1`)).rows as { status: string; summary: string }[];
+  assert.equal(row!.status, "fail");
+  assert.equal(row!.summary, "fail: sealed run needs the subscription sign-in");
+
+  // The worktrees folder inside Plania's checkout: refused, no process.
+  const g = fakes();
+  await ready("micasa", "SEAL-IN");
+  await wake("taller", { ...sealedDeps(g), serverRoot: wtRoot }, "SEAL-IN");
+  assert.equal(g.spawned.length, 0);
+  const [row2] = (await raw.query(`select summary from agent_runs where task_key = 'SEAL-IN' order by queued_at desc limit 1`)).rows as { summary: string }[];
+  assert.equal(row2!.summary, "fail: sealed run folder is inside a hidden folder");
+  await setSealed(undefined);
 });

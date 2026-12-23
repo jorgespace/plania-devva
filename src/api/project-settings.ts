@@ -3,7 +3,7 @@
 //   GET  /api/company/projects/:slug/settings                 what the view shows (settingsRead)
 //   PUT  /api/company/projects/:slug/settings/code    {version, repo_path?, github_repo?, no_code?}   setProject
 //   PUT  /api/company/projects/:slug/settings/release {version, release: {from, into, env, mode?} | null}  setProject
-//   PUT  /api/company/projects/:slug/settings/verify  {version, commands: string[]}  setProject (settings.qa.verify)
+//   PUT  /api/company/projects/:slug/settings/verify  {version, commands: string[], close?: string[], quick?: {[command]: quick form}}  setProject (settings.qa.verify)
 //   PUT  /api/company/projects/:slug/settings/context/:doc {markdown, version?}  attachDoc (a stale version is refused)
 //   PUT  /api/company/projects/:slug/settings/docs    {title, markdown, version?}  attachDoc (PLA-135: a library doc)
 //   PUT  /api/company/projects/:slug/settings/capture  {version, capture: {start_command, port, …, pages} | null}  setProject
@@ -55,7 +55,9 @@ export type SettingsRead = {
   version: number;
   code: { repo_path: string | null; github_repo: string | null; no_code: boolean };
   release: { from: string; into: string; env: string; mode: "command" | "merge"; prod_migrations: "deploy" | "owner" | "none" | null } | null;
-  verify: { name: string; command: string }[];
+  // PLA-I99-2: when each runs: on every step, or once at the initiative's close.
+  // PLA-I108-9 step_command: the quick form a step of an initiative on one branch runs instead ({files}: its changes).
+  verify: { name: string; command: string; when: "step" | "close"; step_command?: string }[];
   // PLA-I74-9: the host's production build the verify list runs by default, and the owner's reason when removed.
   build: BuildRead;
   preview_url: string | null;
@@ -96,7 +98,7 @@ export async function settingsRead(db: Db, slug: string): Promise<SettingsRead> 
     version: p.version,
     code: { repo_path: s.local?.repo_path ?? null, github_repo: s.github?.repo ?? null, no_code: s.local?.no_code === true },
     release: s.release ? { from: s.release.from, into: s.release.into, env: s.release.env, mode: s.release.mode ?? "command", prod_migrations: s.release.prod_migrations ?? null } : null,
-    verify: (s.qa?.verify ?? []).map((v) => ({ name: v.name, command: v.command })),
+    verify: (s.qa?.verify ?? []).map((v) => ({ name: v.name, command: v.command, when: v.when ?? "step", ...(v.step_command ? { step_command: v.step_command } : {}) })),
     build: buildRead(p, repoPathOf(p.slug, s, process.env)),
     preview_url: s.preview_url ?? null,
     plan_approval: !!s.plan_approval,
@@ -169,7 +171,12 @@ export function verifyName(command: string): string {
   return name || "paso";
 }
 
-export function verifyItems(commands: string[], current: QaSettings["verify"] = []): QaSettings["verify"] {
+// PLA-I99-2: close lists the commands that run once at an initiative's close; absent, each command keeps the when it had
+// (a new one runs on every step). An entry on every step is stored without the field.
+// PLA-I108-9: quick maps a command to its quick form for one step (step_command); absent, each keeps the one it had.
+// A command that runs at the close has none.
+export function verifyItems(commands: string[], current: QaSettings["verify"] = [], close?: string[], quick?: Record<string, string>): QaSettings["verify"] {
+  const atClose = close ? new Set(close.map((c) => c.trim())) : null;
   const out: QaSettings["verify"] = [];
   const used = new Set<string>();
   for (const raw of commands) {
@@ -179,18 +186,20 @@ export function verifyItems(commands: string[], current: QaSettings["verify"] = 
     let name = had && !used.has(had.name) ? had.name : verifyName(command);
     for (let n = 2; used.has(name); n++) name = `${verifyName(command)} ${n}`;
     used.add(name);
-    out.push({ name, command, ...(had?.timeout_minutes ? { timeout_minutes: had.timeout_minutes } : {}) });
+    const when = atClose ? (atClose.has(command) ? "close" : undefined) : had?.when === "close" ? "close" : undefined;
+    const fast = when ? "" : quick ? (quick[command] ?? quick[raw] ?? "").trim() : (had?.step_command ?? "");
+    out.push({ name, command, ...(had?.timeout_minutes ? { timeout_minutes: had.timeout_minutes } : {}), ...(when ? { when } : {}), ...(fast ? { step_command: fast } : {}) });
   }
   return out;
 }
 
 /** QA's verify list, one command per line; the rest of settings.qa stays as it was. Validated by set_project.
  * PLA-I74-9: no_build removes the host's production build with the owner's reason (null puts it back; absent keeps it). */
-export async function setVerifyList(db: Db, slug: string, input: { version: number; commands: string[]; no_build?: string | null }): Promise<SettingsRead> {
+export async function setVerifyList(db: Db, slug: string, input: { version: number; commands: string[]; close?: string[]; quick?: Record<string, string>; no_build?: string | null }): Promise<SettingsRead> {
   const p = await findProject(db, slug);
   const { no_build: was, ...qa } = p.settings.qa ?? { verify: [] };
   const off = input.no_build === undefined ? was : input.no_build === null ? undefined : { reason: input.no_build };
-  await setProject(db, { project: slug, version: input.version, settings: { qa: { ...qa, verify: verifyItems(input.commands, qa.verify), ...(off ? { no_build: off } : {}) } } }, settingsCtx);
+  await setProject(db, { project: slug, version: input.version, settings: { qa: { ...qa, verify: verifyItems(input.commands, qa.verify, input.close, input.quick), ...(off ? { no_build: off } : {}) } } }, settingsCtx);
   return settingsRead(db, slug);
 }
 
@@ -235,13 +244,14 @@ export async function setAdvanced(db: Db, slug: string, input: { version: number
       patch = { [field]: typeof value === "string" ? value.trim() : null };
       break;
     case "claim_from":
-    case "crew": // PLA-I3-12
+    case "crew": // PLA-I86-1
       if (value !== null && !AVANZADO[field].options!.includes(String(value))) return bad;
       patch = { [field]: value };
       break;
     case "auto_done":
+    case "light_photos": // PLA-I122
       if (value !== null && typeof value !== "boolean") return bad;
-      patch = { auto_done: value };
+      patch = { [field]: value };
       break;
     case "team":
       if (value !== null && !Number.isInteger(value)) return bad;
@@ -255,9 +265,7 @@ export async function setAdvanced(db: Db, slug: string, input: { version: number
     case "quotas":
     case "maquinas":
     case "velocidad":
-    case "sealed": // PLA-I3-7
-    case "world": // PLA-I3-8
-    case "night": // PLA-I3-14
+    case "sealed":
       if (value !== null && !isObj(value)) return bad;
       patch = { [field]: value };
       break;

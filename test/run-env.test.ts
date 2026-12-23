@@ -10,6 +10,7 @@ import { claudeSignIn, claudeSignInLine, PLANIA_OWN, projectEnvNames, runEnv } f
 import { childEnv } from "../src/runner/process.js";
 import { briefChildEnv } from "../src/brief/claude.js";
 import { checkoutEnv } from "../src/captures/run.js";
+import * as runModule from "../src/captures/run.js";
 
 // Every secret Plania holds, with a value a leak would show.
 const PLANIA_SECRETS: Record<string, string> = {
@@ -198,4 +199,13 @@ test("check 4: the Motores console shows the sentence", async () => {
     React.createElement(MemoryRouter, null, React.createElement(mod.Motores, { p, def: { model: null, effort: null }, signIn: line, onSave: async () => undefined, planTo: "/" })),
   );
   assert.match(html, /data-motores-sign-in[^>]*>Los agentes usan Claude con una clave de API, la que tú configuraste en Claude Code; Plania no la elige\.</);
+});
+
+test("PLA-319: no variable that marks an AI agent reaches an app process Plania starts", () => {
+  const { AGENT_DETECTION_VARS } = runModule;
+  const base = { ...BASE, CLAUDECODE: "1", AI_AGENT: "claude", CURSOR_AGENT: "1", CODEX_SANDBOX: "seatbelt" };
+  const env = checkoutEnv({ PORT: "3001" }, base);
+  for (const k of AGENT_DETECTION_VARS) assert.equal(env[k], undefined, k);
+  assert.equal(env.PORT, "3001");
+  assert.ok(AGENT_DETECTION_VARS.includes("CLAUDECODE"));
 });

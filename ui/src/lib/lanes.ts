@@ -175,19 +175,6 @@ export function projectProgress(tasks: LaneTask[]) {
   return { closed: tickets.filter((t) => t.status === "Done").length, total: tickets.length };
 }
 
-/** Tickets per status bucket, for the legend next to the progress ring. */
-export function statusCounts(tasks: LaneTask[]) {
-  const tickets = tasks.filter((t) => t.kind === "ticket");
-  const count = (s: string) => tickets.filter((t) => t.status === s).length;
-  return {
-    inProgress: count("In progress"),
-    inReview: count("In review") + count("Merged") + count("Released"),
-    ready: count("Ready"),
-    needsOwner: count("Needs owner"),
-    blocked: count("Blocked"),
-  };
-}
-
 // "Te toca a ti": tickets an agent moved to Needs owner with a question (the ask tool).
 export type YourTurnItem = { task: LaneTask; ask: string };
 
@@ -195,31 +182,6 @@ export const waitsOnOwner = (t: LaneTask) => t.kind === "ticket" && t.status ===
 
 export function yourTurn(tasks: LaneTask[]): YourTurnItem[] {
   return tasks.filter(waitsOnOwner).sort(byPriorityThenKey).map((task) => ({ task, ask: task.title }));
-}
-
-export type BranchEdge = { branch: string; base: string; lanes: string[] };
-
-/** Branch → base edges from initiatives (and their tickets' branches), for the "Rama y prod" graph. */
-export function branchEdges(tasks: LaneTask[]): BranchEdge[] {
-  const initiatives = tasks.filter((t) => t.kind === "initiative" && !CLOSED.has(t.status));
-  const edges = new Map<string, BranchEdge>();
-  for (const i of initiatives) {
-    const base = i.base_branch?.trim();
-    if (!base) continue;
-    const branches = new Set<string>();
-    if (i.branch?.trim()) branches.add(i.branch.trim());
-    for (const t of tasks) {
-      if (t.parent_key === i.key && t.branch?.trim() && !CLOSED.has(t.status)) branches.add(t.branch.trim());
-    }
-    for (const branch of branches) {
-      if (branch === base) continue;
-      const id = `${base}→${branch}`;
-      const edge = edges.get(id) ?? { branch, base, lanes: [] };
-      if (!edge.lanes.includes(i.title)) edge.lanes.push(i.title);
-      edges.set(id, edge);
-    }
-  }
-  return [...edges.values()].sort((a, b) => a.base.localeCompare(b.base) || a.branch.localeCompare(b.branch));
 }
 
 /** First sentence or line of a resume field, for places with room for one line. */

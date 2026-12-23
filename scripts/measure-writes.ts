@@ -1,4 +1,4 @@
-// PLA-I3-20: MCP write latency on a store about the size of a real one, and the baseline (scripts/baseline.ts) of
+// PLA-I85-1 (fork PLA-I3-20): MCP write latency on a store about the size of a real one, and the baseline (scripts/baseline.ts) of
 // the same store. It builds a plan in a throwaway t_* store of the test engine (test/helpers.ts resetTestStore: lobes
 // named after the checkout and this file, emptied before and after), then times set_task, create_task and finish
 // through the MCP server, the way an agent calls them. docs/plania-2.md has the numbers and how they were taken.
@@ -7,18 +7,19 @@
 //     node --import tsx scripts/measure-writes.ts [--tickets 400] [--samples 40] [--label name]
 //
 // The plan is built with wakes off. Then, for the measured writes, MEASURE_WAKES=1 turns wakes on the way the service
-// has them (PLANIA_EVENT_WAKES=1, the switch PLANIA_JOBS=1 implies): on main each write runs the event-to-wake table
-// inside its write; on plania2 each plan-changing write awaits one loop pass (PLANIA_LOOP, default on). It never opens
-// a prefix that does not start with t_, never reads .env, and runs on main's code as well as on plania2's (it uses
-// only what both have), so the same file measures both. It prints one JSON object.
+// has them (PLANIA_EVENT_WAKES=1, the switch PLANIA_JOBS=1 implies): without the loop each write runs the event-to-wake
+// table inside its write; with it each plan-changing write asks for one shared pass that runs after the write returned
+// (MEASURE_WAIT=1: the write awaits it, as the tests do). It never opens a prefix that does not start with t_ and never
+// reads .env. It uses only what both codes have, so the same file measures both. It prints one JSON object.
 import { performance } from "node:perf_hooks";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { resetTestStore, useTestEnv } from "../test/helpers.js";
 
 useTestEnv();
-// The service's path: a write does not wait for its loop pass (MEASURE_WAIT=1 measures the old one, where it did).
-if (process.env.MEASURE_WAIT !== "1") delete process.env.PLANIA_LOOP_WAIT;
+// The service's path: a write does not wait for its loop pass (MEASURE_WAIT=1 measures the tests' path, where it does).
+if (process.env.MEASURE_WAIT === "1") process.env.PLANIA_LOOP_WAIT = "1";
+else delete process.env.PLANIA_LOOP_WAIT;
 delete process.env.PLANIA_DEVVA_PREFIX;
 process.env.PLANIA_EVENT_WAKES = "0";
 
@@ -106,7 +107,9 @@ for (let i = 0; i < TICKETS; i++) {
   await call("comment", { project, key, body: `working on ${i}` }, AG);
   if (fate === 7) continue; // In progress, claimed
   await call("add_result", { project, key, kind: "unit", verdict: "pass", cite: "pnpm test: 3 pass", check_ns: [1, 2] }, AG);
-  await call("finish", { project, key, branch: `plania/t${i}`, pr_url: `https://github.com/x/${project}/pull/${i}`, result: { kind: "test", verdict: "pass", cite: "pnpm test: 3 pass" } }, AG);
+  await call("finish", { project, key, branch: `plania/t${i}`, pr_url: `https://github.com/x/${project}/pull/${i}`, result: { kind: "test", verdict: "pass", cite: "pnpm test: 3 pass" } }, AG).catch(
+    (e: Error) => console.error(`finish ${key}: ${e.message}`),
+  );
   if (fate === 6) {
     // Sent back: out of In review to Ready.
     await call("set_task", { project, key, status: "Ready", reason: "sent back", version: await version(project, key) }).catch(() => undefined);
@@ -133,15 +136,19 @@ for (let i = 0; i < SAMPLES; i++) {
 const buildS = Math.round((performance.now() - t0) / 1000);
 const size = await storeOf(db).read(async (r) => ({ tasks: await r.count("tasks"), events: await r.count("events"), agents: await r.count("agents"), runs: await r.count("agentRuns") }));
 
+// The loop's helpers, when this code has them.
+const loop = (await import("../src/runner/loop/act.js" as string).catch(() => ({}))) as Json;
+const settled: () => Promise<unknown> = typeof loop.loopSettled === "function" ? loop.loopSettled : async () => undefined;
+
 // The measured writes, with wakes as the service has them.
 if (process.env.MEASURE_WAKES === "1") process.env.PLANIA_EVENT_WAKES = "1";
 const timings: Record<string, number[]> = { "set_task title": [], "set_task note": [], create_task: [], finish: [] };
-// MEASURE_SETTLE=1: each timed write starts on an idle server (Plania 2's pending pass has ended), as a write that
-// comes alone does; without it the writes come back to back and meet the pass the previous one asked for.
-const settle: () => Promise<unknown> =
-  process.env.MEASURE_SETTLE === "1" ? await import("../src/runner/loop/act.js").then((m: Json) => m.loopSettled ?? (async () => undefined)).catch(() => async () => undefined) : async () => undefined;
+// MEASURE_SETTLE=1: each timed write starts on an idle server (the pending pass has ended), as a write that comes
+// alone does; without it the writes come back to back and meet the pass the previous one asked for.
 async function timed(name: string, fn: () => Promise<unknown>): Promise<void> {
-  await settle();
+  if (process.env.MEASURE_SETTLE === "1") await settled();
+  // MEASURE_GAP=<ms>: also idle that long first, so what a pass left behind (garbage, a warm CPU) is not timed.
+  if (process.env.MEASURE_GAP) await new Promise((r) => setTimeout(r, Number(process.env.MEASURE_GAP)));
   const a = performance.now();
   await fn();
   timings[name]!.push(performance.now() - a);
@@ -162,8 +169,8 @@ const stat = (xs: number[]) => {
   const q = (p: number) => Math.round(s[Math.min(s.length - 1, Math.floor(p * s.length))]! * 10) / 10;
   return { n: s.length, p50_ms: q(0.5), p95_ms: q(0.95), mean_ms: Math.round((s.reduce((a, b) => a + b, 0) / s.length) * 10) / 10 };
 };
-// Plania 2's last pass may still be queued; count the runs once it ran (main has no loop).
-await import("../src/runner/loop/act.js").then((m: Json) => m.loopSettled?.()).catch(() => undefined);
+// The last pass may still be pending; count the runs once it ran.
+await settled();
 const after = await storeOf(db).read(async (r) => ({ runs_queued: await r.count("agentRuns", { status: "queued" }) }));
 const baseline = readBaseline ? await storeOf(db).read((r) => readBaseline!(r, new Date())) : null;
 console.log(

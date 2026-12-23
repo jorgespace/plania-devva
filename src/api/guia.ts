@@ -2,15 +2,19 @@
 // read from data, so it ticks itself; the screen turns this read into steps and words (ui/src/lib/primera-entrega.ts).
 //   maquina   the newest machine check reading any page took (src/api/machine-check.ts): lista, falta, sin_revisar
 //   proyecto  the first project made after first start (not Asistente's home), with its team
-//   reanudar  the company and that project are both running
+//   reanudar  the company and that project are both running, or the project has had a run (iniciado): a milestone, so
+//             pausing it later (or the company) never reopens the guide
 //   pedido    that project has a task (a request makes the product owner's ticket or idea)
 //   plan      a plan from its product owner waits for «Sí, empiecen» (espera), or one was approved or needed none
 //   entrega   a delivery waits for Aceptar (a ticket In review), or one was accepted anywhere (the guide goes away)
 //   fallo     the project's newest run, when it could not start or found Claude signed out: the reason and the fix
+//   With no project left (every one deleted), the guide starts over: it shows again from its first steps, and an
+//   accepted delivery from before no longer hides it.
 // POST /api/guia/ejemplo makes the example project for someone with no repository at hand: no code, paused, its team.
 import { Hono } from "hono";
 import { withDb, type Db } from "../db/client.js";
 import type { ThreadMessage } from "../db/schema.js";
+import { projectGoal } from "../runner/hold.js";
 import { loadSettings } from "../runner/limits.js";
 import { createProjectFromTemplate } from "../runner/new-project.js";
 import { failReason, startFailureOf } from "../runner/start-failures.js";
@@ -50,16 +54,30 @@ export async function guiaRead(db: Db, deps: GuiaDeps = {}): Promise<GuiaRead> {
   const reading = (deps.machine ?? latestMachineReading)();
   const accepted = await firstDeliveryAccepted(db);
 
-  // The first project with a team, other than Asistente's home (first start makes it with no team).
+  // A project the owner started once: it has had a run, so the company and the project were both on. A resume alone is
+  // not enough, since the company may still be stopped.
+  // The project the owner got furthest with (a task, then started), else the first one made, among the projects with
+  // a team other than Asistente's home (first start makes it with no team). An older project left paused never holds
+  // the guide on a step the owner already did on another one.
   const r = readerOf(db);
-  const staffed = new Set((await r.find("agents", { projectId: notNull() })).map((a) => a.projectId));
-  const first = (await r.find("projects", {}, { orderBy: [{ column: "createdAt" }] })).find((x) => x.slug !== homeSlug(env) && staffed.has(x.id));
-  const p = first ? { id: first.id, slug: first.slug, title: first.title, paused: first.runsPaused } : undefined;
+  const teams = new Map<string, string[]>();
+  for (const a of await r.find("agents", { projectId: notNull() })) teams.set(a.projectId!, [...(teams.get(a.projectId!) ?? []), a.id]);
+  const staffed = [];
+  for (const x of await r.find("projects", {}, { orderBy: [{ column: "createdAt" }] })) {
+    if (x.slug === homeSlug(env) || !teams.has(x.id)) continue;
+    const hasTask = (await r.count("tasks", { projectId: x.id })) > 0;
+    const started = (await r.count("agentRuns", { agentId: teams.get(x.id)! })) > 0;
+    staffed.push({ id: x.id, slug: x.slug, title: x.title, paused: x.runsPaused, started, hasTask });
+  }
+  // The sort is stable, so equal ones stay oldest first.
+  const p = staffed.sort((a, b) => Number(b.hasTask) - Number(a.hasTask) || Number(b.started) - Number(a.started))[0];
 
   let pedido = false;
   let plan: GuiaRead["plan"] = "nada";
-  let entrega: GuiaRead["entrega"] = accepted ? "aceptada" : "nada";
+  let entrega: GuiaRead["entrega"] = p && accepted ? "aceptada" : "nada";
   let fallo: GuiaRead["fallo"] = null;
+  // PLA-I88-3: the runner holds a PO with no active goal (hold.ts no_goal); step 3 asks for it before the task.
+  const sinMeta = p ? !(await projectGoal(db, p.id)) : false;
   if (p) {
     pedido = (await r.count("tasks", { projectId: p.id })) > 0;
     const threadIds = (await r.find("threads", { projectId: p.id })).map((th) => th.id);
@@ -87,16 +105,19 @@ export async function guiaRead(db: Db, deps: GuiaDeps = {}): Promise<GuiaRead> {
   }
 
   return {
-    visible: !accepted,
+    // No project left: the guide starts over, whatever was accepted before.
+    visible: !p || !accepted,
     proyecto: p ? { slug: p.slug, title: p.title } : null,
     maquina: !reading ? "sin_revisar" : reading.ready ? "lista" : "falta",
     company_paused: settings.companyPaused,
     project_paused: p ? p.paused : true,
+    iniciado: !!p && (p.started || (!p.paused && !settings.companyPaused)),
     pedido,
     plan,
     entrega,
     fallo,
     est_pct_per_run: settings.estPctPerRun,
+    sin_meta: sinMeta,
   };
 }
 

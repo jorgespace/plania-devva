@@ -27,6 +27,7 @@ export const INBOX_PAGE = defineWords({
     delegated: "Respuestas delegadas",
     markAllSeen: "Marcar todas como vistas",
     machine: "Máquina",
+    emptyLine: "Cuando el equipo necesite algo de ti, aparece aquí.",
   },
   en: {
     tabs: {
@@ -51,5 +52,6 @@ export const INBOX_PAGE = defineWords({
     delegated: "Delegated answers",
     markAllSeen: "Mark all as seen",
     machine: "Machine",
+    emptyLine: "When the team needs something from you, it shows up here.",
   },
 });

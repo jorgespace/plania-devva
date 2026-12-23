@@ -3,7 +3,7 @@
 // each workflow's health and whether it is used at all, and warnings the owner accepted (90 days, back sooner when the
 // facts it was accepted on change). Tested in test/i78-pruebas.test.ts.
 import { defineWords, getLanguage, words, type Language } from "./i18n.js";
-import { readWorkflow, warnings, type Step, type Warn, type Workflow } from "./camino-ci.js";
+import { depsFormOf, readDependabot, readWorkflow, warnings, type Step, type Warn, type Workflow } from "./camino-ci.js";
 import type { AcceptedRisk, CaminoRead, DiscoveryGithub, GhWfHealth } from "./camino-types.js";
 
 type Gh = Extract<DiscoveryGithub, { ok: true }>;
@@ -59,6 +59,34 @@ export function meaningOf(r: CaminoRead, path: string, job: string, s: Step, lan
   const cmd = (script && mac?.script_cmds?.[script]) || "";
   const known = knownMeaning([s.name ?? "", s.run ?? "", script ?? "", cmd].join(" "), language);
   return known ? { text: known, source: "known" } : { text: null, source: "none" };
+}
+
+// ---- an agent fills the gaps once (PLA-I89-5; the server side is src/camino/meanings.ts)
+/** The ids of the steps on a workflow's row (setup steps sit behind «Preparar la máquina») nobody explained yet. */
+export function gapsOf(r: CaminoRead, path: string, wf: Workflow): string[] {
+  return wf.jobs.flatMap((j) => j.steps.filter((s) => !isSetup(s) && meaningOf(r, path, j.id, s).source === "none").map((s) => stepId(path, j.id, s)));
+}
+/** As the server's ASK_STALE_MS: an ask unanswered for longer no longer holds the button. */
+export const ASK_STALE_MS = 30 * 60_000;
+/** «asking» while the agent the owner's ask woke has not answered (the row says so instead of the button). */
+export function askOf(r: CaminoRead, path: string, now: Date): "asking" | "none" {
+  const a = r.config.meanings_asked?.[path];
+  return a && !a.done_at && now.getTime() - Date.parse(a.at) <= ASK_STALE_MS ? "asking" : "none";
+}
+/** Some workflow waits for its agent: the read is fetched again until it answers. */
+export const meaningsAsking = (r: CaminoRead | undefined, now: Date): boolean => !!r && Object.keys(r.config.meanings_asked ?? {}).some((p) => askOf(r, p, now) === "asking");
+
+// ---- PLA-I89-5 (PLA-I78-13): the unpinned-actions warning links to Actualizaciones' github-actions switch
+/** Where Pruebas › Actualizaciones lands on that switch (#ci-deps.<anchor>, as the Resumen links do). */
+export const ACTIONS_ANCHOR = "#ci-deps.actions";
+/** The link under a warning: only the unpinned one, and only while the dependency bot does not watch the actions
+ * (pinning them without it freezes them). Null otherwise, or when GitHub was not read. */
+export function pinLinkOf(r: CaminoRead, warn: Pick<Warn, "id">): string | null {
+  const g = gh(r);
+  if (warn.id !== "unpinned" || !g) return null;
+  const text = g.dependabot?.text ?? "";
+  const watched = depsFormOf(text ? readDependabot(text) : null, g.repo.default_branch).actions;
+  return watched ? null : ACTIONS_ANCHOR;
 }
 
 const KNOWN: [RegExp, keyof (typeof FLUJOS_WORDS)["es"]["known"]][] = [
@@ -142,6 +170,58 @@ export function openWarnings(r: CaminoRead, now: Date): { path: string; warn: Wa
     for (const warn of warnings(wf, { required, publicRepo: !g.repo.private, quietDays })) if (!riskOf(r, f.path, wf, warn, now)?.live) out.push({ path: f.path, warn });
   }
   return out;
+}
+
+// ---- the Pruebas rows (PLA-I91-4)
+export type Bar = "ok" | "bad" | "other";
+const barOf = (c: string | null): Bar => (c === "success" ? "ok" : c === "failure" ? "bad" : "other");
+
+/** PLA-I91-4: a workflow's last runs, oldest first, one bar each: its 90-day health when GitHub gave it, else the runs
+ * read for the page. */
+export function barsOf(r: CaminoRead, path: string, n = 20): Bar[] {
+  const g = gh(r);
+  const id = g?.workflows.find((x) => x.path === path)?.id;
+  if (id === undefined) return [];
+  const h = g?.wf_health?.[String(id)];
+  const recent = h?.recent.length ? h.recent.map((x) => x.conclusion) : (g?.runs ?? []).filter((x) => x.workflow_id === id).sort((a, b) => b.created_at.localeCompare(a.created_at)).map((x) => x.conclusion);
+  return recent.slice(0, n).reverse().map(barOf);
+}
+
+/** The check names required to enter a branch: Camino's record, then the active rulesets that cover it. */
+export function requiredOn(r: CaminoRead, branch: string): string[] {
+  const g = gh(r);
+  const out = new Set(r.config.required_checks[branch] ?? []);
+  for (const x of g?.rules.list ?? []) {
+    const covers = x.branches.some((b) => b === branch || b === "~ALL" || (b === "~DEFAULT_BRANCH" && g!.repo.default_branch === branch));
+    if (x.enforcement === "active" && covers) for (const n of x.required_checks) out.add(n);
+  }
+  return [...out];
+}
+
+/** PLA-I91-4: the four numbers on top of Pruebas: workflows, checks required for the published branch, the last run of
+ * any workflow (passed, failed, or still going) and the warnings that still count. */
+export type CiNumbers = { flows: number; branch: string; required: number; last: { ok: boolean | null; at: string } | null; warnings: number };
+export function ciNumbers(r: CaminoRead, now: Date): CiNumbers | null {
+  const g = gh(r);
+  if (!g) return null;
+  const branch = r.config.branches.published;
+  const flows = new Set([...g.workflows.map((x) => x.path), ...g.workflow_files.map((x) => x.path)]).size;
+  const latest = [...g.runs].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const last = latest ? { ok: latest.conclusion === "success" ? true : latest.conclusion === "failure" ? false : null, at: latest.updated_at ?? latest.created_at } : null;
+  return { flows, branch, required: requiredOn(r, branch).length, last, warnings: openWarnings(r, now).length };
+}
+
+/** PLA-I91-4: when a workflow runs, in plain words, for its row («En cada propuesta a cualquier rama»). */
+export function whenOf(wf: Workflow, language: Language = getLanguage()): string {
+  const w = words(FLUJOS_WORDS, language).sentence;
+  const list = (v: string[] | "*") => (v === "*" ? w.any : w.join(v));
+  const when: string[] = [];
+  if (wf.on.pr) when.push(w.pr(list(wf.on.pr)));
+  if (wf.on.push) when.push(w.push(list(wf.on.push)));
+  if (wf.on.schedule.length) when.push(w.schedule);
+  if (wf.on.dispatch) when.push(w.dispatch);
+  const s = when.length ? w.join(when) : w.never;
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 export const FLUJOS_WORDS = defineWords({

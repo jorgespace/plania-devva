@@ -1,11 +1,11 @@
-// PLA-I41-5: the Morning brief pipeline (spec §4, §5 lock, §11). Throwaway test store (test/helpers.ts) and a fake
-// spawnPass only: no claude process, no live store, no network.
+// PLA-I41-5: the Morning brief pipeline (spec §4, §5 lock, §11). Throwaway test DB (test/helpers.ts) and a fake
+// spawnPass only: no claude process, no live database, no network.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { app } = await import("../src/app.js");
@@ -20,12 +20,10 @@ type PassOutcome = import("../src/brief/claude.js").PassOutcome<unknown>;
 type SpawnInput = import("../src/brief/claude.js").SpawnPassInput<unknown>;
 
 type Db = ReturnType<typeof makeDb>["db"];
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-brief-pipeline-test-"));
 const ENV = { HOME: scratch, PLANIA_TZ: "America/Mexico_City", PLANIA_HOME_PROJECT: "workia", PLANIA_BRIEF_TOKEN: "brief-read-token-value" } as NodeJS.ProcessEnv;
-const HOUR = 3600_000;
-const DAY = 24 * HOUR;
 
 const ok = (data: unknown, pass: string): PassOutcome => ({
   ok: true,
@@ -58,34 +56,32 @@ function fakeSpawn(answer: (pass: string, input: SpawnInput) => PassOutcome | Pr
 }
 const deps = (over: Record<string, unknown> = {}) => ({ env: ENV, tmpDir: path.join(scratch, "tmp"), liveRuns: () => [], pollMs: 5, buildBrief: async () => ["Corren 4 proyectos."], ...over });
 
-type Listed = { id: string; title: string };
-const runRow = async (id: string) => (await store.get("briefRuns", { id }))!;
-const briefRow = async (id: string) => {
-  const b = (await store.get("morningBriefs", { id }))!;
-  return { ...b, data: b.data as { items: Listed[]; ideas: Listed[] } };
-};
-const newestBrief = async () => (await store.find("morningBriefs", {}, { orderBy: [{ column: "generatedAt", desc: true }], limit: 1 }))[0]!;
+const runRow = async (id: string) => (await raw.query(`select * from brief_runs where id = $1`, [id])).rows[0];
+const briefRow = async (id: string) => (await raw.query(`select * from morning_briefs where id = $1`, [id])).rows[0];
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db } = makeDb());
-  const zigzag = await store.projectId("zigzag");
-  const filmia = await store.projectId("filmia");
-  await store.fix(async (uow) => {
-    await uow.insert("tasks", { projectId: zigzag, key: "ZIG-IDEA1", kind: "idea", status: "Open", stage: "idea", title: "Quote templates", summary: "Save a quote as a template." });
-    await uow.insert("tasks", { projectId: filmia, key: "FIL-9", kind: "ticket", status: "Done", stage: null, title: "Start the taste map", summary: "" });
-  });
+  const pid = async (slug: string) => (await raw.query(`select id from projects where slug = $1`, [slug])).rows[0].id as string;
+  await raw.query(
+    `insert into tasks (project_id, key, kind, status, stage, title, summary) values
+      ($1, 'ZIG-IDEA1', 'idea', 'Open', 'idea', 'Quote templates', 'Save a quote as a template.'),
+      ($2, 'FIL-9', 'ticket', 'Done', null, 'Start the taste map', '')`,
+    [await pid("zigzag"), await pid("filmia")],
+  );
+  // PLA-379: the brief covers active projects only, and a project starts paused.
+  await raw.query(`update projects set runs_paused = false`);
   // English texts below; Spanish is the default since PLA-I51-1.
   await saveBriefSettings(db, { github_mode: "off", language: "en", projects: { workia: { order: 0 }, zigzag: { order: 1 }, filmia: { order: 2 }, micasa: { order: 3 } } });
 });
 
 beforeEach(async () => {
   runner.releaseReservation();
-  await store.fix((uow) => uow.delete("briefRuns", { status: ["waiting", "running"] }));
+  await raw.query(`delete from brief_runs where status in ('waiting', 'running')`);
 });
 
 after(async () => {
-  await store.end();
+  await raw.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -102,14 +98,14 @@ test("a full run: waiting -> running -> ok, one morning_briefs row with valid Br
 
   const run = await runRow(res.runId);
   assert.equal(run.status, "ok");
-  assert.ok(run.endedAt);
+  assert.ok(run.ended_at);
   assert.deepEqual(run.passes.brief, { status: "ok", turns: 2, tokens: 3, log_file: "2026-11-13-morning-brief-brief-abc.jsonl" }, "file name only");
   assert.doesNotMatch(JSON.stringify(run), new RegExp(scratch.replace(/[/\\.]/g, "\\$&")));
 
   const row = await briefRow(res.briefId!);
   assert.equal(row.trigger, "manual");
   assert.equal(row.mode, "full");
-  assert.equal(row.runId, res.runId);
+  assert.equal(row.run_id, res.runId);
   const data = BriefData.parse(row.data);
   assert.match(data.generatedAt, /[-+]\d\d:\d\d$/);
   assert.deepEqual(data.items.map((i) => i.ref), ["ZIG-3", "WRK-I14 · #45"], "blocker first; FIL-9 is Done so it is dropped");
@@ -120,7 +116,7 @@ test("check 1: two runs with the same ref and title keep the item id (and a chec
   const a = await pipeline.runBrief(db, { trigger: "manual" }, deps({ spawnPass: fakeSpawn().spawnPass }));
   const changed = { items: ITEMS.items.map((i) => ({ ...i, detail: "New words today.", title: i.title.toUpperCase() })) };
   const b = await pipeline.runBrief(db, { trigger: "manual" }, deps({ spawnPass: fakeSpawn((p) => (p === "brief" ? ok(changed, p) : ok(IDEAS, p))).spawnPass }));
-  const ids = async (id: string) => (await briefRow(id)).data.items.map((i) => i.id).sort();
+  const ids = async (id: string) => ((await briefRow(id)).data.items as { id: string }[]).map((i) => i.id).sort();
   assert.deepEqual(await ids(a.briefId!), await ids(b.briefId!));
   assert.ok((await ids(b.briefId!)).includes(itemId("workia", "WRK-I14 · #45", "Release sandbox to main")));
 });
@@ -133,7 +129,7 @@ test("check 4: a second trigger while one runs gets BRIEF_RUNNING with the run i
     return pass === "brief" ? ok(ITEMS, pass) : ok(IDEAS, pass);
   });
   const first = await pipeline.startBrief(db, { trigger: "schedule" }, deps({ spawnPass: f.spawnPass }));
-  await new Promise((r) => setTimeout(r, 50));
+  for (let i = 0; i < 200 && (await runRow(first.runId)).status !== "running"; i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal((await runRow(first.runId)).status, "running");
 
   await assert.rejects(pipeline.startBrief(db, { trigger: "manual" }, deps({ spawnPass: fakeSpawn().spawnPass })), (err: unknown) => {
@@ -142,7 +138,7 @@ test("check 4: a second trigger while one runs gets BRIEF_RUNNING with the run i
     assert.equal(err.runId, first.runId);
     return true;
   });
-  assert.equal(await store.count("briefRuns", { status: ["waiting", "running"] }), 1, "the refused trigger wrote no row");
+  assert.equal((await raw.query(`select count(*)::int as n from brief_runs where status in ('waiting','running')`)).rows[0].n, 1, "the refused trigger wrote no row");
 
   release();
   assert.equal((await first.done).status, "ok");
@@ -160,7 +156,7 @@ test("waits with no cutoff while a run is live (status waiting), then runs", asy
   assert.equal(f.calls.length, 0);
   busy = false;
   assert.equal((await started.done).status, "ok");
-  assert.equal(f.calls.length, 2);
+  assert.deepEqual(f.calls.map((c) => c.pass), ["brief"], "PLA-379: nothing moved since the last ideas, so only the brief pass");
 });
 
 test("the ceiling signal while waiting stores a facts-only brief (fallback) with one cross item", async () => {
@@ -186,7 +182,7 @@ test("no read token -> facts only, pass B is not tried", async () => {
   assert.deepEqual(f.calls.map((c) => c.pass), ["brief"]);
   const data = BriefData.parse((await briefRow(res.briefId!)).data);
   assert.ok(data.items.some((i) => i.app === "cross" && /PLANIA_BRIEF_TOKEN/.test(i.detail ?? "")));
-  assert.equal((await runRow(res.runId)).passes.brief!.status, "no_token");
+  assert.equal((await runRow(res.runId)).passes.brief.status, "no_token");
 });
 
 test("check 3: pass B failed -> partial, ideas never empty (open Plania ideas)", async () => {
@@ -208,14 +204,13 @@ test("check 5: the Brief de hoy projection is an asistente.brief event (up to 5 
     ],
   };
   const res = await pipeline.runBrief(db, { trigger: "manual" }, deps({ spawnPass: fakeSpawn((p) => (p === "brief" ? ok(many, p) : ok(IDEAS, p))).spawnPass }));
-  const [e] = await store.find("events", { type: "asistente.brief" }, { orderBy: [{ column: "id", desc: true }], limit: 1 });
-  const ev = { slug: (await store.get("projects", { id: e!.projectId }))!.slug, payload: e!.payload as { source: string; brief_id: string; link: string; lines: string[]; generated_at: string } };
+  const ev = (await raw.query(`select e.payload, p.slug from events e join projects p on p.id = e.project_id where e.type = 'asistente.brief' order by e.id desc limit 1`)).rows[0];
   assert.equal(ev.slug, "workia", "home project");
   assert.equal(ev.payload.source, "morning_brief");
   assert.equal(ev.payload.brief_id, res.briefId);
   assert.equal(ev.payload.link, "/ceo?v=brief"); // PLA-I63-5: the brief lives in Compañía
   assert.deepEqual(ev.payload.lines, ["Zigzag: Prod is down", "Workia: Need 1", "Workia: Need 2", "Workia: Need 3", "Workia: Need 4"]);
-  assert.equal(await store.count("agentRuns"), 0, "0 tokens: no Claude run queued");
+  assert.equal((await raw.query(`select count(*)::int as n from agent_runs`)).rows[0].n, 0, "0 tokens: no Claude run queued");
 
   const http = await app.request("/api/company", { headers: { Cookie: `${SESSION_COOKIE}=${createSession()}` } });
   assert.equal(http.status, 200);
@@ -230,28 +225,50 @@ test("check 5: the Brief de hoy projection is an asistente.brief event (up to 5 
   assert.deepEqual((await companyState(db)).brief?.lines, ev.payload.lines);
 });
 
-test("D7: an open Send to Plania target waiting on paused runs gives the 'Turn on runs' item", async () => {
-  const b = await newestBrief();
-  await store.fix((uow) =>
-    uow.insert("briefPlanRequests", { briefId: b.id, codes: ["Z3"], ideas: [], targets: [{ slug: "zigzag", po_agent: "po-zigzag", codes: ["Z3"], state: "waiting_paused", results: [] }] }),
-  );
-  const res = await pipeline.runBrief(db, { trigger: "manual" }, deps({ spawnPass: fakeSpawn().spawnPass }));
+test("PLA-379: a paused project is in no pass and no row; with all paused no pass runs", async () => {
+  await raw.query(`update projects set runs_paused = true where slug = 'zigzag'`);
+  const f = fakeSpawn();
+  const res = await pipeline.runBrief(db, { trigger: "manual" }, deps({ spawnPass: f.spawnPass }));
   const data = BriefData.parse((await briefRow(res.briefId!)).data);
-  assert.ok(data.items.some((i) => i.app === "zigzag" && i.status === "needs_you" && i.title === "Turn on runs for Zigzag to plan Z3"));
+  assert.doesNotMatch(JSON.stringify(data), /zigzag|ZIG-/i);
+  assert.ok(data.items.some((i) => i.app === "workia"));
+  for (const c of f.calls) assert.doesNotMatch(JSON.stringify(c.input), /zigzag/i);
 
-  await store.fix((uow) => uow.update("projects", { slug: "zigzag" }, { runsPaused: false }));
-  const res2 = await pipeline.runBrief(db, { trigger: "manual" }, deps({ spawnPass: fakeSpawn().spawnPass }));
-  assert.ok(!BriefData.parse((await briefRow(res2.briefId!)).data).items.some((i) => /Turn on runs/.test(i.title)), "gone once runs are on");
-  await store.fix(async (uow) => {
-    await uow.update("projects", { slug: "zigzag" }, { runsPaused: true });
-    await uow.delete("briefPlanRequests", {});
-  });
+  await raw.query(`update projects set runs_paused = true`);
+  const none = fakeSpawn();
+  const quiet = await pipeline.runBrief(db, { trigger: "manual" }, deps({ spawnPass: none.spawnPass }));
+  assert.equal(none.calls.length, 0);
+  assert.equal(quiet.mode, "facts_only");
+  assert.match(JSON.stringify((await briefRow(quiet.briefId!)).data), /Every project in the brief is paused/);
+  await raw.query(`update projects set runs_paused = false`);
+});
+
+test("PLA-379: the morning run skips the ideas pass while nothing important changed, and keeps the ideas", async () => {
+  await raw.query(`delete from morning_briefs`);
+  await raw.query(`delete from brief_runs`);
+  const run = async (trigger: "schedule" | "manual") => {
+    const f = fakeSpawn();
+    const res = await pipeline.runBrief(db, { trigger }, deps({ spawnPass: f.spawnPass }));
+    return { passes: f.calls.map((c) => c.pass), run: await runRow(res.runId), data: BriefData.parse((await briefRow(res.briefId!)).data) };
+  };
+  const titles = (r: { data: { ideas: { title: string }[] } }) => r.data.ideas.map((i) => i.title).sort();
+  const first = await run("schedule");
+  assert.deepEqual(first.passes, ["brief", "ideas"], "no earlier ideas");
+  const second = await run("schedule");
+  assert.deepEqual(second.passes, ["brief"]);
+  assert.equal(second.run.passes.ideas.status, "unchanged");
+  assert.deepEqual(titles(second), titles(first));
+  assert.equal(second.data.mode, "full");
+  assert.deepEqual((await run("schedule")).passes, ["brief"], "and the morning after");
+  assert.deepEqual((await run("manual")).passes, ["brief", "ideas"], "Generate now always runs it");
+  await raw.query(`update tasks set status = 'Ready' where key = 'FIL-9'`);
+  assert.deepEqual((await run("schedule")).passes, ["brief", "ideas"], "a step moved");
+  await raw.query(`update tasks set status = 'Done' where key = 'FIL-9'`);
 });
 
 test("stale rows: a running row older than the pass timeouts + 5 min is marked fail; with the lock free, any leftover is", async () => {
-  const run = (status: "running" | "waiting", startedAt: Date) => store.fix(async (uow) => (await uow.insert("briefRuns", { trigger: "schedule", status, startedAt })).id);
-  const old = await run("running", new Date(Date.now() - 2 * HOUR));
-  const fresh = await run("waiting", new Date());
+  const old = (await raw.query(`insert into brief_runs (trigger, status, started_at) values ('schedule', 'running', now() - interval '2 hours') returning id`)).rows[0].id;
+  const fresh = (await raw.query(`insert into brief_runs (trigger, status, started_at) values ('schedule', 'waiting', now()) returning id`)).rows[0].id;
   assert.equal(await pipeline.markStaleRuns(db), 2, "nobody holds the lock: both are leftovers");
   for (const id of [old, fresh]) {
     const r = await runRow(id);
@@ -264,7 +281,7 @@ test("stale rows: a running row older than the pass timeouts + 5 min is marked f
   const gate = new Promise<void>((r) => (release = r));
   const live = await pipeline.startBrief(db, { trigger: "manual" }, deps({ spawnPass: fakeSpawn(async (p) => (await gate, p === "brief" ? ok(ITEMS, p) : ok(IDEAS, p))).spawnPass }));
   await new Promise((r) => setTimeout(r, 50));
-  const hung = await run("running", new Date(Date.now() - 2 * HOUR));
+  const hung = (await raw.query(`insert into brief_runs (trigger, status, started_at) values ('schedule', 'running', now() - interval '2 hours') returning id`)).rows[0].id;
   assert.equal(await pipeline.markStaleRuns(db), 1);
   assert.equal((await runRow(hung)).status, "fail");
   assert.equal((await runRow(live.runId)).status, "running");
@@ -283,19 +300,16 @@ test("a crash in the run is stored as fail, frees the lock and the slot", async 
 });
 
 test("checks unseen in any brief for 30 days are pruned; seen or recent ones stay", async () => {
-  const latest = (await newestBrief()).data as { items: Listed[]; ideas: Listed[] };
-  const seenId = latest.items[0]!.id;
-  const seenIdea = latest.ideas[0]!.id;
-  const longAgo = new Date(Date.now() - 40 * DAY);
-  await store.fix(async (uow) => {
-    await uow.delete("briefChecks", {});
-    await uow.insert("briefChecks", { itemId: seenId, checkedAt: longAgo });
-    await uow.insert("briefChecks", { itemId: seenIdea, checkedAt: longAgo });
-    await uow.insert("briefChecks", { itemId: "i|gone|000000000000", checkedAt: longAgo });
-    await uow.insert("briefChecks", { itemId: "i|new|000000000000", checkedAt: new Date() });
-  });
+  const [latest] = (await raw.query(`select data from morning_briefs order by generated_at desc limit 1`)).rows;
+  const seenId = latest.data.items[0].id as string;
+  const seenIdea = latest.data.ideas[0].id as string;
+  await raw.query(`delete from brief_checks`);
+  await raw.query(
+    `insert into brief_checks (item_id, checked_at) values ($1, now() - interval '40 days'), ($2, now() - interval '40 days'), ('i|gone|000000000000', now() - interval '40 days'), ('i|new|000000000000', now())`,
+    [seenId, seenIdea],
+  );
   assert.equal(await pipeline.pruneChecks(db), 1);
-  const left = (await store.find("briefChecks")).map((r) => r.itemId);
+  const left = (await raw.query(`select item_id from brief_checks order by item_id`)).rows.map((r) => r.item_id);
   assert.deepEqual(left.sort(), [seenId, seenIdea, "i|new|000000000000"].sort());
 });
 
@@ -311,11 +325,10 @@ const SIGN_IN = "Failed to authenticate: OAuth session expired and could not be 
 const signedOut = () => fakeSpawn(() => fail("auth", SIGN_IN));
 const cookieHeader = () => ({ Cookie: `${SESSION_COOKIE}=${createSession()}` });
 const latest = async () => (await (await app.request("/api/brief/latest", { headers: cookieHeader() })).json()) as { brief: { id: string; mode: string }; last_run: { kind: string; reason: string; ended_at: string } | null };
-const briefCount = () => store.count("morningBriefs");
-const deleteBriefs = () => store.fix((uow) => uow.delete("morningBriefs", {}));
+const briefCount = async () => (await raw.query(`select count(*)::int as n from morning_briefs`)).rows[0].n as number;
 
 test("PLA-33 check 1: both passes fail to sign in while today has a full brief: no new row, /latest keeps it and carries the reason", async () => {
-  await deleteBriefs();
+  await raw.query(`delete from morning_briefs`);
   const good = await pipeline.runBrief(db, { trigger: "schedule" }, deps({ spawnPass: fakeSpawn().spawnPass }));
   assert.equal(good.mode, "full");
   const before = await briefCount();
@@ -336,7 +349,7 @@ test("PLA-33 check 1: both passes fail to sign in while today has a full brief: 
 });
 
 test("PLA-33 check 2: the same failure with no brief today stores a facts-only brief naming the sign-in reason and the fix", async () => {
-  await deleteBriefs();
+  await raw.query(`delete from morning_briefs`);
   const res = await pipeline.runBrief(db, { trigger: "manual" }, deps({ spawnPass: signedOut().spawnPass }));
   assert.equal(res.status, "fallback");
   assert.equal(res.mode, "facts_only");
@@ -349,12 +362,12 @@ test("PLA-33 check 2: the same failure with no brief today stores a facts-only b
 });
 
 test("PLA-33 check 4: a same-day rerun whose ideas pass fails keeps the morning's ideas nobody acted on", async () => {
-  await deleteBriefs();
+  await raw.query(`delete from morning_briefs`);
   const morning = await pipeline.runBrief(db, { trigger: "schedule" }, deps({ spawnPass: fakeSpawn().spawnPass }));
-  const morningTitles = (await briefRow(morning.briefId!)).data.ideas.map((i) => i.title).sort();
+  const morningTitles = ((await briefRow(morning.briefId!)).data.ideas as { title: string }[]).map((i) => i.title).sort();
   assert.deepEqual(morningTitles, ["Late-payer flag", "Renewal board"]);
   const rerun = await pipeline.runBrief(db, { trigger: "manual" }, deps({ spawnPass: fakeSpawn((p) => (p === "brief" ? ok(ITEMS, p) : fail("error", "pass ideas failed: boom"))).spawnPass }));
   assert.equal(rerun.mode, "partial");
-  const titles = (await briefRow(rerun.briefId!)).data.ideas.map((i) => i.title);
+  const titles = ((await briefRow(rerun.briefId!)).data.ideas as { title: string }[]).map((i) => i.title);
   assert.ok(titles.includes("Renewal board") && titles.includes("Late-payer flag"), `kept: ${titles.join(", ")}`);
 });

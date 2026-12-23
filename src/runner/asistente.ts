@@ -20,7 +20,7 @@ import { ask } from "../mcp/questions.js";
 import { writeTx, type Q } from "../mcp/tx.js";
 import { storeOf, readerOf } from "../store/port.js";
 import { gte } from "../store/types.js";
-import { lastReading, loadSettings, planView, roleOf, screenTz } from "./limits.js";
+import { isFunctionSeat, lastReading, loadSettings, planView, roleOf, screenTz } from "./limits.js";
 import { asistenteAgent, enqueueWake, eventWakesEnabled } from "./events.js";
 import { projectGoal } from "./runner.js";
 import { asistenteHome, companyThread, postMessage, projectThread } from "./threads.js";
@@ -31,7 +31,8 @@ import type { RunBriefDeps } from "../brief/pipeline.js";
 import { ownerEs, ownerName } from "../owner.js";
 import { screenLocale } from "../locale.js";
 import { defineWords, say } from "../words.js";
-import { ST } from "../state/status.js";
+import { CLOSED, ST } from "../state/status.js";
+import { orderSteps } from "../mcp/order-steps.js";
 
 // PLA-I2-10: Asistente's brief, findings, question and acceptance lines, in the install's language; the Spanish is
 // unchanged.
@@ -114,8 +115,12 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 export type Findings = {
   quiet: string[];
   stuck: string[];
-  repeated: { line: string; ask: RepeatedFailure | null }[];
+  repeated: Repeated[];
+  // PLA-379: what each finding is about, without its day or hour count. The check compares these, so a project that
+  // stays quiet, or a step that stays stuck, is reported once.
+  ids: string[];
 };
+export type Repeated = { line: string; ask: RepeatedFailure | null; id: string; paused: boolean };
 
 export type RepeatedFailure = { runId: string; project: string; taskKey: string; agent: string; summary: string };
 
@@ -134,15 +139,19 @@ async function latestEvent(db: Q, type: string) {
 }
 
 // Quiet and stuck look only at projects the company runs (switch on): a paused project is quiet on purpose.
-async function quietAndStuck(db: Db, now: Date): Promise<{ quiet: string[]; stuck: string[] }> {
+// PLA-379: Asistente's own events are not movement: its note about a quiet project made the project look awake, and two
+// days later it was "quiet" again.
+async function quietAndStuck(db: Db, now: Date): Promise<{ quiet: string[]; stuck: string[]; ids: string[] }> {
   const r = readerOf(db);
   const running = await r.find("projects", { runsPaused: false }, { orderBy: [{ column: "slug" }] });
   const quiet: string[] = [];
   const stuck: string[] = [];
+  const ids: string[] = [];
   for (const p of running) {
-    const [last] = await r.find("events", { projectId: p.id }, { orderBy: [{ column: "id", desc: true }], limit: 1 });
+    const last = (await r.find("events", { projectId: p.id }, { orderBy: [{ column: "id", desc: true }] })).find((e) => e.actor?.agent !== ASISTENTE_ACTOR.agent);
     const since = last ? now.getTime() - last.createdAt.getTime() : Infinity;
     if (since > QUIET_HOURS * HOUR) {
+      ids.push(`quiet:${p.slug}`);
       quiet.push(last ? say(ASISTENTE_WORDS).quiet(nameOf(p), Math.floor(since / (24 * HOUR))) : say(ASISTENTE_WORDS).neverMoved(nameOf(p)));
     }
     // Each ticket In progress, by key, with its newest event.
@@ -156,26 +165,26 @@ async function quietAndStuck(db: Db, now: Date): Promise<{ quiet: string[]; stuc
     const old = rows.filter((r) => !r.last_at || now.getTime() - new Date(r.last_at).getTime() > STUCK_HOURS * HOUR);
     if (old.length > 0) {
       const first = old[0]!;
+      ids.push(...old.map((r) => `stuck:${p.slug}:${r.key}`));
       const hours = first.last_at ? Math.floor((now.getTime() - new Date(first.last_at).getTime()) / HOUR) : null;
       stuck.push(say(ASISTENTE_WORDS).stuck(first.key, nameOf(p), hours, old.length - 1));
     }
   }
-  return { quiet, stuck };
+  return { quiet, stuck, ids };
 }
 
 // The last two ended runs of one agent on one ticket both failed the same way.
-async function repeatedFailures(db: Db, now: Date): Promise<{ line: string; ask: RepeatedFailure | null }[]> {
+async function repeatedFailures(db: Db, now: Date): Promise<Repeated[]> {
   // The week's ended runs, newest first, with their agent's slug and project (a run missing either is left out).
   const r = readerOf(db);
   const agentSlugs = new Map((await r.find("agents")).map((a) => [a.id, a.slug]));
   const projectsById = new Map((await r.find("projects")).map((p) => [p.id, p]));
-  const since = now.getTime() - 7 * 24 * HOUR;
   const rows = [];
-  for (const run of await r.find("agentRuns", { status: ["ok", "fail", "stopped"] }, { orderBy: [{ column: "endedAt", desc: true }] })) {
+  for (const run of await r.find("agentRuns", { status: ["ok", "fail", "stopped"], endedAt: gte(new Date(now.getTime() - 7 * 24 * HOUR)) }, { orderBy: [{ column: "endedAt", desc: true }] })) {
     const agent = agentSlugs.get(run.agentId);
     const p = projectsById.get(run.projectId);
-    if (!run.endedAt || run.endedAt.getTime() < since || agent === undefined || !p) continue;
-    rows.push({ id: run.id, agentId: run.agentId, agent, projectId: run.projectId, project: p.slug, projectTitle: p.title, taskKey: run.taskKey, status: run.status, summary: run.summary, endedAt: run.endedAt });
+    if (agent === undefined || !p) continue;
+    rows.push({ id: run.id, agentId: run.agentId, agent, projectId: run.projectId, project: p.slug, projectTitle: p.title, paused: p.runsPaused, taskKey: run.taskKey, status: run.status, summary: run.summary, endedAt: run.endedAt });
   }
   const groups = new Map<string, typeof rows>();
   for (const r of rows) {
@@ -184,13 +193,25 @@ async function repeatedFailures(db: Db, now: Date): Promise<{ line: string; ask:
     if (list.length < 2) list.push(r);
     groups.set(key, list);
   }
-  const out: { line: string; ask: RepeatedFailure | null }[] = [];
-  for (const [, [a, b]] of groups) {
+  // PLA-340: only ended runs are read above, so a step that was retaken after its second failure still looked stuck:
+  // the question moved it to Needs owner under the run that was working on it. A step has moved on when a run of that
+  // agent on it is queued, starting or running, or when it was claimed after the failure ended.
+  const live = await r.find("agentRuns", { status: ["queued", "starting", "running"] });
+  const working = new Set(live.map((r) => `${r.agentId}|${r.projectId}|${r.taskKey ?? ""}`));
+  const out: Repeated[] = [];
+  for (const [key, [a, b]] of groups) {
     if (!a || !b || a.status !== "fail" || b.status !== "fail") continue;
     const sig = failureSignature(a.summary);
     if (sig !== failureSignature(b.summary)) continue;
+    if (working.has(key)) continue;
+    if (a.taskKey && a.endedAt) {
+      const t = await r.get("tasks", { projectId: a.projectId, key: a.taskKey });
+      if (t?.claimedAt && t.claimedAt.getTime() > a.endedAt.getTime()) continue;
+    }
     const where = a.taskKey ? `${a.taskKey} (${a.projectTitle || a.project})` : a.projectTitle || a.project;
     out.push({
+      id: `failed:${a.agent}:${a.project}:${a.taskKey ?? ""}:${sig}`,
+      paused: a.paused,
       line: say(ASISTENTE_WORDS).failedTwice(a.agent, where, sig),
       ask: a.taskKey ? { runId: a.id, project: a.project, taskKey: a.taskKey, agent: a.agent, summary: sig } : null,
     });
@@ -199,8 +220,9 @@ async function repeatedFailures(db: Db, now: Date): Promise<{ line: string; ask:
 }
 
 export async function findings(db: Db, now: Date): Promise<Findings> {
-  const { quiet, stuck } = await quietAndStuck(db, now);
-  return { quiet, stuck, repeated: await repeatedFailures(db, now) };
+  const { quiet, stuck, ids } = await quietAndStuck(db, now);
+  const repeated = await repeatedFailures(db, now);
+  return { quiet, stuck, repeated, ids: [...repeated.map((r) => r.id), ...ids] };
 }
 
 export const findingLines = (f: Findings): string[] => [...f.repeated.map((r) => r.line), ...f.stuck, ...f.quiet];
@@ -228,12 +250,15 @@ export async function buildBrief(db: Db, now: Date): Promise<string[]> {
     lines.push(w.last24(plural(ended.length, ...w.run), ok, fail, n(tokens)));
   }
 
-  lines.push(...findingLines(await findings(db, now)));
+  // PLA-379: the brief speaks of active projects only.
+  const found = await findings(db, now);
+  lines.push(...findingLines({ ...found, repeated: found.repeated.filter((r) => !r.paused) }));
 
-  const accepted = (await r.find("events", { type: "asistente.accepted" }, { orderBy: [{ column: "id" }] })).filter((e) => e.createdAt.getTime() >= day).map((e) => ({ key: e.taskKey }));
+  const active = on.map((p) => p.id);
+  const accepted = (await r.find("events", { projectId: active, type: "asistente.accepted", createdAt: gte(new Date(day)) }, { orderBy: [{ column: "id" }] })).map((e) => ({ key: e.taskKey }));
   if (accepted.length > 0) lines.push(w.accepted(plural(accepted.length, ...w.routine), accepted.map((a) => a.key).join(", ")));
 
-  const open = await r.count("questions", { answeredAt: null });
+  const open = await r.count("questions", { projectId: active, answeredAt: null });
   if (open > 0) lines.push(w.questions(plural(open, ...w.question)));
 
   const plan = planView(await lastReading(db), settings.planGuardPct, now, settings.guardOverride);
@@ -257,6 +282,12 @@ export function resetAsistenteForTests(): void {
 }
 
 export type AsistenteDeps = { tz?: string; env?: NodeJS.ProcessEnv; brief?: RunBriefDeps };
+
+/** The ids of the last check's findings; a check stored before PLA-379 has none, so what it said is told once more. */
+const prevIds = (payload: unknown): string[] => {
+  const ids = (payload as { ids?: unknown } | undefined)?.ids;
+  return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : [];
+};
 
 async function askOnce(db: Db, f: RepeatedFailure): Promise<boolean> {
   const r = readerOf(db);
@@ -347,6 +378,11 @@ export async function routineAccept(db: Db, now: Date): Promise<number> {
   for (const r of rows) {
     const owner = await reader.get("agents", { id: r.owner });
     if (!owner || roleOf(owner) !== "product-owner") continue;
+    // PLA-I87-25: a request the PO split into steps waits on them, as the board (PLA-270) and the watchdog (PLA-I87-14)
+    // read it. In a real run Asistente closed one while its code step had failed QA and sat on the owner's card: the
+    // request read done before its change was accepted. closeOrderIfLanded closes it once every step landed.
+    const full = await reader.get("tasks", { id: r.id });
+    if (full && (await orderSteps(db, full)).some((s) => !(CLOSED as readonly string[]).includes(s.status))) continue;
     try {
       await setTask(db, { project: r.project, key: r.key, status: ST.done, version: r.version, note: say(ASISTENTE_WORDS).acceptedNote() } as never, actorCtx("jobs.asistente.accept"));
     } catch {
@@ -387,7 +423,7 @@ export async function idleProposals(db: Db, env: NodeJS.ProcessEnv, now: Date): 
   let n = 0;
   for (const p of await r.find("projects", { runsPaused: false }, { orderBy: [{ column: "slug" }] })) {
     if (!(await projectGoal(db, p.id))) continue;
-    const pos = (await r.find("agents", { adapter: "claude_code" })).filter((a) => a.status !== "retired" && roleOf(a) === "product-owner");
+    const pos = (await r.find("agents", { adapter: "claude_code" })).filter((a) => a.status !== "retired" && roleOf(a) === "product-owner" && !isFunctionSeat(a)); // PLA-I86-1
     const po = pos.find((a) => a.projectId === p.id) ?? pos.find((a) => !a.projectId && (a.slug === `po-${p.slug}` || a.capabilities.includes(p.slug)));
     if (!po) continue;
     const work = await r.get("tasks", { projectId: p.id, ownerAgent: po.id, kind: "ticket", status: OPEN_FOR_PO });
@@ -434,13 +470,17 @@ export async function runAsistente(db: Db, now = new Date(), deps: AsistenteDeps
     const f = await findings(db, now);
     for (const r of f.repeated) if (r.ask && (await askOnce(db, r.ask))) out.asks += 1;
     const lines = findingLines(f);
-    if (home && lines.length > 0) {
+    if (home) {
       const prev = await latestEvent(db, "asistente.check");
-      const prevLines = (prev?.payload as { lines?: unknown } | undefined)?.lines;
-      if (JSON.stringify(prevLines) !== JSON.stringify(lines)) {
+      const before = new Set(prevIds(prev?.payload));
+      const news = f.ids.filter((id) => !before.has(id));
+      // What went away is recorded too (no run): the day it comes back it is news again.
+      if (news.length > 0 || before.size > f.ids.length) {
         await writeTx(db, home, { ...actorCtx("jobs.asistente"), requestId: `asistente:check:${slot}` }, async (_tx, emit) => {
-          await emit("asistente.check", null, { slot, lines, at: now.toISOString() });
+          await emit("asistente.check", null, { slot, lines, ids: f.ids, at: now.toISOString() });
         });
+      }
+      if (news.length > 0) {
         const runId = await queueAsistente(db, home, `2-hour check: ${lines.length} finding(s) (stuck, quiet, repeated failures); post them in the right threads`, env, now);
         if (runId) out.check_run = 1;
         else {

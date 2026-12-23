@@ -20,10 +20,37 @@ export const ARRANQUE_WORDS = defineWords({
         por: "Faltan las instrucciones de este puesto",
         arregla: "Carga las instrucciones de los puestos en Plania y vuelve a intentarlo.",
       },
+      // PLA-I86-1: the four functions.
+      "no prompt": {
+        por: "Faltan las instrucciones de esta función",
+        arregla: "Actualiza Plania para que traiga las instrucciones de las cuatro funciones, o vuelve a los diez puestos en Ajustes › Avanzado.",
+      },
+      "the tool list could not be read": {
+        por: "Plania no pudo leer la lista de herramientas que le da a esta función",
+        arregla: "Reinicia Plania y vuelve a intentarlo. Si sigue, vuelve a los diez puestos en Ajustes › Avanzado.",
+      },
+      // PLA-I86-9: a sketch's run (Tres borradores).
+      "no such sketch": {
+        por: "El borrador ya no existe",
+        arregla: "Pide los borradores otra vez desde la idea.",
+      },
+      "sketch branch": {
+        por: "El borrador no tenía su propia rama de prueba",
+        arregla: "Pide los borradores otra vez desde la idea. Un borrador nunca trabaja sobre otra rama.",
+      },
+      "sketch copy": {
+        por: "No pudo preparar la copia de prueba del borrador",
+        arregla: "Revisa que quede espacio en la Mac y pide los borradores otra vez desde la idea.",
+      },
       // PLA-158 (F-31)
       "no taller database": {
         por: "No pudo preparar la copia de la base con la que trabaja el constructor",
         arregla: "Revisa que la base de la app sea local y esté encendida (Máquinas) y vuelve a intentarlo. El constructor nunca trabaja sobre la base de la app.",
+      },
+      // PLA-I103-16
+      "the run's test database would be the live database": {
+        por: "La base de pruebas de esta corrida sería la base real de Plania",
+        arregla: "Plania no deja que una corrida suya toque su base real. Revisa la carpeta de trabajo de la corrida y vuelve a intentarlo.",
       },
       "base not allowed": {
         por: "La rama de origen no está permitida",
@@ -53,6 +80,10 @@ export const ARRANQUE_WORDS = defineWords({
         por: "No pudo crear la carpeta de trabajo",
         arregla: "Revisa el repositorio en la máquina (espacio en disco, carpetas que ya existen) y vuelve a intentarlo.",
       },
+      "branch in another folder": {
+        por: "La rama de este paso está abierta en otra carpeta de la máquina",
+        arregla: "Cierra lo que esté usando esa rama en la máquina (otra carpeta del repositorio) y vuelve a intentarlo.",
+      },
       "read copy checkout": {
         por: "No pudo poner al día la copia de lectura",
         arregla: "Revisa el repositorio en la máquina y vuelve a intentarlo.",
@@ -64,22 +95,6 @@ export const ARRANQUE_WORDS = defineWords({
       "no such trial": {
         por: "La prueba ya no existe",
         arregla: "Se borró antes de arrancar: vuelve a pulsar «Probar» en la habilidad.",
-      },
-      "no such sketch": {
-        por: "El borrador ya no existe",
-        arregla: "Se borró antes de arrancar: vuelve a pedir los borradores.",
-      },
-      "sketch branch": {
-        por: "No pudo preparar la rama del borrador",
-        arregla: "Revisa el repositorio en la máquina y vuelve a pedir los borradores.",
-      },
-      "sketch copy": {
-        por: "No pudo preparar la copia del borrador",
-        arregla: "Revisa el repositorio en la máquina y vuelve a pedir los borradores.",
-      },
-      "the tool list could not be read": {
-        por: "No pudo leer la lista de herramientas",
-        arregla: "Plania no respondió al arrancar: vuelve a intentarlo.",
       },
       "trial base": {
         por: "No se encontró la entrega para la prueba",
@@ -100,6 +115,10 @@ export const ARRANQUE_WORDS = defineWords({
       },
     } as Record<string, ArranqueWords>,
     line: (por: string, arregla: string) => `No pudo arrancar: ${por}. ${arregla}`,
+    // PLA-349: the same reason on the initiative's ficha and on the step's page (it was only in Historial).
+    cap: "No pudo arrancar",
+    delPaso: (n: number) => `El paso ${n} no pudo arrancar`,
+    sinCausa: "Plania no guardó la causa. El detalle está en Historial.",
   },
   en: {
     fallos: {
@@ -111,9 +130,33 @@ export const ARRANQUE_WORDS = defineWords({
         por: "This seat's instructions are missing",
         arregla: "Load the seats' instructions into Plania and try again.",
       },
+      "no prompt": {
+        por: "This function's instructions are missing",
+        arregla: "Update Plania so it brings the four functions' instructions, or go back to the ten seats in Settings › Advanced.",
+      },
+      "the tool list could not be read": {
+        por: "Plania could not read the list of tools it gives this function",
+        arregla: "Restart Plania and try again. If it keeps happening, go back to the ten seats in Settings › Advanced.",
+      },
+      "no such sketch": {
+        por: "The sketch no longer exists",
+        arregla: "Ask for the sketches again from the idea.",
+      },
+      "sketch branch": {
+        por: "The sketch did not have its own test branch",
+        arregla: "Ask for the sketches again from the idea. A sketch never works on another branch.",
+      },
+      "sketch copy": {
+        por: "Could not prepare the sketch's throwaway copy",
+        arregla: "Check that the Mac has free space and ask for the sketches again from the idea.",
+      },
       "no taller database": {
         por: "Could not prepare the database copy the builder works on",
         arregla: "Check that the app's database is local and on (Machines), then try again. The builder never works on the app's own database.",
+      },
+      "the run's test database would be the live database": {
+        por: "This run's test database would be Plania's real database",
+        arregla: "Plania never lets one of its own runs touch its real database. Check the run's working folder and try again.",
       },
       "base not allowed": {
         por: "The starting branch is not allowed",
@@ -143,6 +186,10 @@ export const ARRANQUE_WORDS = defineWords({
         por: "It couldn't make the working folder",
         arregla: "Check the repository on the machine (disk space, folders that already exist) and try again.",
       },
+      "branch in another folder": {
+        por: "This step's branch is open in another folder on the machine",
+        arregla: "Close whatever is using that branch on the machine (another folder of the repository) and try again.",
+      },
       "read copy checkout": {
         por: "It couldn't bring the reading copy up to date",
         arregla: "Check the repository on the machine and try again.",
@@ -154,22 +201,6 @@ export const ARRANQUE_WORDS = defineWords({
       "no such trial": {
         por: "The trial no longer exists",
         arregla: "It was removed before it started: press Try on the skill again.",
-      },
-      "no such sketch": {
-        por: "The sketch no longer exists",
-        arregla: "It was removed before it started: ask for the sketches again.",
-      },
-      "sketch branch": {
-        por: "It could not prepare the sketch's branch",
-        arregla: "Check the repository on the machine and ask for the sketches again.",
-      },
-      "sketch copy": {
-        por: "It could not prepare the sketch's copy",
-        arregla: "Check the repository on the machine and ask for the sketches again.",
-      },
-      "the tool list could not be read": {
-        por: "It could not read the list of tools",
-        arregla: "Plania did not answer while it was starting: try again.",
       },
       "trial base": {
         por: "The delivery for the trial was not found",
@@ -189,6 +220,9 @@ export const ARRANQUE_WORDS = defineWords({
       },
     },
     line: (por: string, arregla: string) => `Couldn't start: ${por}. ${arregla}`,
+    cap: "Couldn't start",
+    delPaso: (n: number) => `Step ${n} couldn't start`,
+    sinCausa: "Plania did not keep the cause. The detail is in History.",
   },
 });
 
@@ -213,4 +247,29 @@ export function arranqueOf(summary: string | null | undefined, language: Languag
 export function arranqueLine(summary: string | null | undefined, language: Language = getLanguage()): string | null {
   const w = arranqueOf(summary, language);
   return w ? words(ARRANQUE_WORDS, language).line(`${w.por.charAt(0).toLowerCase()}${w.por.slice(1)}`, w.arregla) : null;
+}
+
+// ---- PLA-349: a step whose start failed says why where the owner reads the step: the initiative's ficha (Resumen)
+// and the step's page. It was written only in Historial, under «avisos de máquinas plegados».
+export type PasoArranque = { key: string; status: string; phase?: number | null; arranque?: { summary: string; at: string | null } | null };
+export type ArranqueAviso = { key: string; n: number | null; cap: string; capPaso: string | null; text: string; at: string | null };
+/** Once a step is delivered or in, an old failed start is no longer news. */
+const ARRANCO = ["In review", "Merged", "Released", "Done", "Won't do"];
+
+/** One step's notice: what happened and what fixes it. Null: its newest run did start, or the step went on. */
+export function arranqueAviso(t: PasoArranque | null | undefined, language: Language = getLanguage()): ArranqueAviso | null {
+  if (!t?.arranque || ARRANCO.includes(t.status)) return null;
+  const w = words(ARRANQUE_WORDS, language);
+  const f = arranqueOf(t.arranque.summary, language);
+  const n = t.phase ?? null;
+  return { key: t.key, n, cap: w.cap, capPaso: n === null ? null : w.delPaso(n), text: f ? `${f.por}. ${f.arregla}` : w.sinCausa, at: t.arranque.at };
+}
+
+/** The initiative's notice: its first step (in plan order) whose start failed. */
+export function arranqueAvisoDe(steps: readonly PasoArranque[], language: Language = getLanguage()): ArranqueAviso | null {
+  for (const t of [...steps].sort((a, b) => (a.phase ?? 999) - (b.phase ?? 999))) {
+    const a = arranqueAviso(t, language);
+    if (a) return a;
+  }
+  return null;
 }

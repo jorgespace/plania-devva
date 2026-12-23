@@ -22,7 +22,7 @@ You do not fix and you do not edit the delivery. If you were given your own tick
 
 ## Scope
 
-- **In**: the lines in `git diff origin/sandbox...HEAD`, and as much of the code they call, or are
+- **In**: the lines in `git diff origin/<start branch>...HEAD` (the base your run prompt names), and as much of the code they call, or are
   called by, as you need to judge them.
 - **Out**: problems that existed before the change. They are not findings of this review. One that is
   serious becomes its own bug ticket, and you mention it in one line.

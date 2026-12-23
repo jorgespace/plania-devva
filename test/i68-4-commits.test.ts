@@ -184,6 +184,23 @@ describe("the hook a builder's run carries", () => {
     g("reset", "-q", "--hard", "HEAD~1");
   });
 
+  // PLA-337: a run may never force push, so a commit that is already on the remote is not judged again.
+  test("a bad commit already on the remote does not hold later pushes; a new bad one still does, alone", () => {
+    g("commit", "-q", "--allow-empty", "-m", "update files");
+    g("update-ref", "refs/remotes/origin/jl/zig-2", "HEAD");
+    assert.equal(hook("git push origin jl/zig-2").status, 0);
+    g("commit", "-q", "--allow-empty", "-m", "fix(app): keep the header on two rows\n\nRefs: ZIG-2");
+    assert.equal(hook("git push origin jl/zig-2").status, 0);
+    g("commit", "-q", "--allow-empty", "-m", "more changes");
+    const out = hook("git push origin jl/zig-2");
+    assert.equal(out.status, 2);
+    assert.match(out.stderr, /«more changes»/);
+    assert.doesNotMatch(out.stderr, /«update files»/);
+    assert.match(out.stderr, /Never rewrite a pushed commit/);
+    g("reset", "-q", "--hard", "HEAD~3");
+    g("update-ref", "-d", "refs/remotes/origin/jl/zig-2");
+  });
+
   test("a PR title that breaks the format stops gh pr create; a good one passes", () => {
     assert.equal(hook(`gh pr create --title "Add the calendar" --body x`).status, 2);
     assert.equal(hook(`gh pr create --title "feat(app): add the calendar" --body "x y"`).status, 0);

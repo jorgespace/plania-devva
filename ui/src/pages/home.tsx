@@ -1,20 +1,52 @@
-// Inicio: la ciudad of open initiatives at the top, the color legend behind an «i» in its sky and whatever waits
-// on the owner decided from a tower's ficha; under it, what changed, the projects as a rail and, last, what the machine
-// runs. The data
-// comes from the same three queries the other screens use.
+// Inicio in the night look (boards Inicio, InicioPrimera, InicioDuerme, MovilInicio): a kicker, the greeting and how the
+// projects go; la ciudad of open initiatives beside what the machine runs (and the company's goals); the projects as a
+// row of tiles under them. The data comes from the same queries the other screens use. The layout follows the company's
+// mode (lib/inicio-secciones.ts): with no project the first-delivery guide is the page; with one, the page is the usual
+// one and the guide is a line on top until the first task goes out. Styles: barra-inicio.css (in-).
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
-import { Skeleton } from "@/components/ui/skeleton";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { motionTokens } from "@/components/arc/lib/motion-tokens";
+import { GoalsHome } from "@/components/goals/goals-board";
 import { Ciudad } from "@/components/home/ciudad";
-import { Hoy } from "@/components/home/hoy";
-import { LaMac, Proximo, Proyectos } from "@/components/home/parts";
-import { proximoOf } from "@/lib/due";
+import { GuiaPrimeraEntrega } from "@/components/home/guia-primera-entrega";
+import { LaMaquina, Proyectos, resumenProyectos } from "@/components/home/parts";
+import { Ico } from "@/components/noche-ico";
+import { abrirPaleta } from "@/components/paleta/paleta";
 import { api } from "@/lib/api";
 import { cityOf, looseInbox, waitingOf, workingCity } from "@/lib/city";
-import { envLine, liveServersOf, tileOf } from "@/lib/home";
+import { liveServersOf, tileOf } from "@/lib/home";
 import { HOME_PAGE } from "@/lib/home-words";
+import { HOME_PARTS } from "@/lib/home-pieces-words";
 import { words } from "@/lib/i18n";
 import { listedProjects } from "@/lib/proyectos-visibles";
+import { maquinaEnUso, modoDe, seccionesDe } from "@/lib/inicio-secciones";
+import { cn } from "@/lib/utils";
+
+/**
+ * A section the guide's stage brings or takes away. On the page's first paint it is just there (its own entrance
+ * runs); when it comes later, because the stage changed, it fades up 8px in 240ms, and it leaves in 150ms, height
+ * folding with it so what is under it closes the gap instead of jumping. Reduced motion: the fade only.
+ */
+function Seccion({ show, id, children, className }: { show: boolean; id: string; children: ReactNode; className?: string }) {
+  const reducido = useReducedMotion() ?? false;
+  return (
+    <AnimatePresence initial={false}>
+      {show ? (
+        <motion.div
+          key={id}
+          className={cn("min-w-0", className)}
+          data-seccion={id}
+          initial={reducido ? { opacity: 0 } : { opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0, height: "auto", transition: { duration: 0.24, ease: [...motionTokens.ease.enter] } }}
+          exit={reducido ? { opacity: 0, transition: { duration: 0.1 } } : { opacity: 0, height: 0, transition: { duration: 0.15, ease: [...motionTokens.ease.standard] } }}
+        >
+          {children}
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  );
+}
 
 // Re-render now and then so "hace 42 min" keeps moving without a refetch.
 function useNow(everyMs = 30_000) {
@@ -34,55 +66,96 @@ export function HomePage() {
   const decisions = useMemo(() => (inboxQuery.data?.items ?? []).filter((i) => i.group !== "limpieza"), [inboxQuery.data]);
   const machine = useQuery({ queryKey: ["machine"], queryFn: api.machine, staleTime: 15_000 });
   const nowMs = useNow();
+  // The guide and the goals, from the caches the card and the goals block already fill: no extra request.
+  const guia = useQuery({ queryKey: ["guia"], queryFn: api.guia, refetchInterval: 15_000, retry: false });
+  const goals = useQuery({ queryKey: ["goals"], queryFn: () => api.goals() });
 
   const model = useMemo(() => {
     // F7: the home project stays off Inicio while it holds no work.
     const list = listedProjects(projects.data ?? []);
     const items = machine.data?.items ?? [];
     const all = cityOf(list, decisions);
-    // The headline and the tiles count every open initiative waiting on the owner, shown or not.
+    // The tiles count every open initiative waiting on the owner, shown or not.
     const waiting = waitingOf(all, decisions);
     // The sky shows only what is En curso or En revisión; decisions on hidden towers go to the loose pile.
     const districts = workingCity(all);
     return {
       districts,
       loose: looseInbox(districts, decisions),
-      envLines: Object.fromEntries(list.map((p) => [p.slug, envLine(p.envs, nowMs)])),
       servers: liveServersOf(items, nowMs),
-      proximo: proximoOf(list),
       tiles: list.map((p) => tileOf(p, waiting.by_project[p.slug] ?? 0, nowMs)).sort((a, b) => a.rank - b.rank || a.slug.localeCompare(b.slug)),
     };
   }, [projects.data, decisions, machine.data, nowMs]);
 
-  const names = (slug: string) => projects.data?.find((p) => p.slug === slug)?.title ?? slug;
+  const listed = useMemo(() => listedProjects(projects.data ?? []), [projects.data]);
+  const modo = modoDe(guia.data, listed.length);
+  const ver = seccionesDe({
+    modo,
+    proyectos: listed.length,
+    metas: goals.data ? goals.data.goals.filter((g) => g.project === null).length : null,
+    maquinaEnUso: maquinaEnUso(machine.data, model.servers.length),
+  });
 
-  if (projects.isError) return <p className="text-sm text-destructive">{w.failed}</p>;
-  if (!projects.data) {
+  // The head: the kicker, the greeting (the welcome while there is no project) and how the projects go.
+  const cabeza = (linea: string | null, bienvenida = false) => (
+    <header className="in-cabeza">
+      <p className="in-kicker">{w.kicker}</p>
+      <h1>{bienvenida ? w.welcome : w.greeting}</h1>
+      {linea ? <p className="in-resumen">{linea}</p> : null}
+    </header>
+  );
+
+  if (projects.isError) {
     return (
-      <div className="grid gap-6">
-        <Skeleton className="h-[560px] rounded-[26px]" />
-        <Skeleton className="h-72 rounded-[22px]" />
-        <Skeleton className="h-72 rounded-[22px]" />
+      <div className="in-page">
+        {cabeza(null)}
+        <p role="alert" className="in-aviso rojo">
+          <Ico name="warn" size={16} />
+          <span>{w.failed}</span>
+        </p>
+      </div>
+    );
+  }
+  // Wait for the guide too (it fails fast, retry off), so a new owner never sees the full page fold into the guide.
+  if (!projects.data || guia.isPending) {
+    return (
+      <div className="in-page">
+        {cabeza(null)}
+        <div className="in-skel in-skel-ciudad" aria-hidden />
+        <p className="in-kicker">{words(HOME_PARTS).projects}</p>
+        <div className="in-skel-fila" role="status" aria-busy="true" aria-label={w.loading}>
+          <span className="in-skel" />
+          <span className="in-skel" />
+          <span className="in-skel" />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 gap-6 sm:gap-7">
-      {/* The city always opens Inicio; asking for something lives in La corriente. */}
-      <Ciudad districts={model.districts} loose={model.loose} envLines={model.envLines} />
+    <div className="in-page" data-modo={modo}>
+      {modo === "bienvenida" ? cabeza(null, true) : cabeza(resumenProyectos(model.tiles))}
 
-      {/* 2.12: what changed since "Visto", and what waits on the owner, under the city. */}
-      <Hoy names={names} />
+      {/* PLA-I2-16: the guide to a first delivery: the page itself with no project, a line on top until the first task. */}
+      <GuiaPrimeraEntrega modo={modo} />
 
-      <Proximo lines={model.proximo} names={names} nowMs={nowMs} />
+      {/* With no project the guide is the one thing to do: no city, no machine (board InicioPrimera). */}
+      {modo !== "bienvenida" ? (
+        <div className={cn("in-fila-ciudad", !(ver.maquina || ver.metas) && "sola")} data-fila-maquina-metas>
+          {/* Pedir is no longer a field here: the palette (⌘K, or the header's button) asks from every screen. ADR 0008. */}
+          <Ciudad districts={model.districts} loose={model.loose} onPedir={listed.length > 0 ? abrirPaleta : undefined} />
+          {ver.maquina || ver.metas ? (
+            <div className="in-lado">
+              {ver.maquina ? <LaMaquina machine={machine.data} servers={model.servers} cifras={ver.cifrasMaquina} nowMs={nowMs} /> : null}
+              <Seccion show={ver.metas} id="metas">
+                <GoalsHome />
+              </Seccion>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
-      <Proyectos tiles={model.tiles} />
-
-      {/* La máquina closes the page, under the projects. */}
-      <div className="min-w-0 animate-rise" style={{ animationDelay: "280ms" }}>
-        {machine.data ? <LaMac machine={machine.data} servers={model.servers} names={names} nowMs={nowMs} /> : <Skeleton className="h-72 rounded-[22px]" />}
-      </div>
+      {ver.maquina ? <Proyectos tiles={model.tiles} servers={model.servers} /> : null}
     </div>
   );
 }

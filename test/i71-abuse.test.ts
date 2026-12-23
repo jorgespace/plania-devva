@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { ne, resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 const kit = path.join(mkdtempSync(path.join(tmpdir(), "plania-i71-abuse-")), "kit");
 for (const s of ["tdd", "pr"]) {
@@ -25,7 +25,7 @@ const pkg = await import("../src/runner/company-package.js");
 const { treeOf } = (await import(new URL("../ui/src/lib/organigrama.ts", import.meta.url).href)) as { treeOf: (t: never) => { top: unknown[]; loose: unknown[] } };
 
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 const owner = () => ({ Cookie: `${SESSION_COOKIE}=${createSession()}`, "Content-Type": "application/json" });
@@ -34,10 +34,11 @@ const call = async (method: string, url: string, body?: unknown, raw_?: string) 
   return { status: res.status, json: (await res.json().catch(() => ({}))) as Json };
 };
 const T = "/api/company/projects/tienda";
-const live = async (p = "tienda") => store.count("agents", { projectId: await store.projectId(p), status: ne("retired") });
+const count = async (q: string, args: unknown[] = []) => (await raw.query(q, args)).rows[0].n as number;
+const live = (p = "tienda") => count(`select count(*)::int as n from agents a join projects p on p.id = a.project_id where p.slug = $1 and a.status <> 'retired'`, [p]);
 const loops = async () => {
   // Any agent whose chain of managers comes back to itself.
-  const rows = (await store.find("agents")).map((a) => ({ id: a.id, reports_to: a.reportsTo }));
+  const rows = (await raw.query(`select id, reports_to from agents`)).rows as { id: string; reports_to: string | null }[];
   const up = new Map(rows.map((r) => [r.id, r.reports_to]));
   return rows.filter((r) => {
     const seen = new Set<string>();
@@ -51,21 +52,18 @@ const loops = async () => {
 };
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
-  await store.fix((uow) => uow.insert("agents", { slug: "ceo", name: "CEO", role: "ceo", kind: "human" }));
+  await raw.query(`insert into agents (slug, name, role, kind) values ('ceo', 'CEO', 'ceo', 'human')`);
   for (const [slug, title] of [["tienda", "Tienda"], ["otro", "Otro"]] as const) {
-    const pid = await store.fix(async (uow) => {
-      const p = await uow.insert("projects", { slug, title, keyPrefix: slug.slice(0, 3).toUpperCase() });
-      if (slug === "tienda") for (const t of ["Product owner", "Taller", "Research", "Artist", "QA", "Copy", "Seguridad", "Marketing", "Data"]) await uow.insert("docs", { projectId: p.id, title: `Prompt: ${t}`, markdown: `# ${t}`, actor: { agent: "t", session_id: "s" } });
-      return p.id;
-    });
+    const pid = (await raw.query(`insert into projects (slug, title, key_prefix) values ($1, $2, $3) returning id`, [slug, title, slug.slice(0, 3).toUpperCase()])).rows[0].id;
+    if (slug === "tienda") for (const t of ["Product owner", "Taller", "Research", "Artist", "QA", "Copy", "Seguridad", "Marketing", "Data"]) await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, $2, $3, '{"agent":"t","session_id":"s"}'::jsonb)`, [pid, `Prompt: ${t}`, `# ${t}`]);
     await ensureTeam(db, { id: pid, slug, title });
   }
 });
 after(async () => {
   await closeDb();
-  await store.end();
+  await raw.end();
 });
 
 test("abuse: every seat route refuses bad input with a code, never a 500", async () => {
@@ -128,52 +126,42 @@ test("abuse: two moves at once cannot make a loop", async () => {
   for (const s of ["artist", "taller"]) await call("PUT", `${T}/team/${s}-tienda/manager`, { reports_to: "po-tienda" });
 });
 
-test("abuse: adds at the same moment never pass eight seats", async () => {
+test("abuse: adds at the same moment make each role once, none twice (no seat cap since PLA-I88-12)", async () => {
   await call("PUT", `${T}/team/research-tienda/pause`, { paused: true });
   await call("PUT", `${T}/team/research-tienda/pause`, { paused: true });
   assert.equal(await live(), 4);
-  const tries = await Promise.all(["qa", "copy", "seguridad", "marketing", "data", "diseno-nu", "p-123-ventas"].map((t) => call("POST", `${T}/team`, { template: t })));
-  assert.equal(await live(), 8, JSON.stringify(tries.map((t) => [t.status, t.json.error])));
-  assert.equal(tries.filter((t) => t.status === 201).length, 4);
-  assert.ok(tries.filter((t) => t.status !== 201).every((t) => t.json.error === "TEAM_FULL"), JSON.stringify(tries.map((t) => t.json.error)));
+  const roles = ["qa", "copy", "seguridad", "marketing", "data", "diseno-nu", "p-123-ventas"];
+  const tries = await Promise.all([...roles, "qa"].map((t) => call("POST", `${T}/team`, { template: t })));
+  const made = tries.filter((t) => t.status === 201).length;
+  assert.equal(await live(), 4 + made, JSON.stringify(tries.map((t) => [t.status, t.json.error])));
+  assert.ok(made >= 7, `every distinct role arrives: ${JSON.stringify(tries.map((t) => [t.status, t.json.error]))}`);
+  assert.equal(await count(`select count(*)::int as n from agents where slug = 'qa-tienda' and status <> 'retired'`), 1, "the same role twice at once makes one seat");
 });
 
-test("abuse: a proposal accepted twice at once makes one seat; a full team keeps the proposal waiting", async () => {
+test("abuse: a proposal accepted twice at once makes one seat", async () => {
   await call("POST", `${T}/team/data-tienda/retire`, {});
   await call("POST", `${T}/team/copy-tienda/retire`, {});
-  const pid = await store.projectId("tienda");
-  const mk = async (role: string) => (await store.fix((uow) => uow.insert("seatProposals", { projectId: pid, role, reason: "Hace falta.", proposedBy: "po-tienda" }))).id;
+  const pid = (await raw.query(`select id from projects where slug = 'tienda'`)).rows[0].id;
+  const mk = async (role: string) => (await raw.query(`insert into seat_proposals (project_id, role, reason, proposed_by) values ($1, $2, 'Hace falta.', 'po-tienda') returning id`, [pid, role])).rows[0].id as string;
   const one = await mk("data");
   const [a, b] = await Promise.all([call("POST", `${T}/proposals/${one}/decide`, { accept: true }), call("POST", `${T}/proposals/${one}/decide`, { accept: true })]);
   assert.deepEqual([a.status, b.status].sort(), [200, 409], JSON.stringify([a.json, b.json]));
   assert.equal([a, b].find((x) => x.status === 409)!.json.error, "PROPOSAL_DECIDED");
-  assert.equal(await store.count("agents", { slug: "data-tienda", status: ne("retired") }), 1);
-  // Fill the team, then accept another: refused, and the proposal still waits.
+  assert.equal(await count(`select count(*)::int as n from agents where slug = 'data-tienda' and status <> 'retired'`), 1);
   await call("POST", `${T}/team`, { template: "copy" });
-  assert.equal(await live(), 8);
-  const full = await mk("seguridad-2");
-  await store.fix((uow) => uow.update("seatProposals", { id: full }, { role: "marketing" }));
-  await call("POST", `${T}/team/marketing-tienda/retire`, {});
-  await call("POST", `${T}/team`, { template: "data" }).catch(() => undefined);
-  await call("POST", "/api/company/puestos", { title: "Extra", line: "", base: "copy" });
-  await call("POST", `${T}/team`, { template: "extra" });
-  assert.equal(await live(), 8);
-  const refused = await call("POST", `${T}/proposals/${full}/decide`, { accept: true });
-  assert.equal(refused.json.error, "TEAM_FULL", JSON.stringify(refused.json));
-  assert.equal((await store.get("seatProposals", { id: full }))!.state, "proposed");
 });
 
 test("abuse: retire twice, then bring the role back with its history", async () => {
-  const id = (await store.get("agents", { slug: "qa-tienda" }))!.id;
+  const id = (await raw.query(`select id from agents where slug = 'qa-tienda'`)).rows[0].id;
   assert.equal((await call("POST", `${T}/team/qa-tienda/retire`, {})).status, 200);
   assert.equal((await call("POST", `${T}/team/qa-tienda/retire`, {})).json.error, "AGENT_NOT_FOUND");
   assert.equal((await call("PUT", `${T}/team/qa-tienda/pause`, { paused: false })).json.error, "AGENT_NOT_FOUND");
   assert.equal((await call("POST", `${T}/team`, { template: "qa" })).status, 201);
-  assert.equal((await store.get("agents", { slug: "qa-tienda" }))!.id, id, "the same seat comes back");
+  assert.equal((await raw.query(`select id from agents where slug = 'qa-tienda'`)).rows[0].id, id, "the same seat comes back");
 });
 
 test("abuse: a garbage company file creates nothing", async () => {
-  const before = await store.count("projects");
+  const before = await count(`select count(*)::int as n from projects`);
   for (const tar of [Buffer.from("not a tar at all, just words").toString("base64"), Buffer.alloc(4096, 7).toString("base64"), ""]) {
     const pv = await call("POST", "/api/company/import/preview", { source: { tar } });
     assert.equal(pv.status, 400, JSON.stringify(pv.json));
@@ -182,7 +170,7 @@ test("abuse: a garbage company file creates nothing", async () => {
   }
   assert.equal((await call("POST", "/api/company/import", { source: { files: [{ path: "README.md", content: "hola" }] } })).json.error, "SKILL_IMPORT_FORMAT");
   assert.equal((await call("POST", "/api/company/teams/import", { source: { files: [] } })).json.error, "SKILL_IMPORT_FORMAT");
-  assert.equal(await store.count("projects"), before);
+  assert.equal(await count(`select count(*)::int as n from projects`), before);
 });
 
 test("abuse: a package with a manager loop, a YAML bomb, two agents with one role and path tricks imports without a loop", async () => {
@@ -204,7 +192,7 @@ test("abuse: a package with a manager loop, a YAML bomb, two agents with one rol
   assert.equal(done.status, 200, JSON.stringify(done.json));
   assert.equal(await loops(), 0, "no manager loop was written");
   assert.ok(done.json.skipped.some((s: string) => /taller/.test(s)), `a second agent with the same role is listed as skipped: ${JSON.stringify(done.json)}`);
-  const title = (await store.get("projects", { slug: "lazo" }))?.title;
+  const title = (await raw.query(`select title from projects where slug = 'lazo'`)).rows[0]?.title;
   assert.equal(title, "<script>alert(1)</script>", "kept as text; the screen escapes it");
   // The imported chart draws: the PO at the top, nobody dropped.
   const team = ((await call("GET", "/api/company/projects/lazo")).json.team as Json[]).map((m) => ({ ...m }));
@@ -222,7 +210,7 @@ test("abuse: an imported team whose seats name each other as managers adopts wit
   ];
   const t = await call("POST", "/api/company/teams/import", { source: { files } });
   assert.equal(t.status, 201, JSON.stringify(t.json));
-  const p = (await store.fix((uow) => uow.insert("projects", { slug: "circ", title: "Circ", keyPrefix: "CIR" }))).id;
+  const p = (await raw.query(`insert into projects (slug, title, key_prefix) values ('circ', 'Circ', 'CIR') returning id`)).rows[0].id;
   void p;
   const done = await call("POST", `/api/company/projects/circ/teams/${t.json.slug}/adopt`, { mode: "keep" });
   assert.equal(done.status, 200, JSON.stringify(done.json));

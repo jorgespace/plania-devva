@@ -2,6 +2,7 @@
 // reply or an MCP tool; a key is tried before it is saved and a refusal says the service's reason. Discovery reads a fake
 // GitHub (no network) and the findings engine is a pure function whose every fix lands on a real section. PRs leave
 // Archivo for Camino's Propuestas, grouped by destination. Test DB only; nothing real runs.
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -209,7 +210,7 @@ describe("Conexiones y llaves", () => {
   });
 
   test("nothing an agent can reach reads a Camino key: no MCP tool or runner file imports the key store", () => {
-    const root = new URL("../src/", import.meta.url).pathname;
+    const root = fileURLToPath(new URL("../src/", import.meta.url));
     const files = ["mcp", "runner"].flatMap((d) => readdirSync(path.join(root, d), { recursive: true }).map((f) => path.join(root, d, String(f)))).filter((f) => f.endsWith(".ts"));
     const users = files.filter((f) => /camino\/keys/.test(readFileSync(f, "utf8")));
     assert.deepEqual(users, []);
@@ -379,10 +380,32 @@ describe("findings", () => {
     let F = cam.findings(base({ discovery: { checked_at: "", took_ms: 0, github: g, mac: base().discovery.mac } }), NOW, "es");
     assert.ok(ids(F).includes("no-rules-plan"));
     assert.ok(ids(F).includes("no-workflows"));
-    assert.equal(F.find((f) => f.id === "ai-trailers")!.title, "1 de 2 commits llevan coautor de IA");
+    // PLA-I91-2: no commit rule plus AI trailers is one thing to do, so one finding.
+    assert.equal(F.find((f) => f.id === "commits-rule")!.title, "Elige cómo se escriben los commits");
+    assert.ok(!ids(F).includes("ai-trailers") && !ids(F).includes("no-convention"));
     F = cam.findings(base({ config: { branches: { published: "production", integration: null, work_pattern: "" }, model: "trunk" } }), NOW, "es");
     assert.equal(F[0]!.id, "pub-missing");
     assert.equal(F[0]!.sev, "bad");
+  });
+
+  test("PLA-I91-2: a working branch missing on GitHub blocks, because Taller cuts every ticket from it", () => {
+    const F = cam.findings(base({ settings: { start_branch: null, start_default: "trabajo" } }), NOW, "es");
+    const f = F.find((x) => x.id === "start-missing")!;
+    assert.equal(f.sev, "bad");
+    assert.equal(f.title, "La rama de trabajo trabajo no existe en GitHub");
+    assert.deepEqual([f.fix?.label, f.fix?.act, f.fix?.branch, f.fix?.from], ["Crear la rama", "create-branch", "trabajo", "sandbox"]);
+    assert.equal(cam.findings(base({ settings: { start_branch: null, start_default: "trabajo", no_code: true } }), NOW, "es").find((x) => x.id === "start-missing"), undefined);
+  });
+
+  test("PLA-I91-2: the live path has six stops; a blocking stop breaks its segments, a production not live yet rests", () => {
+    const r = base({ settings: { start_branch: null, start_default: "trabajo" } });
+    const { stops, segs } = cam.livePath(r, cam.findings(r, NOW, "es"), "es");
+    assert.deepEqual(stops.map((s) => s.key), ["work", "proposal", "tests", "main", "prod", "people"]);
+    assert.equal(stops[0]!.state, "bad");
+    assert.equal(stops[0]!.l2, "sale de trabajo");
+    assert.equal(segs[0], "blocked");
+    assert.equal(stops[4]!.state, "off");
+    assert.equal(segs[4], "idle");
   });
 
   test("GitHub unreachable: no token is bad and points to Conexiones; a network failure offers Volver a leer", () => {
@@ -416,14 +439,14 @@ describe("findings", () => {
     const S = cam.sections(r, F, "es");
     const drawn = new Set([...S.main, ...S.envs, S.hist].map((s) => s.id));
     for (const f of F) if (f.fix) assert.ok((f.fix.go && drawn.has(f.fix.go)) || f.fix.ajustes || f.fix.act === "recheck", f.id);
-    assert.deepEqual(S.main.map((s) => s.id), ["resumen", "conn", "codigo", "commits", "ci", "propuestas"]);
+    assert.deepEqual(S.main.map((s) => s.id), ["resumen", "conn", "codigo", "commits", "propuestas", "ci"]);
     assert.deepEqual(S.envs.map((s) => s.id), ["env:prod"]);
   });
 
   test("the bar's word, the page's pill, the strip and the setup list", () => {
     const F = cam.findings(base(), NOW, "es");
     assert.deepEqual(cam.doorState(F, "es"), { dot: "warn", text: "2 POR RESOLVER", n: 2 });
-    assert.deepEqual(cam.readyLine(F, "es"), { dot: "warn", text: "Funciona, con avisos", more: "· 2 por mejorar" });
+    assert.deepEqual(cam.readyLine(F, "es"), { dot: "warn", text: "Funciona, con avisos", more: "2 por resolver" });
     assert.deepEqual(cam.doorState([], "en"), { dot: "ok", text: "READY", n: 0 });
     const nodes = cam.strip(base(), F, "es");
     assert.deepEqual(nodes.map((n) => [n.title, n.sub, n.meta]), [["Código", "zigzag · rama de integración", "público"], ["Pruebas", "CI", "no exigidas"]]);
@@ -440,9 +463,9 @@ describe("Propuestas leave Archivo", () => {
     assert.deepEqual(g.map((x) => [x.base, x.items.map((i) => i.number)]), [["main", [2]], ["sandbox", [3, 1]], ["feat/x", [4]]]);
   });
 
-  test("a PR address opens in Despliegue; the door sits before Ajustes (PLA-135: Archivo is gone)", () => {
+  test("a PR address opens in Camino; the door sits before Ajustes (PLA-135: Archivo is gone)", () => {
     assert.equal((barra as Record<string, unknown>).archivoCount, undefined);
-    assert.deepEqual([...corr.DOORS], ["equipo", "maquinas", "marca", "camino", "ajustes"]);
+    assert.deepEqual([...corr.DOORS], ["mapa", "equipo", "maquinas", "marca", "camino", "ajustes"]);
     assert.equal(corr.tabOfVer({ kind: "pr", n: 3 }), "camino");
     assert.deepEqual(corr.verOf("camino:conn"), { kind: "camino", sec: "conn" });
     assert.equal(corr.verParam({ kind: "camino", sec: "env:prod" }), "camino:env:prod");

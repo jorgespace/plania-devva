@@ -180,12 +180,17 @@ export type ReleasePlan = {
   before: { blocker_id: string; key: string; text: string }[];
   open_checks: number;
   command: string;
+  // PLA-I89-3: pr once `into` takes pull requests only and the owner cannot skip that rule (the command is then a PR).
+  command_route?: "push" | "pr";
+  into_rule?: { requires_pr: true; owner_bypass: "always" | "pull_requests_only" | "never" | "exempt" | "unknown"; rulesets: string[] } | null;
   // 2.13: command mode shows the command; merge mode ships from the screen (Lanzar).
   mode: "command" | "merge";
   merged: { sha: string; pr_url: string; at: string } | null;
   ship: { ready: boolean; reason: ShipBlock | null };
   // PLA-I78-6: open critical/high security alerts (null: none, off or unread). Publicar warns and asks.
   alerts?: { critical: number; high: number; url: string } | null;
+  // PLA-272: every change ahead; ticket null: no Plania task owns it. listed: the tickets above say it.
+  changes?: { pr: number | null; title: string; commits: string[]; ticket: string | null; listed: boolean }[] | null;
 };
 
 export type ShipBlock = "mode_command" | "no_repo" | "no_github_data" | "nothing_to_ship" | "before_steps" | "open_checks" | "merged";
@@ -207,19 +212,6 @@ export type ShipResult = {
   // PLA-I82-29: the project releases by branch (nothing deploys).
   by_branch?: boolean;
 };
-
-// 2.11 Orden (GET /api/projects/:slug/audit): the last audit run, with what each finding offers.
-export type OrdenFinding = {
-  code: string;
-  key: string | null;
-  detail: string;
-  fix_hint: string;
-  id?: string;
-  command?: string;
-  can_fix: "retire_decision" | "copy" | "mark_deployed" | "open";
-  owner: "owner" | "agents";
-};
-export type Orden = { project: string; at: string | null; count: number; findings: OrdenFinding[] };
 
 // Everything waiting on the owner (GET /api/inbox).
 export type InboxGroup = "decisiones" | "pasos" | "limpieza";
@@ -260,19 +252,7 @@ export type DelegatedReview = {
 };
 
 // count and by_project: decisiones + pasos; chores: limpieza (2.10).
-export type Inbox = { items: InboxItem[]; count: number; by_project: Record<string, number>; groups: Record<InboxGroup, number>; chores: number; delegated: DelegatedReview[] };
-
-// 2.12 Hoy: get_digest as the screen reads it (GET /api/digest). Only the fields the strip shows.
-export type DigestHighlights = { done: string[]; to_review: string[]; blocked: string[]; needs_owner: string[]; prs_opened: number[]; prs_merged: number[]; claims: string[] };
-export type Digest = {
-  cursor: number;
-  since: number;
-  since_from: "since" | "memory" | "default";
-  truncated: boolean;
-  needs_owner: { project: string; kind: InboxItem["kind"]; group: InboxGroup; key: string | null; title: string | null; why: string; wait_s: number }[];
-  projects: { slug: string; title: string; line: string; changes_total: number; highlights: DigestHighlights }[];
-  unchanged_projects: string[];
-};
+export type Inbox = { items: InboxItem[]; count: number; by_project: Record<string, number>; groups: Record<InboxGroup, number>; chores: number; delegated: DelegatedReview[]; /** PLA-356: Claude has no session on the machine (absent on an older server). */ signed_out?: { since: string } | null };
 
 // Agent tokens (GET /api/tokens). The secret is only ever in the create response.
 export type AgentToken = {
@@ -290,7 +270,11 @@ export type AgentToken = {
 
 /** PLA-74: what the stream (/ceo) reads: open ideas and open tickets, and the ticket counts. */
 export type StreamTask = Pick<TaskRow, "key" | "kind" | "title" | "status" | "stage" | "promoted_to">;
-export type StreamSummary = { slug: string; quiet_home?: true; title?: string; prefix?: string; done?: number; revision?: number; tasks: StreamTask[] };
+export type StreamSummary = { slug: string; quiet_home?: true; title?: string; prefix?: string; done?: number; revision?: number; tasks: StreamTask[]; paths?: StreamPath[]; due?: { key: string; due_on: string }[]; landed?: StreamLanded[] };
+/** PLA-I120-1: the idea behind a thing (its own key while it is one) and the idea stages it did not go through. */
+export type StreamPath = { key: string; idea: string; skip: string[] };
+/** PLA-I120-1: a step that landed in the last day or so; the screen keeps the ones of his day. */
+export type StreamLanded = { key: string; title: string; at: string };
 
 export type TaskRow = {
   key: string;
@@ -345,6 +329,8 @@ export type Check = {
   done_by: Actor | null;
   evidence_id: string | null;
   waived: { at: string; by: Actor | null; reason: string | null; approval_id: string | null } | null;
+  /** PLA-I105-3: a visual item delivered without photos; the delivery's photos close it. */
+  waiting_photos?: boolean;
 };
 export type Result = {
   id: string;
@@ -379,6 +365,8 @@ export type WhyLink = {
 
 // The get_task shape.
 export type TaskDetail = Omit<TaskRow, "claimed_by" | "lease_until"> & {
+  /** PLA-I111-5: the app's parts the step reaches, from the map (PLA-I111-4); absent until the server sends it. */
+  alcance?: import("./lo-que-alcanza.js").Alcance | null;
   /** Set by a status change: strings, or FOOTPRINT_LIVE for something still running on the machine. */
   warnings?: (string | { code: string; kind?: string; locator?: string; teardown?: string })[];
   aliases: string[];
@@ -408,6 +396,12 @@ export type TaskDetail = Omit<TaskRow, "claimed_by" | "lease_until"> & {
   workspace: Workspace | null;
   log: LogEntry[];
   log_total: number;
+  /** The roster seat that owns it (informational: it does not take the lease). */
+  owner_agent?: { slug: string; name: string; role: string; title?: string; status?: string } | null;
+  /** PLA-I107-1: the screen's read only. Its seat ended runs holding it without moving it, past the loop's limit. */
+  stalled?: { agent: { slug: string; name: string; role: string | null }; turns: number; since: string | null; said: string | null } | null;
+  // PLA-I108-6: why the automatic accept stopped on this step, each time it did, newest first.
+  accept_holds?: { at: string; reason: string; waits: boolean }[];
 };
 
 export type ProjectDetail = { slug: string; title: string; version: number; resume: Resume; tasks: TaskRow[]; decisions: Decision[] };
@@ -415,11 +409,8 @@ export type ProjectDetail = { slug: string; title: string; version: number; resu
 export type LiveEvent = { type: "task" | "project" | "decision" | "footprint"; project: string; key?: string };
 
 // Same sets the server validates against (src/db/schema.ts).
-export const TICKET_STATUSES = ["Backlog", "Ready", "In progress", "In review", "Merged", "Released", "Blocked", "Needs owner", "Done", "Won't do"] as const;
 export const INITIATIVE_STATUSES = ["Planning", "Active", "Shipping", "Done", "On hold", "Won't do"] as const;
 export const IDEA_STATUSES = ["Open", "Done", "Won't do"] as const;
-export const PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
-export const CLOSED_STATUSES = new Set(["Done", "Won't do"]);
 
 // GET /api/machine: what runs and is stored on this machine for agent work (src/jobs/machine).
 export type FootprintKind = "worktree" | "server" | "db_server" | "database" | "container" | "browser" | "service" | "tunnel" | "cache";
@@ -457,3 +448,128 @@ export type MachineTotals = { servers: number; databases: number; worktree_kb: n
 export type MachineFinding = { code: string; key: string | null; detail: string; fix_hint: string };
 export type MachineBackup = { at: string | null; path: string | null; bytes: number | null; error: string | null; attempted_at: string | null };
 export type Machine = { machine: string; totals: MachineTotals; backup?: MachineBackup; findings: MachineFinding[]; items: FootprintItem[] };
+
+/** GET /api/progress/* (PLA-I19). Counts are final Done/Merged only; [PRUEBA] is already excluded. */
+export type ProgressRange = "day" | "week" | "year";
+export type ProgressProjectCount = { slug: string; title: string; count: number };
+export type ProgressPr = { number: number; url: string; title: string };
+export type ProgressImage = { before: string | null; after: string | null; all: string[] };
+export type ProgressDayBucket = { date: string; weekday: string; label: string; total: number; by_project: ProgressProjectCount[] };
+export type ProgressHourBucket = { hour: number; total: number; by_project: ProgressProjectCount[] };
+export type ProgressMonthBucket = { month: string; label: string; total: number; by_project: ProgressProjectCount[] };
+export type ProgressHeatCell = { date: string; count: number; slug: string | null };
+export type ProgressWin = {
+  project: string;
+  project_title: string;
+  key: string;
+  kind: "ticket" | "initiative";
+  type: string;
+  type_label: string;
+  title: string;
+  change: string;
+  at: string;
+  day: string;
+  prs: ProgressPr[];
+  tickets: number;
+  images: ProgressImage;
+};
+export type ProgressYear = {
+  year: number;
+  from: string;
+  to: string;
+  finished: number;
+  active_days: number;
+  initiatives: number;
+  prs: number;
+  bugs: number;
+  best_streak: number;
+  best_day: { date: string; count: number } | null;
+  project_of_year: ProgressProjectCount | null;
+  by_project: ProgressProjectCount[];
+  months: ProgressMonthBucket[];
+  highlights: { project: string; key: string; title: string; change: string; day: string }[];
+};
+export type ProgressSummary = {
+  range: ProgressRange;
+  timezone: string;
+  date: string;
+  today: string;
+  from: string;
+  to: string;
+  label: string;
+  finished: number;
+  projects_touched: number;
+  bugs: number;
+  prs: number;
+  initiatives: number;
+  tickets: number;
+  previous_finished: number;
+  delta_pct: number | null;
+  streak: {
+    current: number;
+    best_year: number;
+    is_best: boolean;
+    week: { date: string; label: string; active: boolean; upcoming: boolean }[];
+  };
+  buckets: ProgressDayBucket[];
+  hours: ProgressHourBucket[];
+  by_project: ProgressProjectCount[];
+  heatmap: ProgressHeatCell[];
+  year: ProgressYear;
+  biggest_win: ProgressWin | null;
+};
+export type ProgressLogChild = { key: string; title: string; summary: string; status: string; pr_number: number | null; pr_url: string | null };
+export type ProgressLogEntry = {
+  id: string;
+  day: string;
+  time: string;
+  at: string;
+  project: string;
+  project_title: string;
+  key: string | null;
+  kind: "ticket" | "initiative" | "idea" | "pr";
+  type: string;
+  type_label: string;
+  title: string;
+  summary: string;
+  change: string;
+  prs: ProgressPr[];
+  images: ProgressImage;
+  children: ProgressLogChild[];
+  child_done: number;
+  child_total: number;
+};
+export type ProgressLog = {
+  from: string;
+  to: string;
+  timezone: string;
+  counts: Record<string, number>;
+  projects: ProgressProjectCount[];
+  days: { date: string; weekday: string; total: number; best: boolean; by_project: ProgressProjectCount[]; entries: ProgressLogEntry[] }[];
+  next_cursor: string | null;
+};
+export type ProgressItem = {
+  project: string;
+  project_title: string;
+  key: string;
+  kind: "ticket" | "initiative" | "idea";
+  type: string;
+  type_label: string;
+  title: string;
+  summary: string;
+  change: string;
+  doc: string | null;
+  status: string;
+  day: string | null;
+  time: string | null;
+  at: string | null;
+  created_day: string | null;
+  parent: { key: string; title: string } | null;
+  prs: ProgressPr[];
+  images: ProgressImage;
+  children: ProgressLogChild[];
+  child_done: number;
+  child_total: number;
+  span_days: number | null;
+  timeline: { day: string; time: string; label: string; text: string }[];
+};

@@ -3,16 +3,25 @@
 // from lib/mando.ts; a disallowed action shows dimmed with its reason. Writes go through the screen's PATCH route
 // (status, priority, reason, the version read when the menu opened), a request's Descartar and today's calls (Hacer
 // primero, a note); each status change can be undone from its toast.
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { keepFocusIn } from "@/lib/foco";
+import { createContext, Fragment, useContext, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Popover } from "radix-ui";
 import { toast } from "sonner";
 import { ApiError, api } from "@/lib/api";
 import { words } from "@/lib/i18n";
 import { MANDO_WORDS } from "@/lib/mando-words";
-import { PRIORITIES, actionsOf, bulkLine, bulkWhy, chipsOf, dateOk, firstStep, moveChoices, waitChoices, type Lugar, hasPriority, keyOf, postponeTo, reasonOk, reopenTo, stepsOf, type Action, type BulkAction, type BulkOutcome, type MandoItem, type MandoKind } from "@/lib/mando";
+import { kindsLine, menuBlock, PRIORITIES, actionsOf, bulkLine, bulkWhy, chipsOf, dateOk, firstStep, moveChoices, waitChoices, type Lugar, hasPriority, keyOf, postponeTo, reasonOk, reopenTo, stepsOf, type Action, type BulkAction, type BulkOutcome, type MandoItem, type MandoKind } from "@/lib/mando";
 import type { TaskDetail } from "@/lib/types";
 import type { CorrienteActs } from "./acts";
+import { EnHoja } from "./ficha-mesa-contexto";
+import { ArrowUp, ChevronDown, Clock, Link2, MessageSquarePlus, Pause, PenLine, RotateCcw, Trash2, CalendarDays, FolderInput } from "lucide-react";
+
+/** The look of the menu where it opens: Todo's redesign («td-pop», todo-night.css) draws it with icons, thin lines
+ *  between its blocks and no head. Null: the menu as it was. */
+export const MandoLook = createContext<string | null>(null);
+
+const ICON: Record<string, typeof Clock> = { first: ArrowUp, postpone: Clock, wait: Pause, note: MessageSquarePlus, edit: PenLine, date: CalendarDays, move: FolderInput, copy: Link2, discard: Trash2, reopen: RotateCcw };
 
 const cls = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(" ");
 
@@ -43,6 +52,7 @@ const toItem = (t: TaskDetail, kids: TaskDetail[]): MandoItem => ({
   due_on: (t as TaskDetail & { due_on?: string | null }).due_on ?? null,
   parent_key: t.parent_key,
   waits: t.blocked_by.flatMap((b) => (b.type === "task" ? [b.task] : [])),
+  promoted_to: t.promoted_to ?? null,
   ...(t.kind === "initiative" ? { children: kids.map((x) => ({ key: x.key, status: x.status, open_checks: x.checks.filter((c) => !c.done && !c.waived).length })) } : {}),
 });
 
@@ -81,7 +91,10 @@ export function useMandoWrites(slug: string, acts: CorrienteActs) {
       refresh();
     })();
   };
-  const done = (said: string, moves: Move[] | null, undone = say().undone(moves?.[0]?.key ?? "")) => {
+  // PLA-I118-4: a notice names the item by its title, never its key (words for the screen carry no keys).
+  const named = (it: { key: string; title?: string | null }) => (it.title?.trim() ? say().named(it.title.trim()) : it.key);
+  let label = "";
+  const done = (said: string, moves: Move[] | null, undone = say().undone(label || (moves?.[0]?.key ?? ""))) => {
     if (moves?.length) toast(said, { duration: 10_000, action: { label: say().undo, onClick: () => undo(undone, moves) } });
     else toast(said);
     refresh();
@@ -118,37 +131,37 @@ export function useMandoWrites(slug: string, acts: CorrienteActs) {
     refresh,
     async status(item: MandoItem, to: string, note?: string) {
       await api.patchTask(slug, item.key, { status: to, version: item.version, ...(note ? { note } : {}) });
-      done(say().moved(item.key, say().status[to] ?? to), [{ key: item.key, from: item.status, note: item.blocked_note }]);
+      done(say().moved((label = named(item)), say().status[to] ?? to), [{ key: item.key, from: item.status, note: item.blocked_note }]);
     },
     async priority(item: MandoItem, p: string) {
       await api.patchTask(slug, item.key, { priority: p, version: item.version });
-      done(say().priorityTo(item.key, p), null);
+      done(say().priorityTo((label = named(item)), p), null);
     },
     async discard(item: MandoItem, reason: string) {
       const moves = await discardMoves(item, reason);
-      done(say().discarded(item.key, moves.length - 1), moves);
+      done(say().discarded((label = named(item)), moves.length - 1), moves);
     },
     // PLA-I80-3: the four editing actions. Each but the move can be undone from its toast (the move re-keys the step;
     // moving it back is another move).
     async edit(item: MandoItem, title: string, summary: string) {
       await api.patchTask(slug, item.key, { title, summary, version: item.version });
-      done(say().renamed(item.key), [{ key: item.key, fields: { title: item.title, summary: item.summary ?? "" } }]);
+      done(say().renamed((label = named(item))), [{ key: item.key, fields: { title: item.title, summary: item.summary ?? "" } }]);
     },
     async date(item: MandoItem, due: string | null) {
       await api.patchTask(slug, item.key, { due_on: due, version: item.version });
-      done(due ? say().dated(item.key, due) : say().undated(item.key), [{ key: item.key, fields: { due_on: item.due_on ?? null } }]);
+      done(due ? say().dated((label = named(item)), due) : say().undated((label = named(item))), [{ key: item.key, fields: { due_on: item.due_on ?? null } }]);
     },
     async wait(item: MandoItem, keys: string[]) {
       await api.patchTask(slug, item.key, { blocked_by: keys, version: item.version });
-      done(say().waits(item.key, keys.length), [{ key: item.key, fields: { blocked_by: item.waits ?? [] } }]);
+      done(say().waits((label = named(item)), keys.length), [{ key: item.key, fields: { blocked_by: item.waits ?? [] } }]);
     },
     async move(item: MandoItem, parent: string) {
       const r = await api.patchTask(slug, item.key, { parent_key: parent, version: item.version });
-      done(say().moved2(item.key, r.key), null);
+      done(say().moved2((label = named(item)), r.key), null);
     },
     async reopen(item: MandoItem, reason: string) {
       await api.patchTask(slug, item.key, { status: reopenTo(item.kind), reason, version: item.version });
-      done(say().reopened(item.key), null);
+      done(say().reopened((label = named(item))), null);
     },
     /** PLA-I80-2: one action over many items. Each is read fresh and checked against the registry first; what did not
      *  change comes back with its reason (the registry's or the server's), and one Deshacer restores all that did. */
@@ -192,13 +205,14 @@ export function useMandoWrites(slug: string, acts: CorrienteActs) {
 }
 
 /** The item as the menu needs it, read when the menu opens (an initiative's steps too). */
-function useItem(slug: string, k: string, open: boolean): { item: MandoItem | null; error: boolean } {
+function useItem(slug: string, k: string, open: boolean): { item: MandoItem | null; error: boolean; retry?: () => void } {
   const q = useQuery({ queryKey: ["task", slug, k], queryFn: () => api.task(slug, k), enabled: open, staleTime: 0 });
   const t = q.data;
   const kids = useQueries({
     queries: (open && t?.kind === "initiative" ? t.child_keys : []).map((ck) => ({ queryKey: ["task", slug, ck], queryFn: () => api.task(slug, ck), staleTime: 0 })),
   });
-  if (q.isError || kids.some((x) => x.isError)) return { item: null, error: true };
+  // PLA-I106-6: a failed read can be tried again from the menu itself.
+  if (q.isError || kids.some((x) => x.isError)) return { item: null, error: true, retry: () => (void q.refetch(), kids.forEach((x) => x.isError && void x.refetch())) };
   if (!t || kids.some((x) => !x.data)) return { item: null, error: false };
   return { item: toItem(t, kids.map((x) => x.data!)), error: false };
 }
@@ -215,7 +229,7 @@ const LineForm = ({ id, label, placeholder, picks, value, onChange, children, bu
       {picks && (
         <div className="cor-mando-picks">
           {picks.map((p) => (
-            <button key={p} type="button" className="cor-mando-chip" onClick={() => onChange(p)} data-control="mando-motivo-rapido">
+            <button key={p} type="button" className="cor-mando-chip" onClick={() => onChange(p)} data-chosen={value === p || undefined} data-control="mando-motivo-rapido">
               {p}
             </button>
           ))}
@@ -380,17 +394,23 @@ const Campos = ({ slug, view, item, writes, onBack, onDone }: { slug: string; vi
   );
 };
 
-export type MandoTrigger = "dots" | "label";
+export type MandoTrigger = "dots" | "label" | "head";
+/** PLA-365: an action only the place that opens the menu knows (the ficha's Guardar on his own request). It shows in
+ *  the list like the registry's, dimmed with its reason when not allowed. */
+export type MandoExtra = { id: string; label: string; key: string; why: string | null; run: () => void };
 
 /** The menu and its trigger. `href` is the item's address on this screen (Copiar enlace). */
-export const Mando = ({ slug, k, title, href, acts, trigger = "dots", align = "end" }: { slug: string; k: string; title: string; href: string; acts: CorrienteActs; trigger?: MandoTrigger; align?: "start" | "end" }) => {
+export const Mando = ({ slug, k, title, href, acts, trigger = "dots", align = "end", extra = [], onNote, onDiscarded }: { slug: string; k: string; title: string; href: string; acts: CorrienteActs; trigger?: MandoTrigger; align?: "start" | "end"; /** PLA-365: actions this place adds. */ extra?: MandoExtra[]; /** PLA-365: Nota opens the caller's own note (the ficha's, with pictures) instead of the menu's line. */ onNote?: () => void; /** PLA-365: after a discard went through (the ficha closes). */ onDiscarded?: () => void }) => {
+  // PLA-I117: opened from an idea's page, the menu wears that page's design.
+  const hoja = useContext(EnHoja);
+  const look = useContext(MandoLook);
   const w = say();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<View>("menu");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const back = useRef<HTMLElement | null>(null);
-  const { item, error } = useItem(slug, k, open);
+  const { item, error, retry } = useItem(slug, k, open);
   const writes = useMandoWrites(slug, acts);
   useEffect(() => {
     if (!open) {
@@ -428,6 +448,11 @@ export const Mando = ({ slug, k, title, href, acts, trigger = "dots", align = "e
       case "postpone":
         return go(() => writes.status(item, postponeTo(item.kind)));
       case "note":
+        if (onNote) {
+          setOpen(false);
+          return onNote();
+        }
+        return setView("note");
       case "edit":
       case "date":
       case "wait":
@@ -445,20 +470,30 @@ export const Mando = ({ slug, k, title, href, acts, trigger = "dots", align = "e
     }
   };
 
+  const doExtra = (x: MandoExtra) => {
+    if (x.why || busy) return;
+    setOpen(false);
+    x.run();
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
+    // PLA-I106-6: Tab stays inside the open menu (it cycles); Esc closes it and focus goes back to what opened it.
+    if (keepFocusIn(content.current, e)) return;
     if (view !== "menu" || !item || e.metaKey || e.ctrlKey || e.altKey || e.key.length !== 1) return;
     if ((e.target as HTMLElement).closest("input, textarea")) return;
     const a = keyOf(item, e.key);
-    if (!a) return;
+    const x = a ? null : extra.find((y) => y.key.toLowerCase() === e.key.toLowerCase());
+    if (!a && !x) return;
     e.preventDefault();
-    doAction(a);
+    if (a) doAction(a);
+    else if (x) doExtra(x);
   };
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!item || !reasonOk(text) || busy) return;
     const line = text.trim();
-    if (view === "discard") go(() => writes.discard(item, line));
+    if (view === "discard") go(() => writes.discard(item, line).then(() => onDiscarded?.()));
     else if (view === "reopen") go(() => writes.reopen(item, line));
     else if (view === "block") go(() => writes.status(item, "Blocked", line));
     else if (view === "note") {
@@ -471,8 +506,12 @@ export const Mando = ({ slug, k, title, href, acts, trigger = "dots", align = "e
   const steps = item ? stepsOf(item) : null;
   const chips = item ? chipsOf(item) : [];
   const actions = item ? actionsOf(item) : [];
+  const last = (a: Action) => a.id === "discard" || a.id === "reopen";
+  const row = (a: Action) => ({ id: a.id as string, label: a.label, key: a.key, why: a.why, danger: !!a.danger, go: () => doAction(a) });
+  const rows = [...actions.filter((a) => !last(a)).map(row), ...extra.map((x) => ({ ...x, danger: false, go: () => doExtra(x) })), ...actions.filter(last).map(row)];
   const dimmedChips = [...new Set(chips.filter((c) => c.why).map((c) => c.why!))];
-  const nowLabel = item && chips.length && !chips.some((c) => c.on) ? w.now(w.status[item.status] ?? item.status) : null;
+  // The night look always says where it stands («Mover a · Ahora: Activa», board TodoMando).
+  const nowLabel = item && chips.length && (look || !chips.some((c) => c.on)) ? w.now(w.status[item.status] ?? item.status) : null;
 
   return (
     <Popover.Root
@@ -483,7 +522,20 @@ export const Mando = ({ slug, k, title, href, acts, trigger = "dots", align = "e
       }}
     >
       <Popover.Trigger asChild>
-        {trigger === "label" ? (
+        {trigger === "head" ? (
+          // PLA-365: the ficha head's trigger, the same size and style as its close button.
+          <button type="button" className="fi-btn cor-mando-label" aria-label={label} data-mando-trigger={k} data-control="mando-abrir">
+            <svg width="14" height="14" viewBox="0 0 18 18" fill="currentColor" aria-hidden>
+              <circle cx="4" cy="9" r="1.6" />
+              <circle cx="9" cy="9" r="1.6" />
+              <circle cx="14" cy="9" r="1.6" />
+            </svg>
+            {w.actions}
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+              <path d="M3 4.5l3 3 3-3" />
+            </svg>
+          </button>
+        ) : trigger === "label" ? (
           <button type="button" className="cor-btn small cor-mando-label" aria-label={label} data-mando-trigger={k} data-control="mando-abrir">
             {w.actions}
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
@@ -503,11 +555,12 @@ export const Mando = ({ slug, k, title, href, acts, trigger = "dots", align = "e
       <Popover.Portal>
         <Popover.Content
           ref={content}
-          className="cor-portal cor-mando"
+          className={`cor-portal cor-mando${hoja ? " fh-pop" : ""}${look ? ` ${look}` : ""}`}
           align={align}
           side="bottom"
           sideOffset={6}
-          collisionPadding={12}
+          // Todo redesign: in the night look the menu keeps clear of the floating Pedir at the foot (52 px at 24 px).
+          collisionPadding={look ? { top: 160, right: 12, left: 12, bottom: 88 } : 12}
           aria-label={label}
           onKeyDown={onKeyDown}
           onCloseAutoFocus={(e) => {
@@ -527,9 +580,14 @@ export const Mando = ({ slug, k, title, href, acts, trigger = "dots", align = "e
             <b className="cor-mando-title">{item?.title ?? title}</b>
           </div>
           {error ? (
-            <p className="cor-state bad cor-mando-pad" role="alert">
-              {w.readFailed}
-            </p>
+            <div className="cor-mando-pad cor-mando-fallo" role="alert">
+              <span className="cor-state bad">{w.readFailedHere}</span>
+              {retry && (
+                <button type="button" className="cor-btn secondary small" onClick={retry} data-control="mando-reintentar">
+                  {w.retry}
+                </button>
+              )}
+            </div>
           ) : !item ? (
             <p className="cor-muted cor-mando-pad" role="status" aria-busy="true">
               {w.reading}
@@ -585,15 +643,28 @@ export const Mando = ({ slug, k, title, href, acts, trigger = "dots", align = "e
                 </div>
               )}
               <div className="cor-mando-list">
-                {actions.map((a) => (
-                  <button key={a.id} type="button" className={cls("cor-mando-item", a.danger && "danger")} aria-disabled={!!a.why || undefined} disabled={busy} onClick={() => doAction(a)} aria-keyshortcuts={a.key} data-control={`mando-${a.id}`}>
-                    <span className="cor-mando-item-t">
-                      {a.label}
-                      {a.why && <span className="cor-mando-why">{a.why}</span>}
-                    </span>
-                    <kbd aria-hidden>{a.key}</kbd>
-                  </button>
-                ))}
+                {/* PLA-365: this place's own actions sit before Descartar / Reabrir, which stay last. */}
+                {rows.map((a, i) => {
+                  const Ic = ICON[a.id];
+                  const line = look && i > 0 && menuBlock(rows[i - 1]!.id) !== menuBlock(a.id);
+                  return (
+                    <Fragment key={a.id}>
+                      {line && <span className="cor-mando-line-sep" aria-hidden />}
+                      <button type="button" className={cls("cor-mando-item", a.danger && "danger")} aria-disabled={!!a.why || undefined} disabled={busy} onClick={a.go} aria-keyshortcuts={a.key} data-control={`mando-${a.id}`}>
+                        {look && Ic && (
+                          <span className="cor-mando-ic" aria-hidden>
+                            <Ic size={15} />
+                          </span>
+                        )}
+                        <span className="cor-mando-item-t">
+                          {a.label}
+                          {a.why && <span className="cor-mando-why">{a.why}</span>}
+                        </span>
+                        <kbd aria-hidden>{a.key}</kbd>
+                      </button>
+                    </Fragment>
+                  );
+                })}
               </div>
             </div>
           ) : view === "edit" || view === "date" || view === "wait" || view === "move" ? (
@@ -602,7 +673,7 @@ export const Mando = ({ slug, k, title, href, acts, trigger = "dots", align = "e
             <form className="cor-mando-body cor-mando-form" onSubmit={submit} data-view={view}>
               {view === "discard" && (
                 <>
-                  <b className="cor-mando-sub">{w.discardTitle(item.key)}</b>
+                  <b className="cor-mando-sub">{w.discardTitle(item.title?.trim() ? w.named(item.title.trim()) : item.key)}</b>
                   <p className="cor-mando-line">{w.discardLine[item.kind]}</p>
                   {steps && steps.discard.length + steps.done.length > 0 && (
                     <p className="cor-mando-line" data-mando-pasos={steps.discard.length + steps.done.length}>
@@ -616,14 +687,14 @@ export const Mando = ({ slug, k, title, href, acts, trigger = "dots", align = "e
               )}
               {view === "reopen" && (
                 <>
-                  <b className="cor-mando-sub">{w.reopenTitle(item.key)}</b>
+                  <b className="cor-mando-sub">{w.reopenTitle(item.title?.trim() ? w.named(item.title.trim()) : item.key)}</b>
                   <p className="cor-mando-line">{w.reopenLine(w.status[reopenTo(item.kind)] ?? reopenTo(item.kind))}</p>
                   <LineForm id={`mando-why-${k}`} label={w.whyLabel} placeholder={w.whyPlaceholder} picks={w.reopenPicks} value={text} onChange={setText} busy={busy} submit={w.reopen} onBack={() => setView("menu")} />
                 </>
               )}
               {view === "block" && (
                 <>
-                  <b className="cor-mando-sub">{w.blockTitle(item.key)}</b>
+                  <b className="cor-mando-sub">{w.blockTitle(item.title?.trim() ? w.named(item.title.trim()) : item.key)}</b>
                   <LineForm id={`mando-why-${k}`} label={w.blockLabel} placeholder={w.blockPlaceholder} value={text} onChange={setText} busy={busy} submit={w.block} onBack={() => setView("menu")} />
                 </>
               )}
@@ -703,58 +774,76 @@ export const MandoBarra = ({ slug, acts, items, onClear, onLeft }: { slug: strin
     if (reasonOk(text) && !busy) run("discard", text.trim());
   };
   if (!n && !failed.length) return null;
+  const titleOf = (k: string) => items.find((i) => i.key === k)?.title ?? k;
+  // Redesign (boards TodoElegidos*): the bar floats at the foot, a pill; what asks (Descartar) or reports (what did not
+  // change) floats right above it, in the same place.
   return (
-    <div className="cor-barra-wrap" data-barra>
+    <div className="td-barra-wrap" data-barra>
       {failed.length > 0 && (
-        <div className="cor-barra-fallo" role="alert" data-barra-fallo={failed.length}>
-          <b>{w.failedTitle(failed.length)}</b>
-          <ul>
+        <div className="td-flota bad" role="alert" data-barra-fallo={failed.length}>
+          <b className="td-flota-t">{w.failedTitle(failed.length)}</b>
+          <ul className="td-flota-list">
             {failed.map((f) => (
               <li key={f.key}>
-                <span className="cor-key">{f.key}</span> {f.why}
+                <b>{titleOf(f.key)}</b> · {f.why}
               </li>
             ))}
           </ul>
-          <span className="cor-mando-hint">{w.failedHint}</span>
-          <button type="button" className="cor-btn quiet small" onClick={() => setFailed([])} data-control="barra-entendido">
-            {w.dismiss}
-          </button>
+          <span className="td-flota-hint">{w.failedHint}</span>
+          <div>
+            <button type="button" className="td-b sm" onClick={() => setFailed([])} data-control="barra-entendido">
+              {w.dismiss}
+            </button>
+          </div>
         </div>
       )}
-      {view === "discard" && n > 0 && (
-        <form className="cor-barra-panel" onSubmit={submit} aria-label={w.bulkDiscardTitle(n)} data-barra-panel="discard">
-          <b className="cor-mando-sub">{w.bulkDiscardTitle(n)}</b>
-          <ul className="cor-barra-lista">
-            {items.map((i) => (
-              <li key={i.key}>
-                <span className="cor-key">{i.key}</span> · {w.bulkKind[i.kind]} · <span className="cor-barra-t">{i.title}</span>
-              </li>
+      {view === "discard" && n > 0 && !failed.length && (
+        <form className="td-flota bad" onSubmit={submit} aria-label={w.bulkDiscardTitle(n)} data-barra-panel="discard">
+          <b className="td-flota-t">{w.bulkDiscardTitle(n)}</b>
+          <p className="td-flota-tx">
+            <span className="td-flota-kinds">{kindsLine(items.map((i) => i.kind))}</span>
+            {w.bulkLine}
+          </p>
+          <label htmlFor="barra-why" className="td-flota-l">
+            {w.bulkWhyLabel(n)}
+          </label>
+          <input id="barra-why" className="td-input" autoFocus value={text} maxLength={500} placeholder={w.whyPlaceholder} onChange={(e) => setText(e.target.value)} data-control="mando-motivo" />
+          <div className="td-picks">
+            {w.discardPicks.map((x) => (
+              <button key={x} type="button" className="td-chip" onClick={() => setText(x)} data-control="mando-motivo-rapido">
+                {x}
+              </button>
             ))}
-          </ul>
-          <p className="cor-mando-line">{w.bulkLine}</p>
-          <LineForm id="barra-why" label={w.bulkWhyLabel(n)} placeholder={w.whyPlaceholder} picks={w.discardPicks} value={text} onChange={setText} busy={busy} submit={w.bulkDiscardTitle(n)} onBack={() => setView("bar")} danger />
-          <span className="cor-mando-hint">{w.undoHint}</span>
+          </div>
+          <div className="td-flota-acts">
+            <button type="submit" className="td-b danger sm" disabled={busy || !reasonOk(text)} data-control="mando-confirmar">
+              {busy ? w.working : w.discard}
+            </button>
+            <button type="button" className="td-b quiet sm" onClick={() => setView("bar")} data-control="mando-volver">
+              {w.back}
+            </button>
+          </div>
+          <span className="td-flota-hint">{w.undoHint}</span>
         </form>
       )}
       {n > 0 && (
-        <div className="cor-barra" role="toolbar" aria-label={w.barLabel} data-elegidos={n}>
-          <span className="cor-barra-n" aria-live="polite">
+        <div className="td-barra" role="toolbar" aria-label={w.barLabel} data-elegidos={n}>
+          <span className="td-barra-n" aria-live="polite">
             {w.chosen(n)}
           </span>
-          <button type="button" className="cor-btn secondary small" disabled={busy} onClick={() => run("postpone")} data-control="barra-aplazar">
+          <button type="button" className="td-b sm" disabled={busy} onClick={() => run("postpone")} data-control="barra-aplazar">
+            <Clock size={16} aria-hidden />
             {busy ? w.working : w.bulkPostpone}
           </button>
           <Popover.Root>
             <Popover.Trigger asChild>
-              <button type="button" className="cor-btn secondary small" disabled={busy} data-control="barra-prioridad">
+              <button type="button" className="td-b sm" disabled={busy} data-control="barra-prioridad">
                 {w.bulkPriority}
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
-                  <path d="M3 4.5l3 3 3-3" />
-                </svg>
+                <ChevronDown size={14} aria-hidden />
               </button>
             </Popover.Trigger>
             <Popover.Portal>
-              <Popover.Content className="cor-portal cor-mando cor-barra-prio" side="top" sideOffset={8} aria-label={w.bulkPriority}>
+              <Popover.Content className="cor-portal cor-mando td-pop cor-barra-prio" side="top" sideOffset={8} aria-label={w.bulkPriority}>
                 <div className="cor-mando-picks" role="group" aria-label={w.bulkPriority}>
                   {PRIORITIES.map((p) => (
                     <Popover.Close asChild key={p}>
@@ -767,10 +856,12 @@ export const MandoBarra = ({ slug, acts, items, onClear, onLeft }: { slug: strin
               </Popover.Content>
             </Popover.Portal>
           </Popover.Root>
-          <button type="button" className={cls("cor-btn small", view === "discard" ? "danger on" : "danger")} aria-expanded={view === "discard"} disabled={busy} onClick={() => setView(view === "discard" ? "bar" : "discard")} data-control="barra-descartar">
+          <button type="button" className={cls("td-b danger sm", view === "discard" && "on")} aria-expanded={view === "discard"} disabled={busy} onClick={() => (setFailed([]), setView(view === "discard" ? "bar" : "discard"))} data-control="barra-descartar">
+            <Trash2 size={16} aria-hidden />
             {w.bulkDiscard}
           </button>
-          <button type="button" className="cor-btn quiet small" aria-label={w.clearAria} disabled={busy} onClick={() => (setView("bar"), onClear())} data-control="barra-quitar">
+          <span className="td-barra-sep" aria-hidden />
+          <button type="button" className="td-b quiet sm" aria-label={w.clearAria} disabled={busy} onClick={() => (setView("bar"), setFailed([]), onClear())} data-control="barra-quitar">
             {w.clear}
           </button>
         </div>

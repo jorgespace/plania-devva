@@ -1,0 +1,453 @@
+/* Máquina and its settings pages in the night look (canvas «Compañía redesign», boards Plomeria … MovilPlomeria,
+   QueCorre, QueCorreVacio, Limites, Limites2, LimitesError, Tokens*, Light*, Calidad*): Plomería
+   (components/corriente/plomeria.tsx and limites-corrida.tsx), «¿Qué hay corriendo?» (pages/machine.tsx),
+   /machine/limites, /tokens, /light and /calidad. Every rule is scoped to .mqn, the marker those roots carry, so the
+   old look of the rest of the app is untouched. Glass cards radius 18, inset boxes 14, pills, one white button per
+   view, amber for what waits on the owner, violet for work that moves, green for what is fine, red as outline only. */
+.mqn {
+  --mq-ink: #f4f7fc; --mq-read: #dfe6f2; --mq-soft: #c6cfdf; --mq-mute: #a9b4c8; --mq-cap: #8b97ad;
+  --mq-blue: #8fd0ff; --mq-blue2: #bfe4ff; --mq-amber: #ffc46b; --mq-violet: #a78bfa; --mq-green: #7fe0a8; --mq-red: #ff9a9a;
+  --mq-line: rgba(255, 255, 255, 0.1); --mq-line2: rgba(255, 255, 255, 0.06); --mq-line3: rgba(255, 255, 255, 0.16);
+  --mq-card: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.035));
+  --mq-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --mq-sans: "Geist Variable", Geist, system-ui, sans-serif;
+  color: var(--mq-read); font-family: var(--mq-sans); font-size: 14px; line-height: 1.45; color-scheme: dark;
+}
+.mqn *, .mqn *::before, .mqn *::after { box-sizing: border-box; }
+.mqn :is(h1, h2, h3, p, ul, ol, dl, dd) { margin: 0; }
+.mqn button { font-family: inherit; }
+.mqn :is(a, button, input, textarea, select, summary, label, [tabindex]):focus-visible { outline: 2px solid var(--mq-blue); outline-offset: 2px; }
+.mqn a { color: var(--mq-blue); text-decoration: none; }
+.mqn a:hover { color: var(--mq-blue2); }
+.mqn ::placeholder { color: var(--mq-cap); }
+.mqn ::selection { background: rgba(143, 208, 255, 0.3); }
+
+/* ---- a page of its own (Tokens, Light, Calidad, the rules, what runs): the night ground behind the whole window,
+   the content 1200 px wide, 40 px under the bar */
+.mqn-page { position: relative; display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 1200px; margin: 0 auto; padding: 20px 0 48px; }
+.mqn-page::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(1000px 700px at 50% 35%, #22355c 0%, rgba(34, 53, 92, 0) 72%),
+    radial-gradient(800px 600px at 100% 100%, #1a2a4a 0%, rgba(26, 42, 74, 0) 70%),
+    radial-gradient(700px 500px at 0% 0%, #141f38 0%, rgba(20, 31, 56, 0) 70%),
+    #0b1222;
+}
+
+/* ---- type */
+.mqn-cap { font-family: var(--mq-mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--mq-cap); white-space: nowrap; }
+.mqn-mono { font-family: var(--mq-mono); font-size: 12px; color: var(--mq-mute); }
+.mqn-txt { font-size: 14px; line-height: 1.5; color: var(--mq-soft); }
+.mqn-note { font-size: 13px; line-height: 1.45; color: var(--mq-mute); }
+.mqn-note.sm { font-size: 12.5px; }
+.mqn-note.bad, .mqn-txt.bad { color: var(--mq-red); }
+.mqn-note.warn { color: #ffdca6; }
+.mqn-ink { color: var(--mq-ink); }
+.mqn-h3 { font-size: 15px; font-weight: 600; color: var(--mq-ink); }
+.mqn-h3.big { font-size: 19px; }
+.mqn-grow { flex: 1; min-width: 0; }
+.mqn-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mqn-row.wrap { flex-wrap: wrap; }
+.mqn-row.top { align-items: flex-start; }
+.mqn-row.base { align-items: baseline; }
+.mqn-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mqn-hr { height: 1px; border: 0; margin: 0; background: var(--mq-line2); }
+
+/* ---- the page head: the kicker, the title and its lead, an action at the right */
+.mqn-head { display: flex; align-items: flex-end; gap: 24px; }
+.mqn-head > div { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.mqn-title { font-size: 34px; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; color: var(--mq-ink); }
+.mqn-lead { max-width: 780px; font-size: 15px; line-height: 1.5; color: var(--mq-soft); }
+
+/* ---- surfaces */
+.mqn-card { border-radius: 18px; border: 1px solid var(--mq-line); background: var(--mq-card); }
+.mqn-inset { border-radius: 14px; border: 1px solid var(--mq-line2); background: rgba(11, 18, 34, 0.4); }
+.mqn-sec { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 20px; }
+.mqn-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.mqn-sec-h > .mqn-mono { font-size: 11.5px; text-align: right; }
+.mqn-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.mqn-list > * { border-bottom: 1px solid var(--mq-line2); }
+.mqn-list > *:last-child { border-bottom: 0; }
+
+/* ---- buttons: the corriente's Btn, as pills. White is the one primary; red is an outline only */
+/* The shared Btn, Logo and Switch, restyled. «.mqn.mqn.mqn» outranks «.cor.cn .cor-btn…» of compania-night.css: the
+   Plomería frame is a «.cor.cn» frame (for the company head) and its button rules must not reach these pages. */
+.mqn.mqn.mqn .cor-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none; height: 36px; min-height: 0; padding: 0 14px; border-radius: 999px; border: 1px solid var(--mq-line); background: rgba(255, 255, 255, 0.05); color: var(--mq-read); font-family: var(--mq-sans); font-size: 13px; font-weight: 500; line-height: 1; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+.mqn.mqn.mqn .cor-btn svg { width: 15px; height: 15px; flex: none; }
+.mqn.mqn.mqn .cor-btn:not(:disabled):hover { background: rgba(255, 255, 255, 0.09); color: var(--mq-ink); }
+.mqn.mqn.mqn .cor-btn:disabled { opacity: 0.45; cursor: default; }
+.mqn.mqn.mqn .cor-btn.small { height: 32px; padding: 0 12px; font-size: 13px; }
+.mqn.mqn.mqn .cor-btn.big { height: 44px; padding: 0 20px; font-size: 14px; }
+.mqn.mqn.mqn .cor-btn.tall { height: 44px; }
+.mqn.mqn.mqn .cor-btn.primary { border: 0; background: linear-gradient(180deg, #ffffff 0%, #dbe9f8 100%); color: #0b1222; font-weight: 600; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 6px 18px rgba(143, 208, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.35); }
+.mqn.mqn.mqn .cor-btn.primary:not(:disabled):hover { background: linear-gradient(180deg, #ffffff 0%, #e8f2fc 100%); color: #0b1222; }
+.mqn.mqn.mqn .cor-btn.quiet { border-color: transparent; background: transparent; color: var(--mq-mute); }
+.mqn.mqn.mqn .cor-btn.quiet:not(:disabled):hover { background: rgba(255, 255, 255, 0.05); color: var(--mq-ink); }
+.mqn.mqn.mqn .cor-btn.amber { border-color: rgba(255, 196, 107, 0.4); background: rgba(255, 196, 107, 0.1); color: #ffdca6; }
+.mqn.mqn.mqn .cor-btn.amber:not(:disabled):hover { background: rgba(255, 196, 107, 0.18); color: #ffe6c2; }
+.mqn.mqn.mqn .cor-btn.danger { border-color: rgba(255, 154, 154, 0.45); background: transparent; color: var(--mq-red); }
+.mqn.mqn.mqn .cor-btn.danger:not(:disabled):hover { background: rgba(255, 154, 154, 0.08); color: #ffc2c2; }
+.mqn.mqn.mqn .cor-btn.blue { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); color: #fff; }
+.mqn.mqn.mqn .cor-btn.link { height: auto; min-height: 24px; padding: 0; border: 0; background: none; color: var(--mq-blue); font-size: 13px; font-weight: 500; }
+.mqn.mqn.mqn .cor-btn.link:not(:disabled):hover { background: none; color: var(--mq-blue2); }
+.mqn-link { display: inline-flex; align-items: center; min-height: 24px; font-size: 13px; font-weight: 500; }
+
+/* ---- pills (a choice, a tab) and chips (a state) */
+.mqn-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none; height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.04); color: var(--mq-soft); font-family: var(--mq-sans); font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+.mqn-pill:hover { background: rgba(255, 255, 255, 0.08); color: var(--mq-ink); }
+.mqn-pill:is([aria-pressed="true"], [aria-selected="true"], .on), .mqn-pill:has(input:checked) { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); color: #fff; }
+.mqn-pill > b { font-weight: 600; color: var(--mq-ink); }
+.mqn-pill > input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.mqn-pill:has(input:focus-visible) { outline: 2px solid var(--mq-blue); outline-offset: 2px; }
+.mqn-chip { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--mq-line); background: rgba(255, 255, 255, 0.04); color: var(--mq-soft); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.mqn-chip > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.mqn-chip:is(.green, .amber, .red, .violet, .blue) { --t: var(--mq-blue); border-color: color-mix(in srgb, var(--t) 40%, transparent); background: color-mix(in srgb, var(--t) 10%, transparent); color: color-mix(in srgb, var(--t) 60%, #ffffff); }
+.mqn-chip:is(.green, .amber, .red, .violet, .blue) > i { background: var(--t); }
+.mqn-chip.green { --t: var(--mq-green); } .mqn-chip.amber { --t: var(--mq-amber); } .mqn-chip.red { --t: var(--mq-red); } .mqn-chip.violet { --t: var(--mq-violet); }
+.mqn-tag { font-family: var(--mq-mono); font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; color: var(--mq-cap); }
+.mqn-tag.green { color: var(--mq-green); } .mqn-tag.amber { color: var(--mq-amber); } .mqn-tag.red { color: var(--mq-red); }
+.mqn-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, 0.4); }
+.mqn-dot.green { background: var(--mq-green); } .mqn-dot.red { background: var(--mq-red); } .mqn-dot.amber { background: var(--mq-amber); }
+
+/* A project's or a seat's mark: a rounded square with its letter. */
+.mqn-mark { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: #0b1222; font-size: 14px; font-weight: 700; }
+.mqn-mark.sm { width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
+.mqn.mqn.mqn .cor-logo { flex: none; width: 28px; height: 28px; border-radius: 8px; }
+.mqn.mqn.mqn .cor-logo.sm { width: 22px; height: 22px; border-radius: 6px; }
+.mqn-avatar { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; --t: var(--mq-blue); border: 1px solid color-mix(in srgb, var(--t) 45%, transparent); background: color-mix(in srgb, var(--t) 22%, transparent); color: color-mix(in srgb, var(--t) 65%, #ffffff); font-size: 10px; font-style: normal; font-weight: 600; }
+
+/* ---- fields: the label over a 44 px control, its help under it */
+.mqn-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mqn-field > label, .mqn-label { font-size: 13px; font-weight: 500; color: var(--mq-read); }
+.mqn-input { width: 100%; height: 44px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--mq-line); background: rgba(11, 18, 34, 0.5); color: var(--mq-ink); font-family: var(--mq-sans); font-size: 14px; outline: none; }
+.mqn-input.mono { font-family: var(--mq-mono); font-size: 13px; }
+.mqn-input:focus { border-color: rgba(143, 208, 255, 0.6); box-shadow: 0 0 0 4px rgba(143, 208, 255, 0.1); }
+.mqn-input[aria-invalid="true"] { border-color: rgba(255, 154, 154, 0.6); }
+.mqn-input:disabled { opacity: 0.6; }
+
+/* ---- a switch: 40 × 24, blue when on. The checkbox itself, drawn. */
+.mqn-toggle { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 40px; height: 24px; margin: 0; border-radius: 999px; border: 1px solid var(--mq-line); background: rgba(255, 255, 255, 0.06); cursor: pointer; }
+.mqn-toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--mq-mute); transition: transform 0.15s, background-color 0.15s; }
+.mqn-toggle:checked { border-color: rgba(143, 208, 255, 0.5); background: rgba(143, 208, 255, 0.25); }
+.mqn-toggle:checked::after { transform: translateX(16px); background: var(--mq-blue); }
+.mqn-toggle:disabled { opacity: 0.55; cursor: default; }
+/* The corriente's Switch (a button with role switch) in the same drawing. */
+.mqn.mqn.mqn .cor-switch { display: inline-flex; align-items: center; gap: 8px; min-height: 24px; padding: 0; border: 0; background: none; color: var(--mq-mute); font-size: 13px; text-align: left; cursor: pointer; }
+.mqn.mqn.mqn .cor-switch > i { position: relative; flex: none; width: 40px; height: 24px; border-radius: 999px; border: 1px solid var(--mq-line); background: rgba(255, 255, 255, 0.06); }
+.mqn.mqn.mqn .cor-switch > i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--mq-mute); transition: transform 0.15s, background-color 0.15s; }
+.mqn.mqn.mqn .cor-switch[aria-checked="true"] { color: var(--mq-read); }
+.mqn.mqn.mqn .cor-switch[aria-checked="true"] > i { border-color: rgba(143, 208, 255, 0.5); background: rgba(143, 208, 255, 0.25); }
+.mqn.mqn.mqn .cor-switch[aria-checked="true"] > i::after { transform: translateX(16px); background: var(--mq-blue); }
+.mqn.mqn.mqn .cor-switch:disabled { opacity: 0.55; cursor: default; }
+
+/* ---- a notice across the page (paused, error), a centred state, a loading bone */
+.mqn-notice { --t: var(--mq-amber); display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 10px 8px 16px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--t) 38%, transparent); background: color-mix(in srgb, var(--t) 9%, transparent); color: color-mix(in srgb, var(--t) 45%, #ffffff); font-size: 13.5px; line-height: 1.4; }
+.mqn-notice.red { --t: var(--mq-red); }
+.mqn-notice.green { --t: var(--mq-green); }
+.mqn-notice > svg { flex: none; width: 16px; height: 16px; }
+.mqn-notice > span { flex: 1; min-width: 0; }
+.mqn-state { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.mqn-state > i { --t: var(--mq-blue); display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--t) 40%, transparent); background: color-mix(in srgb, var(--t) 10%, transparent); color: var(--t); }
+.mqn-state > i.red { --t: var(--mq-red); }
+.mqn-state > i svg { width: 24px; height: 24px; }
+.mqn-state > h2 { margin-top: 4px; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; color: var(--mq-ink); }
+.mqn-state > p { max-width: 460px; font-size: 14.5px; line-height: 1.5; color: var(--mq-soft); }
+.mqn-skel { display: block; border-radius: 10px; background: rgba(255, 255, 255, 0.07); }
+.mqn-ok { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--mq-green); }
+.mqn-ok > svg { flex: none; width: 16px; height: 16px; }
+
+/* ---- a bar of use: the name, the bar, the figure */
+.mqn-use { display: flex; align-items: center; gap: 12px; min-height: 36px; }
+.mqn-use > span:first-child { display: flex; align-items: center; gap: 8px; flex: none; width: 150px; min-width: 0; font-size: 14px; color: var(--mq-ink); }
+.mqn-use > span:first-child > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mqn-use > i { flex: 1; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.mqn-use > i > b { display: block; height: 100%; }
+.mqn-use > .mqn-mono { flex: none; width: 74px; text-align: right; color: var(--mq-soft); }
+
+/* A command to copy (CopyCommand), in an inset box. */
+.mqn .mqn-cmd > div > div { align-items: center; min-height: 44px; padding: 0 6px 0 14px; border-radius: 14px; border: 1px solid var(--mq-line2); background: rgba(11, 18, 34, 0.4); }
+.mqn .mqn-cmd code { font-family: var(--mq-mono); font-size: 12.5px; color: var(--mq-read); }
+.mqn .mqn-cmd button { width: 32px; height: 32px; border-radius: 999px; color: var(--mq-mute); }
+.mqn .mqn-cmd button:hover { background: rgba(255, 255, 255, 0.08); color: var(--mq-ink); }
+.mqn .mqn-cmd > div > span { padding: 0 2px; font-size: 12px; color: var(--mq-cap); }
+
+/* ======== Plomería, inside Compañía's frame: 28 px under the head, 40 px margins, scrolling on its own */
+/* The frame takes the night ground while Plomería reads and when it fails, too (nv-page gives it once it is drawn). */
+.cor:has(> .cor-main > .mqn) {
+  --cor-bg: #0b1222;
+  background:
+    radial-gradient(1000px 700px at 50% 35%, #22355c 0%, rgba(34, 53, 92, 0) 72%),
+    radial-gradient(800px 600px at 100% 100%, #1a2a4a 0%, rgba(26, 42, 74, 0) 70%),
+    radial-gradient(700px 500px at 0% 0%, #141f38 0%, rgba(20, 31, 56, 0) 70%),
+    #0b1222;
+  /* Fixed to the window, as the ground behind «¿Qué hay corriendo?» is: the two meet with no seam. */
+  background-attachment: fixed;
+  /* A grid item: without this the company head's own width can push the frame past a phone's edge. */
+  min-width: 0;
+}
+.mqn-pl { display: flex; flex-direction: column; gap: 16px; flex: 1; min-height: 0; overflow: auto; padding: 28px 40px 40px; }
+.mqn-pl-hero { display: flex; align-items: flex-end; gap: 24px; }
+.mqn-pl-hero > div:first-child { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.mqn-pl-hero h1 { font-size: 34px; line-height: 1.12; font-weight: 600; letter-spacing: -0.02em; color: var(--mq-ink); }
+.mqn-pl-hero h1.amber { color: var(--mq-amber); }
+.mqn-pl-hero .mqn-lead { max-width: 760px; }
+.mqn-pl-stop { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.mqn-pl-stop > .mqn-note { max-width: 300px; font-size: 12.5px; text-align: right; }
+.mqn-pl-confirm { display: flex; flex-direction: column; gap: 10px; flex: none; width: 380px; padding: 18px; border-color: rgba(255, 154, 154, 0.4); }
+.mqn-pl-confirm > b { font-size: 16px; font-weight: 600; color: var(--mq-ink); }
+/* The plan's brake: the figure, the bar with its line, the switch to go on without it. */
+.mqn-pl-pct { font-family: var(--mq-mono); font-size: 20px; color: var(--mq-ink); }
+.mqn-pl-pct.amber { color: var(--mq-amber); }
+.mqn-pl-meter { position: relative; height: 12px; border-radius: 6px; background: rgba(255, 255, 255, 0.08); }
+.mqn-pl-meter > i { position: absolute; left: 0; top: 0; bottom: 0; max-width: 100%; border-radius: 6px; background: var(--mq-blue); }
+.mqn-pl-meter > i.amber { background: var(--mq-amber); }
+.mqn-pl-meter > u { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: #fff; }
+.mqn-pl-brakeform { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; padding: 14px; }
+.mqn-pl-brakeform > .mqn-field { width: 180px; }
+.mqn-pl-over { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+/* Projects: the mark, the name and its state, the app, the action. */
+.mqn-pl-proj { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; }
+.mqn-pl-proj b { font-size: 15px; font-weight: 600; color: var(--mq-ink); }
+.mqn-pl-app { display: flex; align-items: center; gap: 8px; flex: none; width: 230px; }
+.mqn-pl-app .mqn-tag { letter-spacing: 0.08em; color: var(--mq-amber); }
+/* «Cada corrida»: three fields side by side, each saved alone. */
+.mqn-pl-limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.mqn-pl-limits form { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mqn-pl-limits form .cor-btn { align-self: flex-start; }
+/* The log: when, who, what, how it ended. */
+.mqn-pl-log { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 0; }
+.mqn-pl-log > .mqn-mono:first-child { flex: none; width: 150px; font-size: 11.5px; }
+.mqn-pl-log > .who { flex: none; width: 170px; font-size: 13.5px; color: var(--mq-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mqn-pl-log > .what { flex: 1; min-width: 0; font-size: 13.5px; color: var(--mq-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mqn-pl-log .cor-key { font-family: var(--mq-mono); font-size: 12px; color: var(--mq-soft); }
+.mqn-pl-scroll { max-height: 440px; overflow: auto; }
+/* The foot: one card, its rows apart by a hairline. */
+.mqn-pl-foot { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; }
+.mqn-pl-foot b { font-size: 14px; font-weight: 600; color: var(--mq-ink); }
+.mqn-pl-owner { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+.mqn-pl-owner > .mqn-field:first-child { flex: 1 1 240px; }
+.mqn-pl-owner > .mqn-field + .mqn-field { width: 200px; }
+.mqn-pl-secret { display: flex; align-items: center; min-height: 44px; padding: 0 14px; font-family: var(--mq-mono); font-size: 14px; color: var(--mq-ink); word-break: break-all; }
+.mqn-pl-downloads { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.mqn-pl-downloads > div { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.mqn-pl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; font-size: 13px; color: var(--mq-mute); }
+.mqn-pl-meta .cor-text { font-size: 13px; color: var(--mq-mute); }
+.mqn-pl-meta .cor-text > b { color: var(--mq-ink); }
+.mqn-pl-meta .cor-cap { font-family: var(--mq-mono); font-size: 11px; color: var(--mq-cap); }
+.mqn-pl-meta .cor-amber { color: var(--mq-amber); }
+.mqn-pl-meta select.cor-input { height: 32px; min-height: 0; padding: 0 10px; border-radius: 999px; border: 1px solid var(--mq-line); background: rgba(255, 255, 255, 0.05); color: var(--mq-read); font-size: 13px; }
+.mqn-pl-load { display: flex; flex-direction: column; gap: 16px; padding: 28px 40px; }
+.mqn-pl-error { display: flex; flex: 1; align-items: flex-start; justify-content: center; padding: 180px 40px 40px; }
+
+/* ======== «¿Qué hay corriendo?», under Plomería on /machine */
+.mqn-inv { padding-left: 40px; padding-right: 40px; max-width: none; }
+.mqn-inv-findings { display: flex; flex-direction: column; gap: 8px; }
+.mqn-inv-findings .mqn-notice { align-items: flex-start; padding-top: 12px; padding-bottom: 12px; }
+.mqn-inv-findings .mqn-notice > svg { margin-top: 1px; }
+.mqn-inv-findings code { font-family: var(--mq-mono); font-size: 11.5px; font-weight: 600; margin-right: 8px; }
+.mqn-inv-findings small { display: block; margin-top: 2px; font-size: 12.5px; color: color-mix(in srgb, var(--mq-amber) 25%, #c6cfdf); }
+.mqn-inv-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.mqn-inv-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (min-width: 1280px) { .mqn-inv-groups { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.mqn-inv-group { padding: 4px 20px; }
+.mqn-inv-group > header { display: flex; align-items: center; gap: 10px; min-height: 56px; border-bottom: 1px solid var(--mq-line2); }
+.mqn-inv-group > header h2 { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; color: var(--mq-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mqn-inv-group ul > li { border-bottom: 1px solid var(--mq-line2); }
+.mqn-inv-group ul > li:last-child { border-bottom: 0; }
+.mqn-inv-sub { display: flex; align-items: baseline; gap: 8px; min-height: 36px; padding: 8px 0; font-size: 12.5px; }
+.mqn-inv-sub.deep { padding-left: 16px; }
+.mqn-inv-sub > b { flex: none; font-family: var(--mq-mono); font-size: 12px; font-weight: 500; color: var(--mq-soft); }
+.mqn-inv-sub > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mq-cap); }
+.mqn-inv-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto auto; align-items: center; gap: 8px 12px; min-height: 60px; padding: 10px 0; }
+/* The command on the row: plain mono like the board, its copy button beside it, the caption above in small type. */
+.mqn-inv-row > .cmd { max-width: 300px; min-width: 0; }
+.mqn .mqn-inv-row > .cmd .mqn-cmd > div > div { min-height: 32px; padding: 0 0 0 10px; border-color: transparent; background: rgba(11, 18, 34, 0.3); border-radius: 10px; }
+.mqn .mqn-inv-row > .cmd .mqn-cmd code { font-size: 12px; color: var(--mq-soft); }
+.mqn .mqn-inv-row > .cmd .mqn-cmd > div > span { font-size: 11px; }
+.mqn-inv-row.gone { opacity: 0.6; }
+.mqn-inv-row > .mqn-chip { justify-content: center; width: 96px; }
+.mqn-inv-row .name { font-size: 14.5px; font-weight: 600; color: var(--mq-ink); word-break: break-all; }
+.mqn-inv-row .name.mono { font-family: var(--mq-mono); font-size: 13.5px; font-weight: 500; }
+.mqn-inv-row .meta { font-size: 12.5px; color: var(--mq-cap); overflow-wrap: anywhere; }
+.mqn-inv-row .meta a { color: inherit; font-family: var(--mq-mono); }
+.mqn-inv-row .meta a:hover { color: var(--mq-ink); }
+.mqn-inv-row .why { font-size: 12.5px; color: var(--mq-mute); }
+.mqn-inv-row .why.stale { color: #ffdca6; }
+.mqn-inv-row .purpose { font-size: 13.5px; color: var(--mq-read); }
+.mqn-inv-row > .full { grid-column: 1 / -1; }
+.mqn-inv-ask { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-height: 64px; padding: 8px 0; }
+.mqn-inv-ask > span { flex: 1 1 240px; font-size: 13.5px; color: var(--mq-read); }
+.mqn-inv-ask > span.bad { color: var(--mq-red); }
+.mqn-inv-empty { padding: 34px 20px; }
+.mqn-inv-backup { font-size: 13px; color: var(--mq-mute); overflow-wrap: anywhere; }
+.mqn-inv-backup.bad { color: var(--mq-red); font-weight: 500; }
+
+/* ======== the rules page */
+.mqn-rule { display: flex; flex-direction: column; gap: 8px; padding: 18px 20px; }
+.mqn-rule > .mqn-row > svg { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--mq-red); }
+.mqn-rule > .mqn-row > b { flex: 1; font-size: 15.5px; font-weight: 600; color: var(--mq-ink); }
+.mqn-rule > .extra { font-size: 12.5px; color: #ffdca6; }
+.mqn-rule > .mqn-txt { font-size: 13.5px; }
+.mqn-rule ul { display: flex; flex-direction: column; gap: 3px; padding-left: 18px; font-size: 13px; color: var(--mq-soft); list-style: disc; }
+.mqn-ulist { display: flex; flex-direction: column; gap: 4px; padding-left: 18px; font-size: 13.5px; color: var(--mq-read); list-style: disc; }
+.mqn-erow { display: flex; align-items: baseline; gap: 12px; min-height: 40px; padding: 8px 0; }
+.mqn-erow > .mqn-cap { flex: none; width: 116px; white-space: normal; }
+.mqn-erow > div { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; font-size: 13.5px; color: var(--mq-read); }
+.mqn-erow > div > .mqn-note { font-size: 12.5px; }
+
+/* ======== Tokens */
+.mqn-tk-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; padding: 18px 20px; }
+.mqn-tk-form > .mqn-field { flex: 1 1 0; min-width: 160px; }
+.mqn-tk-form > .mqn-field:first-child { flex-grow: 1.2; }
+.mqn-tk-scopes { display: flex; align-items: center; gap: 4px; height: 44px; }
+.mqn-tk-row { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 0; }
+.mqn-tk-row.revoked { opacity: 0.55; }
+.mqn-tk-row > svg { flex: none; width: 17px; height: 17px; color: var(--mq-mute); }
+.mqn-tk-row b { font-size: 14.5px; font-weight: 600; color: var(--mq-ink); }
+.mqn-tk-row .sub { font-size: 12.5px; color: var(--mq-cap); }
+.mqn-tk-row .used { flex: none; width: 150px; text-align: right; font-size: 11.5px; }
+.mqn-tk-row .spacer { flex: none; width: 80px; }
+.mqn-tk-new { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px; border-color: rgba(255, 196, 107, 0.4); }
+.mqn-tk-new > .kind { font-family: var(--mq-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--mq-amber); }
+.mqn-tk-secret { display: flex; align-items: center; gap: 8px; align-self: stretch; min-height: 48px; padding: 0 6px 0 16px; }
+.mqn-tk-secret > code { flex: 1; min-width: 0; font-family: var(--mq-mono); font-size: 14px; color: var(--mq-ink); overflow-wrap: anywhere; }
+
+/* ======== Plania Light */
+.mqn-lg-status { display: flex; align-items: center; gap: 12px; padding: 16px 20px; }
+.mqn-lg-status.red { border-color: rgba(255, 154, 154, 0.4); }
+.mqn-lg-status > span:last-child { flex: 1; font-size: 14.5px; color: var(--mq-read); }
+.mqn-lg-form { display: flex; flex-direction: column; gap: 14px; padding: 20px; }
+.mqn-lg-key { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+.mqn-lg-key > .mqn-field { flex: 1 1 320px; }
+.mqn-lg-key > .cor-btn { margin-top: 25px; }
+
+/* ======== Calidad */
+.mqn-cd-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.mqn-cd-filters > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.mqn-cd-filters > div > .mqn-cap { margin-right: 4px; }
+.mqn .mqn-cd-select { height: 36px; min-width: 0; width: auto; gap: 8px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); color: #fff; font-size: 13px; font-weight: 500; box-shadow: none; }
+.mqn .mqn-cd-select svg { color: var(--mq-blue); opacity: 1; }
+.mqn-cd-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.mqn-cd-stat { display: flex; flex-direction: column; gap: 4px; padding: 18px 20px; }
+.mqn-cd-stat > b { font-size: 30px; line-height: 1.2; font-weight: 600; letter-spacing: -0.02em; color: var(--mq-ink); font-variant-numeric: tabular-nums; }
+.mqn-cd-stat > b.blue { color: var(--mq-blue); } .mqn-cd-stat > b.green { color: var(--mq-green); } .mqn-cd-stat > b.amber { color: var(--mq-amber); } .mqn-cd-stat > b.red { color: var(--mq-red); }
+.mqn-cd-stat > span:last-child { font-size: 12.5px; color: var(--mq-cap); }
+.mqn-cd-table { overflow-x: auto; margin: 0 -4px; }
+.mqn-cd-table table { width: 100%; min-width: 1080px; border-collapse: collapse; }
+.mqn-cd-table th, .mqn-cd-table td { padding: 8px 8px 8px 0; vertical-align: middle; text-align: left; }
+.mqn-cd-table thead th { font-family: var(--mq-mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.1em; line-height: 1.3; text-transform: uppercase; color: var(--mq-cap); vertical-align: bottom; }
+.mqn-cd-table thead th:first-child, .mqn-cd-table tbody th { text-align: left; }
+.mqn-cd-table tbody tr { border-top: 1px solid var(--mq-line2); }
+.mqn-cd-table tbody tr { height: 52px; }
+.mqn-cd-table tbody th { min-width: 140px; font-size: 14px; font-weight: 400; color: var(--mq-ink); white-space: nowrap; }
+.mqn-cd-table tbody th > span { display: flex; align-items: center; gap: 8px; }
+.mqn-cd-table tbody th small { display: block; font-family: var(--mq-mono); font-size: 11px; color: var(--mq-cap); }
+.mqn-cd-table td { font-family: var(--mq-mono); font-size: 13px; color: var(--mq-read); }
+.mqn-cd-table td > span { display: block; }
+.mqn-cd-table td > span.none { color: var(--mq-cap); }
+.mqn-cd-table td > small { display: block; font-family: var(--mq-sans); font-size: 11px; color: var(--mq-cap); }
+.mqn-cd-table td.bad > span { color: var(--mq-red); }
+.mqn-cd-table tr.total th, .mqn-cd-table tr.total td { font-weight: 600; }
+.mqn-cd-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 16px; align-items: start; }
+.mqn-cd-pair > :only-child { grid-column: 1 / -1; }
+.mqn-cd-read { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; }
+.mqn-cd-read > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.mqn-cd-read > header > b { flex: 1 1 200px; min-width: 0; font-size: 14px; font-weight: 600; color: var(--mq-ink); overflow-wrap: anywhere; }
+.mqn-cd-read > header > .mqn-tag { flex-basis: 100%; }
+.mqn-cd-read > header > .mqn-note { font-size: 12px; }
+.mqn-cd-read time { margin-left: auto; font-family: var(--mq-mono); font-size: 11.5px; color: var(--mq-cap); }
+.mqn-cd-quote { display: flex; align-items: flex-start; gap: 10px; }
+.mqn-cd-quote > p { flex: 1; min-width: 0; max-height: 14rem; overflow-y: auto; font-size: 13.5px; color: var(--mq-read); overflow-wrap: anywhere; white-space: pre-wrap; }
+.mqn-cd-empty { display: flex; flex-direction: column; gap: 14px; padding: 26px; }
+.mqn-cd-empty > b { font-size: 20px; font-weight: 600; color: var(--mq-ink); }
+.mqn-cd-coming { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.mqn-cd-coming > li { display: flex; flex-direction: column; gap: 4px; padding: 14px; }
+.mqn-cd-coming > li > b { font-size: 14px; font-weight: 600; color: var(--mq-ink); }
+
+/* ======== a narrow window and the phone */
+@media (max-width: 1023px) {
+  .mqn-pl-limits { grid-template-columns: minmax(0, 1fr); }
+  .mqn-cd-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mqn-cd-pair { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 899px) {
+  .mqn-grid2 { grid-template-columns: minmax(0, 1fr); }
+  .mqn-pl-app { width: auto; }
+  .mqn-pl-log { flex-wrap: wrap; gap: 4px 12px; }
+  .mqn-pl-log > .who { width: auto; }
+  .mqn-pl-log > .what { flex-basis: 100%; order: 3; white-space: normal; }
+  .mqn-tk-row { flex-wrap: wrap; row-gap: 8px; padding: 12px 0; }
+  .mqn-tk-row > .mqn-grow { flex-basis: calc(100% - 29px); }
+  .mqn-tk-row > .mqn-row { flex-basis: calc(100% - 29px); margin-left: 29px; flex-wrap: wrap; }
+  .mqn-tk-row .used { width: auto; margin-left: 29px; text-align: left; }
+  .mqn-tk-row > .cor-btn { margin-left: auto; }
+  .mqn-tk-row .spacer { display: none; }
+}
+@media (max-width: 639px) {
+  .mqn-page { padding-top: 8px; gap: 14px; }
+  .mqn-title { font-size: 28px; }
+  .mqn-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .mqn.mqn.mqn .cor-btn, .mqn.mqn.mqn .cor-btn.small, .mqn-pill { min-height: 44px; }
+  .mqn.mqn.mqn .cor-btn.link, .mqn-link { min-height: 44px; }
+  .mqn.mqn.mqn .cor-switch, .mqn-pl-over { min-height: 44px; }
+  .mqn-sec { padding: 16px; }
+  /* Plomería on the phone: the title, a full-width Detener, the brake, the projects, then the rest */
+  .mqn-pl { padding: 20px 14px 32px; gap: 12px; }
+  .mqn-pl-hero { flex-direction: column; align-items: stretch; gap: 12px; }
+  .mqn-pl-hero h1 { font-size: 26px; line-height: 1.15; }
+  .mqn-pl-hero .mqn-lead, .mqn-pl-hero .mqn-note { display: none; }
+  .mqn-pl-stop { align-items: stretch; }
+  .mqn-pl-stop > .mqn-note { display: none; }
+  .mqn-pl-stop .cor-btn, .mqn-pl-hero > .cor-btn { width: 100%; height: 48px; }
+  .mqn-pl-confirm { width: auto; }
+  /* the phone's order (board MovilPlomeria): the brake and the projects first, what was spent after */
+  .mqn-pl > * { order: 5; }
+  .mqn-pl > .mqn-pl-hero { order: 0; }
+  .mqn-pl > .mqn-grid2 { display: contents; }
+  .mqn-pl-freno { order: 1; }
+  .mqn-pl-projs { order: 2; }
+  .mqn-pl-gasto { order: 3; }
+  .mqn-sec-h { flex-wrap: wrap; }
+  .mqn-sec-h > .mqn-mono { text-align: left; }
+  .mqn-pl-proj { flex-wrap: wrap; min-height: 56px; }
+  .mqn-pl-proj > .mqn-col { flex: 1 1 160px; }
+  .mqn-pl-proj b { font-size: 14.5px; }
+  .mqn-pl-app { order: 4; flex-basis: 100%; }
+  .mqn-pl-proj .cor-btn { height: 44px; }
+  .mqn-pl-brakeform > .mqn-field { width: 100%; }
+  .mqn-pl-downloads { grid-template-columns: minmax(0, 1fr); }
+  .mqn-pl-owner > .mqn-field + .mqn-field { width: 100%; }
+  .mqn-pl-load { padding: 20px 14px; }
+  .mqn-pl-error { padding: 96px 14px 32px; }
+  .mqn-use > span:first-child { width: 112px; }
+  .mqn-inv { padding-left: 14px; padding-right: 14px; }
+  .mqn-inv-group { padding: 4px 14px; }
+  .mqn-inv-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .mqn-inv-row > .cmd { grid-column: 1 / -1; grid-row: 3; max-width: none; }
+  .mqn-inv-row > span:empty { display: none; }
+  .mqn-inv-row > .mqn-chip { grid-column: 1 / -1; width: auto; justify-self: start; }
+  .mqn-erow { flex-direction: column; gap: 2px; }
+  .mqn-erow > .mqn-cap { width: auto; }
+  .mqn-tk-form > .mqn-field { flex-basis: 100%; }
+  .mqn-tk-scopes { flex-wrap: wrap; height: auto; }
+  .mqn-tk-form > .cor-btn { width: 100%; }
+  .mqn-lg-key > .cor-btn { margin-top: 0; }
+  .mqn-cd-coming { grid-template-columns: minmax(0, 1fr); }
+  .mqn-cd-stat > b { font-size: 26px; }
+}
+.mqn-amber-ink { color: #ffdca6; }
+.mqn-tag.blue { color: var(--mq-blue); } .mqn-tag.violet { color: var(--mq-violet); }
+.mqn .mqn-input:focus-visible { outline: none; }
+
+/* Calidad: each failure reason opens with its letter in a small mark of the bar's colour (board Calidad). */
+.mqn-cd-reason { display: inline-flex; align-items: center; gap: 8px; }
+.mqn-cd-reason > i { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; font-style: normal; font-size: 11px; font-weight: 600; color: #0b1222; }
+
+/* Toasts on these pages sit at the bottom centre, as the boards draw them (LightConectado, PlomeriaDetenida). */
+@media (min-width: 640px) {
+  body:has(.mqn) [data-sonner-toaster] { left: 50% !important; right: auto !important; translate: -50% 0; }
+}
+/* On the phone a toast rises above the bar at the foot instead of sitting on it. */
+@media (max-width: 639px) {
+  body:has(.mqn) [data-sonner-toaster] { bottom: calc(var(--bi-nav, 57px) + 24px + env(safe-area-inset-bottom)) !important; }
+}

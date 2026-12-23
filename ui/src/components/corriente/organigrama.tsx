@@ -1,54 +1,62 @@
-// PLA-I71-1: the project's org chart (PLA-IDEA34 board Main). One nested list in the DOM (the owner, the PO, the
-// seats under whoever they report to), so a screen reader hears the hierarchy and the arrow keys walk it; on a wide
-// screen the same list items are placed as compact cards over one SVG of right-angle lines (lib/organigrama.ts), and
-// below 640 px the list shows as it is, indented. Of the work only the status dot stays.
+// PLA-I71-1: the project's org chart (PLA-IDEA34 board Main; redrawn with the canvas «Equipo y Máquinas», boards
+// Main, EquipoPausa, EquipoMover). One nested list in the DOM (the owner, the PO, the seats under whoever they report
+// to), so a screen reader hears the hierarchy and the arrow keys walk it; on a wide screen the same list items are
+// placed as rings with their name and state beside them over one SVG of lines (lib/organigrama.ts), and below 640 px
+// the list shows as it is, indented, one row per seat. The ring says the state and the text beside it repeats it.
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { OrgMember } from "@/lib/api";
 import { seatName } from "@/lib/corriente";
 import { words } from "@/lib/i18n";
-import { motorLine } from "@/lib/motores";
-import { LIST_BELOW, dotOf, layoutOf, moveFrom, treeOf, walkOrder, type Dot, type OrgNode } from "@/lib/organigrama";
+import { LIST_BELOW, dotOf, layoutOf, moveFrom, treeOf, walkOrder, type Dot, type OrgNode, type Ring as RingBox } from "@/lib/organigrama";
 import { ORGANIGRAMA_WORDS } from "@/lib/organigrama-words";
 import { ROLE_LINE } from "./equipo-roles";
-import { SUMAR_PAGE_WORDS } from "@/lib/sumar-page-words";
 
-const DotMark = ({ d }: { d: Dot }) => <i className={`org-dot ${d}`} aria-hidden />;
+/** The ring's look: a seat's state, a proposal, the owner, the company's ghost. */
+export type RingTone = Dot | "prop" | "tu" | "ghost" | "arrives" | "loose";
 
-function tagsOf(m: OrgMember) {
-  const w = words(ORGANIGRAMA_WORDS);
-  const tags: { t: string; tone?: "vi" | "am" | "ok" | "motor"; title?: string }[] = [];
-  // Skills and lessons first and whole; the motor's model last: a tag that does not fit drops out whole (the panel has
-  // everything), never cut in half.
-  tags.push({ t: w.skills(m.skills_on ?? 0), tone: "vi" });
-  const waiting = m.lessons?.proposed ?? 0;
-  if (waiting) tags.push({ t: waiting === 1 ? w.lessonWaits : w.lessonsWait(waiting), tone: "am" });
-  else tags.push({ t: w.lessons(m.lessons?.active ?? 0) });
-  // PLA-I75: its connections beyond Plania, when it has any.
-  if ((m.connections ?? 0) > 0) tags.push({ t: w.connections(m.connections!), tone: "ok" });
-  if (m.motor && (m.motor.model || m.motor.effort)) {
-    const full = motorLine(m.motor.model, m.motor.effort);
-    tags.push({ t: full.split(" · ")[0]!, tone: "motor", title: full });
-  }
-  return tags;
-}
+/** A ring with its glyph: the state in its stroke (dashed for what does not work yet), the glyph in the middle. */
+export const RingMark = ({ d, glyph, tone, sel }: { d: number; glyph: string; tone: RingTone; sel?: boolean }) => (
+  <span className={`org-ring ${tone} ${sel ? "sel" : ""}`} style={{ width: d, height: d, fontSize: Math.round(d * 0.29) }} aria-hidden>
+    <svg width={d} height={d} viewBox={`0 0 ${d} ${d}`}>
+      <circle cx={d / 2} cy={d / 2} r={d / 2 - 2.5} />
+    </svg>
+    <span className="org-ring-g">{glyph}</span>
+  </span>
+);
 
-/** The words a card is read with: seat, its line, its state. */
+/** The words a seat is read with in the panel: its job line. */
 export const cardLine = (m: OrgMember) => ROLE_LINE[m.template ?? m.role] ?? m.name ?? "";
 
-/** PLA-I71-6: a chart drawn for a preview (adopting a team) names each card's fate and colours the arrivals. */
+/** The state line beside a ring: «trabajando · 12 min», «te espera», «libre», «en pausa», «espera tu sí». */
+export function stateLine(m: OrgMember, d: Dot, now: number, long: boolean): string {
+  const w = words(ORGANIGRAMA_WORDS);
+  if (m.agent.startsWith("propuesta:")) return w.proposalWaits;
+  if (d === "vivo" && long && m.now?.since) {
+    const min = Math.max(0, Math.round((now - Date.parse(m.now.since)) / 60_000));
+    if (Number.isFinite(min)) return w.workingFor(min);
+  }
+  return w.line[d] ?? d;
+}
+
+/** PLA-I71-6: a chart drawn for a preview (adopting a team) names each seat's fate and colours the arrivals. */
 export type CardLook = { line: (m: OrgMember) => string | null; tone: (m: OrgMember) => string | null };
 
-const Card = ({ m, paused, selected, focusable, loose, onPick, style, look }: { m: OrgMember; paused: boolean; selected: boolean; focusable: boolean; loose?: boolean; onPick: (agent: string) => void; style?: React.CSSProperties; look?: CardLook }) => {
+const glyphOf = (name: string) => name.slice(0, 2);
+
+const Card = ({ m, paused, selected, focusable, loose, onPick, ring, look, now }: { m: OrgMember; paused: boolean; selected: boolean; focusable: boolean; loose?: boolean; onPick: (agent: string) => void; ring?: RingBox; look?: CardLook; now: number }) => {
   const w = words(ORGANIGRAMA_WORDS);
   const proposal = m.agent.startsWith("propuesta:");
   const d = proposal ? "espera" : dotOf(m, paused);
   const name = m.puesto ?? (proposal && seatName(m.role) === m.role ? (m.name ?? m.role) : seatName(m.role));
-  const line = look?.line(m) ?? (proposal ? words(SUMAR_PAGE_WORDS).proposalLine : cardLine(m));
-  const tone = look?.tone(m) ?? "";
+  const lookTone = look?.tone(m) ?? "";
+  const tone: RingTone = proposal ? "prop" : lookTone === "arrives" ? "arrives" : d;
+  const line = look?.line(m) ?? (loose ? w.noBoss : stateLine(m, d, now, !!ring && ring.label === "right" && ring.lw >= 120));
+  const size = ring?.d ?? 40;
+  const style: React.CSSProperties | undefined = ring ? { position: "absolute", left: ring.cx - ring.d / 2, top: ring.cy - ring.d / 2, width: ring.d, height: ring.d } : undefined;
   return (
     <button
       type="button"
-      className={`org-card ${selected ? "sel" : ""} ${loose ? "loose" : ""} ${proposal ? "proposal" : ""} ${tone} ${d}`}
+      className={["org-card", selected && "sel", loose && "loose", proposal && "proposal", lookTone, d, ring && `lab-${ring.label}`].filter(Boolean).join(" ")}
       style={style}
       aria-pressed={selected}
       tabIndex={focusable ? 0 : -1}
@@ -56,23 +64,16 @@ const Card = ({ m, paused, selected, focusable, loose, onPick, style, look }: { 
       title={m.name && m.name !== name ? `${name} · ${m.name}` : undefined}
       onClick={() => onPick(m.agent)}
     >
-      <span className="org-card-top">
-        <span className="org-glyph" aria-hidden>
-          {name.slice(0, 2)}
-        </span>
-        <span className="org-who">
-          <b>{name}</b>
-          <span className="org-line">{loose ? w.noBoss : line}</span>
-        </span>
-        <DotMark d={d} />
-        <span className="sr-only">{w.dot[d]}</span>
+      <RingMark d={size} glyph={proposal ? "+" : glyphOf(name)} tone={loose ? "loose" : tone} sel={selected} />
+      <span className="org-who" style={ring ? { width: ring.lw } : undefined}>
+        <b>{name}</b>
+        <span className="org-line">{line}</span>
       </span>
-      <span className="org-tags">
-        {(proposal || look ? [] : tagsOf(m)).map((t) => (
-          <span key={t.t} className={`org-tag ${t.tone ?? ""}`} title={t.title}>
-            {t.t}
-          </span>
-        ))}
+      <span className="sr-only">{w.dot[d]}</span>
+      <span className="org-go" aria-hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m9 6 6 6-6 6" />
+        </svg>
       </span>
     </button>
   );
@@ -85,7 +86,7 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number, 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const read = () => setSize({ w: el.clientWidth, room: Math.max(0, window.innerHeight - el.getBoundingClientRect().top - 20) });
+    const read = () => setSize({ w: el.clientWidth, room: Math.max(0, el.clientHeight || window.innerHeight - el.getBoundingClientRect().top - 72) });
     read();
     const ro = new ResizeObserver(read);
     ro.observe(el);
@@ -98,20 +99,16 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number, 
   return [ref, size.w, size.room];
 }
 
-export const Organigrama = ({ team, project, paused, selected, onPick, look }: { team: OrgMember[]; project: string; paused: boolean; selected: string | null; onPick: (agent: string) => void; look?: CardLook }) => {
+export const Organigrama = ({ team, project, paused, selected, onPick, look, now = Date.now() }: { team: OrgMember[]; project: string; paused: boolean; selected: string | null; onPick: (agent: string) => void; look?: CardLook; now?: number }) => {
   const w = words(ORGANIGRAMA_WORDS);
   const tree = useMemo(() => treeOf(team), [team]);
   const order = useMemo(() => walkOrder(tree), [tree]);
   const [box, width, room] = useWidth<HTMLDivElement>();
   // The server render and the first paint have no width: the list shows until it is measured.
   const wide = width >= LIST_BELOW;
-  const lay = useMemo(() => (wide ? layoutOf(tree, width, { maxH: room }) : null), [tree, width, wide, room]);
+  const lay = useMemo(() => (wide ? layoutOf(tree, width, { maxH: room || undefined, tone: paused ? () => undefined : undefined }) : null), [tree, width, wide, room, paused]);
   const [focus, setFocus] = useState<string | null>(null);
   const tabbable = (focus && order.includes(focus) ? focus : null) ?? (selected && order.includes(selected) ? selected : order[0]);
-  const at = (id: string): React.CSSProperties | undefined => {
-    const b = lay?.boxes.get(id);
-    return b ? { position: "absolute", left: b.x, top: b.y, width: b.w, height: b.h } : undefined;
-  };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const from = (e.target as HTMLElement).closest<HTMLElement>("[data-org]")?.dataset.org;
     if (!from) return;
@@ -125,76 +122,115 @@ export const Organigrama = ({ team, project, paused, selected, onPick, look }: {
   };
   const node = (n: OrgNode) => (
     <li key={n.m.agent} className="org-li">
-      <Card m={n.m} paused={paused} selected={selected === n.m.agent} focusable={tabbable === n.m.agent} onPick={onPick} style={at(n.m.agent)} look={look} />
+      <Card m={n.m} paused={paused} selected={selected === n.m.agent} focusable={tabbable === n.m.agent} onPick={onPick} ring={lay?.rings.get(n.m.agent)} look={look} now={now} />
       {n.children.length > 0 && <ul className="org-ul">{n.children.map(node)}</ul>}
     </li>
   );
+  const owner = lay?.rings.get("__owner");
+  const ghost = lay?.rings.get("__ghost");
+  const at = (r: RingBox | undefined): React.CSSProperties | undefined => (r ? { position: "absolute", left: r.cx - r.d / 2, top: r.cy - r.d / 2, width: r.d, height: r.d } : undefined);
   return (
-    <div ref={box} className={`org ${wide ? "wide" : "list"} ${lay?.compact ? "compact" : ""}`} style={lay ? { height: lay.height } : undefined} onKeyDown={onKey} data-organigrama={team.length}>
-      {lay && (
-        <svg className="org-lines" width={lay.width} height={lay.height} aria-hidden>
-          {lay.lines.map((l, i) => (
-            <path key={i} d={l.d} className={l.dashed ? "dashed" : undefined} />
-          ))}
-        </svg>
-      )}
-      <ul className="org-ul org-root" aria-label={w.chartOf(project)}>
-        <li className="org-li">
-          <div className="org-card owner" style={at("__owner")}>
-            <span className="org-card-top">
-              <span className="org-glyph you" aria-hidden>
-                {w.you.slice(0, 1)}
-              </span>
-              <span className="org-who">
+    <div ref={box} className={`org ${wide ? "wide" : "list"} ${lay?.compact ? "compact" : ""} ${paused ? "paused" : ""}`} onKeyDown={onKey} data-organigrama={team.length}>
+      <div className="org-stage" style={lay ? { height: lay.height } : undefined}>
+        {lay && (
+          <svg className="org-lines" width={lay.width} height={lay.height} aria-hidden>
+            <defs>
+              <linearGradient id="org-live" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stopColor="#a78bfa" stopOpacity="0.15" />
+                <stop offset="1" stopColor="#a78bfa" stopOpacity="1" />
+              </linearGradient>
+            </defs>
+            {lay.lines.map((l, i) =>
+              l.tone === "live" ? (
+                <g key={i} className="live">
+                  <path d={l.d} className="glow" />
+                  <path d={l.d} className="core" />
+                </g>
+              ) : (
+                <path key={i} d={l.d} className={l.dashed ? "dashed" : l.tone === "prop" ? "prop" : undefined} />
+              ),
+            )}
+          </svg>
+        )}
+        <ul className="org-ul org-root" aria-label={w.chartOf(project)}>
+          <li className="org-li">
+            <div className={owner ? "org-card owner lab-right" : "org-card owner"} style={at(owner)}>
+              <RingMark d={owner?.d ?? 48} glyph={w.you} tone="tu" />
+              <span className="org-who" style={owner ? { width: owner.lw } : undefined}>
                 <b>{w.you}</b>
                 <span className="org-line">{w.youLine}</span>
               </span>
-            </span>
-          </div>
-          {tree.top.length > 0 && <ul className="org-ul">{tree.top.map(node)}</ul>}
-        </li>
-      </ul>
-      {lay?.boxes.get("__ghost") && (
-        <div className="org-card ghost" style={at("__ghost")} data-ghost>
-          <span className="org-card-top">
-            <span className="org-who">
+            </div>
+            {tree.top.length > 0 && <ul className="org-ul">{tree.top.map(node)}</ul>}
+          </li>
+        </ul>
+        {ghost && (
+          <div className="org-card ghost lab-right" style={at(ghost)} data-ghost>
+            <RingMark d={ghost.d} glyph={w.asistente.slice(0, 2)} tone="ghost" />
+            <span className="org-who" style={{ width: ghost.lw }}>
               <b>{w.asistente}</b>
               <span className="org-line">{w.asistenteLine}</span>
             </span>
-          </span>
-        </div>
-      )}
-      {tree.loose.length > 0 && (
-        <ul className="org-ul org-loose" aria-label={w.noBoss}>
-          {tree.loose.map((n) => (
-            <li key={n.m.agent} className="org-li">
-              <Card m={n.m} paused={paused} selected={selected === n.m.agent} focusable={tabbable === n.m.agent} loose onPick={onPick} style={at(n.m.agent)} />
-            </li>
-          ))}
-        </ul>
-      )}
+          </div>
+        )}
+        {tree.loose.length > 0 && (
+          <ul className="org-ul org-loose" aria-label={w.noBoss}>
+            {tree.loose.map((n) => (
+              <li key={n.m.agent} className="org-li">
+                <Card m={n.m} paused={paused} selected={selected === n.m.agent} focusable={tabbable === n.m.agent} loose onPick={onPick} ring={lay?.rings.get(n.m.agent)} now={now} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       <p className="sr-only">{w.keysHint}</p>
     </div>
   );
 };
 
-export const Legend = () => {
+/** The foot of the chart: what it says in one line, and what each ring means. */
+export const Legend = ({ headline }: { headline: string }) => {
   const w = words(ORGANIGRAMA_WORDS);
-  return (
-    <span className="org-legend cor-cap">
-      <span>
-        <DotMark d="vivo" /> {w.legendLive}
-      </span>
-      <span>
-        <DotMark d="espera" /> {w.legendWaits}
-      </span>
-      <span>
-        <DotMark d="libre" /> {w.legendFree}
-      </span>
-      {/* PLA-139: new and adopted seats arrive paused; the legend says what their mark means. */}
-      <span>
-        <DotMark d="pausa" /> {w.legendPaused}
-      </span>
+  const item = (tone: Dot, word: string) => (
+    <span>
+      <svg width="14" height="14" viewBox="0 0 14 14" className={`org-key ${tone}`} aria-hidden>
+        <circle cx="7" cy="7" r="5.5" />
+      </svg>
+      {word}
     </span>
   );
+  return (
+    <p className="org-legend">
+      <b>{headline}</b>
+      {item("vivo", w.legendLive)}
+      {item("espera", w.legendWaits)}
+      {item("libre", w.legendFree)}
+      {/* PLA-139: new and adopted seats arrive paused; the legend says what their mark means. */}
+      {item("pausa", w.legendPaused)}
+    </p>
+  );
 };
+
+/** The few icons Equipo's places share (stroke icons on a 24 grid). */
+const I = ({ s = 16, children }: { s?: number; children: React.ReactNode }) => (
+  <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flex: "none" }}>
+    {children}
+  </svg>
+);
+export const XIcon = ({ s }: { s?: number }) => (
+  <I s={s}>
+    <path d="M18 6 6 18" />
+    <path d="m6 6 12 12" />
+  </I>
+);
+export const PlusIcon = ({ s }: { s?: number }) => (
+  <I s={s}>
+    <path d="M12 5v14" />
+    <path d="M5 12h14" />
+  </I>
+);
+export const BackIcon = ({ s = 14 }: { s?: number }) => (
+  <I s={s}>
+    <path d="M15 6l-6 6 6 6" />
+  </I>
+);

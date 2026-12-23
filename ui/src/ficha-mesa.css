@@ -1,0 +1,192 @@
+/* PLA-I102-1: an idea's Resumen, the desk (components/corriente/ficha-mesa.tsx), inside the initiative frame. Three
+   columns that fit 1440×800 and 1280×720 without a page scroll: his request, the sheet and the tools. Class-only. */
+.fi-kind.idea { background: rgba(125, 211, 252, 0.12); color: #7dd3fc; }
+.fi-ahead { display: flex; flex-direction: column; gap: 6px; margin: 8px 2px 4px; padding: 9px 10px; border: 1px dashed #3a3a46; border-radius: var(--fi-r); color: var(--cor-muted); }
+.fi-ahead-t { color: #7d7d8a; }
+.fi-ahead-row { position: relative; display: flex; align-items: center; gap: 8px; height: 22px; padding-left: 26px; font-size: var(--fi-t-note); color: #8a8a96; }
+.fi-ahead-row .fi-ic { left: 1px; }
+.fi-ahead-line { font-size: var(--fi-t-note); line-height: 1.4; color: #7d7d8a; }
+
+/* PLA-I106-1: the desk's columns are as tall as what they hold; the page scrolls, never a column.
+   PLA-I106-4: everything on the desk reads in full (no clamp, no ellipsis), every control is 32px or taller, the three
+   cards share the frame's padding and start on the same line. Below 1180px wide the desk stacks: the sheet, the tools,
+   then his request and its sources. */
+.fm-cap { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px; font-weight: 400; }
+/* a quiet link is a 32px target: the box is taller than its text and the margin gives the height back to the line */
+.fm-see { display: inline-flex; align-items: center; min-height: var(--fi-h); margin: -10px 0; font: inherit; font-size: var(--fi-t-cap); color: var(--cor-violet-3); background: none; border: 0; padding: 0; cursor: pointer; white-space: nowrap; }
+.fm-see:hover { text-decoration: underline; }
+
+.fm-quote { flex: none; margin: 0; color: var(--fi-read); line-height: 1.55; font-size: var(--fi-t-read); overflow-wrap: anywhere; }
+.fm-pics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.fm-pic { display: block; aspect-ratio: 4 / 3; border-radius: var(--fi-r-xs); overflow: hidden; background: #17171f; }
+.fm-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.fm-sheet { grid-area: sheet; display: flex; flex-direction: column; padding: 4px 18px; }
+.fm-part { padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.fm-part:last-child { border-bottom: 0; }
+.fm-txt { margin: 0; max-width: var(--fi-measure); font-size: var(--fi-t-ui); line-height: 1.55; color: var(--fi-read-2); overflow-wrap: anywhere; }
+.fm-lead { color: var(--cor-text); font-weight: 600; }
+.fm-wait { margin: 0; font-size: var(--fi-t-ui); line-height: 1.55; color: var(--fi-cap); font-style: italic; }
+.fm-chips { display: flex; gap: 4px; margin-top: 8px; }
+.fm-chip { width: 20px; height: 20px; border-radius: var(--fi-r-xs); display: inline-flex; align-items: center; justify-content: center; font-family: var(--cor-mono); font-size: var(--fi-t-cap); color: var(--fi-cap); box-shadow: inset 0 0 0 1px #33333d; }
+.fm-chip.rec { color: var(--cor-violet-3); box-shadow: inset 0 0 0 1px rgba(196, 181, 253, 0.5); }
+.fm-chip.followed { color: #0b0b0e; background: var(--cor-green); box-shadow: none; }
+.fm-io { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.fm-io-col ul { margin: 2px 0 0; padding-left: 16px; font-size: var(--fi-t-ui); line-height: 1.55; color: var(--fi-read-2); }
+.fm-io-col li { overflow-wrap: anywhere; }
+.fm-more { margin: 0 0 0 16px; font-family: var(--cor-sans); font-size: var(--fi-t-note); letter-spacing: 0; text-transform: none; }
+.fm-frames > .fm-more { align-self: center; margin: 0 0 0 6px; }
+.fm-io-t.in { color: var(--cor-green); }
+.fm-io-t.out { color: #f5a3a3; }
+.fm-frames { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.fm-frame { width: 96px; height: 60px; padding: 0; border-radius: var(--fi-r-xs); overflow: hidden; background: #17171f; border: 1px solid rgba(255, 255, 255, 0.09); cursor: pointer; }
+.fm-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.fm-lead-line { margin: 0 0 12px; color: var(--fi-soft); font-size: var(--fi-t-ui); line-height: 1.55; }
+.fm-opts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.fm-opt { display: flex; gap: 10px; padding: 12px; border-radius: var(--fi-r-s); border: 1px solid rgba(255, 255, 255, 0.07); }
+.fm-opt.followed { border-color: rgba(110, 231, 160, 0.35); }
+.fm-opt.rec { border-color: rgba(196, 181, 253, 0.3); }
+.fm-opt-l { flex: none; width: 22px; height: 22px; border-radius: var(--fi-r-xs); display: inline-flex; align-items: center; justify-content: center; font-family: var(--cor-mono); font-size: var(--fi-t-cap); color: var(--cor-text); background: #1b1b23; }
+.fm-opt-b { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.fm-opt-t { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; min-width: 0; }
+.fm-opt-name { flex: 1 1 120px; min-width: 0; color: var(--cor-text); font-size: var(--fi-t-ui); font-weight: 600; line-height: 22px; overflow-wrap: anywhere; }
+.fm-opt-t .fi-chip { flex: none; height: 22px; padding: 0 8px; font-size: var(--fi-t-cap); }
+.fm-opt-x { margin: 0; color: var(--fi-read-2); font-size: var(--fi-t-ui); line-height: 1.55; overflow-wrap: anywhere; }
+.fm-pick { align-self: flex-start; margin-top: 2px; }
+.fm-sure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; font-size: var(--fi-t-ui); line-height: 1.45; color: #ffcf8f; }
+.fm-sure > span { flex: 1 1 100%; }
+
+@media (max-width: 1399px) {
+  /* a long «no entra» in half of a narrow sheet is a column of three words: one under the other instead */
+  .fm-io { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+}
+.fi-btn.primary { background: #6d4fe0 !important; border-color: transparent !important; color: #fff !important; }
+.fi-btn.primary:hover:not(:disabled) { background: #8b6ef5 !important; }
+.fm-cap-t { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+/* PLA-I102-3: an idea's rail foot holds Historial, Docs and Fuentes: no icons, tighter, so the three fit 236 px. */
+.fi-rail.idea .fi-foot-b { min-width: 0; gap: 5px; padding: 7px 6px; font-size: var(--fi-t-note); }
+.fi-rail.idea .fi-foot-b svg { display: none; }
+.fi-rail.idea .fi-foot-name { white-space: nowrap; }
+/* PLA-I102-1: an idea's stop page: the delivery fills the page; PLA-I106-1: the page scrolls, not the delivery. */
+.fi-legacy { flex: 1 0 auto; display: flex; flex-direction: column; gap: var(--fi-card-gap); }
+
+/* PLA-325: a phone. */
+@media (max-width: 639px) {
+  .fi-legacy { flex: none; }
+}
+
+/* ---- PLA-I106-4: the turn bar inside the frame (Bar in components/corriente/ficha.tsx). A card like the others, first
+   on the page: the whole sentence or question (nothing clamped, nothing scrolling inside), an answer form on its own
+   row under the text and in line with it, the owner's main action 40px tall and the rest 32px. Outside .fi the bar
+   keeps its look (corriente.css). */
+.fi-main .cor-ficha-ahora { flex: none; flex-wrap: wrap; align-items: center; gap: 10px 12px; min-height: 0; margin-top: 0; padding: 14px 18px; overflow: visible; border: 1px solid var(--cor-line); border-radius: var(--fi-r); }
+.fi-main .cor-ficha-ahora.you { border-color: rgba(255, 180, 84, 0.34); }
+.fi-main .cor-ficha-ahora.live { border-color: rgba(167, 139, 250, 0.3); }
+.fi-main .cor-ficha-ahora.bad { border-color: rgba(255, 122, 122, 0.4); }
+.fi-main .cor-ficha-ahora > .cor-ficha-ahora-tx { flex: 1 1 320px; align-self: center; gap: 3px; min-height: 0; padding-right: 0; overflow: visible; justify-content: center; }
+.fi-main .cor-ficha-ahora-tx p { margin: 0; max-width: 100ch; font-size: var(--fi-t-read); line-height: 1.5; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.fi-main .cor-ficha-q { display: block; -webkit-line-clamp: unset; overflow: visible; color: var(--cor-text); }
+.fi-main .cor-ficha-ahora .cor-btn { min-height: var(--fi-h); padding: 0 12px; border-radius: var(--fi-r-s); font-size: var(--fi-t-ui); }
+.fi-main .cor-ficha-ahora .cor-btn.primary { min-height: var(--fi-h-lg); padding: 0 18px; font-size: var(--fi-t-read); }
+.fi-main .cor-ficha-ahora .cor-inline { flex: none; display: inline-flex; align-items: center; min-height: var(--fi-h); white-space: nowrap; overflow-wrap: normal; }
+/* the answer: its own row, starting where the text starts (the glyph is 12px and the gap 12px) */
+.fi-main .cor-ficha-answer { flex: 1 1 100%; flex-wrap: wrap; gap: 8px; margin-left: 24px; }
+.fi-main .cor-ficha-answer .cor-btn, .fi-main .cor-ficha-answer .cor-opt, .fi-main .cor-ficha-answer .cor-input { min-height: var(--fi-h-lg); }
+.fi-main .cor-ficha-answer .cor-btn.secondary { max-width: 100%; padding: 8px 14px; font-size: var(--fi-t-read); line-height: 1.3; white-space: normal; text-align: left; }
+.fi-main .cor-ficha-answer .cor-input { flex: 1 1 240px; width: auto; min-width: 0; max-width: 520px; border-radius: var(--fi-r-s); }
+.fi-main .cor-ficha-free { flex: 1 1 320px; display: flex; gap: 8px; min-width: 0; max-width: 620px; }
+.fi-main .cor-ficha-free .cor-input { max-width: none; }
+.fi-main .cor-ficha-answer .cor-segbox { border-radius: var(--fi-r-s); }
+.fi-main .cor-ficha-answer .cor-segbox .cor-opt { min-width: var(--fi-h-lg); border-radius: var(--fi-r-s); }
+/* «Constrúyelo»: the size, the migration and the PO's decisions, each line whole */
+.fi-main .cor-build-facts, .fi-main .cor-build-fold, .fi-main .cor-build-warn, .fi-main .cor-build-assumed, .cor-build-cuadra { font-size: var(--fi-t-ui); line-height: 1.5; }
+.cor-build-cuadra { display: block; color: var(--cor-amber); }
+.fi-main .cor-build-fold { align-items: center; margin-top: 0; }
+.fi-main .cor-build-fold > span { overflow: visible; }
+.fi-main .cor-build-facts { margin-top: 0; }
+.fi-main .cor-build-meta { align-items: center; }
+.fi-main .cor-build-assumed-row { align-items: center; }
+.fi-main .cor-build-line { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* PLA-325: on a phone the bar's button goes under the text and is thumb-sized. */
+@media (max-width: 639px) {
+  .fi-main .cor-ficha-ahora > .cor-ficha-ahora-tx { flex: 1 1 calc(100% - 40px); }
+  .fi-main .cor-ficha-ahora .cor-btn, .fi-main .cor-ficha-answer .cor-opt, .fi-main .cor-ficha-answer .cor-input { min-height: 44px; }
+  .fi-main .cor-ficha-answer { margin-left: 0; }
+}
+
+/* ---- PLA-I106-4: a ficha that is still being read, or whose read failed: one line in the frame's card. */
+.fi-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 18px; padding: var(--fi-card-pad); border: 1px solid var(--cor-line); border-radius: var(--fi-r); background: var(--cor-surface); font-family: var(--cor-sans); }
+.fi-state.error { border-color: rgba(255, 122, 122, 0.4); }
+.fi-state-t { flex: 1 1 240px; margin: 0; font-size: var(--fi-t-read); line-height: 1.5; color: var(--fi-read); }
+.fi-state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--cor-violet-2); animation: fl-pulse 1.8s ease-in-out infinite; }
+.fi-state .fi-slow { flex: 1 1 100%; padding: 0; }
+@media (prefers-reduced-motion: reduce) { .fi-state-dot { animation: none; } }
+
+/* ---- PLA-I106-4: «Nota» in the frame: one card, the note at reading size, controls 32px tall. */
+.fi-legacy .cor-ficha-nota { gap: 10px; padding: var(--fi-card-pad); border: 1px solid var(--cor-line); border-radius: var(--fi-r); background: var(--cor-surface); }
+.fi-legacy .cor-ficha-nota > .cor-label { font-size: var(--fi-t-cap); letter-spacing: 0.06em; }
+.fi-legacy .cor-ficha-nota textarea { min-height: 96px; padding: 10px 12px; border-radius: var(--fi-r-s); font-size: var(--fi-t-read); line-height: 1.5; resize: vertical; }
+.fi-legacy .cor-ficha-nota .cor-btn { min-height: var(--fi-h); padding: 0 12px; border-radius: var(--fi-r-s); font-size: var(--fi-t-ui); }
+.fi-legacy .cor-ficha-nota .cor-images { font-size: var(--fi-t-ui); }
+.fi-legacy .cor-ficha-nota .cor-cap:empty { display: none; }
+@media (max-width: 639px) { .fi-legacy .cor-ficha-nota .cor-btn { min-height: 44px; } }
+
+/* ---- PLA-I106-4: an idea's stop. The page is the initiative's (ficha-paradas.css); under it, in .fi-own, the idea's
+   own parts in the same cards: what the PO wrote, his decisions to change, the frames he pins notes on. */
+.fi-legacy:empty { display: none; }
+.fi-linea { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0; font-size: var(--fi-t-read); line-height: 1.55; color: var(--fi-read-2); }
+.fi-linea > span { flex: 1 1 320px; min-width: 0; max-width: var(--fi-measure); overflow-wrap: anywhere; }
+.fi-linea b { color: var(--cor-text); font-weight: 600; }
+.fi-own .cor-btn { min-height: var(--fi-h); padding: 0 12px; border-radius: var(--fi-r-s); font-size: var(--fi-t-ui); }
+.fi-own .cor-btn.primary { padding: 0 14px; }
+.fi-own .cor-input { min-height: var(--fi-h); padding: 0 10px; border-radius: var(--fi-r-s); font-size: var(--fi-t-ui); }
+.fp-card.fi-po { display: flex; flex-direction: column; padding: 0; }
+.fi-po-c { padding: var(--fi-card-pad); }
+.fi-po-c + .fi-po-c { border-top: 1px solid var(--cor-line); }
+.fi-own .cor-md { font-size: inherit; line-height: inherit; color: inherit; }
+.fi-own .cor-md > :last-child { margin-bottom: 0; }
+/* his decisions (components/corriente/decisiones.tsx): each one a card, every option whole */
+.fi-own .cor-decisiones { gap: var(--fi-card-gap); }
+.fi-own .cor-decisiones > .cor-label { font-size: var(--fi-t-cap); letter-spacing: 0.06em; }
+.fi-own .cor-decisiones > .cor-text { margin: -6px 0 0; font-size: var(--fi-t-ui); color: var(--fi-soft); }
+.fi-own .cor-decision { gap: 10px; padding: var(--fi-card-pad); border-radius: var(--fi-r); }
+.fi-own .cor-decision > b { max-width: var(--fi-measure); font-size: var(--fi-t-lead); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.fi-own .cor-decision > .cor-text { margin: 0; max-width: var(--fi-measure); font-size: var(--fi-t-ui); line-height: 1.55; color: var(--fi-soft); }
+.fi-own .cor-opts .cor-opt { min-height: var(--fi-h); padding: 6px 12px; border-radius: var(--fi-r-s); font-size: var(--fi-t-read); line-height: 1.4; overflow-wrap: anywhere; }
+.fi-own .cor-opts .cor-opt small { font-size: var(--fi-t-cap) !important; }
+.fi-own .cor-decision .cor-acts { margin-top: 0; }
+/* the frames he pins notes on: the chosen one whole, its name whole under each thumb, nothing scrolling inside */
+.fi-pins .cor-ficha-frames { grid-template-columns: 360px minmax(0, 1fr) minmax(0, 280px); gap: 16px; align-items: start; min-height: 0; }
+.fi-pins .cor-ficha-frame-big { width: 360px; height: 203px; border-radius: var(--fi-r-s); }
+.fi-pins .cor-ficha-frame-big[data-tall] { height: auto; overflow: visible; }
+.fi-pins .cor-ficha-ampliar { min-height: var(--fi-h); padding: 0 12px; border-radius: var(--fi-r-s); font-size: var(--fi-t-note); }
+.fi-pins .cor-ficha-thumbs { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); grid-auto-rows: auto; overflow: visible; }
+.fi-pins .cor-ficha-thumb { gap: 4px; padding: 5px; border-radius: var(--fi-r-s); font-size: var(--fi-t-cap); line-height: 1.35; overflow: visible; }
+.fi-pins .cor-ficha-thumb img { flex: none; height: 48px; }
+.fi-pins .cor-ficha-thumb span { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.fi-pins .cor-ficha-why { overflow: visible; font-size: var(--fi-t-read); line-height: 1.55; }
+.fi-pins .cor-ficha-why dl { gap: 12px; }
+.fi-pins .cor-ficha-why dd { margin-top: 4px; color: var(--fi-read); overflow-wrap: anywhere; }
+.fi-pins .cor-ficha-why dt { font-size: var(--fi-t-cap); letter-spacing: 0.06em; color: var(--fi-cap); }
+.fi-pins .fi-pins-hint { font-size: var(--fi-t-note); color: var(--fi-cap); }
+.fi-pins .cor-marcas { display: flex; flex-direction: column; gap: 8px; }
+.fi-pins .cor-marcas .cor-btn { min-width: var(--fi-h); padding: 0; }
+/* the page's own tiles step aside while the pin block shows the same frames */
+.fi-main:has(> .fi-own .fi-pins) > .fp-body > .fp-frames, .fi-main:has(> .fi-own .fi-pins) > .fp-body > .fp-hint, .fi-main:has(> .fi-own .fi-pins) > .fp-body:not(:has(> :not(.fp-frames, .fp-hint))) { display: none; }
+/* the page above the idea's own parts is as tall as what it says: the own parts follow it, not the bottom of the screen */
+.fi-main:has(> .fi-own) > .fp-body { flex: none; }
+@media (max-width: 1399px) {
+  .fi-pins .cor-ficha-frames { grid-template-columns: 360px minmax(0, 1fr); }
+  .fi-pins .cor-ficha-why { grid-column: 1 / -1; }
+}
+@media (max-width: 899px) {
+  .fi-pins .cor-ficha-frames { grid-template-columns: minmax(0, 1fr); }
+  .fi-pins .cor-ficha-frame-big { max-width: 100%; }
+  .fi-pins .cor-ficha-why { grid-column: auto; }
+}
+@media (max-width: 639px) {
+  .fi-own .cor-btn, .fi-own .cor-input, .fi-own .cor-opts .cor-opt, .fi-pins .cor-ficha-ampliar { min-height: 44px; }
+}
+/* an old design's own line («Traer los marcos») stands in for the page's «no frames» line: one line, not two */
+.fi-main:has(> .fi-own [data-marcos]) > .fp-body > .fp-empty { display: none; }

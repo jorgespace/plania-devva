@@ -1,27 +1,36 @@
 import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Kicker } from "@/components/plan/visuals";
+import { NotesIcon, PageHead, PauseIcon, Status, WarnIcon } from "@/components/entrada/parts";
 import { api } from "@/lib/api";
 import { words } from "@/lib/i18n";
 import { NOVEDADES, versionLine, type ReleaseReading } from "@/lib/version";
-import { ACTUALIZAR, kitFileLine, kitRoleLine, type UpdateReport } from "@/lib/actualizar";
+import { ACTUALIZAR, kitFileLine, kitRoleLine, pendingKit, type UpdateReport } from "@/lib/actualizar";
 
 // PLA-I2-17: the release notes in the owner's words (CHANGELOG.md, GET /api/release), under the version line.
+// Night look (boards Novedades, NovedadesVacia): the notes and the last update side by side in glass cards; a
+// version with no notes says so in the middle of the page. Styles: entrada.css (en-).
 
 export function NovedadesPage() {
   const release = useQuery({ queryKey: ["release"], queryFn: api.releaseInfo, staleTime: 5 * 60_000 });
   const nw = words(NOVEDADES);
   return (
-    <div className="grid gap-8">
-      <header className="grid gap-2">
-        <Kicker>{nw.kicker}</Kicker>
-        <h1 className="font-display text-4xl font-extrabold tracking-[-0.03em] sm:text-5xl">{nw.title}</h1>
-      </header>
+    <div className="en en-page">
+      <div aria-hidden className="en-ground" />
       {release.isPending ? (
-        <Skeleton className="h-64 w-full" />
+        <>
+          <PageHead kicker={nw.kicker} title={nw.title} />
+          <div className="en-news" aria-busy="true">
+            <div className="en-wait" style={{ height: 260 }} />
+            <div className="en-wait" style={{ height: 200 }} />
+          </div>
+        </>
       ) : release.isError ? (
-        <p className="text-sm text-muted-foreground">{nw.error}</p>
+        <>
+          <PageHead kicker={nw.kicker} title={nw.title} />
+          <Status tone="red" icon={<WarnIcon size={16} />}>
+            {nw.error}
+          </Status>
+        </>
       ) : (
         <NovedadesView release={release.data} />
       )}
@@ -32,20 +41,38 @@ export function NovedadesPage() {
 /** The reading apart from the query, so a test renders it. */
 export function NovedadesView({ release }: { release: ReleaseReading }) {
   const nw = words(NOVEDADES);
+  const notes = release.notes.trim();
+  const update = release.last_update;
   return (
-    <section className="grid gap-4" data-version={release.version}>
-      <p className="text-muted-foreground" data-version-line>
-        {versionLine(release)}
-      </p>
-      {release.last_update && <LastUpdate report={release.last_update} />}
-      {release.notes.trim() ? (
-        <div className="prose prose-sm max-w-none dark:prose-invert">
-          <ReactMarkdown>{release.notes}</ReactMarkdown>
+    <>
+      <PageHead
+        kicker={nw.kicker}
+        title={nw.title}
+        lead={
+          <p data-version-line data-version={release.version}>
+            {versionLine(release)}
+          </p>
+        }
+      />
+      {notes ? (
+        <div className={update ? "en-news" : "en-news one"}>
+          <div className="en-card en-notes">
+            <ReactMarkdown>{release.notes}</ReactMarkdown>
+          </div>
+          {update ? <LastUpdate report={update} /> : null}
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">{nw.empty}</p>
+        <>
+          <div className="en-empty">
+            <span className="en-empty-ic">
+              <NotesIcon />
+            </span>
+            <h2>{nw.empty}</h2>
+          </div>
+          {update ? <LastUpdate report={update} /> : null}
+        </>
       )}
-    </section>
+    </>
   );
 }
 
@@ -53,22 +80,28 @@ export function NovedadesView({ release }: { release: ReleaseReading }) {
 function LastUpdate({ report }: { report: UpdateReport }) {
   const aw = words(ACTUALIZAR);
   const lines = [...report.kit_files.map((k) => ({ key: k.file, text: kitFileLine(k), todo: k.kind === "both" })), ...report.kit_roles.map((r) => ({ key: r.role, text: kitRoleLine(r), todo: true }))];
+  const waiting = pendingKit(report);
   return (
-    <section className="grid gap-2 rounded-lg border p-4" data-last-update={report.to}>
-      <h2 className="font-semibold">{aw.title}</h2>
-      <p className="text-sm text-muted-foreground">{aw.headline(report)}</p>
+    <section className="en-card en-update" data-last-update={report.to}>
+      <h2>{aw.title}</h2>
+      <p className="en-update-headline">{aw.headline(report)}</p>
+      {waiting > 0 ? (
+        <Status tone="amber" icon={<PauseIcon />}>
+          {aw.hint(waiting)}
+        </Status>
+      ) : null}
       {lines.length === 0 ? (
-        <p className="text-sm">{aw.nothingKept}</p>
+        <p className="en-update-none">{aw.nothingKept}</p>
       ) : (
-        <ul className="grid gap-1 text-sm">
+        <ul className="en-update-lines">
           {lines.map((l) => (
-            <li key={l.key} data-kit-todo={l.todo ? "1" : "0"}>
+            <li key={l.key} className="en-inset" data-kit-todo={l.todo ? "1" : "0"}>
               {l.text}
             </li>
           ))}
         </ul>
       )}
-      <p className="text-xs text-muted-foreground">{aw.backup(report.backup)}</p>
+      <p className="en-update-backup">{aw.backup(report.backup)}</p>
     </section>
   );
 }

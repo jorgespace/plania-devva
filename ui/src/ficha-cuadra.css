@@ -1,0 +1,16 @@
+/* PLA-I102-2 (PLA-IDEA46): «No cuadra» and «Supuestos» in the desk's tool panel (the panel is as tall as what it holds).
+   PLA-I106-4: every answer reads whole at 13px and every control is 32px tall. */
+.fq { display: flex; flex-direction: column; gap: 10px; }
+.fq .fm-lead-line { margin: 0; }
+.fq-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--fi-r-s); background: var(--cor-raised); border: 1px solid rgba(255, 255, 255, 0.07); }
+.fq-card > .fq-q { margin: 0; font-size: var(--fi-t-ui); font-weight: 600; color: var(--cor-text); line-height: 1.45; overflow-wrap: anywhere; }
+.fq-rows { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.fq-rows > .fq-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; font-size: var(--fi-t-ui); line-height: 1.5; }
+.fq-st { color: var(--fi-cap); }
+.fq-an { margin: 0; color: var(--fi-read-2); overflow-wrap: anywhere; }
+.fq-row.off .fq-st, .fq-row.off .fq-an { color: var(--cor-amber); }
+.fq-keep, .fq-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
+.fi-btn.fq-choice { flex: 0 1 auto; height: auto; min-height: var(--fi-h); padding: 6px 12px; white-space: normal; text-align: left; line-height: 1.35; font-size: var(--fi-t-ui); max-width: 100%; overflow-wrap: anywhere; }
+.fi-btn.fq-choice[data-actual] { opacity: 1; color: var(--fi-soft) !important; border-style: dashed !important; }
+.fq-picked { margin: 0; font-size: var(--fi-t-ui); line-height: 1.5; color: var(--cor-green); overflow-wrap: anywhere; }
+

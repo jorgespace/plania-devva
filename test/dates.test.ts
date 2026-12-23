@@ -1,8 +1,8 @@
 // 2.10 fix c: due dates on screen. GET /api/projects carries upcoming and overdue per project, the
-// task rows carry due_on and time_after, and Inicio's Próximo puts overdue first.
+// task rows carry due_on and time_after.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { app } = await import("../src/app.js");
@@ -10,17 +10,17 @@ const { datesOf } = await import("../src/api/routes.js");
 const { createSession, SESSION_COOKIE } = await import("../src/auth/session.js");
 const { makeDb } = await import("../src/db/client.js");
 const { createTask } = await import("../src/mcp/writes.js");
-const { dayText, dueText, isOverdue, proximoOf } = await import("../ui/src/lib/due.js");
+const { dayText } = await import("../ui/src/lib/due.js");
 
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 const cookie = `${SESSION_COOKIE}=${createSession()}`;
 const ctx = { actor: { agent: "t", session_id: "s1", machine: "ci" } };
 const get = async (path: string) => (await (await app.request(path, { headers: { Cookie: cookie } })).json()) as Json;
 const day = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: process.env.PLANIA_TZ || "America/Mexico_City" }).format(new Date(Date.now() + offset * 86_400_000));
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   const { db, close } = makeDb();
   try {
     const T = { project: "filmia", scope: "s", checks: ["c"], status: "Ready" };
@@ -32,11 +32,11 @@ before(async () => {
   } finally {
     await close();
   }
-  await store.fix((uow) => uow.update("tasks", { key: "FIL-05" }, { status: "Done" }));
+  await raw.query("update tasks set status = 'Done' where key = 'FIL-05'");
 });
 
 after(async () => {
-  await store?.end();
+  await raw?.end();
 });
 
 describe("dates in the API", () => {
@@ -75,20 +75,8 @@ describe("dates in the API", () => {
 
 describe("dates on screen (ui/src/lib/due.ts)", () => {
   const now = new Date("2026-10-15T12:00:00").getTime();
-  test("vence 24 oct; venció once past; nothing for closed work", () => {
+  test("24 oct; the year only when it is not this one", () => {
     assert.equal(dayText("2026-10-24", now), "24 oct");
-    assert.equal(dueText({ due_on: "2026-10-24", status: "Ready" }, now), "vence 24 oct");
-    assert.equal(dueText({ due_on: "2026-10-12", status: "In progress" }, now), "venció 12 oct");
-    assert.equal(isOverdue({ due_on: "2026-10-12", status: "In progress" }, now), true);
-    assert.equal(dueText({ due_on: "2026-10-12", status: "Done" }, now), null);
     assert.equal(dayText("2027-01-03", now), "3 ene 2027");
-  });
-
-  test("Próximo: overdue first, then by date across projects", () => {
-    const lines = proximoOf([
-      { slug: "filmia", tasks: [{ key: "FIL-02", title: "Rotate", status: "Ready", due_on: "2026-10-13" }], upcoming: [{ key: "FIL-01", title: "Compare", on: "2026-10-24", kind: "due" }], overdue: ["FIL-02"] },
-      { slug: "zigzag", tasks: [], upcoming: [{ key: "ZIG-03", title: "Trial", on: "2026-10-18T06:00:00.000Z", kind: "time_after" }], overdue: [] },
-    ]);
-    assert.deepEqual(lines.map((l) => [l.key, l.overdue]), [["FIL-02", true], ["ZIG-03", false], ["FIL-01", false]]);
   });
 });

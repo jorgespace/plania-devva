@@ -3,7 +3,7 @@
 // shows its live matches. The three ways to publish carry their reason and a source; the current one is marked.
 // Pure, tested without a browser (test/i68-3-codigo.test.ts).
 import { defineWords, getLanguage, words, type Language } from "./i18n.js";
-import type { BranchRule, GhBranch, PublishModel } from "./camino-types.js";
+import type { BranchRule, GhBranch, GhMerge, GhRuleset, PublishModel } from "./camino-types.js";
 
 export const MODEL_SOURCES: Record<PublishModel, string> = {
   trunk: "https://dora.dev/capabilities/trunk-based-development/",
@@ -110,6 +110,43 @@ export const CODIGO_WORDS = defineWords({
     },
     yes: "sí",
     no: "no",
+    // PLA-I91-3: the working branch callout, the drawing of how a change travels, and the shared «Recomendado» card.
+    branch: {
+      title: "Falta la rama de trabajo en GitHub",
+      body: (b: string, from: string) => "La rama " + b + " no existe. Sin ella Taller no puede empezar. Se crea desde " + from + " en un paso.",
+      recheck: "Revisar de nuevo",
+      rechecking: "Revisando…",
+      create: "Crear la rama",
+    },
+    flow: {
+      title: "Cómo viaja un cambio",
+      work: "Rama de cada ticket",
+      from: (b: string) => "sale de " + b,
+      missing: (b: string) => b + " falta",
+      integ: "Integración",
+      integMissing: "Integración · falta",
+      proposal: (n: number) => (n ? "propuesta + " + n + (n === 1 ? " prueba" : " pruebas") : "propuesta, sin pruebas exigidas"),
+      publish: "Publicar",
+      deploy: "Se despliega",
+      published: "Publicada",
+      locked: "Publicada · protegida",
+      open: "Publicada · sin candado",
+      pubMissing: "Publicada · falta en GitHub",
+      prod: "Producción",
+      prodNone: "Sin entorno todavía",
+      notLive: "aún no publica",
+      noUrl: "sin dirección",
+      label: "De la rama de trabajo a producción",
+    },
+    recom: {
+      title: "Recomendado",
+      where: { github: "en GitHub", plania: "en Plania", pr: "en una propuesta" } as Record<"github" | "plania" | "pr", string>,
+      count: (n: number, where: string) => n + (n === 1 ? " cambio" : " cambios") + (where ? " " + where : "") + (n === 1 ? ", se puede deshacer" : ", se pueden deshacer"),
+      allDone: "Todo esto ya está así",
+      apply: (n: number) => (n === 1 ? "Aplicar" : "Aplicar los " + n),
+      already: "ya está así",
+      pending: "falta",
+    },
   },
   en: {
     lead: "Where the code is and what each branch means. Taller, QA and Release read this instead of guessing.",
@@ -206,6 +243,42 @@ export const CODIGO_WORDS = defineWords({
     },
     yes: "yes",
     no: "no",
+    branch: {
+      title: "The working branch is missing on GitHub",
+      body: (b: string, from: string) => "The branch " + b + " does not exist. Without it Taller cannot start. It is created from " + from + " in one step.",
+      recheck: "Check again",
+      rechecking: "Checking…",
+      create: "Create the branch",
+    },
+    flow: {
+      title: "How a change travels",
+      work: "One branch per ticket",
+      from: (b: string) => "starts from " + b,
+      missing: (b: string) => b + " is missing",
+      integ: "Integration",
+      integMissing: "Integration · missing",
+      proposal: (n: number) => (n ? "PR + " + n + (n === 1 ? " check" : " checks") : "PR, no required checks"),
+      publish: "Release",
+      deploy: "Deploys",
+      published: "Published",
+      locked: "Published · protected",
+      open: "Published · not protected",
+      pubMissing: "Published · missing on GitHub",
+      prod: "Production",
+      prodNone: "No environment yet",
+      notLive: "not live yet",
+      noUrl: "no address",
+      label: "From the working branch to production",
+    },
+    recom: {
+      title: "Recommended",
+      where: { github: "on GitHub", plania: "in Plania", pr: "in a PR" },
+      count: (n: number, where: string) => n + (n === 1 ? " change" : " changes") + (where ? " " + where : "") + (n === 1 ? ", it can be undone" : ", they can be undone"),
+      allDone: "All of this is already so",
+      apply: (n: number) => (n === 1 ? "Apply" : "Apply the " + n),
+      already: "already so",
+      pending: "to do",
+    },
   },
 });
 export const codigoWords = (language: Language = getLanguage()) => words(CODIGO_WORDS, language);
@@ -240,3 +313,59 @@ export function repoFromLink(text: string): string | null {
 
 /** The branches the owner can pick for a role: real branches, without dependabot's. */
 export const roleOptions = (branches: GhBranch[]): string[] => branches.map((b) => b.name).filter((n) => !/^(dependabot|renovate)\//.test(n));
+
+// ---- PLA-I89-3: one commit per ticket PR, as GitHub holds it.
+
+/** The server's promotionFrom (src/camino/changes.ts): the branch Publicar merges into the published one. */
+export function promotionFrom(roles: { model: PublishModel; integration: string | null; published?: string }, releaseFrom: string | null | undefined): string | null {
+  const from = roles.model === "integ" && roles.integration ? roles.integration : (releaseFrom ?? null);
+  return from && from !== roles.published ? from : null;
+}
+
+/** The server's mergeMethodsFor: how a PR into a branch may merge once ticket PRs squash (null: no limit). */
+export function mergeMethodsFor(branch: string, roles: { model: PublishModel; published: string; integration: string | null }, squash: boolean, releaseFrom: string | null | undefined): string[] | null {
+  if (!squash) return null;
+  const from = promotionFrom(roles, releaseFrom);
+  if (from && branch === from) return ["squash"];
+  if (branch === roles.published) return from ? ["merge", "squash"] : ["squash"];
+  return null;
+}
+
+const sameSet = (a: string[] | null | undefined, b: string[]) => !!a && a.length === b.length && b.every((x) => a.includes(x));
+
+/** Whether GitHub already holds «one commit per ticket PR» as «Usar lo recomendado» sets it: the repo's merge options
+ * (squash on, rebase off, squash titled as the PR, merge only when a promotion needs it, branch deleted on merge) and,
+ * where GitHub has rules, Plania's ruleset on each role branch allowing the methods its role takes. A read that lacks
+ * a fact (older reads, no GitHub) is not proof: only what was read counts. */
+export function oneCommitOnGithub(x: {
+  roles: { model: PublishModel; published: string; integration: string | null };
+  releaseFrom: string | null | undefined;
+  merge: GhMerge | null | undefined;
+  rules: GhRuleset[] | null;
+}): { repo: boolean; rules: boolean; missing: string[] } {
+  const promo = !!promotionFrom(x.roles, x.releaseFrom);
+  const m = x.merge;
+  const repo = !m || (m.squash && !m.rebase && m.delete_on_merge && m.merge === promo && (m.squash_title === undefined || m.squash_title === "PR_TITLE"));
+  if (!x.rules) return { repo, rules: true, missing: [] };
+  const branches = [...new Set([x.roles.published, promotionFrom(x.roles, x.releaseFrom)].filter((b): b is string => !!b))];
+  const missing = branches.filter((b) => {
+    const want = mergeMethodsFor(b, x.roles, true, x.releaseFrom)!;
+    const mine = x.rules!.find((r) => r.name === `plania-${b}`.slice(0, 100) && r.enforcement === "active");
+    return !mine || !sameSet(mine.merge_methods, want);
+  });
+  return { repo, rules: !missing.length, missing };
+}
+
+export type OwnerBypass = "always" | "pull_requests_only" | "never" | "exempt" | "unknown";
+/** The server's intoRuleOf (src/mcp/release-plan.ts): whether the owner may skip the PR-only rule on a branch; null
+ * when no active ruleset with a pull_request rule covers it. */
+export function ownerBypass(rules: GhRuleset[] | null, branch: string, defaultBranch: string): OwnerBypass | null {
+  const hits = (rules ?? []).filter((x) => x.enforcement === "active" && x.target === "branch" && x.branches.some((b) => b === branch || b === "~ALL" || (b === "~DEFAULT_BRANCH" && defaultBranch === branch)) && (x.rule_types ?? []).includes("pull_request"));
+  if (!hits.length) return null;
+  const each = hits.map((x): OwnerBypass => {
+    const v = x.can_bypass;
+    if (v === "always" || v === "pull_requests_only" || v === "never" || v === "exempt") return v;
+    return x.bypass === 0 ? "never" : "unknown";
+  });
+  return (["never", "pull_requests_only", "unknown", "always", "exempt"] as OwnerBypass[]).find((o) => each.includes(o))!;
+}

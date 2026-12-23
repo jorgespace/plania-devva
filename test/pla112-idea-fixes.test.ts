@@ -80,15 +80,17 @@ test("PLA-112 F-5: the PO's ficha comes from its Idea doc only; Research's recom
   assert.equal(fichaOf(docs.filter((d) => d.title.toLowerCase() === "idea")).solucion, null);
   const api = await readFile(new URL("../src/api/company-idea.ts", import.meta.url), "utf8");
   assert.match(api, /ficha_po: fichaOf\(list\.filter\(\(x\) => x\.title\.toLowerCase\(\) === "idea"\)\)/);
-  const ui = await readFile(new URL("../ui/src/components/corriente/ficha.tsx", import.meta.url), "utf8");
+  // PLA-I106-4: the idea's Entendido reads it in ui/src/lib/ficha-idea.ts (test/i106-4-idea.test.ts runs it).
+  const ui = await readFile(new URL("../ui/src/lib/ficha-idea.ts", import.meta.url), "utf8");
   assert.match(ui, /const po = d\.ficha_po \?\? d\.ficha;/);
 });
 
 test("PLA-112 F-4: the log says statuses in words; an action refreshes the open step and idea views", async () => {
   const tablero = await readFile(new URL("../ui/src/components/corriente/tablero.tsx", import.meta.url), "utf8");
-  // PLA-I2-10: the words moved to ui/src/lib/tablero-words.ts; the log still says the status in words.
-  assert.match(tablero, /return w\.movedTo\(statusWord\(s\("to"\)!\)\)/);
-  const tw = await readFile(new URL("../ui/src/lib/tablero-words.ts", import.meta.url), "utf8");
+  // PLA-I2-10: the words moved to ui/src/lib/tablero-words.ts; the log still says the status in words. PLA-297: the
+  // log line moved to ui/src/lib/historia.ts, with the screen's status words (test/pla297-historia.test.ts runs it).
+  assert.match(tablero, /return historiaLine\(e, statusWord\)/);
+  const tw = await readFile(new URL("../ui/src/lib/historia.ts", import.meta.url), "utf8");
   assert.match(tw, /movedTo: \(status: string\) => `Pasó a \$\{status\}`/);
   const acts = await readFile(new URL("../ui/src/components/corriente/acts.ts", import.meta.url), "utf8");
   assert.match(acts, /invalidateQueries\(\{ queryKey: \["task"\] \}\)/);

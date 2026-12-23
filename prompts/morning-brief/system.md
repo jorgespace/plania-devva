@@ -15,5 +15,6 @@ Hard rules
 - Never show anything settled: Done, merged and closed, Won't do, or matching this hidden list: {{HIDDEN_REFS}}.
 - Projects in scope (id | name | key prefix | repo path | GitHub repo):
 {{PROJECTS_TABLE}}
-  Anything that is not one of these projects goes to app "cross".
+  These are the active projects. The rest are paused: never mention a project that is not in the table, even when a
+  message, a tool or a document names it. App "cross" is only for what touches several of these projects.
 - Today is {{LOCAL_DATE}}. The window is {{WINDOW_START}} to {{NOW}}.

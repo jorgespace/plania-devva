@@ -104,6 +104,12 @@ export const IMPORT_WORDS = defineWords({
     save: "Guardar apagada",
     saving: "Guardando…",
     savedHint: "Queda apagada y fija a lo que viste. Pruébala o préndela desde su tarjeta.",
+    cantHead: "Si no se puede traer",
+    cant: [
+      "Trae scripts, hooks o permisos de herramientas: solo se guardan habilidades de texto.",
+      "El enlace no es una habilidad: debe ser un SKILL.md con nombre y descripción, o su carpeta en GitHub.",
+      "Apunta a una dirección que Plania no visita (privada o local).",
+    ],
     // On the card
     from: (host: string) => `Traída de ${host}`,
     pinned: (hash: string) => `fija a ${hash.slice(0, 8)}`,
@@ -138,6 +144,12 @@ export const IMPORT_WORDS = defineWords({
     save: "Save off",
     saving: "Saving…",
     savedHint: "It stays off and pinned to what you saw. Try it or turn it on from its card.",
+    cantHead: "When it can't be brought",
+    cant: [
+      "It brings scripts, hooks or tool permissions: only text skills are saved.",
+      "The link is not a skill: it must be a SKILL.md with a name and a description, or its folder on GitHub.",
+      "It points to an address Plania does not visit (private or local).",
+    ],
     from: (host: string) => `Brought from ${host}`,
     pinned: (hash: string) => `pinned to ${hash.slice(0, 8)}`,
     check: "Look for changes at the link",

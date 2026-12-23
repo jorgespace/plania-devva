@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb, sqlDb } from "./helpers.js";
 
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-i2-16-"));
 const kit = path.join(scratch, "kit");
@@ -29,7 +29,7 @@ const { ARRANQUE, arranqueLine } = await import("../ui/src/lib/arranque.js");
 const ui = await import("../ui/src/lib/primera-entrega.js");
 
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 let cookie = "";
@@ -45,14 +45,14 @@ const guia = () => get("/api/guia") as Promise<ReturnType<typeof Object> & Json>
 const estados = (r: Json) => Object.fromEntries(ui.pasosDe(r as never).map((p) => [p.id, p.estado]));
 
 before(async () => {
-  store = await resetTestStore();
-  await store.fix((uow) => uow.delete("projects", {}));
+  raw = await resetTestDb();
+  await raw.query(`delete from projects`);
   ({ db, close: closeDb } = makeDb());
   state.resetInstallState();
   setLatestMachineReading(null);
   const envFile = path.join(scratch, ".env");
   writeFileSync(envFile, "");
-  const code = await issueSetupCode(db, envFile, () => "GUIA-GUIA-GUIA");
+  const code = await issueSetupCode(makeDb().db, envFile, () => "GUIA-GUIA-GUIA");
   const res = await app.request(
     "http://localhost:3737/api/first-start",
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, name: "Ana", password: "una contraseña larga", time_zone: "Europe/Madrid" }) },
@@ -65,6 +65,7 @@ before(async () => {
 after(async () => {
   state.resetInstallState();
   await closeDb?.();
+  await raw?.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -97,12 +98,17 @@ test("I2-16 #2: each step ticks from data as the owner goes, and the guide goes 
   assert.equal(made.status, 201, await made.clone().text());
   const ej = (await made.json()) as Json;
   assert.equal(ej.slug, "ejemplo");
-  assert.equal(String((await store.get("projects", { slug: "ejemplo" }))!.settings.local?.no_code), "true");
+  assert.equal((await raw.query(`select settings->'local'->>'no_code' as nc, runs_paused from projects where slug = 'ejemplo'`)).rows[0].nc, "true");
   assert.equal((await post("/api/guia/ejemplo")).status, 409);
   let r = await guia();
   assert.deepEqual(r.proyecto, { slug: "ejemplo", title: "Ejemplo" });
   assert.equal(estados(r).proyecto, "hecho");
   assert.equal(estados(r).reanudar, "ahora");
+  // PLA-I88-3: the example has a goal; with none active the guide says so (step 3 asks for it).
+  assert.equal(r.sin_meta, false);
+  await raw.query(`update goals set status = 'done' where project_id = (select id from projects where slug = 'ejemplo')`);
+  assert.equal((await guia()).sin_meta, true);
+  await raw.query(`update goals set status = 'active' where project_id = (select id from projects where slug = 'ejemplo')`);
   // F6: both paused; the guide's one «Iniciar proyecto» resumes the two, and its words say so.
   const paso = ui.pasosDe(r as never, "es")[2]!;
   assert.equal(paso.accion, "reanudar");
@@ -148,19 +154,21 @@ test("I2-16 #2: each step ticks from data as the owner goes, and the guide goes 
 
   // The research seat finishes its step: In review, with its closing line in the project thread.
   // As a run's finish does: its check ticked, the step In review.
-  const ejemplo = await store.projectId("ejemplo");
-  const threads = await store.find("threads", { projectId: ejemplo });
-  const thread = (threads.find((t) => t.kind === "project") ?? threads[0]!).id;
-  const msg = await store.fix(async (uow) => {
-    const [row] = await uow.update("tasks", { key: step }, { status: "In review" });
-    await uow.update("checks", { taskId: row!.id }, { done: true, doneAt: uow.now });
-    return (await uow.insert("threadMessages", { threadId: thread, authorAgent: "research-ejemplo", authorRole: "research", body: `${step} queda En revisión.`, links: [{ kind: "ticket", ref: step, title: "Escribir el documento" }] as never })).id;
-  });
+  await raw.query(`update checks set done = true, done_at = now() where task_id = (select id from tasks where key = $1)`, [step]);
+  await raw.query(`update tasks set status = 'In review' where key = $1`, [step]);
+  const thread = (await raw.query(`select t.id from threads t join projects p on p.id = t.project_id where p.slug = 'ejemplo'`)).rows[0].id;
+  const msg = (
+    await raw.query(`insert into thread_messages (thread_id, author_agent, author_role, body, links) values ($1, 'research-ejemplo', 'research', $2, $3) returning id`, [
+      thread,
+      `${step} queda En revisión.`,
+      JSON.stringify([{ kind: "ticket", ref: step, title: "Escribir el documento" }]),
+    ])
+  ).rows[0].id;
   assert.equal((await guia()).entrega, "espera");
 
   const accept = await post(`/api/company/decisions/m-${msg}`, { action: "aceptar" });
   assert.equal(accept.status, 200, await accept.clone().text());
-  assert.equal((await store.get("tasks", { key: step }))!.status, "Done");
+  assert.equal((await raw.query(`select status from tasks where key = $1`, [step])).rows[0].status, "Done");
   r = await guia();
   assert.equal(r.entrega, "aceptada");
   assert.equal(r.visible, false, "the guide disappears after the first accepted delivery");
@@ -168,22 +176,17 @@ test("I2-16 #2: each step ticks from data as the owner goes, and the guide goes 
 });
 
 test("I2-16 #3: a run that could not start shows its reason and fix on the project page and in the guide, one case per failure", async () => {
-  const p = await store.projectId("ejemplo");
-  const po = (await store.get("agents", { slug: "po-ejemplo" }))!.id;
-  const t = (await store.find("tasks", { projectId: p, kind: "ticket" }, { orderBy: [{ column: "createdAt" }], limit: 1 }))[0]!.key;
+  const p = (await raw.query(`select id from projects where slug = 'ejemplo'`)).rows[0].id;
+  const po = (await raw.query(`select id from agents where slug = 'po-ejemplo'`)).rows[0].id;
+  const t = (await raw.query(`select key from tasks where project_id = $1 and kind = 'ticket' order by created_at limit 1`, [p])).rows[0].key as string;
   // The guide reads failures while it shows: reopen it for this test by forgetting the accept.
-  await store.fix(async (uow) => {
-    for (const m of await uow.find("threadMessages")) if ((m.actionState as { action?: string } | null)?.action === "aceptar") await uow.update("threadMessages", { id: m.id }, { actionState: null });
-    await uow.update("tasks", { key: t }, { status: "Ready" });
-  });
+  await raw.query(`update thread_messages set action_state = null where action_state->>'action' = 'aceptar'`);
+  await raw.query(`update tasks set status = 'Ready' where key = $1`, [t]);
   const cases = [...START_FAILURES, "signed out"];
   for (const reason of cases) {
+    await raw.query(`delete from agent_runs`);
     const summary = `fail: ${reason} (detail)`;
-    await store.fix(async (uow) => {
-      await uow.delete("runLocks", {});
-      await uow.delete("agentRuns", {});
-      await uow.insert("agentRuns", { agentId: po, projectId: p, taskKey: t, role: "product-owner", status: "fail", summary, queuedAt: uow.now, endedAt: uow.now });
-    });
+    await raw.query(`insert into agent_runs (agent_id, project_id, task_key, role, status, summary, queued_at, ended_at) values ($1, $2, $3, 'product-owner', 'fail', $4, now(), now())`, [po, p, t, summary]);
     const words = ARRANQUE[reason];
     assert.ok(words, `${reason} has words`);
 
@@ -200,8 +203,69 @@ test("I2-16 #3: a run that could not start shows its reason and fix on the proje
     assert.deepEqual({ por: g.fallo?.por, arregla: g.fallo?.arregla, ticket: g.fallo?.ticket }, { por: words.por, arregla: words.arregla, ticket: t }, reason);
   }
   // A run that started and failed for another reason is not a start-up problem.
-  await store.fix((uow) => uow.update("agentRuns", {}, { summary: "fail: no result (exit 1)" }));
+  await raw.query(`update agent_runs set summary = 'fail: no result (exit 1)'`);
   assert.equal((await guia()).fallo, null);
+});
+
+test("I2-16: starting is a milestone, the guide follows the project the owner got going", async () => {
+  const { createProjectFromTemplate } = await import("../src/runner/new-project.js");
+  // Ejemplo has run (the test above left one run) and has its request: the three wizard steps are done, so the card
+  // shows the guide's end, outside the wizard.
+  let r = await guia();
+  assert.equal(r.visible, true);
+  assert.equal(r.iniciado, true);
+  let t = ui.tarjetaDe(ui.pasosDe(r as never));
+  assert.equal(t.terminado, true);
+  assert.equal(t.enAsistente, false);
+
+  // Pausing it later never reopens «Iniciar proyecto»: the project already ran.
+  assert.equal((await post("/api/company/projects/ejemplo/switch", { paused: true })).status, 200);
+  r = await guia();
+  assert.equal(r.project_paused, true);
+  assert.equal(estados(r).reanudar, "hecho");
+  assert.equal(ui.pasosDe(r as never)[2]!.accion, undefined, "nothing to resume for the guide");
+  assert.equal(ui.tarjetaDe(ui.pasosDe(r as never)).terminado, true);
+
+  // An older project with a team, paused and never used, does not take the guide back to step 3.
+  const made = await createProjectFromTemplate(db, { name: "Viejo", goal: "Uno que nunca arrancó.", no_code: true }, { ctx: undefined });
+  assert.ok(!("error" in made), JSON.stringify(made));
+  await raw.query(`update projects set created_at = '2000-01-01' where slug = 'viejo'`);
+  r = await guia();
+  assert.deepEqual(r.proyecto, { slug: "ejemplo", title: "Ejemplo" });
+  assert.equal(ui.tarjetaDe(ui.pasosDe(r as never)).terminado, true);
+
+  await raw.query(`delete from projects where slug = 'viejo'`);
+});
+
+test("I2-16: with no project left the guide starts over, even after a delivery was accepted", async () => {
+  const { deleteProject } = await import("../src/runner/delete-project.js");
+  // A finished guide, with a delivery accepted earlier on.
+  // As a real accept leaves it: the action and its result.
+  await raw.query(`update thread_messages set action_state = '{"action":"aceptar","result":{}}'::jsonb where id = (select id from thread_messages limit 1)`);
+  assert.equal((await guia()).visible, false);
+
+  // Every project deleted (the screen's delete, with nothing to stop or remove on disk).
+  const rows = (await raw.query(`select * from projects where slug <> 'plania'`)).rows;
+  const { projects } = await import("../src/db/schema.js");
+  const { ne } = await import("drizzle-orm");
+  for (const project of await sqlDb().select().from(projects).where(ne(projects.slug, "plania"))) {
+    await deleteProject(db, project, { stop: async () => 0, worktreeRoot: path.join(scratch, "worktrees"), git: async () => ({ code: 0, stdout: "", stderr: "" }) as never });
+  }
+  assert.ok(rows.length > 0);
+
+  // The guide is back, from its first steps.
+  const r = await guia();
+  assert.equal(r.visible, true);
+  assert.equal(r.proyecto, null);
+  assert.equal(r.entrega, "nada");
+  assert.equal(r.iniciado, false);
+  const t = ui.tarjetaDe(ui.pasosDe(r as never));
+  assert.equal(t.enAsistente, true);
+  assert.equal(t.terminado, false);
+
+  // A new project keeps the guide open while it is set up.
+  assert.equal((await post("/api/guia/ejemplo")).status, 201);
+  assert.equal((await guia()).visible, true);
 });
 
 test("I2-16: the guide's words: the plan use, the suggested request, no ticket keys or branch names", () => {

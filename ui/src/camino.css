@@ -1,10 +1,8 @@
 /* PLA-I68 Camino (PLA-IDEA32, boceto v4): a project's path from code to people. cam- classes under .cor, the floor's
    palette (corriente.css): near black, violet for what is selected, amber for what waits, red for what blocks, green for
    what is fine. Sections on the left, the open one on the right; one column on a phone. */
-.cor-camino { display: flex; flex-direction: column; gap: 16px; min-width: 0; max-width: 1240px; }
-.cam-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: nowrap; align-items: center; min-width: 0; }
-.cam-ready { flex: none; white-space: nowrap; }
-.cam-ready { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border: 1px solid var(--cor-line-strong); border-radius: 10px; background: var(--cor-surface); font-size: 14px; }
+/* PLA-I91-1: full width; the menu and the open section share the page. */
+.cor-camino { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .cam-checked { display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--cor-muted); min-width: 0; flex: 0 1 auto; }
 .cam-checked > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cam-checked .cor-btn { flex: none; white-space: nowrap; }
@@ -21,31 +19,92 @@
 
 .cam-rec { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--cor-line-strong); border-radius: 10px; background: var(--cor-surface); }
 .cam-rec .cam-verbs { margin: 6px 0 0; }
+.cam-rec-done { border: 1px solid var(--cor-line); border-radius: 10px; padding: 0 14px; background: var(--cor-surface); }
+.cam-rec-done > summary { min-height: 40px; display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13.5px; list-style: none; }
+.cam-rec-done > summary::-webkit-details-marker { display: none; }
+.cam-rec-done > summary:focus-visible { outline: 2px solid var(--cor-violet-3); outline-offset: 2px; border-radius: 8px; }
+.cam-rec-done > .cam-verbs { margin: 0 0 12px; }
 .cam-expert { border: 1px solid var(--cor-line); border-radius: 10px; }
 .cam-expert > summary { cursor: pointer; padding: 0 14px; min-height: 44px; display: flex; align-items: center; gap: 10px; list-style: none; }
 .cam-expert > summary::-webkit-details-marker { display: none; }
 .cam-expert > summary::before { content: "▸"; color: var(--cor-muted); }
 .cam-expert[open] > summary::before { content: "▾"; }
 .cam-expert-b { display: flex; flex-direction: column; gap: 16px; padding: 0 14px 14px; }
-.cam-cfg { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 16px; align-items: start; }
-.cam-secs { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; }
-.cam-sec { display: grid; grid-template-columns: 10px 1fr; gap: 3px 10px; align-items: center; padding: 9px 12px; border-radius: 10px; border: 1px solid transparent; color: var(--cor-text); text-decoration: none; min-height: 44px; }
-.cam-sec:hover { background: var(--cor-surface); }
-.cam-sec[aria-current="page"] { background: var(--cor-raised); border-color: var(--cor-line-strong); }
-.cam-sec b { font-weight: 500; font-size: 14.5px; }
-.cam-sec small { grid-column: 2; color: var(--cor-muted); font-size: 12px; line-height: 1.3; }
+/* PLA-I91-1: the menu is the path. A status block leads it, then a stop per section on one vertical line: a ring
+   coloured by the section's state, its name, one line of state and a count chip. */
+.cam-cfg { display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: 20px; align-items: start; }
+.cam-rail { display: flex; flex-direction: column; gap: 10px; position: sticky; top: 12px; min-width: 0; }
+.cam-status { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 10px 12px 2px; border: 1px solid var(--cor-line-strong); border-radius: 14px; background: var(--cor-surface); }
+.cam-status.bad { border-color: rgba(255, 122, 122, 0.4); background: linear-gradient(180deg, rgba(255, 122, 122, 0.07), transparent 70%), var(--cor-surface); }
+.cam-status.warn { border-color: rgba(255, 180, 84, 0.32); }
+.cam-status-h { display: flex; align-items: center; gap: 10px; font-size: 15.5px; }
+.cam-status.bad .cam-status-h b { color: var(--cor-red); }
+.cam-status.warn .cam-status-h b { color: var(--cor-amber); }
+.cam-status.ok .cam-status-h b { color: var(--cor-green); }
+.cam-status-o { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--cor-green); }
+.cam-status-o.warn { background: var(--cor-amber); }
+.cam-status-o.bad { background: var(--cor-red); }
+.cam-status-o.off { background: #5d5d69; }
+.cam-status-o.pulse { animation: cam-pulse 2s ease-out infinite; }
+@keyframes cam-pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 122, 122, 0.55); } 100% { box-shadow: 0 0 0 9px rgba(255, 122, 122, 0); } }
+.cam-status-m { font-size: 13px; color: var(--cor-body); padding-left: 20px; }
+.cam-status .cam-checked { padding-left: 20px; font-size: 12px; display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
+.cam-status .cam-checked > span { flex: 0 1 auto; }
+.cam-status .cam-checked > span { white-space: normal; }
+.cam-status .cor-btn.link { min-height: 30px; font-size: 12.5px; }
+.cam-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--cor-line-strong); border-top-color: var(--cor-text); animation: cam-spin 0.9s linear infinite; }
+@keyframes cam-spin { to { transform: rotate(360deg); } }
+
+.cam-route { display: flex; flex-direction: column; gap: 0; position: relative; padding: 2px 0; }
+.cam-route::before { content: ""; position: absolute; left: 17px; top: 22px; bottom: 22px; width: 2px; background: #2a2a36; border-radius: 1px; }
+.cam-route-gap { height: 8px; }
+/* PLA-I91-1: shared pieces for every section. A callout wraps its words and never runs off the page. */
+.cam-callout { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--cor-line-strong); background: var(--cor-raised); font-size: 13.5px; line-height: 1.5; color: var(--cor-body); overflow-wrap: anywhere; min-width: 0; }
+.cam-callout.warn { border-color: rgba(255, 180, 84, 0.4); background: linear-gradient(180deg, rgba(255, 180, 84, 0.06), transparent 70%), var(--cor-raised); }
+.cam-callout.bad { border-color: rgba(255, 122, 122, 0.45); background: linear-gradient(180deg, rgba(255, 122, 122, 0.07), transparent 70%), var(--cor-raised); }
+.cam-callout.ok { border-color: rgba(110, 231, 160, 0.35); }
+.cam-callout > b:first-child { color: var(--cor-text); }
+.cam-callout-a { margin-left: auto; flex: none; display: flex; gap: 8px; }
+.cam-box { border: 1px solid var(--cor-line-strong); border-radius: 12px; background: #0b0b10; padding: 14px 16px; min-width: 0; }
+.cam-stop { position: relative; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 2px 10px; border-radius: 10px; border: 1px solid transparent; color: var(--cor-text); text-decoration: none; }
+.cam-stop:hover { background: var(--cor-surface); }
+.cam-stop[aria-current="page"] { background: var(--cor-raised); border-color: var(--cor-line-strong); }
+.cam-stop-o { position: relative; z-index: 1; width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; flex: none; border: 2px solid var(--cor-green); background: var(--cor-bg); }
+.cam-stop.warn .cam-stop-o { border-color: var(--cor-amber); }
+.cam-stop.bad .cam-stop-o { border-color: var(--cor-red); }
+.cam-stop.off .cam-stop-o, .cam-stop.info .cam-stop-o { border-color: #5d5d69; }
+.cam-stop[aria-current="page"] .cam-stop-o { background: currentColor; box-shadow: 0 0 0 3px var(--cor-raised), 0 0 0 4px var(--cor-line-strong); }
+.cam-stop[aria-current="page"].ok .cam-stop-o { background: var(--cor-green); }
+.cam-stop[aria-current="page"].warn .cam-stop-o { background: var(--cor-amber); }
+.cam-stop[aria-current="page"].bad .cam-stop-o { background: var(--cor-red); }
+.cam-stop[aria-current="page"].off .cam-stop-o, .cam-stop[aria-current="page"].info .cam-stop-o { background: #5d5d69; }
+.cam-stop-t { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+.cam-stop-t b { font-weight: 500; font-size: 14px; line-height: 1.2; }
+.cam-stop-t small { color: var(--cor-muted); font-size: 12px; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cam-stop-n { flex: none; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 11px; display: grid; place-items: center; font: 600 12px var(--cor-sans); background: rgba(255, 180, 84, 0.14); color: var(--cor-amber); }
+.cam-stop-n.bad { background: rgba(255, 122, 122, 0.16); color: var(--cor-red); }
+/* PLA-I91-1: on a short screen (1280×720) the whole path still fits: one line per stop, the state behind the ring's colour. */
+@media (max-height: 780px) and (min-width: 901px) {
+  .cam-stop { min-height: 34px; }
+  .cam-stop-t small { display: none; }
+  .cam-route::before { top: 18px; bottom: 18px; }
+  .cam-status { padding: 10px 12px 2px; }
+  .cam-status .cam-checked > span:not(.sr-only) { display: none; }
+  .cam-status .cor-btn.link { min-height: 28px; }
+}
 .cam-sep { height: 1px; background: var(--cor-line); margin: 6px 4px; }
-.cam-cap { font-family: var(--cor-mono); font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--cor-muted); font-weight: 400; padding: 4px 12px 2px; }
+/* PLA-I91-1: labels in sentence case, never uppercase mono. */
+.cam-cap { font-family: var(--cor-sans); font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--cor-body); font-weight: 600; padding: 4px 12px 2px; }
 .cam-blk .cam-cap { padding: 0; color: var(--cor-violet-3); }
 
 .cam-main { min-width: 0; }
-.cam-ed { border: 1px solid var(--cor-line-strong); border-radius: 14px; background: var(--cor-surface); padding: 18px 20px 22px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.cam-ed { border: 1px solid var(--cor-line-strong); border-radius: 14px; background: var(--cor-surface); padding: 18px 20px 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .cam-ed-h { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
 /* PLA-I70-36: the page title is gone, so a section title is the h2 and its blocks are h3 (axe heading-order). */
 .cam-ed-h h2 { margin: 0; }
 .cam-blk-h h3 { margin: 0; }
 .cam-ed-h h2 { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
-.cam-ed-h p { margin-top: 4px; font-size: 14px; max-width: 72ch; }
+.cam-ed-h p { margin-top: 4px; font-size: 14px; max-width: 820px; }
 .cam-blk { border-top: 1px solid var(--cor-line); padding-top: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .cam-blk-h { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .cam-hint { font-size: 12.5px; color: var(--cor-muted); }
@@ -55,31 +114,19 @@
 .cor-camino .bad-t { color: var(--cor-red); }
 .cam-list { display: flex; flex-direction: column; gap: 6px; list-style: none; padding: 0; margin: 0; }
 
-.cam-strip { display: flex; align-items: stretch; border: 1px solid var(--cor-line); border-radius: 14px; background: linear-gradient(180deg, #08080d, #0a0a10); padding: 14px; overflow-x: auto; }
-.cam-strip-cell { flex: 1; min-width: 150px; display: flex; align-items: stretch; }
-.cam-arw { flex: none; align-self: center; margin: 0 4px; }
-.cam-arw path { stroke: rgba(196, 181, 253, 0.55); stroke-width: 2; fill: none; stroke-dasharray: 4 6; animation: cam-flow 1.4s linear infinite; }
-.cam-arw path.head { stroke-dasharray: none; animation: none; }
 @keyframes cam-flow { to { stroke-dashoffset: -20; } }
-.cam-node { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; border: 1px solid var(--cor-line-strong); border-radius: 12px; background: var(--cor-raised); padding: 10px 12px; color: var(--cor-text); text-decoration: none; }
-.cam-node:hover { border-color: rgba(221, 214, 254, 0.45); }
-.cam-node.off { border-style: dashed; background: transparent; }
-.cam-node-t { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
-.cam-node-s { font-size: 12px; color: var(--cor-body); line-height: 1.35; overflow-wrap: anywhere; }
-.cam-node-m { font-family: var(--cor-mono); font-size: 11px; color: var(--cor-muted); }
 
 .cam-find { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 3px 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--cor-line); border-radius: 10px; background: #09090d; }
 .cam-find-t { font-size: 14px; }
 .cam-find-s { grid-column: 2; font-size: 12.5px; color: var(--cor-muted); }
 .cam-find-a { grid-row: 1 / span 2; grid-column: 3; }
 .cam-find.ok .cam-find-t { color: var(--cor-body); }
-.cam-fix { border-color: rgba(255, 180, 84, 0.45) !important; color: var(--cor-amber); }
-.cam-find.bad .cam-fix { border-color: rgba(255, 122, 122, 0.45) !important; color: var(--cor-red); }
-.cam-find.info .cam-fix { border-color: var(--cor-line-strong) !important; color: var(--cor-body); }
+/* PLA-I91-1: a fix is a plain button (primary, secondary or link); the card or row carries the colour, not the button. */
 .cam-task { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 9px 12px; border: 1px solid var(--cor-line); border-radius: 10px; background: #09090d; }
 .cam-task small { grid-column: 2; color: var(--cor-muted); font-size: 12px; }
 .cam-task .cor-btn { grid-row: 1 / span 2; grid-column: 3; }
-.cam-mark { font-family: var(--cor-mono); font-size: 12px; grid-row: 1 / span 2; }
+.cam-mark { font-family: var(--cor-mono); font-size: 12px; grid-row: 1 / span 2; width: 14px; height: 14px; box-sizing: border-box; display: grid; place-items: center; }
+.cam-mark.warn:empty { border: 2px solid var(--cor-amber); border-radius: 50%; }
 .cam-mark.ok { color: var(--cor-green); }
 .cam-mark.warn { color: var(--cor-amber); }
 
@@ -108,7 +155,7 @@
 .cam-chip.bad { border-color: rgba(255, 122, 122, 0.45); color: var(--cor-red); }
 .cam-chip.live { border-color: rgba(196, 181, 253, 0.5); color: var(--cor-violet-4); }
 .cam-chip.dim { color: var(--cor-muted); }
-.cam-bdg { font: 10.5px var(--cor-mono); letter-spacing: 0.06em; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--cor-line-strong); color: var(--cor-muted); text-transform: uppercase; white-space: nowrap; }
+.cam-bdg { font: 11.5px var(--cor-sans); padding: 1px 7px; border-radius: 6px; border: 1px solid var(--cor-line-strong); color: var(--cor-muted); white-space: nowrap; }
 .cam-bdg.native { border-color: rgba(110, 231, 160, 0.4); color: var(--cor-green); }
 .cam-bdg.detected { border-color: rgba(94, 200, 255, 0.4); color: #9fdcff; }
 .cam-bdg.manual { border-color: rgba(255, 180, 84, 0.4); color: var(--cor-amber); }
@@ -146,6 +193,12 @@
 .cam-box.warn { border: 1px solid rgba(255, 180, 84, 0.45); background: rgba(255, 180, 84, 0.06); color: #ffe2b8; }
 .cam-box.ok { border: 1px solid rgba(110, 231, 160, 0.4); background: rgba(110, 231, 160, 0.06); color: var(--cor-body); }
 .cam-box.info { border: 1px solid var(--cor-line-strong); background: #09090d; color: var(--cor-body); }
+/* PLA-I89-1: pick a Neon organization by name. */
+.cam-orgs { display: flex; flex-direction: column; gap: 8px; }
+.cam-orgs p { margin: 0; }
+.cam-orgs-list { display: flex; flex-direction: column; gap: 2px; }
+.cam-orgs-opt { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; overflow-wrap: anywhere; }
+.cam-keyform .cam-orgs-opt input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--cor-violet-3); }
 .cam-why { font-size: 12.5px; color: var(--cor-body); }
 .cam-why summary { cursor: pointer; color: var(--cor-violet-3); list-style: none; min-height: 44px; display: inline-flex; align-items: center; }
 .cam-why summary::-webkit-details-marker { display: none; }
@@ -155,7 +208,7 @@
 
 .cam-pbar { position: sticky; bottom: 12px; z-index: 20; display: flex; align-items: center; gap: 14px; justify-content: space-between; flex-wrap: wrap; padding: 8px 12px 8px 16px; border: 1px solid rgba(221, 214, 254, 0.45); border-radius: 14px; background: rgba(21, 20, 29, 0.97); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); }
 .cam-pbar-c { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 14px; }
-.cam-wtag { font: 11px var(--cor-mono); padding: 2px 8px; border-radius: 10px; border: 1px solid var(--cor-line-strong); color: var(--cor-body); }
+.cam-wtag { font: 11.5px var(--cor-mono); padding: 2px 8px; border-radius: 10px; border: 1px solid var(--cor-line-strong); color: var(--cor-body); }
 .cam-wtag.plania { border-color: rgba(196, 181, 253, 0.5); color: var(--cor-violet-4); }
 .cam-wtag.github { border-color: rgba(94, 200, 255, 0.5); color: #bfe8ff; }
 .cam-wtag.proveedor { border-color: rgba(255, 180, 84, 0.5); color: var(--cor-amber); }
@@ -211,15 +264,15 @@
 .cam-wf-h b { font-size: 15px; }
 .cam-tg-inline { width: auto; }
 /* PLA-I79-1: a value's source. Supuesto is grey and dashed: Plania's guess, never a fact. */
-.cam-vsrc { display: inline-flex; align-items: baseline; gap: 0; font: 10.5px var(--cor-mono); letter-spacing: 0.04em; padding: 0 6px; border-radius: 5px; border: 1px solid var(--cor-line-strong); color: var(--cor-muted); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; font-style: normal; text-transform: none; }
+.cam-vsrc { display: inline-flex; align-items: baseline; gap: 0; font: 11.5px var(--cor-sans); letter-spacing: 0.04em; padding: 0 6px; border-radius: 5px; border: 1px solid var(--cor-line-strong); color: var(--cor-muted); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; font-style: normal; text-transform: none; }
 .cam-vsrc.detectado { border-color: rgba(94, 200, 255, 0.4); color: #9fdcff; }
 .cam-vsrc.elegido { border-color: rgba(196, 181, 253, 0.45); color: var(--cor-violet-4); }
 .cam-vsrc.supuesto { border-style: dashed; color: var(--cor-muted); opacity: 0.85; }
 .cam-vsrc-f { color: var(--cor-muted); overflow: hidden; text-overflow: ellipsis; }
-.cam-src { font: 10.5px var(--cor-mono); color: var(--cor-muted); border-bottom: 1px dotted var(--cor-line-strong); }
+.cam-src { font: 11.5px var(--cor-sans); color: var(--cor-muted); border-bottom: 1px dotted var(--cor-line-strong); }
 .cam-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .cam-step { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 0 8px; border: 1px solid var(--cor-line); border-radius: 8px; background: var(--cor-surface); min-height: 44px; }
-.cam-step-n { font: 11px var(--cor-mono); color: var(--cor-muted); text-align: right; }
+.cam-step-n { font: 11.5px var(--cor-mono); color: var(--cor-muted); text-align: right; }
 .cam-step-c { font: 12.5px var(--cor-mono); overflow-wrap: anywhere; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .cam-step.off .cam-step-c { opacity: 0.55; text-decoration: line-through; }
 .cam-step-a { gap: 0; }
@@ -231,7 +284,9 @@
 
 /* PLA-I68-6: environments */
 .cam-add-env b { color: var(--cor-violet-3); }
+.cam-stop-o.add { border: 1.5px dashed var(--cor-violet-2); display: grid; place-items: center; font: 600 12px/1 var(--cor-sans); color: var(--cor-violet-3); }
 .cam-add-env { width: 100%; text-align: left; cursor: pointer; font: inherit; background: transparent; }
+.cam-add-env .cam-stop-t b { font-weight: 500; }
 .cam-add-form { display: flex; flex-direction: column; gap: 6px; padding: 6px 4px; }
 
 @media (max-width: 900px) {
@@ -240,31 +295,27 @@
 
 @media (max-width: 900px) {
   .cam-cfg { grid-template-columns: 1fr; }
-  .cam-secs { position: static; }
+  .cam-rail { position: static; }
   .cam-cards { grid-template-columns: 1fr; }
 }
 @media (max-width: 639px) {
   /* PLA-I70-31: phone. Steps stack their buttons under the text, the strip stacks, paths wrap, the section list is one scrolling row. */
   .cam-step { grid-template-columns: 22px minmax(0, 1fr); padding: 6px 8px; }
   .cam-step-a { grid-column: 1 / -1; flex-wrap: wrap; }
-  .cam-strip { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; overflow-x: visible; }
-  .cam-strip-cell { min-width: 0; }
-  .cam-strip-cell .cam-node { width: 100%; }
-  .cam-arw, .cam-node-s { display: none; }
   .cam-card, .cam-find, .cam-blk, .cam-ed { overflow-wrap: anywhere; min-width: 0; }
-  .cam-secs { flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; }
-  .cam-secs .cam-sec { flex: none; }
-  .cam-secs .cam-sec small, .cam-secs .cam-sep, .cam-secs .cam-cap { display: none; }
+  .cam-route { flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; }
+  .cam-route::before, .cam-route-gap, .cam-route .cam-stop-t small { display: none; }
+  .cam-route .cam-stop, .cam-route .cam-add-env { flex: none; width: auto; }
   .cam-ed { padding: 14px; }
   .cam-find { grid-template-columns: 10px minmax(0, 1fr); }
   .cam-find-a { grid-row: auto; grid-column: 2; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cam-arw path { animation: none; }
+  .cam-status-o.pulse, .cam-spin { animation: none; }
 }
 
 /* PLA-I78: Pruebas that tells the truth (doors per branch, security rows, plain-language workflow cards). */
-.cam-door, .cam-sec { border: 1px solid var(--cor-line-strong); border-radius: 12px; background: #09090d; padding: 13px; display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+.cam-door { border: 1px solid var(--cor-line-strong); border-radius: 12px; background: #09090d; padding: 13px; display: flex; flex-direction: column; gap: 9px; min-width: 0; }
 .cam-door-h { margin: 0; font-size: 15px; color: var(--cor-text); }
 .cam-door-l .cam-find { background: transparent; }
 .cam-find.dim { opacity: 0.72; }
@@ -276,11 +327,11 @@
 .cam-sec-row .cam-find-s { grid-column: 1; }
 .cam-sec-v { font-size: 14px; }
 .cam-sevs { display: flex; flex-wrap: wrap; gap: 6px; }
-.cam-strip { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; border: 1px solid var(--cor-line); border-radius: 10px; overflow: hidden; }
-.cam-strip > div { flex: 1 1 140px; padding: 8px 10px; border-right: 1px solid var(--cor-line); min-width: 0; }
-.cam-strip > div:last-child { border-right: 0; }
-.cam-strip small { display: block; font-size: 11.5px; color: var(--cor-muted); }
-.cam-strip span { font: 12.5px var(--cor-mono); color: var(--cor-body); overflow-wrap: anywhere; }
+.cam-facts { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; border: 1px solid var(--cor-line); border-radius: 10px; overflow: hidden; }
+.cam-facts > div { flex: 1 1 140px; padding: 8px 10px; border-right: 1px solid var(--cor-line); min-width: 0; }
+.cam-facts > div:last-child { border-right: 0; }
+.cam-facts small { display: block; font-size: 11.5px; color: var(--cor-muted); }
+.cam-facts span { font: 12.5px var(--cor-mono); color: var(--cor-body); overflow-wrap: anywhere; }
 .cam-chiprow { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 6px 10px; align-items: start; }
 .cam-chiprow > small { font-size: 12px; color: var(--cor-muted); padding-top: 4px; }
 .cam-meaning { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 2px 10px; padding: 7px 0; border-top: 1px solid var(--cor-line); }
@@ -307,7 +358,7 @@
 .cam-ficha-v { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-size: 13.5px; color: var(--cor-text); }
 .cam-ficha-ev { color: var(--cor-muted); font-size: 12px; }
 .cam-ficha-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.cam-verdict { font: 10.5px var(--cor-mono); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 7px; border-radius: 5px; white-space: nowrap; border: 1px solid var(--cor-line-strong); color: var(--cor-body); }
+.cam-verdict { font: 11.5px var(--cor-sans); font-weight: 600; padding: 2px 8px; border-radius: 5px; white-space: nowrap; border: 1px solid var(--cor-line-strong); color: var(--cor-body); }
 .cam-verdict.cierto, .cam-verdict.activo { border-color: rgba(110, 231, 160, 0.4); color: var(--cor-green); }
 .cam-verdict.revisar { border-color: rgba(255, 180, 84, 0.45); color: var(--cor-amber); }
 .cam-verdict.falta { border-color: rgba(255, 122, 122, 0.45); color: var(--cor-red); }
@@ -340,3 +391,103 @@
 .cam-add-props { display: flex; flex-direction: column; gap: 6px; }
 .cam-add-prop { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--cor-line); border-radius: 8px; background: var(--cor-surface); }
 .cam-add-prop b { font-size: 13px; }
+
+/* PLA-I91-2: Resumen. The live path from the owner's work to people: rings on one line, a segment between each two
+   stops that flows (moving dots), breaks (red dashes and ✕) or rests (grey). Then what to fix as cards. */
+.cam-live { position: relative; border: 1px solid var(--cor-line); border-radius: 14px; padding: 12px 12px 12px; background: radial-gradient(120% 140% at 85% 0%, rgba(110, 231, 160, 0.06), transparent 55%), radial-gradient(90% 120% at 0% 100%, rgba(255, 122, 122, 0.06), transparent 55%), #0a0a10; }
+.cam-live-h { display: flex; align-items: center; gap: 12px; padding: 0 8px 10px; flex-wrap: wrap; }
+.cam-live-h .cam-cap { padding: 0; margin: 0; flex: 1; }
+.cam-live-key { display: flex; gap: 14px; font-size: 12px; color: var(--cor-muted); }
+.cam-live-key span { display: inline-flex; align-items: center; gap: 6px; }
+.cam-live-key i { width: 16px; height: 0; border-top: 2px solid #3a3a48; }
+.cam-live-key i.live { border-top-color: var(--cor-green); }
+.cam-live-key i.blocked { border-top: 2px dashed var(--cor-red); }
+.cam-live-row { position: relative; display: grid; list-style: none; margin: 0; padding: 0; }
+.cam-seg { position: absolute; top: 21px; height: 0; border-top: 2px solid #34343f; list-style: none; }
+.cam-seg.live { border-top-color: rgba(110, 231, 160, 0.75); }
+.cam-seg.blocked { border-top: 2px dashed var(--cor-red); }
+.cam-seg > i { position: absolute; top: -5px; left: 0; width: 8px; height: 8px; border-radius: 50%; background: #c9f7dc; box-shadow: 0 0 10px var(--cor-green); animation: cam-live-flow 4.8s linear infinite; }
+.cam-seg > i:nth-child(2) { animation-delay: -1.6s; }
+.cam-seg > i:nth-child(3) { animation-delay: -3.2s; }
+@keyframes cam-live-flow { from { left: 0; opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } to { left: calc(100% - 8px); opacity: 0; } }
+.cam-seg > b { position: absolute; left: 50%; top: -10px; margin-left: -9px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: #1d0d12; border: 1px solid rgba(255, 122, 122, 0.6); color: var(--cor-red); font: 700 11.5px/1 var(--cor-sans); }
+.cam-live-stop { position: relative; z-index: 1; min-width: 0; }
+.cam-live-stop > a, .cam-live-stop > span { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: 0 4px 4px; border-radius: 12px; color: var(--cor-text); text-decoration: none; min-width: 0; }
+.cam-live-stop > a:hover .cam-live-o { transform: scale(1.06); }
+.cam-live-stop > a:focus-visible { outline: 2px solid var(--cor-violet-3); outline-offset: 2px; }
+.cam-live-o { width: 44px; height: 44px; box-sizing: border-box; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--cor-green); background: #0d1a14; color: var(--cor-green); transition: transform 0.15s; margin-bottom: 6px; }
+.cam-live-o svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.cam-live-o.warn { border-color: var(--cor-amber); background: #1d160a; color: var(--cor-amber); }
+.cam-live-o.bad { border-color: var(--cor-red); background: #1d0d12; color: var(--cor-red); box-shadow: 0 0 0 4px rgba(255, 122, 122, 0.12); }
+.cam-live-o.off, .cam-live-o.info { border-color: #3a3a48; border-style: dashed; background: #0c0c10; color: var(--cor-muted); }
+.cam-live-stop b { font-size: 14px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cam-live-stop small { font-size: 12px; color: var(--cor-body); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cam-live-stop small.cam-live-l2 { color: var(--cor-muted); }
+.cam-live-stop small.cam-live-l2.bad-t { color: var(--cor-red); }
+.cam-live-stop small.cam-live-l2.warn-t { color: var(--cor-amber); }
+
+.cam-finds { display: flex; flex-direction: column; gap: 12px; }
+.cam-finds-h { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
+.cam-finds-h h3 { margin: 0; font-size: 16px; font-weight: 600; flex: 1; }
+.cam-finds-h .cor-btn.link { min-height: 32px; font-size: 13px; }
+.cam-finds-h .cor-btn.link.ok-t { color: var(--cor-green); }
+.cam-good { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; color: var(--cor-body); }
+.cam-fgrid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.cam-fcard { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--cor-line-strong); border-radius: 12px; background: #0b0b10; min-width: 0; }
+.cam-fcard.bad { border-color: rgba(255, 122, 122, 0.5); background: linear-gradient(180deg, rgba(255, 122, 122, 0.07), transparent 60%), #0b0b10; }
+.cam-fcard-h { display: flex; align-items: center; gap: 8px; }
+.cam-fcard-i { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; font: 700 12px/1 var(--cor-sans); font-style: normal; flex: none; background: rgba(255, 180, 84, 0.14); color: var(--cor-amber); }
+.cam-fcard-i.bad { background: rgba(255, 122, 122, 0.16); color: var(--cor-red); }
+.cam-fcard-i.info { background: rgba(255, 255, 255, 0.06); color: var(--cor-muted); }
+.cam-fcard-s { font-size: 12px; font-weight: 600; color: var(--cor-amber); }
+.cam-fcard-s.bad { color: var(--cor-red); }
+.cam-fcard-w { margin-left: auto; font-size: 12px; color: var(--cor-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cam-fcard-t { font-size: 14px; font-weight: 600; line-height: 1.3; }
+.cam-fcard-d { font-size: 12.5px; color: var(--cor-body); line-height: 1.45; flex: 1; }
+.cam-fcard-a { margin-top: 4px; }
+.cam-finds-more { align-self: flex-start; }
+@media (max-width: 1200px) { .cam-fgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 639px) {
+  .cam-fgrid { grid-template-columns: minmax(0, 1fr); }
+  .cam-live-row { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; row-gap: 16px; }
+  .cam-seg, .cam-live-key { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .cam-seg > i { animation: none; opacity: 0; } }
+
+/* PLA-I91-5: an environment. «Qué es» is one segmented control; open items are callouts with their verb; facts carry
+   a mark only when they are not certain; «Agregar entorno» offers the four kinds as cards. */
+.cam-segs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 11px; border: 1px solid var(--cor-line-strong); background: #09090d; max-width: 100%; overflow-x: auto; }
+.cam-segb { border: 0; background: transparent; color: var(--cor-body); font: 500 13px var(--cor-sans); padding: 0 14px; min-height: 38px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+.cam-segb:hover { color: var(--cor-text); }
+.cam-segb[aria-pressed="true"] { background: var(--cor-text); color: var(--cor-bg); font-weight: 600; }
+.cam-path-open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.cam-path-open > li.cam-callout { align-items: center; min-height: 0; }
+.cam-path-open-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.cam-path-open-t b { font-size: 13.5px; font-weight: 600; color: var(--cor-text); }
+.cam-path-open-t small { font-size: 12.5px; color: var(--cor-body); line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.cam-field-wide { grid-column: span 2; min-width: 0; }
+.cam-verdict { display: inline-block; }
+.cam-verdict::first-letter { text-transform: uppercase; }
+.cam-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
+.cam-kind { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--cor-line-strong); background: #0b0b10; color: var(--cor-text); cursor: pointer; font: inherit; min-height: 44px; }
+.cam-kind b { font-size: 13.5px; font-weight: 600; }
+.cam-kind small { font-size: 12px; color: var(--cor-muted); line-height: 1.35; }
+.cam-kind:hover { border-color: rgba(255, 255, 255, 0.3); }
+.cam-kind[aria-checked="true"] { border-color: var(--cor-violet-3); background: rgba(196, 181, 253, 0.08); }
+@media (max-width: 1100px) { .cam-path-open { grid-template-columns: minmax(0, 1fr); } }
+.cam-route .cam-add { position: relative; z-index: 1; background: var(--cor-bg); padding: 6px 0; }
+/* PLA-I91-2: on a short screen (1280×720) Resumen still shows the path and its first row of cards whole. */
+@media (max-height: 780px) and (min-width: 901px) {
+  .cam-ed { gap: 12px; }
+  .cam-ed-h p { display: none; }
+  .cam-live-o { width: 38px; height: 38px; margin-bottom: 4px; }
+  .cam-live-o svg { width: 18px; height: 18px; }
+  .cam-seg { top: 18px; }
+  .cam-live-stop small.cam-live-l2 { display: none; }
+  .cam-fcard { padding: 12px 14px; gap: 4px; }
+  .cam-fcard-d { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+}
+/* PLA-I91-5: an empty section, centred, saying what will appear. */
+.cam-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 36px 24px; border: 1px dashed var(--cor-line-strong); border-radius: 12px; }
+.cam-empty b { font-size: 15px; font-weight: 600; }
+.cam-empty span { font-size: 13.5px; color: var(--cor-body); max-width: 56ch; }

@@ -118,9 +118,11 @@ export async function deliberate(
   // 1. The drafts: every prompt fixed before the first starts.
   const draftSystem = systemOf("draft", env);
   const calls = sides.map((s, i) => ({ side: s, call: { step: "draft" as const, label: `draft ${LETTERS[i]}`, system: draftSystem.text, prompt: draftPrompt(facts, s, language), schema: DRAFT_SCHEMA } }));
-  const answered = await Promise.all(calls.map(({ side, call }) => run(call, side.key, draftSystem.version)));
+  // PLA-I86-5 (8 GB Mac): one draft after another, never two `claude` of this feature at once; a failed draft ends the
+  // use before the next starts. Each is still a clean context: its prompt was fixed above, before the first ran.
   const drafts: { side: string; draft: Draft }[] = [];
-  for (const [i, a] of answered.entries()) {
+  for (const [i, { side, call }] of calls.entries()) {
+    const a = await run(call, side.key, draftSystem.version);
     if (!a.ok) return fail("draft_failed", `${calls[i]!.call.label}: ${a.error}`);
     const d = parseDraft(a.output);
     if (!d.ok) return fail("draft_invalid", `${calls[i]!.call.label}: ${d.reason}`);

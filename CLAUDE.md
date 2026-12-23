@@ -20,7 +20,8 @@ work comes in with `git fetch upstream; git merge upstream/main`, on a branch, t
 | Dev: API on 3738, screen on 5173 | `pnpm dev` | the same |
 | Type-check the server | `pnpm exec tsc --noEmit` | the same |
 | Type-check the screen | `pnpm exec tsc -p ui` | the same |
-| Test (needs a devva engine) | `pnpm test` | the same |
+| Lint (oxlint against `config/lint-baseline.json`, which may only shrink) | `pnpm lint` | the same |
+| Test | `pnpm test` | the same (the role defaults to `postgres` there) |
 | One test file | `node --import tsx --test test/<name>.test.ts` | the same |
 | Build (both type-checks, then the screen) | `pnpm build` | the same |
 
@@ -52,6 +53,10 @@ work comes in with `git fetch upstream; git merge upstream/main`, on a branch, t
 | Background jobs: pollers, audit, backup, push | `src/jobs/` |
 | Stills, El Probador, test copies | `src/captures/` |
 | Requests, Preguntar, idea frames | `src/pedidos/` |
+| The loop: what runs should exist, and queuing them | `src/runner/loop/` (start at `docs/loop.md`) |
+| Four functions, the tender, Pensarlo mejor | `src/runner/functions.ts`, `src/runner/tender/`, `src/runner/deliberate/` |
+| Asking levels, sketches, the new screen and the product map | `src/asking/`, `src/sketches/`, `src/screen/` (`docs/asking.md`, `docs/sketches.md`, `docs/screen.md`) |
+| Plania 2 as a whole: what was built, the numbers, going back | `docs/plania-2.md`, `docs/upgrading.md` |
 | Morning brief | `src/brief/`, `prompts/morning-brief/` |
 | Login, sessions, tokens | `src/auth/` |
 | What runs on the Mac, env files | `src/maquinas/`, `src/mcp/footprint.ts` |
@@ -62,9 +67,8 @@ work comes in with `git fetch upstream; git merge upstream/main`, on a branch, t
 | The agents' kit: role prompts, skills, context templates | `kit/` (start at `kit/README.md`) |
 | Plania 2: the loop that wakes agents, fencing | `src/runner/loop/` (`act.ts`, `model.ts`, `state.ts`), `assertFence` in `src/mcp/tx.ts` |
 | Plania 2: El motor (the Rust run supervisor) and sealed runs | `motor/`, `src/runner/engine/`, `src/runner/sealed.ts`, `deploy/sealed/Dockerfile` |
-| Plania 2: El mundo, walks, proof clips, simulated users | `src/world/`, `src/mcp/world.ts`, `src/mcp/walks.ts`, `src/mcp/clip.ts`, `src/mcp/simulated.ts` |
-| Plania 2: the four functions, the tender, night missions, Pensarlo mejor | `src/runner/functions.ts`, `src/runner/function-seats.ts`, `src/runner/tender/`, `src/runner/night/`, `src/runner/deliberate/`, `kit/functions/`, `kit/deliberate/` |
-| Plania 2: asking levels, sketches, the new screen and Producto | `src/asking/`, `src/sketches/`, `src/screen/`, `ui/src/pages/pantalla.tsx`, `ui/src/components/pantalla/` |
+| Plania 2: the four functions, the tender, Pensarlo mejor | `src/runner/functions.ts`, `src/runner/function-seats.ts`, `src/runner/tender/`, `src/runner/deliberate/`, `kit/functions/`, `kit/deliberate/` |
+| Plania 2: asking levels, sketches, the screen | `src/asking/`, `src/sketches/`, `src/screen/`, `ui/src/pages/pantalla.tsx`, `ui/src/components/pantalla/` |
 | Plania 2: domain events and snapshots | `src/store/domain-events.ts`, `src/store/devva.ts` |
 | Decisions already made | `docs/adr/` |
 
@@ -122,5 +126,5 @@ work comes in with `git fetch upstream; git merge upstream/main`, on a branch, t
 | What a product repo holds for Plania (nothing) | README "In a product repo" |
 | Plania's own words | [GLOSSARY.md](GLOSSARY.md) |
 | Why things are the way they are | [docs/adr/](docs/adr/README.md) |
-| Plania 2: what it holds, how to switch each part on, its limits | README "Plania 2", [docs/upgrading.md](docs/upgrading.md) "Plania 1 to Plania 2", [docs/plania-2.md](docs/plania-2.md) |
-| Plania 2's parts | [loop](docs/loop.md), [sealed runs](docs/sealed-runs.md), [world](docs/world.md), [functions](docs/functions.md), [sketches](docs/sketches.md), [night shift](docs/night-shift.md), [asking](docs/asking.md), [Pensarlo mejor](docs/deliberate.md), [screen](docs/screen.md), [maintenance](docs/maintenance.md) |
+| Plania 2: what it holds, how to switch each part on, its limits | README "What only this fork has", [docs/devva-fork.md](docs/devva-fork.md), [docs/plania-2.md](docs/plania-2.md) |
+| Plania 2's parts | [loop](docs/loop.md), [sealed runs](docs/sealed-runs.md), [functions](docs/functions.md), [sketches](docs/sketches.md), [this fork](docs/devva-fork.md), [asking](docs/asking.md), [Pensarlo mejor](docs/deliberate.md), [screen](docs/screen.md), [maintenance](docs/maintenance.md) |

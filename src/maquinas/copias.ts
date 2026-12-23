@@ -111,6 +111,7 @@ export function protectedBases(p: ProjectRow): Set<string> {
     out.add(app);
     out.add(`${app}_prueba`);
     out.add(`${app}_entrega`);
+    out.add(`${app}_antes`); // PLA-I99-11
   }
   const start = base ? entregaUrl(base, "_prueba")?.name : null;
   if (start) out.add(start);

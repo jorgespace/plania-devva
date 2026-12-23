@@ -8,7 +8,6 @@ import { ApiError, api, type OrgProject } from "@/lib/api";
 import { BORRAR_WORDS, borrarButton, borrarDone, borrarError, borrarRows, borrarTitle, borrarUndo, canBorrar, nameHint } from "@/lib/borrar";
 import { words } from "@/lib/i18n";
 import { Hoja } from "./hojas";
-import { Btn } from "./parts";
 
 export const BorrarProyecto = ({ p, onClose, onDone }: { p: OrgProject; onClose: () => void; onDone: () => void }) => {
   const w = words(BORRAR_WORDS);
@@ -21,59 +20,71 @@ export const BorrarProyecto = ({ p, onClose, onDone }: { p: OrgProject; onClose:
     onSuccess: () => {
       toast(borrarDone(p.title));
       void client.invalidateQueries({ queryKey: ["company"] });
+      // With the last project gone the first-delivery guide starts over on Inicio (src/api/guia.ts).
+      void client.invalidateQueries({ queryKey: ["guia"] });
+      void client.invalidateQueries({ queryKey: ["projects"] });
       onDone();
     },
     onError: () => setCode(""),
   });
   const ready = canBorrar(typed, p.title, code) && !del.isPending;
   return (
-    <Hoja label={w.sheet} title={borrarTitle(p.title)} onClose={onClose}>
-      <dl className="cor-hoja-rows">
-        {borrarRows(p.title, running).map(([k, v]) => (
-          <div key={k}>
-            <dt>{k}</dt>
-            <dd>{v}</dd>
+    <Hoja label={w.sheet} title={borrarTitle(p.title)} onClose={onClose} tone="red">
+      {/* Ajustes redesign (canvas boards AjBorrarHoja, AjBorrarHojaError): drawn by ajustes-nuevo.css from .aj-borrar. */}
+      <div className="aj-borrar">
+        <dl className="aj-borrar-rows">
+          {borrarRows(p.title, running).map(([k, v]) => (
+            <div key={k}>
+              <dt>
+                <span className="aj-label">{k}</span>
+              </dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="aj-borrar-undo">{borrarUndo()}</p>
+        <form
+          className="aj-borrar-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ready) del.mutate();
+          }}
+        >
+          <span className="aj-borrar-two">
+            <label className="aj-field nombre">
+              <span className="aj-label">{nameHint(p.title)}</span>
+              <input className="aj-input" value={typed} maxLength={80} autoComplete="off" onChange={(e) => setTyped(e.target.value)} data-control="borrar-nombre" />
+            </label>
+            <label className="aj-field codigo">
+              <span className="aj-label">{w.code}</span>
+              <input
+                className="aj-input mono"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                placeholder="000000"
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                aria-label={w.code}
+                data-control="borrar-codigo"
+              />
+            </label>
+          </span>
+          {del.isError && (
+            <p className="aj-falla" role="alert">
+              {borrarError(del.error instanceof ApiError ? del.error.code : "")}
+            </p>
+          )}
+          <div className="aj-borrar-acts">
+            <button type="button" className="aj-btn quiet" onClick={onClose}>
+              {w.cancel}
+            </button>
+            <button type="submit" className="aj-btn red big" disabled={!ready} data-control="borrar-si">
+              {borrarButton(p.title, del.isPending)}
+            </button>
           </div>
-        ))}
-      </dl>
-      <p className="cor-cap">{borrarUndo()}</p>
-      <form
-        className="cor-hoja-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (ready) del.mutate();
-        }}
-      >
-        <span className="cor-hoja-two">
-          <label style={{ flex: 2 }}>
-            <span className="cor-text">{nameHint(p.title)}</span>
-            <input className="cor-input" value={typed} maxLength={80} autoComplete="off" onChange={(e) => setTyped(e.target.value)} data-control="borrar-nombre" />
-          </label>
-          <label>
-            <span className="cor-text">{w.code}</span>
-            <input
-              className="cor-input"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              placeholder="000000"
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              aria-label={w.code}
-              data-control="borrar-codigo"
-            />
-          </label>
-        </span>
-        {del.isError && <p className="cor-state bad">{borrarError(del.error instanceof ApiError ? del.error.code : "")}</p>}
-        <div className="cor-acts">
-          <Btn kind="danger" type="submit" disabled={!ready} data-control="borrar-si">
-            {borrarButton(p.title, del.isPending)}
-          </Btn>
-          <Btn kind="quiet" onClick={onClose}>
-            {w.cancel}
-          </Btn>
-        </div>
-      </form>
+        </form>
+      </div>
     </Hoja>
   );
 };

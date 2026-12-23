@@ -43,7 +43,7 @@ const BASE = "/projects/:slug/logo";
 async function guard(c: Context, next: () => Promise<void>) {
   if (/^\s*bearer\b/i.test(c.req.header("Authorization") ?? "")) return c.json({ error: "FORBIDDEN" }, 403);
   if (!verifySession(getCookie(c, SESSION_COOKIE))) return c.json({ error: "UNAUTHORIZED" }, 401);
-  await next();
+  return next();
 }
 marcaRoutes.use(BASE, guard);
 marcaRoutes.use(`${BASE}/*`, guard);

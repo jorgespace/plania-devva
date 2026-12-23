@@ -93,7 +93,8 @@ test("I3-6 #5: the stream's global bar keeps its project picker, modes and send"
   const out = html(h(bar.PedirBar, { projects, initial: "micasa", onAsk: ask, pedirTo }));
   assert.match(out, /<select id="cor-pedir-p"/);
   assert.match(out, /<option value="micasa" selected="">Mi casa<\/option>/);
-  assert.ok(!out.includes('value="off"'), "paused projects are not offered");
+  // PLA-I92-9: paused projects are offered, marked, instead of missing without a word.
+  assert.match(out, /<option value="off" data-paused="">Off · pausado<\/option>/);
   assert.equal((out.match(/data-mode=/g) ?? []).length, 3);
   assert.match(out, /data-pedir-text/);
   assert.match(out, /data-pedir-send/);

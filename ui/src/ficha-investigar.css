@@ -1,0 +1,30 @@
+/* PLA-I102-4 (PLA-IDEA46): «Investigar» on the idea's desk (ficha-mesa-investigar.tsx). Lives inside .fm-tool, which
+   is as tall as what it holds; nothing here sets a height. Class-only selectors, prefix fq-.
+   PLA-I106-4: an answer reads whole (no «ver todo»), 13px running text, controls 32px tall. */
+.fq { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.fq-lead { margin: 0; }
+.fq-form { display: flex; flex-direction: column; gap: 8px; }
+.fq-box { resize: none; width: 100%; box-sizing: border-box; min-height: 72px; padding: 8px 10px; border-radius: var(--fi-r-s); border: 1px solid var(--cor-line-strong); background: var(--cor-bg); color: var(--cor-text); font-family: var(--cor-sans); font-size: var(--fi-t-ui); line-height: 1.5; }
+.fq-box:focus-visible { outline: 2px solid var(--cor-violet-3); outline-offset: 1px; }
+.fq-box::placeholder { color: var(--fi-cap); }
+.fq-ask { align-self: flex-end; }
+.fq-cap { margin: 0 0 8px; font-weight: 400; }
+.fq-unknown { display: flex; flex-direction: column; gap: 8px; }
+.fq-unknown .fq-cap { margin: 0; }
+.fi-btn.fq-chip { height: auto; min-height: var(--fi-h); padding: 6px 12px; white-space: normal; text-align: left; line-height: 1.4; font-size: var(--fi-t-ui); overflow-wrap: anywhere; }
+.fq-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.fq-list > .fq-row { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; border-radius: var(--fi-r-s); background: var(--cor-raised); border: 1px solid rgba(255, 255, 255, 0.06); min-width: 0; }
+.fq-list > .fq-row.running { border-color: rgba(139, 92, 246, 0.35); }
+.fq-row > .fq-q { display: flex; gap: 8px; align-items: baseline; width: 100%; min-width: 0; font-weight: 400; }
+.fq-q-t { flex: 1; min-width: 0; color: var(--cor-text); font-size: var(--fi-t-ui); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.fq-at { flex: none; font-size: var(--fi-t-cap); color: var(--fi-cap); }
+.fq-state { height: 22px; font-size: var(--fi-t-cap); }
+.fq-a { margin: 0; color: var(--fi-read-2); font-size: var(--fi-t-ui); line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
+.fq-src { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0; width: 100%; min-width: 0; font-size: var(--fi-t-note); line-height: 1.45; }
+.fq-src li { display: flex; align-items: baseline; gap: 6px; min-width: 0; color: var(--cor-body); }
+.fq-src-n { flex: none; width: 12px; font-size: var(--fi-t-cap); color: #7dd3fc; }
+.fq-src a { display: inline-flex; align-items: center; min-height: var(--fi-h); min-width: 0; color: #7dd3fc; text-decoration: none; overflow-wrap: anywhere; }
+.fq-src span:not(.fq-src-n) { padding: 4px 0; overflow-wrap: anywhere; }
+.fq-src a:hover { text-decoration: underline; }
+.fq-failed { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fi-t-ui); color: var(--fi-soft); }
+.fq-none { margin: 0; font-size: var(--fi-t-ui); color: var(--fi-cap); }

@@ -5,6 +5,10 @@ import { Hono } from "hono";
 import { limitsPage, type LimitsInput, type LimitsPage } from "../../ui/src/lib/limites.js";
 import { installLanguage } from "../language.js";
 import { OUTBOUND } from "../outbound.js";
+import { withDb } from "../db/client.js";
+import { lightConfig } from "../light/sign.js";
+import { lightStatus } from "../light/status.js";
+import type { LightStatusView } from "../../ui/src/lib/plania-light.js";
 import { DENY_GROUPS, RUN_GROUP_IDS } from "../runner/deny.js";
 import { isolationOf } from "../runner/runner.js";
 import { worktreeRoot } from "../runner/worktree.js";
@@ -17,9 +21,20 @@ export const limitsInput = (env: NodeJS.ProcessEnv = process.env): LimitsInput =
   isolation: isolationOf(env),
 });
 
+// Plania Light: its line on the page (projects out, the last send) is read from the database only when it was set
+// up, so the page never waits on the database otherwise.
+async function lightNow(env: NodeJS.ProcessEnv = process.env): Promise<LightStatusView | null> {
+  if (lightConfig(env) === null) return null;
+  try {
+    return await withDb((db) => lightStatus(db, env));
+  } catch {
+    return null;
+  }
+}
+
 // PLA-I2-10: the page in the install's language.
-export function limitsRoutes(read: () => LimitsPage = () => limitsPage(limitsInput(), installLanguage())) {
+export function limitsRoutes(read: () => LimitsPage | Promise<LimitsPage> = async () => limitsPage({ ...limitsInput(), light: await lightNow() }, installLanguage())) {
   const routes = new Hono();
-  routes.get("/", (c) => c.json(read()));
+  routes.get("/", async (c) => c.json(await read()));
   return routes;
 }

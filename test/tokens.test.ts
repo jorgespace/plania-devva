@@ -1,7 +1,7 @@
 // Per-agent tokens (2.1, R-04): issued on screen, scoped, identifying the agent, revocable.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { TEST_BEARER, resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { TEST_BEARER, resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { app } = await import("../src/app.js");
@@ -10,7 +10,7 @@ const { makeDb } = await import("../src/db/client.js");
 const { createTask } = await import("../src/mcp/writes.js");
 
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 let cookie: string;
 let secrets: Record<string, string> = {};
 let ids: Record<string, string> = {};
@@ -32,8 +32,8 @@ const api = (method: string, path: string, body?: unknown) =>
   app.request(path, { method, headers: { Cookie: cookie, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
 
 before(async () => {
-  store = await resetTestStore();
-  cookie =`${SESSION_COOKIE}=${createSession()}`;
+  raw = await resetTestDb();
+  cookie = `${SESSION_COOKIE}=${createSession()}`;
   const { db, close } = makeDb();
   try {
     await createTask(db, { project: "filmia", key: "FIL-01", title: "x", scope: "s", checks: ["c"] }, { actor: { agent: "t", session_id: "s0" } });
@@ -43,7 +43,7 @@ before(async () => {
 });
 
 after(async () => {
-  await store?.end();
+  await raw?.end();
 });
 
 describe("issuing", () => {
@@ -72,33 +72,45 @@ describe("issuing", () => {
 });
 
 describe("using", () => {
-  test("scopes decide the tools: read sees reads, write adds writes, ops adds set_env and reserve_sequence", async () => {
+  test("scopes decide the tools: read sees reads, write adds writes (and a migration reservation), ops adds set_env", async () => {
     const reads = await tools(secrets["planner"]!);
     assert.ok(reads.includes("get_task") && !reads.includes("set_task"));
     const writes = await tools(secrets["mac-claude"]!);
     assert.ok(writes.includes("set_task") && writes.includes("claim") && writes.includes("batch"));
-    assert.ok(!writes.includes("set_env") && !writes.includes("reserve_sequence"));
+    assert.ok(!writes.includes("set_env"));
+    // PLA-306: a write token keeps reserve_sequence, limited inside the tool to a migration number for its own claim.
+    assert.ok(writes.includes("reserve_sequence"));
+    for (const t of ["set_metric", "lease_resource", "release_resource", "consume"]) assert.ok(!writes.includes(t), t);
     const ops = await tools(secrets["cloud-codex"]!);
     assert.ok(ops.includes("set_env") && ops.includes("reserve_sequence"));
     assert.deepEqual(ops, await tools(TEST_BEARER), "the static token still has everything");
     assert.equal((await rpc("pla_nope", { jsonrpc: "2.0", id: 1, method: "tools/list" })).status, 401);
   });
 
-  test("the token fills the actor, refuses a different one, and lands on every event", async () => {
+  test("the token fills the actor, replaces a different one with a warning, and lands on every event", async () => {
     const filled = await callTool(secrets["mac-claude"]!, "set_task", { project: "filmia", key: "FIL-01", note: "hi", actor: { session_id: "s1" } });
     assert.equal(filled.key, "FIL-01");
-    const rows = await store.find("events", { type: "note" }, { orderBy: [{ column: "id", desc: true }], limit: 1 });
-    assert.deepEqual(rows[0]!.actor, { session_id: "s1", agent: "Claude Code", machine: "MacBook-Air" });
-    assert.equal(rows[0]!.tokenId, ids["mac-claude"]);
+    const { rows } = await raw.query("select actor, token_id from events where type = 'note' order by id desc limit 1");
+    assert.deepEqual(rows[0].actor, { session_id: "s1", agent: "Claude Code", machine: "MacBook-Air" });
+    assert.equal(rows[0].token_id, ids["mac-claude"]);
 
+    // PLA-I97-1: a different agent or machine is replaced by the token's, never refused, and the result says so.
     const mismatch = await callTool(secrets["mac-claude"]!, "set_task", { project: "filmia", key: "FIL-01", note: "x", actor: { agent: "Codex", session_id: "s1" } });
-    assert.equal(mismatch.__error, "ACTOR_MISMATCH");
-    assert.equal(mismatch.__status, 403);
-    assert.equal(mismatch.expected, "Claude Code");
+    assert.equal(mismatch.__error, undefined, JSON.stringify(mismatch));
+    assert.notEqual(mismatch.__error, "ACTOR_MISMATCH", "retired: the code stays in the catalog, never returned");
+    assert.equal(mismatch.key, "FIL-01");
+    assert.deepEqual(mismatch.warnings, [{ code: "ACTOR_FILLED", field: "agent", sent: "Codex", used: "Claude Code", fix_hint: "leave actor.agent and actor.machine out: this token fills them" }]);
+    const asToken = await raw.query("select actor from events where type = 'note' order by id desc limit 1");
+    assert.equal(asToken.rows[0].actor.agent, "Claude Code");
     const machine = await callTool(secrets["mac-claude"]!, "set_task", { project: "filmia", key: "FIL-01", note: "x", actor: { session_id: "s1", machine: "other" } });
-    assert.equal(machine.__error, "ACTOR_MISMATCH");
+    assert.equal(machine.__error, undefined);
+    assert.equal(machine.warnings[0].field, "machine");
+    assert.equal(machine.warnings[0].used, "MacBook-Air");
+    const machineRow = await raw.query("select actor from events where type = 'note' order by id desc limit 1");
+    assert.equal(machineRow.rows[0].actor.machine, "MacBook-Air");
     const same = await callTool(secrets["mac-claude"]!, "set_task", { project: "filmia", key: "FIL-01", note: "x", actor: { agent: "Claude Code", session_id: "s1", machine: "MacBook-Air" } });
     assert.equal(same.changed[0], "note");
+    assert.equal(same.warnings, undefined);
     // A token without a machine takes the caller's; the static token fills nothing and needs agent.
     const noMachine = await callTool(secrets["cloud-codex"]!, "set_task", { project: "filmia", key: "FIL-01", note: "x", actor: { session_id: "s2" } });
     assert.equal(noMachine.key, "FIL-01");
@@ -106,8 +118,11 @@ describe("using", () => {
     assert.equal(required.__error, "ACTOR_REQUIRED");
     const legacy = await callTool(TEST_BEARER, "set_task", { project: "filmia", key: "FIL-01", note: "x", actor: { agent: "t", session_id: "s3" } });
     assert.equal(legacy.key, "FIL-01");
-    const last = await store.find("events", {}, { orderBy: [{ column: "id", desc: true }], limit: 1 });
-    assert.equal(last[0]!.tokenId, null);
+    assert.equal(legacy.warnings, undefined); // PLA-I97-1: a token with no agent bound keeps today's rule
+    const { rows: legacyRow } = await raw.query("select actor from events where type = 'note' order by id desc limit 1");
+    assert.equal(legacyRow[0].actor.agent, "t");
+    const { rows: last } = await raw.query("select token_id from events order by id desc limit 1");
+    assert.equal(last[0].token_id, null);
   });
 
   test("a revoked token stops at its next call", async () => {

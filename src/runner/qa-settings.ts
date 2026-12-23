@@ -11,6 +11,13 @@ const verifyItem = z
     // Run with sh -c in the checkout, with the shell basics only (never Plania's env).
     command: z.string().trim().min(1).max(300),
     timeout_minutes: z.number().int().min(1).max(60).optional(),
+    // PLA-I99-2: when it runs. step (the default, also when absent): on every delivery. close: once, when an
+    // initiative's last step is delivered, on its branch (src/runner/close.ts). A standalone ticket runs both.
+    when: z.enum(["step", "close"]).optional(),
+    // PLA-I108-9: the quick form of this check for one step of an initiative on one branch: {files} is replaced by the
+    // files the step's own commits changed (lint of those files, the tests related to them). Absent: the step runs the
+    // command whole. The whole command always runs once on the initiative's final commit (src/runner/delivery-list.ts).
+    step_command: z.string().trim().min(1).max(300).optional(),
   })
   .strict();
 
@@ -27,6 +34,9 @@ export const qaSettingsSchema = z
     // AUDIT-1: finish runs the verify list in the delivery's worktree and refuses a failing delivery (VERIFY_FAILED).
     // On unless false, when the list is not empty and the worktree is on this machine.
     verify_on_finish: z.boolean().optional(),
+    // PLA-363: each initiative tests on its own copy of the test database (src/runner/test-db.ts). On unless false, for
+    // a project whose tests use no database or must share one.
+    own_test_db: z.boolean().optional(),
     // AUDIT-1: run after every file edit of a Taller run (a formatter or a quick typecheck), through a hook in the
     // run's own settings file. Nothing is written to the app repo.
     after_edit: z.object({ command: z.string().trim().min(1).max(300), timeout_seconds: z.number().int().min(1).max(600).optional() }).strict().optional(),

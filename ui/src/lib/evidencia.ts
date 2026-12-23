@@ -32,12 +32,15 @@ export const EVIDENCIA_WORDS = defineWords({
       pr: { label: "Aprobar y pasar a prueba", hint: "Se integra a la copia de prueba; lo publicado no cambia. Luego arranca el siguiente paso." },
       done: { label: "Aprobar y cerrar", hint: "La entrega pasa a Hecho y arranca el siguiente paso." },
       plan: { label: "Aprobar el plan", hint: "Se crean sus pasos y Taller empieza." },
+      // PLA-I99-11: a step of an initiative built on one branch.
+      landsWith: (title: string) => ({ label: "Aprobar", hint: `Queda aprobado; llega a la copia de prueba con «${title}», cuando se integre la iniciativa completa.` }),
     },
     approved: { pr: "Aprobado · en la copia de prueba", done: "Aprobado · cerrado" },
     unseen: " Sin vista previa: la apruebas sin haberla visto.",
     named: (title: string) => `«${title}»`,
     theDelivery: "la entrega",
     acceptAria: (name: string, pr: boolean) => `Aprobar ${name} y ${pr ? "pasar a prueba" : "cerrar"}`,
+    acceptLandsAria: (name: string) => `Aprobar ${name}: llega con su iniciativa`,
     of: (n: number, total: number) => `${n} de ${total}`,
     testsPassSub: "pasan en la entrega",
     testsNotAllSub: "no todas pasan",
@@ -80,12 +83,14 @@ export const EVIDENCIA_WORDS = defineWords({
       pr: { label: "Approve and send to test", hint: "It goes into the test copy; what is published does not change. Then the next step starts." },
       done: { label: "Approve and close", hint: "The delivery moves to Done and the next step starts." },
       plan: { label: "Approve the plan", hint: "Its steps are created and Taller starts." },
+      landsWith: (title: string) => ({ label: "Approve", hint: `It stays approved; it reaches the test copy with “${title}”, once the whole initiative lands.` }),
     },
     approved: { pr: "Approved · on the test copy", done: "Approved · closed" },
     unseen: " No preview: you approve it without having seen it.",
     named: (title: string) => `“${title}”`,
     theDelivery: "the delivery",
     acceptAria: (name: string, pr: boolean) => `Approve ${name} and ${pr ? "send to test" : "close"}`,
+    acceptLandsAria: (name: string) => `Approve ${name}: it lands with its initiative`,
     of: (n: number, total: number) => `${n} of ${total}`,
     testsPassSub: "pass on the delivery",
     testsNotAllSub: "not all pass",
@@ -170,13 +175,13 @@ export const prOf = (d: Pick<Decision, "links">) => (d.links ?? []).find((l) => 
 export type AcceptWords = { label: string; hint: string; aria: string };
 export const APPROVE = EVIDENCIA_WORDS.es.approve;
 export const APPROVED = EVIDENCIA_WORDS.es.approved;
-export function acceptWords(d: Pick<Decision, "kind" | "links" | "preview_url"> & { title?: string | null }, opts: { seen?: boolean } = {}, language: Language = getLanguage()): AcceptWords {
+export function acceptWords(d: Pick<Decision, "kind" | "links" | "preview_url"> & { title?: string | null; lands_with?: string | null }, opts: { seen?: boolean } = {}, language: Language = getLanguage()): AcceptWords {
   const t = words(EVIDENCIA_WORDS, language);
   const pr = d.kind === "pr" || !!prOf(d);
-  const w = pr ? t.approve.pr : t.approve.done;
+  const w = d.lands_with ? t.approve.landsWith(d.lands_with) : pr ? t.approve.pr : t.approve.done;
   const unseen = d.preview_url || opts.seen ? "" : t.unseen;
   const name = d.title ? t.named(clip(d.title, 70)) : t.theDelivery;
-  return { label: w.label, hint: `${w.hint}${unseen}`, aria: t.acceptAria(name, pr) };
+  return { label: w.label, hint: `${w.hint}${unseen}`, aria: d.lands_with ? t.acceptLandsAria(name) : t.acceptAria(name, pr) };
 }
 
 export function evidenceView(read: QaRead | null | undefined, d: Pick<Decision, "evidence" | "links">, language: Language = getLanguage()): EvidenceView {

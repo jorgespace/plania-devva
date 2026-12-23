@@ -23,7 +23,6 @@ const strip = await load("components/corriente/strip.tsx");
 const h = React.createElement;
 const html = (el: React.ReactElement, client = new QueryClient()) => renderToStaticMarkup(h(QueryClientProvider, { client }, h(MemoryRouter, { initialEntries: ["/ceo"] }, el)));
 const css = readFileSync(new URL("../ui/src/corriente.css", import.meta.url), "utf8");
-const hojasSrc = readFileSync(new URL("../ui/src/components/corriente/hojas.tsx", import.meta.url), "utf8");
 
 const NOW = Date.parse("2026-11-18T12:12:00Z");
 const SINCE = "2026-11-18T12:00:00Z";
@@ -80,8 +79,6 @@ test("I3-7: the phone's words", () => {
   const ts = iniciativa.hilo.tramos;
   assert.equal(tramo.tramosHechos(ts), 2);
   assert.equal(tramo.tramosCuenta(ts), "2 de 5");
-  assert.equal(tramo.tramosPos(ts), "2 DE 5 PASOS");
-  assert.equal(tramo.tramosPos([{ tono: "vivo" }]), "0 DE 1 PASO");
   assert.equal(tramo.tramosAria("Iniciativa FIL-I1", ts), "Ver los pasos de «Iniciativa FIL-I1»: 2 de 5 hechos.");
   assert.equal(lib.pedirChipAria("forma"), "Cómo: Darle forma");
   assert.equal(lib.pedirChipAria("pregunta"), "Cómo: Preguntar");
@@ -111,65 +108,67 @@ test("I3-7 #1: the bar keeps back, the switcher and the state on one row; the do
   assert.ok(!head.includes("cor-pulso"), "no pulse in the head");
 });
 
+// Redesign (canvas «Todo, Mapa y Marca redesign», boards TodoMovil and TodoMovilPasos): the card and the sheet in the
+// night look; their rules live in todo-night.css.
+const night = readFileSync(new URL("../ui/src/todo-night.css", import.meta.url), "utf8");
+const nightPhone = night.slice(night.indexOf("@media (max-width: 639px)"), night.indexOf("/* the sheet (portalled to <body>) */"));
+
 test("I3-7 #2: each thing is a card; an initiative's steps are one 44 px control, an idea keeps its small thread", () => {
   const out = html(h(todo.TodoList, { p, cosas, links, companyPaused: false, lado: { open: null, onPaso: () => {} } }));
-  const controls = out.match(/<button type="button" class="cor-tramos"[^>]*>/g) ?? [];
+  const controls = out.match(/<button type="button" class="cor-tramos td-tramos"[^>]*>/g) ?? [];
   assert.equal(controls.length, 1, "one control, on the initiative");
   assert.match(controls[0]!, /aria-haspopup="dialog" aria-expanded="false" aria-label="Ver los pasos de «Iniciativa FIL-I1»: 2 de 5 hechos\." data-tramos="FIL-I1"/);
   const card = out.slice(out.indexOf('data-cosa="FIL-I1"'), out.indexOf("</li>", out.indexOf('data-cosa="FIL-I1"')));
-  assert.match(card, /<span class="cor-tramos-sg" aria-hidden="true"><i class="hecho"><\/i><i class="hecho"><\/i><i class="vivo"><\/i><i class="fila"><\/i><i class="quieto"><\/i><\/span><span class="cor-tramos-n" aria-hidden="true">2 de 5<\/span><svg/);
-  // A wide screen keeps one button per step (the control is not drawn there).
+  assert.match(card, /<span class="td-segs" aria-hidden="true"><i class="hecho"><\/i><i class="hecho"><\/i><i class="ahora"><\/i><i class="resto"><\/i><i class="resto"><\/i><\/span><span aria-hidden="true">2 de 5<\/span><\/button>/);
+  // A wide screen keeps one button per step (the control is hidden there).
   assert.equal((card.match(/class="cor-paso[ "]/g) ?? []).length, 5);
-  assert.ok(card.indexOf("cor-hilo") < card.indexOf("cor-tramos") && card.indexOf("cor-tramos") < card.indexOf("cor-cosa-que"), "the control sits where the thread is");
-  // The idea: its thread, decorative, and no control.
+  assert.ok(card.indexOf("td-hilo") < card.indexOf("td-que") && card.indexOf("td-que") < card.indexOf("td-tramos"), "the control sits with the levers, at the card's foot");
+  // The idea: its dots, decorative, and no control.
   const ideaCard = out.slice(out.indexOf('data-cosa="FIL-IDEA1"'), out.indexOf("</li>", out.indexOf('data-cosa="FIL-IDEA1"')));
-  assert.ok(ideaCard.length > 0 && !ideaCard.includes("cor-tramos") && !ideaCard.includes("<button"));
-  assert.match(ideaCard, /<span class="cor-hilo" aria-hidden="true"/);
+  assert.ok(ideaCard.length > 0 && !ideaCard.includes("td-tramos") && !ideaCard.includes("<button"));
+  assert.match(ideaCard, /<span class="td-dots" aria-hidden="true">/);
   // Without a step link there is nothing to open: no control.
   const { paso: _, ...sin } = links;
-  assert.ok(!html(h(todo.TodoList, { p, cosas, links: sin, companyPaused: false })).includes("cor-tramos"));
-  // The card's look: kind, key and tokens on one line, the title at 17 px, the steps in place of the thread, the lever.
-  assert.match(rule(".cor-cosa-nm:not(.row)"), /grid-template-areas: "ids tok" "t t";/);
-  assert.match(rule(".cor-cosa-nm:not(.row) > b"), /font-size: 17px;/);
-  assert.match(rule(".cor-cosa:has(> .cor-tramos) > .cor-hilo"), /display: none;/);
-  assert.match(rule(".cor-tramos"), /display: flex;/);
-  assert.match(css, /\.cor-tramos \{ display: none;[^}]*min-height: 44px;/);
-  assert.match(css, /\.cor-tramos-sg i \{[^}]*height: 10px;/);
-  assert.match(rule(".cor-palanca-btns > .cor-btn"), /flex: 1 1 auto; min-height: 48px;/);
-  assert.match(rule(".cor-palanca"), /width: 100%;/);
-  // Te toca and Se mueve keep their borders (they win over the quiet card's hairline).
-  assert.match(rule(".cor-cosa"), /border: 1px solid var\(--cor-line\); border-radius: 14px; background: var\(--cor-surface\);/);
-  assert.match(css, /\.cor-cosa\.you \{[^}]*border: 1px solid rgba\(255, 180, 84, 0\.38\)/);
-  assert.match(css, /\.cor-cosa\.liv \{[^}]*border: 1px solid rgba\(167, 139, 250, 0\.32\)/);
+  assert.ok(!html(h(todo.TodoList, { p, cosas, links: sin, companyPaused: false })).includes("td-tramos"));
+  // The card's look: kind and what it needs on one line, the title at 16 px, then the steps control and the lever.
+  assert.match(night, /\.td-tramos \{ display: none; \}/, "a wide screen does not draw the control");
+  assert.match(nightPhone, /\.td-row \{ display: grid; grid-template-columns: minmax\(0, 1fr\) auto; grid-template-areas: "tipo cap" "nm nm" "que que" "acts acts";/);
+  assert.match(nightPhone, /\.td-row \.td-t \{ grid-area: nm; font-size: 16px;/);
+  assert.match(nightPhone, /\.td-row \.td-pick, \.td-row \.td-hilo \{ display: none; \}/);
+  assert.match(nightPhone, /\.td-tramos \{ display: inline-flex;[^}]*height: 44px;/);
+  assert.match(nightPhone, /\.td-row \.td-acts \.cor-btn \{ height: 44px; \}/);
+  assert.match(nightPhone, /\.td-page \.cor-mando-dots \{ width: 44px; height: 44px; \}/);
+  assert.match(nightPhone, /\.td-pill \{ height: 44px; \}/);
+  // Te toca keeps its amber border.
+  assert.match(night, /\.td-row\.toca \{ border-color: rgba\(255, 196, 107, 0\.28\); \}/);
 });
 
-test("I3-7 #3: the steps' sheet: key, «N DE M PASOS», the title, one row per step that opens it; the live one tinted", () => {
+test("I3-7 #3: the steps' sheet: the title, «Pasos de la iniciativa · N de M», one row per step that opens it; the live one marked", () => {
   const out = html(h(tramos.TramosHoja, { c: iniciativa, paso: links.paso, onClose: () => {}, now: NOW }));
-  assert.match(out, /<div class="cor-hoja-back"><div class="cor-hoja abajo" role="dialog" aria-modal="true" aria-labelledby="hoja-t">/);
-  const order = ['<span class="cor-key">FIL-I1</span> · 2 DE 5 PASOS', '<h2 id="hoja-t" class="cor-h2">Iniciativa FIL-I1</h2>', 'aria-label="Cerrar los pasos"', 'data-tramo="FIL-1"', 'data-tramo="FIL-5"'];
+  assert.match(out, /<div class="td-sheet-wrap"><div class="td-scrim" aria-hidden="true"><\/div><aside class="td-sheet" role="dialog" aria-modal="true" aria-label="Iniciativa FIL-I1" data-tramos-hoja="FIL-I1">/);
+  const order = ["<h2>Iniciativa FIL-I1</h2>", "Pasos de la iniciativa · 2 de 5", 'aria-label="Cerrar los pasos"', 'data-tramo="FIL-1"', 'data-tramo="FIL-5"'];
   let at = -1;
   for (const s of order) {
     const i = out.indexOf(s, at + 1);
     assert.ok(i > at, `${s} comes after the one before it`);
     at = i;
   }
-  const rows = out.match(/<a class="cor-tramo[^"]*"[^>]*>/g) ?? [];
+  const rows = out.match(/<a class="td-paso[^"]*"[^>]*>/g) ?? [];
   assert.equal(rows.length, 5);
-  assert.match(rows[2]!, /class="cor-tramo vivo" aria-label="Paso 3 de 5, «Paso FIL-3»: construyendo, Taller, 12 min\." data-tramo="FIL-3" data-tono="vivo" href="\/ceo\?proyecto=filmia&amp;ver=paso%3AFIL-3"/);
-  assert.equal(rows.filter((r) => r.includes("cor-tramo vivo")).length, 1, "only the live step is tinted");
-  // A row: the square in the step's tone, the title, the state line under it, a chevron.
-  assert.match(out, /data-tramo="FIL-4"[^>]*><i class="cor-lado-sq fila" aria-hidden="true"><\/i><span class="cor-tramo-tx"><b>Paso FIL-4<\/b><span class="cor-tramo-st">Lista para empezar<\/span><\/span><svg/);
-  assert.match(css, /\.cor-tramo \{[^}]*min-height: 56px;/);
-  assert.match(css, /\.cor-tramo\.vivo \{ background: rgba\(139, 92, 246, 0\.14\);/);
-  assert.match(css, /\.cor-lado-sq \{ width: 10px; height: 10px;/);
-  assert.match(css, /\.cor-tramo-tx b \{[^}]*-webkit-line-clamp: 2;/);
-  // Cerrar is 44 px (the panel's icon button) and Esc closes (the sheet's own handler, before the page's).
-  assert.match(out, /<button type="button" class="cor-lado-ic cor-hoja-x" aria-label="Cerrar los pasos"/);
-  assert.match(css, /\.cor-lado-ic \{[^}]*width: 44px; height: 44px;/);
-  assert.match(hojasSrc, /if \(e\.key === "Escape"\) \{\s*e\.stopPropagation\(\);\s*onClose\(\);/);
-  // From the foot, above the app's tab bar.
-  assert.match(css, /\.cor-hoja-back:has\(> \.cor-hoja\.abajo\) \{ place-items: end stretch; padding: 0; \}/);
-  assert.match(rule(".cor-hoja.abajo"), /margin-bottom: calc\(57px \+ env\(safe-area-inset-bottom\)\);/);
+  assert.match(rows[2]!, /class="td-paso on" aria-current="step" data-tramo="FIL-3" data-tono="vivo" href="\/ceo\?proyecto=filmia&amp;ver=paso%3AFIL-3"/);
+  assert.equal(rows.filter((r) => r.includes("td-paso on")).length, 1, "only the live step is marked");
+  // A row: the number (a check when done), the title, «Paso n de m · state» under it, a chevron.
+  assert.match(out, /data-tramo="FIL-4"[^>]*><span class="td-paso-n fila" aria-hidden="true">4<\/span><span class="td-paso-tx"><b>Paso FIL-4<\/b><span class="td-paso-st fila">Paso 4 de 5 · Lista para empezar<\/span><\/span><svg/);
+  assert.match(out, /Paso 3 de 5 · Construyendo · Taller · 12 min/);
+  assert.match(night, /\.td-paso \{[^}]*min-height: 48px;/);
+  // Cerrar is 44 px and Esc closes (the sheet's own handler, before the page's).
+  assert.match(out, /<button type="button" class="td-ico big" aria-label="Cerrar los pasos" data-control="tramos-cerrar"/);
+  assert.match(night, /\.td-ico\.big \{ width: 44px; height: 44px; \}/);
+  const src = readFileSync(new URL("../ui/src/components/corriente/tramos.tsx", import.meta.url), "utf8");
+  assert.match(src, /e\.key !== "Escape"/);
+  // From the foot, over a scrim.
+  assert.match(night, /\.td-sheet \{ position: absolute; left: 0; right: 0; bottom: 0;/);
+  assert.match(night, /\.td-scrim \{ position: absolute; inset: 0; background: rgba\(5, 9, 18, 0\.55\); \}/);
 });
 
 test("I3-7 #4: Pedir is the mode as one chip, the input and a 44 px send with an arrow; paused keeps its sentence", () => {
@@ -195,7 +194,7 @@ test("I3-7 #4: Pedir is the mode as one chip, the input and a 44 px send with an
   assert.ok(held.includes(lib.pedirHeld("Filmia")) && !/<button|<input/.test(held));
   assert.match(rule(".cor-pedir-shell.held > .cor-pedir-past"), /display: inline-flex;/);
   // It stays at the foot of the page, above the tab bar.
-  assert.match(rule(".cor-todo .cor-pedir"), /position: sticky; bottom: calc\(57px \+ env\(safe-area-inset-bottom\)\);/);
+  assert.match(rule(".cor-todo .cor-pedir"), /position: sticky; bottom: calc\(var\(--bi-nav, 57px\) \+ env\(safe-area-inset-bottom\)\);/);
 });
 
 test("I3-7: no hover tooltips on touch; every control on the phone is 44 px or more", () => {

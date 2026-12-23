@@ -12,6 +12,7 @@ import { SKILL_CARD_WORDS, PUESTO_WORDS } from "@/lib/oficio-skill-words";
 import { cardHead, changedOnly, draftChanged, saveError, scopeOptions, versionDiff, versionNote, type SkillCard, type SkillDraft, type SkillScope } from "@/lib/oficio-skills";
 import { Btn, Label, ReadError, Switch, useSingleFlight } from "./parts";
 import { LinkUpdate } from "./oficio-trial";
+import { XIcon } from "./organigrama";
 import { TRIAL_WORDS } from "@/lib/oficio-trial-words";
 
 const errOf = (e: unknown): string | null => (e instanceof ApiError ? saveError(e.code, typeof e.detail.field === "string" ? e.detail.field : null) : e ? saveError("NETWORK") : null);
@@ -33,9 +34,9 @@ const Head = ({ label, onClose, children }: { label: string; onClose: () => void
       <Label as="h3">{label}</Label>
       <span className="ofi-side-tools">
         {children}
-        <Btn kind="quiet" small onClick={onClose} aria-label={w.close} data-control="cerrar-panel">
-          ×
-        </Btn>
+        <button type="button" className="eq-x ofi-x" onClick={onClose} aria-label={w.close} data-control="cerrar-panel">
+          <XIcon />
+        </button>
       </span>
     </div>
   );
@@ -71,7 +72,7 @@ const Fields = ({ d, set, seat, idPrefix }: { d: SkillDraft; set: (d: SkillDraft
   );
 };
 
-const Diff = ({ card, onBack, onRollback, busy }: { card: SkillCard; onBack: () => void; onRollback: (n: number) => void; busy: boolean }) => {
+const Diff = ({ card, onBack, onRollback, busy }: { card: SkillCard; onBack?: () => void; onRollback: (n: number) => void; busy: boolean }) => {
   const w = words(SKILL_CARD_WORDS);
   const latest = card.versions[0]?.n ?? 1;
   const [n, setN] = useState(latest);
@@ -80,8 +81,10 @@ const Diff = ({ card, onBack, onRollback, busy }: { card: SkillCard; onBack: () 
   const lines = useMemo(() => changedOnly(versionDiff(prev, v)), [prev, v]);
   return (
     <>
-      <div className="ofi-field ofi-field-row">
-        <label htmlFor="ofi-diff-n"><Label>{w.diffPick}</Label></label>
+      {/* Board FichaHabilidad: «Versión 3 contra la 2» with the version picker beside it. */}
+      <div className="ofi-diff-head">
+        <b className="ofi-diff-title">{prev ? w.diffTitle(v.n) : w.diffFirst}</b>
+        <label htmlFor="ofi-diff-n" className="sr-only">{w.diffPick}</label>
         <select id="ofi-diff-n" className="cor-select" value={n} onChange={(e) => setN(Number(e.target.value))}>
           {card.versions.map((x) => (
             <option key={x.n} value={x.n}>
@@ -90,7 +93,6 @@ const Diff = ({ card, onBack, onRollback, busy }: { card: SkillCard; onBack: () 
           ))}
         </select>
       </div>
-      <p className="cor-cap">{prev ? w.diffTitle(v.n) : w.diffFirst}</p>
       <pre className="ofi-diff" data-diff={v.n} aria-label={prev ? w.diffTitle(v.n) : w.diffFirst}>
         {prev && lines.length === 0 ? (
           <span className="cor-muted">{w.diffNone}</span>
@@ -114,9 +116,11 @@ const Diff = ({ card, onBack, onRollback, busy }: { card: SkillCard; onBack: () 
             {w.backTo(v.n)}
           </Btn>
         )}
-        <Btn kind="quiet" onClick={onBack} data-control="cerrar-diff">
-          {w.diffBack}
-        </Btn>
+        {onBack && (
+          <Btn kind="quiet" onClick={onBack} data-control="cerrar-diff">
+            {w.diffBack}
+          </Btn>
+        )}
       </div>
     </>
   );
@@ -130,7 +134,7 @@ export const SkillPanel = ({ o, seat, slug, onClose, onOpen, onTry }: { o: Ofici
   const shown = card ? skillWords({ slug: card.slug, name: card.name, when: card.when, source: card.source }) : null;
   const blank: SkillDraft = { name: "", description: "", body: "", scope: "agent" };
   const [d, setD] = useState<SkillDraft>(blank);
-  const [mode, setMode] = useState<"card" | "diff" | "remove">("card");
+  const [mode, setMode] = useState<"card" | "remove">("card");
   useEffect(() => {
     if (card) setD({ name: shown!.name, description: card.when, body: card.body, scope: card.scope ?? "agent" });
     // Re-seed only when another version or skill arrives, never while the owner types.
@@ -156,6 +160,7 @@ export const SkillPanel = ({ o, seat, slug, onClose, onOpen, onTry }: { o: Ofici
   const err = errOf(save.error ?? toggle.error ?? rollback.error ?? dup.error ?? remove.error);
   const use = o.skills.find((s) => s.slug === slug);
   const n = card?.n ?? null;
+  const two = (!!n && n > 1) || mode === "remove";
   if (q.isError) return <ReadError what={w.readError} onRetry={() => void q.refetch()} />;
   return (
     <section className="cor-card ofi-side-card ofi-skill" aria-label={shown?.name ?? slug} data-skill-card={slug}>
@@ -167,74 +172,68 @@ export const SkillPanel = ({ o, seat, slug, onClose, onOpen, onTry }: { o: Ofici
           {w.loading}
         </p>
       ) : (
-        <div className="ofi-shelf-scroll ofi-skill-body">
-          {mode === "diff" ? (
-            <Diff card={card} onBack={() => setMode("card")} onRollback={(v) => rollback.mutate(v)} busy={busy} />
-          ) : (
-            <>
-              {card.source !== "owner" && <p className="cor-cap">{w.factoryHint}</p>}
-              {card.factory_changed && <p className="cor-cap cor-state warn">{w.factoryChanged}</p>}
-              {!card.on && <p className="cor-cap">{w.off}</p>}
-              <Fields d={d} set={setD} seat={seat} idPrefix={`ofi-skill-${slug}`} />
-              <p className="cor-cap">{use && use.deliveries_carried ? w.usedIn(use.deliveries_used, use.deliveries_carried) : w.notUsedYet}</p>
-              <p className="cor-cap" role="status">
-                {busy ? w.saving : err ? <span className="cor-state bad">{err}</span> : save.isSuccess ? w.saved : ""}
-              </p>
-              {mode === "remove" ? (
-                <div className="ofi-confirm" role="group" aria-label={w.remove}>
-                  <p className="cor-text">{w.removeAsk}</p>
-                  <div className="ofi-actions">
-                    <Btn kind="danger" disabled={busy} onClick={() => remove.mutate()} data-control="borrar-si">
-                      {w.removeYes}
-                    </Btn>
-                    <Btn kind="quiet" onClick={() => setMode("card")} data-control="borrar-no">
-                      {w.removeNo}
-                    </Btn>
-                  </div>
+        // Board FichaHabilidad: the editor on the left; its versions, the delete question and the notes on the right.
+        // A skill with one version and nothing to ask keeps one column. One column on the phone.
+        <div className={`ofi-shelf-scroll ofi-skill-body ofi-skill-cols ${two ? "two" : ""}`}>
+          <div className="ofi-skill-edit">
+            <Fields d={d} set={setD} seat={seat} idPrefix={`ofi-skill-${slug}`} />
+            <p className="cor-cap">{use && use.deliveries_carried ? w.usedIn(use.deliveries_used, use.deliveries_carried) : w.notUsedYet}</p>
+            <p className="cor-cap" role="status">
+              {busy ? w.saving : err ? <span className="cor-state bad">{err}</span> : save.isSuccess ? w.saved : ""}
+            </p>
+            {/* PLA-I67-6: «Probar» beside «Guardar» (sketch frame 3): it tries the saved version of an owner skill. */}
+            <div className="ofi-skill-acts">
+              <div className="ofi-actions-two">
+                <Btn kind="primary" disabled={busy || !draftChanged({ ...card, name: shown!.name }, d)} onClick={() => save.mutate()} data-control="guardar-habilidad">
+                  {w.save}
+                </Btn>
+                <Btn
+                  kind="secondary"
+                  disabled={busy || card.source !== "owner" || draftChanged({ ...card, name: shown!.name }, d) || !onTry}
+                  title={card.source !== "owner" || draftChanged({ ...card, name: shown!.name }, d) ? words(TRIAL_WORDS).tryHint : undefined}
+                  onClick={() => onTry?.(slug)}
+                  data-control="probar"
+                >
+                  {words(TRIAL_WORDS).try}
+                </Btn>
+              </div>
+              <div className="ofi-links">
+                <Btn kind="link" disabled={busy} onClick={() => dup.mutate()} data-control="duplicar">
+                  {w.duplicate}
+                </Btn>
+                {card.source === "owner" && mode !== "remove" && (
+                  <Btn kind="link" className="bad" onClick={() => setMode("remove")} data-control="borrar">
+                    {w.remove}
+                  </Btn>
+                )}
+              </div>
+            </div>
+            {(card.source !== "owner" || draftChanged({ ...card, name: shown!.name }, d)) && <p className="cor-cap">{words(TRIAL_WORDS).tryHint}</p>}
+            <LinkUpdate o={o} card={card} />
+          </div>
+          <div className="ofi-skill-side">
+            {n && n > 1 && (
+              <div className="ofi-skill-versions" data-versions>
+                <Diff card={card} onRollback={(v) => rollback.mutate(v)} busy={busy} />
+              </div>
+            )}
+            {mode === "remove" && (
+              <div className="ofi-confirm" role="group" aria-label={w.remove}>
+                <p className="cor-text">{w.removeAsk}</p>
+                <div className="ofi-actions">
+                  <Btn kind="danger" disabled={busy} onClick={() => remove.mutate()} data-control="borrar-si">
+                    {w.removeYes}
+                  </Btn>
+                  <Btn kind="quiet" onClick={() => setMode("card")} data-control="borrar-no">
+                    {w.removeNo}
+                  </Btn>
                 </div>
-              ) : (
-                <>
-                  {/* PLA-I67-6: «Probar» beside «Guardar» (sketch frame 3): it tries the saved version of an owner skill. */}
-                  <div className="ofi-actions-two">
-                    <Btn kind="primary" disabled={busy || !draftChanged({ ...card, name: shown!.name }, d)} onClick={() => save.mutate()} data-control="guardar-habilidad">
-                      {w.save}
-                    </Btn>
-                    <Btn
-                      kind="secondary"
-                      disabled={busy || card.source !== "owner" || draftChanged({ ...card, name: shown!.name }, d) || !onTry}
-                      title={card.source !== "owner" || draftChanged({ ...card, name: shown!.name }, d) ? words(TRIAL_WORDS).tryHint : undefined}
-                      onClick={() => onTry?.(slug)}
-                      data-control="probar"
-                    >
-                      {words(TRIAL_WORDS).try}
-                    </Btn>
-                  </div>
-                  {(card.source !== "owner" || draftChanged({ ...card, name: shown!.name }, d)) && <p className="cor-cap">{words(TRIAL_WORDS).tryHint}</p>}
-                  <LinkUpdate o={o} card={card} />
-                  <div className="ofi-links">
-                    {n && n > 1 && (
-                      <Btn kind="link" onClick={() => setMode("diff")} data-control="que-cambio">
-                        {w.whatChanged(n)}
-                      </Btn>
-                    )}
-                    {n && n > 1 && (
-                      <Btn kind="link" disabled={busy} onClick={() => rollback.mutate(n - 1)} data-control="volver-anterior">
-                        {w.backTo(n - 1)}
-                      </Btn>
-                    )}
-                    <Btn kind="link" disabled={busy} onClick={() => dup.mutate()} data-control="duplicar">
-                      {w.duplicate}
-                    </Btn>
-                    {card.source === "owner" && (
-                      <Btn kind="link" className="bad" onClick={() => setMode("remove")} data-control="borrar">
-                        {w.remove}
-                      </Btn>
-                    )}
-                  </div>
-                </>
-              )}
-            </>
-          )}
+              </div>
+            )}
+            {card.source !== "owner" && <p className="cor-cap">{w.factoryHint}</p>}
+            {card.factory_changed && <p className="cor-cap cor-state warn">{w.factoryChanged}</p>}
+            {!card.on && <p className="cor-cap">{w.off}</p>}
+          </div>
         </div>
       )}
     </section>

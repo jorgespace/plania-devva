@@ -105,7 +105,7 @@ describe("POST /maquinas/llaves", () => {
     assert.ok(!r.text.includes("re_fake_value_8812"), "no value in the answer");
     const by = Object.fromEntries(r.body.llaves.map((l: Json) => [l.name, l]));
     assert.equal(by.RESEND_API_KEY.set, true);
-    for (const l of r.body.llaves) assert.deepEqual(Object.keys(l).sort(), ["from", "name", "public", "set"]);
+    for (const l of r.body.llaves) assert.deepEqual(Object.keys(l).sort(), ["builds", "builds_fixed", "from", "name", "public", "set"]); // PLA-298: two booleans, never a value
     const text = readFileSync(ENV, "utf8");
     assert.equal(text, ORIGINAL.replace("export RESEND_API_KEY=\n", `export RESEND_API_KEY="${value}"\n`));
     assert.equal(statSync(ENV).mode & 0o777, 0o600);

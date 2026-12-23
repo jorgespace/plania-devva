@@ -12,7 +12,6 @@ import { api, type Etapa } from "@/lib/api";
 import type { Tramo } from "@/lib/cosas";
 import { ladoMove, ladoOf, ladoWords, prioridadWord } from "@/lib/lado";
 import { tramoTip } from "@/lib/tramo";
-import { Label } from "./parts";
 
 // PLA-I2-10: the panel's words in the screen's language (fixed for the page's life).
 const LW = ladoWords();
@@ -96,92 +95,99 @@ export const PasoLado = ({
     if (to) onMove(to);
   };
   const t = q.data;
+  const tag = l ? (l.tono === "vivo" ? "mueve" : l.tono === "toca" ? "toca" : l.tono === "hecho" ? "hecho" : "") : "";
+  // Redesign (canvas «Todo, Mapa y Marca redesign», boards TodoPaso and TodoPasoError): the drawer floating at the
+  // right of the list, the same one a thing's quick look opens in (todo-cajon.tsx).
   return (
-    <aside ref={ref} className="cor-lado" tabIndex={-1} aria-label={l ? `${l.key}: ${l.title}` : k} onKeyDown={onKey} data-lado={k}>
-      <div className="cor-lado-head">
-        <span className="cor-key">{k}</span>
-        {l && <span className="cor-label">{l.pos}</span>}
-        <span className="cor-lado-nav">
-          <button type="button" className="cor-lado-ic" aria-label={LW.prev} aria-disabled={!l?.prev} onClick={() => l?.prev && onMove(l.prev)} data-control="lado-prev">
+    <>
+      <aside ref={ref} className="td-cajon cor-lado" tabIndex={-1} aria-label={l ? `${l.pos}: ${l.title}` : (t?.title ?? k)} onKeyDown={onKey} data-lado={k}>
+        <header className="td-cajon-h">
+          <div className="td-cajon-ht">
+            <h2>{l ? LW.pos(l.i + 1, l.n) : (t?.title ?? LW.suelto)}</h2>
+            <span>{iniciativa ? iniciativa.title : LW.suelto}</span>
+          </div>
+          <button type="button" className="td-ico" aria-label={LW.prev} aria-disabled={!l?.prev} onClick={() => l?.prev && onMove(l.prev)} data-control="lado-prev">
             <Arrow d="M9.5 3.5 5 8l4.5 4.5" />
           </button>
-          <button type="button" className="cor-lado-ic" aria-label={LW.next} aria-disabled={!l?.next} onClick={() => l?.next && onMove(l.next)} data-control="lado-next">
+          <button type="button" className="td-ico" aria-label={LW.next} aria-disabled={!l?.next} onClick={() => l?.next && onMove(l.next)} data-control="lado-next">
             <Arrow d="M6.5 3.5 11 8l-4.5 4.5" />
           </button>
-          <Link to={links.full(k)} className="cor-lado-ic" aria-label={LW.full} title={LW.full} data-control="lado-full">
-            <Arrow d="M6 3.5h6.5V10M12.5 3.5 4 12" />
-          </Link>
-          <button type="button" className="cor-lado-ic" aria-label={LW.close} onClick={onClose} data-control="lado-close">
+          <button type="button" className="td-ico" aria-label={LW.close} onClick={onClose} data-control="lado-close">
             <Arrow d="M4 4l8 8M12 4l-8 8" />
           </button>
-        </span>
-      </div>
-      <div className="cor-lado-body">
-        {tramos.length > 1 && (
-          <div className="cor-lado-strip" role="group" aria-label={LW.strip}>
-            {tramos.map((s, i) => (
-              <button key={s.key} type="button" className={cls("cor-lado-sg", s.tono, s.key === k && "open")} aria-current={s.key === k ? "step" : undefined} aria-label={tramoTip(s, i, tramos.length, now).aria} onClick={() => s.key !== k && onMove(s.key)} data-lado-paso={s.key}>
-                <i aria-hidden />
+        </header>
+        <div className="td-cajon-b">
+          {tramos.length > 1 && (
+            <div className="td-strip" role="group" aria-label={LW.strip}>
+              {tramos.map((s, i) => (
+                <button key={s.key} type="button" className={cls("td-strip-sg", s.tono, s.key === k && "open")} aria-current={s.key === k ? "step" : undefined} aria-label={tramoTip(s, i, tramos.length, now).aria} onClick={() => s.key !== k && onMove(s.key)} data-lado-paso={s.key}>
+                  <i aria-hidden />
+                </button>
+              ))}
+            </div>
+          )}
+          {q.isError ? (
+            <div className="td-notice red sm" role="status">
+              <i aria-hidden />
+              <span>{LW.readFailed}</span>
+              <button type="button" className="td-b danger sm" onClick={() => void q.refetch()} data-control="lado-reintentar">
+                {LW.retry}
               </button>
-            ))}
-          </div>
-        )}
-        {l ? (
-          <>
-            <p className="cor-lado-st" data-lado-st>
-              <i className={cls("cor-lado-sq", l.tono)} aria-hidden />
-              <span className="cor-lado-word">{l.word}</span>
-              {l.who && <span className="cor-muted">{l.who}</span>}
-            </p>
-            <h2 className="cor-h2 cor-lado-t">{l.title}</h2>
-          </>
-        ) : (
-          <h2 className="cor-h2 cor-lado-t">{t?.title ?? k}</h2>
-        )}
-        {q.isError ? (
-          <p className="cor-text cor-muted">{LW.readFailed}</p>
-        ) : !t ? (
-          <div className="cor-skel" style={{ height: 44 }} role="status" aria-busy="true" aria-label={LW.reading} />
-        ) : (
-          t.summary && <p className="cor-text cor-lado-sum">{t.summary}</p>
-        )}
-        {l && (
-          <section className="cor-lado-espera" aria-label={LW.espera}>
-            <Label as="h3" tone={l.tono === "toca" ? "amber" : undefined}>
-              {LW.espera}
-            </Label>
-            <p className="cor-text">{l.espera}</p>
-          </section>
-        )}
-        <dl className="cor-lado-dl">
-          <div>
-            <dt className="cor-label">{LW.iniciativa}</dt>
+            </div>
+          ) : (
+            <>
+              <div className="td-paso-head">
+                {l && (
+                  <p className="td-paso-state" data-lado-st>
+                    <span className={cls("td-tag", tag)}>
+                      {tag && tag !== "hecho" && <i aria-hidden />}
+                      {l.word}
+                    </span>
+                    {l.who && <span className="td-paso-who">{l.who}</span>}
+                  </p>
+                )}
+                <h3 className="td-paso-t">{l?.title ?? t?.title ?? k}</h3>
+                {!t ? <span className="td-skel" style={{ height: 40, borderRadius: 10 }} role="status" aria-busy="true" aria-label={LW.reading} /> : t.summary && <p className="td-paso-sum">{t.summary}</p>}
+              </div>
+              {l && (
+                <section className="td-card" aria-label={LW.espera}>
+                  <h4 className="td-sect">
+                    <span>{LW.espera}</span>
+                  </h4>
+                  <p>{l.espera}</p>
+                </section>
+              )}
+            </>
+          )}
+          <dl className="td-facts">
+            <dt>{LW.iniciativa}</dt>
             <dd>
               {iniciativa ? (
-                <Link to={links.iniciativa(iniciativa.key)} className="cor-lado-ini" data-control="lado-iniciativa">
-                  <span className="cor-key">{iniciativa.key}</span>
-                  <span className="cor-ellipsis">{iniciativa.title}</span>
+                <Link to={links.iniciativa(iniciativa.key)} data-control="lado-iniciativa">
+                  {iniciativa.title}
                 </Link>
               ) : (
-                <span className="cor-muted">{LW.suelto}</span>
+                LW.suelto
               )}
             </dd>
-          </div>
-          <div>
-            <dt className="cor-label">{LW.prioridad}</dt>
-            <dd>{t ? prioridadWord(t.priority) : "…"}</dd>
-          </div>
-        </dl>
-        <div className="cor-lado-abrir">
-          <Link to={links.full(k)} className="cor-btn secondary" data-control="lado-abrir">
+            {!q.isError && (
+              <>
+                <dt>{LW.prioridad}</dt>
+                <dd>{t ? prioridadWord(t.priority) : "…"}</dd>
+              </>
+            )}
+          </dl>
+        </div>
+        <footer className="td-cajon-f">
+          <Link to={links.full(k)} className="td-b primary" data-control="lado-abrir">
             {LW.abrir}
           </Link>
-          <span className="cor-cap">{LW.abrirCap}</span>
-        </div>
-      </div>
-      <p className="cor-lado-foot cor-cap" aria-hidden>
+          <span className="td-cajon-cap">{LW.abrirCap}</span>
+        </footer>
+      </aside>
+      <p className="td-keys" aria-hidden>
         {LW.keys}
       </p>
-    </aside>
+    </>
   );
 };

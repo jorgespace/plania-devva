@@ -10,7 +10,7 @@ import path from "node:path";
 import type { Db } from "../db/client.js";
 import type { Project } from "../db/schema.js";
 import { writeTx, type Ctx } from "../mcp/tx.js";
-import { defaultGit, isInside, repoPathOf, worktreeRoot, type GitFn } from "../runner/worktree.js";
+import { changedFiles, defaultGit, isInside, isPlaniaCopy, pruneStaleAt, repoPathOf, worktreeRoot, type GitFn } from "../runner/worktree.js";
 import { postMessage, projectThread } from "../runner/threads.js";
 import { entregaUrl, envValue, installCommand, pgPathOf, syncEnvFile } from "./prueba.js";
 import { checkoutEnv, shellExec, type Exec } from "./run.js";
@@ -89,10 +89,14 @@ async function run(p: Project, into: string, deps: MigrarDeps): Promise<Migrado>
   if ((await g(["fetch", "origin", into], repo)).code !== 0) return { ok: false, error: w.noFetch(into), backup: null };
   if (existsSync(wt)) {
     const dirty = await g(["status", "--porcelain", "--untracked-files=no"], wt);
-    if (dirty.code !== 0 || dirty.stdout.trim()) return { ok: false, error: w.dirty, backup: null };
-    if ((await g(["checkout", "--detach", `origin/${into}`], wt)).code !== 0) return { ok: false, error: w.noCheckout(into), backup: null };
+    if (dirty.code !== 0) return { ok: false, error: w.dirty, backup: null };
+    // PLA-309: _publicado is Plania's own copy; what a build wrote there (AGENTS.md) is put back, not a stop.
+    const changed = changedFiles(dirty.stdout);
+    if (changed.length && !isPlaniaCopy(wt, worktreeRoot(env))) return { ok: false, error: w.dirty, backup: null };
+    if ((await g(["checkout", ...(changed.length ? ["--force"] : []), "--detach", `origin/${into}`], wt)).code !== 0) return { ok: false, error: w.noCheckout(into), backup: null };
   } else {
     mkdirSync(path.dirname(wt), { recursive: true });
+    await pruneStaleAt(repo, wt, g);
     if ((await g(["worktree", "add", "--detach", wt, `origin/${into}`], repo)).code !== 0) return { ok: false, error: w.noWorktree, backup: null };
   }
 

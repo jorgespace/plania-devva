@@ -4,6 +4,7 @@
 // per-project rows); personas/:slug reads and saves a project's "Idea persona" doc; doctor is the sheet's read-only
 // Setup check (pnpm brief:doctor without the claude dry run, which uses the owner's plan). plan and plan/:id are
 // Send to Plania (PLA-I43). Nothing here returns a token, an env value or a log's content.
+import { openInitiatives, reshapePlannedIdea, startPlannedIdea, undoPlannedIdea } from "../brief/plan-card.js";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { withDb, type Db } from "../db/client.js";
@@ -278,6 +279,36 @@ briefApi.get("/plan/:id", (c) =>
       return planError(c, err);
     }
   }),
+);
+
+// PLA-I88-17: the brief card on one planned idea: Empezar a construir, Cambiar forma, Deshacer. The screen's cookie
+// only, as for /act: a Bearer token is refused.
+const ReshapeBody = z.object({ shape: z.string().max(20), initiative: z.string().max(40).optional() });
+const CARD_CODE = /^[A-Z]\d{1,3}$/;
+briefApi.post("/plan/:id/idea/:code/:action", async (c) => {
+  if (/^\s*bearer\b/i.test(c.req.header("Authorization") ?? "")) return c.json({ error: "HUMAN_ONLY", hint: "brief actions come from the screen only" }, 403);
+  const { id, code, action } = c.req.param();
+  if (!CARD_CODE.test(code)) return c.json({ error: "INVALID_CODES" }, 400);
+  if (action !== "start" && action !== "reshape" && action !== "undo") return c.json({ error: "NOT_FOUND" }, 404);
+  let body: z.infer<typeof ReshapeBody> | null = null;
+  if (action === "reshape") {
+    const parsed = ReshapeBody.safeParse(await c.req.json().catch(() => undefined));
+    if (!parsed.success) return c.json({ error: "INVALID_BODY", hint: "{shape, initiative?}" }, 400);
+    body = parsed.data;
+  }
+  return withDb(async (db) => {
+    try {
+      if (action === "start") return c.json(await startPlannedIdea(db, id, code));
+      if (action === "undo") return c.json(await undoPlannedIdea(db, id, code));
+      return c.json(await reshapePlannedIdea(db, id, code, body!), 202);
+    } catch (err) {
+      return planError(c, err);
+    }
+  });
+});
+
+briefApi.get("/plan/:id/initiatives/:slug", (c) =>
+  withDb(async (db) => c.json({ initiatives: await openInitiatives(db, c.req.param("slug")) })),
 );
 
 // PLA-I49-3: act on a row (src/brief/act.ts). The screen's cookie only: a request that carries any Bearer token is

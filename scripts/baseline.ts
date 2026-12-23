@@ -1,5 +1,6 @@
-// PLA-I3-2: the baseline. Plania 2 claims it will need fewer runs, fewer send-backs and fewer of the owner's clicks per
-// change; this measures Plania 1 as it is today, from a store's own records, so those gains are measured, not claimed.
+// PLA-I83-3 (fork PLA-I3-2): the baseline. Plania 2 claims it will need fewer runs, fewer send-backs and fewer of the
+// owner's clicks per change; this measures Plania 1 as it is today, from a store's own records, so those gains are
+// measured, not claimed.
 //
 //   pnpm baseline [--prefix <lobe prefix>] [--project <slug>] [--out <file>] [--json]
 //
@@ -31,6 +32,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { AgentRun, Task } from "../src/db/schema.js";
 import { isScreenActor } from "../src/mcp/tx.js";
+import { sumTokens, totalOf } from "../src/lib/run-tokens.js";
 import type { Reader } from "../src/store/types.js";
 
 // The inputs, as plain records: the derivation (baseline) is pure and tested; readBaseline fills these from a store.
@@ -211,7 +213,7 @@ function measure(input: Omit<BaselineInput, "projects">, now: Date): Measures & 
   const own = ownerOf(input.events);
 
   // Tokens.
-  const sum = (rows: BTokens[]) => rows.reduce((a, r) => a + r.input + r.output + r.cacheRead + r.cacheCreate, 0);
+  const sum = (rows: BTokens[]) => totalOf(sumTokens(rows));
   const tokTotal = sum(input.tokens);
   const tokAccepted = sum(input.tokens.filter((r) => acceptedKeys.has(`${r.projectId}|${r.taskKey}`)));
 

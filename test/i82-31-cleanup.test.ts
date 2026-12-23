@@ -37,7 +37,7 @@ before(async () => {
   await seedOrg(made.db);
   await raw.fix(async (u) => {
     const p = (await u.get("projects", { slug: "micasa" }))!;
-    await u.update("projects", { slug: "micasa" }, { settings: { ...((p.settings as object) ?? {}), local: { repo_path: repo } } });
+    await u.update("projects", { slug: "micasa" }, { settings: { ...(p.settings as object), local: { repo_path: repo } } });
   });
 });
 after(async () => {

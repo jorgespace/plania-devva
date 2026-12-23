@@ -2,19 +2,19 @@
 // under an initiative's name, and the counts above the list that filter it.
 // PLA-I2-10: the words are in FILA_WORDS, in both languages; numbers follow the screen's locale (lib/locale.ts).
 import type { Tokens } from "./api";
-import { GRUPO_NAME, grupoName, type Cosas, type Grupo } from "./cosas";
+import { GRUPO_NAME, grupoName, paradaName, type Cosa, type Cosas, type Grupo, type Hilo, type Parada } from "./cosas";
 import { defineWords, getLanguage, words, type Language } from "./i18n.js";
 import { LOCALE } from "./locale.js";
 
 export const FILA_WORDS = defineWords({
   es: {
     todo: "Todo",
-    title: (used: string, read: string, written: string, runs: string) => `Entrada y salida: ${used} · caché leída: ${read} · caché escrita: ${written} (${runs})`,
+    title: (used: string, read: string, written: string, runs: string) => `Todos los tokens: ${used} · de ellos releídos: ${read} · guardados para releer: ${written} (${runs})`,
     runs: (n: number, whole: string) => (n === 1 ? "1 corrida" : `${whole} corridas`),
   },
   en: {
     todo: "All",
-    title: (used: string, read: string, written: string, runs: string) => `Input and output: ${used} · cache read: ${read} · cache written: ${written} (${runs})`,
+    title: (used: string, read: string, written: string, runs: string) => `Every token: ${used} · of them re-read: ${read} · stored to re-read: ${written} (${runs})`,
     runs: (n: number, whole: string) => (n === 1 ? "1 run" : `${whole} runs`),
   },
 });
@@ -81,3 +81,68 @@ export function filtrar(c: Cosas, f: Filtro): Cosas {
 
 /** The words on a count for screen readers: «Te toca: 2». */
 export const cuentaAria = (k: Cuenta): string => `${k.label}: ${k.n}`;
+
+// ---- the redesigned row (canvas «Todo, Mapa y Marca redesign»): its tone, its steps as segments, an idea's stops
+
+/** The row's tone: what colours its border, its caps line and its done steps. A stuck row is «parado» (red, board
+ *  Main): a step nobody took (its lever is Reenviar), or a quiet row whose first open step is blocked or has lost its
+ *  owner. A quiet row that only waits (después, pospuesto, en espera) and a quiet idea stay grey. */
+export type FilaTono = "toca" | "mueve" | "parado" | "fila" | "quieto";
+const STUCK: ReadonlySet<string> = new Set(["bloqueado", "sin_dueno"]);
+export function filaTono(c: Pick<Cosa, "grupo" | "palanca"> & { hilo?: Pick<Hilo, "tramos"> }): FilaTono {
+  if (c.palanca?.kind === "reenviar") return "parado";
+  if (c.grupo === "quieto") {
+    const first = c.hilo?.tramos.find((t) => t.tono !== "hecho");
+    if (first && STUCK.has(first.etapa)) return "parado";
+  }
+  return c.grupo;
+}
+
+/** The caps line without the count the steps already show beside them: «3 DE 4 · TE ESPERA» → «TE ESPERA». */
+export const capSolo = (cap: string): string => cap.replace(/^\d+ (?:DE|OF) \d+ · /i, "");
+
+/** Each step as a segment: done (in the row's tone), now (white; red on a stopped row), or still to come. */
+export type Segmento = "hecho" | "ahora" | "resto";
+export function segmentosOf(c: Pick<Cosa, "grupo" | "palanca" | "hilo">): Segmento[] {
+  const tono = filaTono(c);
+  const ts = c.hilo.tramos;
+  const first = ts.findIndex((t) => t.tono !== "hecho");
+  return ts.map((t, i) => {
+    if (t.tono === "hecho") return "hecho";
+    if (tono === "parado") return i === first ? "ahora" : "resto";
+    if ((tono === "toca" || tono === "mueve") && (t.tono === "vivo" || t.tono === "toca")) return "ahora";
+    return "resto";
+  });
+}
+
+/** The ring after the steps: solid while every step is done and it waits to be published, dashed before. */
+export const anilloOf = (c: Pick<Cosa, "hilo">): "espera" | "abierto" => (c.hilo.tramos.length > 0 && c.hilo.tramos.every((t) => t.tono === "hecho") ? "espera" : "abierto");
+
+/** An idea's six stops as dots: passed, the one it stands at, still to come. */
+export type Punto = "hecho" | "ahora" | "resto";
+export const puntosOf = (h: Pick<Hilo, "idea">): Punto[] => Array.from({ length: 6 }, (_, i) => (h.idea === null || i > h.idea ? "resto" : i < h.idea ? "hecho" : "ahora"));
+export const IDEA_PARADAS: readonly Parada[] = ["buzon", "entendido", "investigacion", "diseno", "plan", "lista"];
+/** The stop an idea stands at, by name. */
+export const paradaDe = (h: Pick<Hilo, "idea">, language: Language = getLanguage()): string | null => (h.idea === null ? null : paradaName(IDEA_PARADAS[Math.min(5, Math.max(0, h.idea))]!, language));
+
+/** How many rows each group shows before it folds, in the room the list has. Every group with rows shows one first
+ *  (Te toca shows all of its own); what room is left goes to the groups in order, up to `cap` rows each. Fixed lines:
+ *  the column head, each group's head, and the Hecho and Guardadas lines when they show. */
+export type FoldPx = { row: number; head: number; group: number; tail: number };
+export function foldRows(groups: { grupo: Exclude<Grupo, "hecho">; n: number }[], open: ReadonlySet<string>, height: number, px: FoldPx, tails: number, cap = 3): Record<Exclude<Grupo, "hecho">, number> {
+  const out = { toca: 0, mueve: 0, fila: 0, quieto: 0 } as Record<Exclude<Grupo, "hecho">, number>;
+  const shown = groups.filter((g) => g.n > 0);
+  let left = height - px.head - shown.length * px.group - tails * px.tail;
+  for (const g of shown) {
+    out[g.grupo] = open.has(g.grupo) ? g.n : g.grupo === "toca" ? g.n : 1;
+    left -= out[g.grupo] * px.row;
+  }
+  for (const g of shown) {
+    if (open.has(g.grupo) || g.grupo === "toca") continue;
+    while (out[g.grupo] < Math.min(g.n, cap) && left >= px.row) {
+      out[g.grupo]++;
+      left -= px.row;
+    }
+  }
+  return out;
+}

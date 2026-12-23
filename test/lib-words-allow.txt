@@ -4,7 +4,5 @@
 ui/src/lib/brief-i18n.ts # the brief's own two-language table (BRIEF_LABELS.es / .en), older than defineWords
 ui/src/lib/city.ts # a regex that finds the owner in Spanish text («el dueño»), not words
 ui/src/lib/equipo-words.ts # a Spanish sentence kept in a constant and used inside its es words
-ui/src/lib/plan-words.ts # a Spanish plural helper used inside its es words
 ui/src/lib/release-words.ts # a Spanish plural helper used inside its es words
-ui/src/lib/stream-words.ts # a data-control identifier («nuevo-proyecto»), not words
 ui/src/lib/camino-commits.ts # PLA-I68-4: a lint pattern for vague commit subjects in both languages («cambios varios»), not words for the screen

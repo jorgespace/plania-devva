@@ -19,7 +19,7 @@ import { withDb } from "../db/client.js";
 import { ToolError } from "../mcp/errors.js";
 import { apagar, apagarEntrega, encender, entregaRead, pruebaRead, tomar } from "../captures/prueba.js";
 import { warmEntrega } from "../captures/entrega.js";
-import { assertKey, probadorRead, probar } from "../captures/probador.js";
+import { assertKey, probadorRead } from "../captures/probador.js";
 import { startVivo, vivoRead } from "../captures/vivo.js";
 import { preguntar } from "../captures/preguntas.js";
 import { imagenBytes, imagenesRead } from "../captures/imagenes.js";
@@ -111,7 +111,7 @@ captureRoutes.post("/:slug/entrega/apagar", async (c) => {
   }
 });
 
-// PLA-I52-3: El Probador's read for one delivery, and Volver a tomar (the whole pass again, in the background).
+// PLA-I52-3: El Probador's read for one delivery.
 captureRoutes.get("/:slug/probador/:key", async (c) => {
   try {
     const r = await withDb((db) => probadorRead(db, c.req.param("slug"), assertKey(c.req.param("key"))));
@@ -140,17 +140,6 @@ captureRoutes.get("/:slug/probador/:key/imagen", async (c) => {
     return fail(c, e);
   }
 });
-captureRoutes.post("/:slug/probador/:key/tomar", async (c) => {
-  try {
-    const slug = c.req.param("slug");
-    const key = assertKey(c.req.param("key"));
-    void withDb((db) => probar(db, slug, key)).catch((e) => console.log(`[probador] ${slug}/${key} failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`));
-    return c.json({ ok: true });
-  } catch (e) {
-    return fail(c, e);
-  }
-});
-
 // PLA-I52-6: «Pregúntale a Taller». The answer comes back in the project thread and shows on the card.
 captureRoutes.post("/:slug/probador/:key/preguntar", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { text?: unknown };

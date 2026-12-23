@@ -5,6 +5,7 @@
 import type { GitFn } from "../runner/worktree.js";
 import { sqlChanges } from "../camino/prod.js";
 import { defineWords, say } from "../words.js";
+import { AUTH_FILE, MONEY_FILE, segments } from "../asking/kinds.js";
 
 export const RIESGO_WORDS = defineWords({
   es: {
@@ -21,8 +22,9 @@ export const RIESGO_WORDS = defineWords({
   },
 });
 
-const AUTH = /(^|[\/._-])(auth|login|logout|session|sesion|password|contrase|token|oauth|signin|signup|middleware)([\/._-]|$)/i;
-const MONEY = /(^|[\/._-])(pay|payment|pago|pagos|cobro|cobros|stripe|checkout|billing|factura|invoice|refund|reembolso)([\/._-]|$)/i;
+// PLA-I101-1: the same file rules as «siempre te pregunta» (src/asking/kinds.ts), so the two holds cannot disagree.
+const AUTH = { test: (f: string) => AUTH_FILE.test(segments(f.replace(/\\/g, "/"))) };
+const MONEY = { test: (f: string) => MONEY_FILE.test(segments(f.replace(/\\/g, "/"))) };
 const SQL_FILE = /\.sql$/i;
 // Statements that lose or rewrite rows; adding tables, columns or indexes is not among them. PLA-195: Camino's reading
 // (sqlChanges) plus row rewrites; a constraint dropped and added back in the same file is a replaced rule, not a risk.

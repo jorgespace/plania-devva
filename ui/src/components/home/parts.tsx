@@ -1,20 +1,38 @@
-// Inicio's pieces around the city: what the machine runs, what is due next, and the projects as a compact rail.
-import { ArrowRightIcon, CalendarIcon, CheckIcon, CpuIcon, MessageCircleQuestionIcon, PauseIcon, RocketIcon, TriangleAlertIcon } from "lucide-react";
+// Inicio's pieces around the city, in the night look (board Inicio): La máquina as a card of labelled rows beside the
+// city, and the projects as a row of glass tiles under it. Styles: barra-inicio.css (in-).
+import { AnimatePresence, motion, useReducedMotion, type TargetAndTransition } from "motion/react";
+import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ProjectMark } from "@/components/plania-mark";
-import { Glyph, Kicker, accentInk, projectAccent, rise, TONE_TEXT, toneVar } from "@/components/plan/visuals";
-import { avisosMaquina } from "@/lib/avisos-maquina";
-import { dayText, type DateLine } from "@/lib/due";
+import { Ico } from "@/components/noche-ico";
+import { ProjectMark, projectGradient } from "@/components/plania-mark";
+import { motionTokens } from "@/components/arc/lib/motion-tokens";
 import type { LiveServer, Tile } from "@/lib/home";
-import type { StationTone } from "@/lib/lanes";
+import type { Tone } from "@/lib/status";
+import { avisosMaquina } from "@/lib/avisos-maquina";
 import { ago } from "@/lib/time";
 import type { Machine } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { words } from "@/lib/i18n";
 import { HOME_PARTS } from "@/lib/home-pieces-words";
+import { Cifra } from "./cifra";
 
-function tint(tone: StationTone, pct = 12) {
-  return { background: `color-mix(in oklab, ${toneVar(tone)} ${pct}%, transparent)` };
+/** Text that crossfades when `clave` changes; still on first paint. Reduced motion: no blur. */
+function Cambia({ clave, children }: { clave: string; children: ReactNode }) {
+  const reducido = useReducedMotion() ?? false;
+  return (
+    <AnimatePresence initial={false} mode="popLayout">
+      <motion.span
+        key={clave}
+        className="block"
+        initial={{ opacity: 0, filter: reducido ? "none" : `blur(${motionTokens.blur.subtle}px)` }}
+        animate={{ opacity: 1, filter: "blur(0px)", transitionEnd: { filter: "none" } }}
+        exit={{ opacity: 0, transition: { duration: motionTokens.duration.exit, ease: [...motionTokens.ease.standard] } }}
+        transition={{ duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] }}
+      >
+        {children}
+      </motion.span>
+    </AnimatePresence>
+  );
 }
 
 function fmtKb(kb: number) {
@@ -22,199 +40,196 @@ function fmtKb(kb: number) {
   return gb >= 1 ? `${gb.toFixed(gb >= 10 ? 0 : 1)} GB` : `${Math.round(kb / 1024)} MB`;
 }
 
-// What the machine runs for the agents: the live ports, the counts, and the first thing the audit found.
-export function LaMac({ machine, servers, names, nowMs }: { machine: Machine; servers: LiveServer[]; names: (slug: string) => string; nowMs: number }) {
-  const w = words(HOME_PARTS);
-  const t = machine.totals;
-  // Each problem once: a finding that repeats an orphan or stale row the totals already count is not counted twice.
-  const avisos = avisosMaquina(machine);
-  const warn = avisos.total;
-  const seen = machine.items.reduce((m, it) => (it.last_seen_at && it.last_seen_at > m ? it.last_seen_at : m), "");
-  return (
-    <section id="la-mac" aria-label={w.machine} className="grid content-start gap-3.5 rounded-[22px] border bg-card px-5 py-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <Kicker className="text-ink-done">
-          <CpuIcon className="size-3.5" aria-hidden />
-          {w.machine}
-        </Kicker>
-        {seen && <span className="text-xs text-muted-foreground">{w.seen(ago(seen, nowMs))}</span>}
-      </div>
-      <div className="grid gap-1.5">
-        <span className="text-[11px] font-bold tracking-[0.12em] text-muted-foreground uppercase">{servers.length === 0 ? w.noPorts : w.ports}</span>
-        {servers.map((s) => {
-          const [a] = s.slug ? projectAccent(s.slug) : ["var(--status-idle)"];
-          return (
-            <Link key={`${s.owner}/${s.port}`} to="/machine" className="flex h-9 items-center gap-2.5 rounded-xl bg-surface-sunken px-2.5 transition hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-              <span aria-hidden className="size-2 rounded-full" style={{ background: a }} />
-              <span className="font-mono text-[13px] font-medium">{s.port}</span>
-              <span className="truncate text-xs text-foreground/80">{s.slug ? names(s.slug) : s.owner}</span>
-              {s.up && <span className="ml-auto text-[11px] whitespace-nowrap text-muted-foreground">{s.up}</span>}
-            </Link>
-          );
-        })}
-      </div>
-      <ul className="grid grid-cols-2 gap-2">
-        <li className="grid gap-0.5 rounded-xl bg-surface-sunken px-3 py-2.5">
-          <span className="font-display text-[22px] leading-none font-extrabold">{t.databases}</span>
-          <span className="text-[11px] text-muted-foreground">{w.databases}</span>
-        </li>
-        <li className="grid gap-0.5 rounded-xl bg-surface-sunken px-3 py-2.5">
-          <span className="font-display text-[22px] leading-none font-extrabold">{fmtKb(t.worktree_kb)}</span>
-          <span className="text-[11px] text-muted-foreground">{w.inWorktrees}</span>
-        </li>
-      </ul>
-      {warn > 0 && (
-        <div className="grid gap-1 rounded-xl border border-status-now/40 px-3 py-2.5" style={tint("now", 8)}>
-          <span className="text-[11px] font-bold tracking-[0.12em] text-ink-now uppercase">
-            {[avisos.hallazgos > 0 && w.findings(avisos.hallazgos), avisos.orphan > 0 && w.orphan(avisos.orphan), avisos.stale > 0 && w.stale(avisos.stale)].filter(Boolean).join(" · ")}
-          </span>
-          {avisos.primero && <span className="text-xs leading-snug wrap-anywhere text-foreground/80">{avisos.primero.detail}</span>}
-        </div>
-      )}
-      <Link to="/machine" className="inline-flex min-h-8 w-fit items-center gap-1.5 text-[13px] font-semibold text-ink-done hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-        {w.seeMachine} <ArrowRightIcon className="size-3.5" aria-hidden />
-      </Link>
-    </section>
-  );
-}
+// A tile's state as a chip in its own colour: violet moves, amber waits on the owner, green is done, grey is quiet.
+const TONO: Record<Tone, string> = { now: "mueve", owner: "toca", done: "hecho", blocked: "parado", review: "toca", ready: "quieto", pending: "quieto", idle: "quieto" };
 
-function TileCard({ t, index }: { t: Tile; index: number }) {
+/** The project's own colour, for its tile's bar: the first stop of its logo's gradient. */
+const colorDe = (slug: string) => projectGradient(slug)[0];
+
+// One project (board Inicio, Proyectos): its mark, its name and the way in; how much is left; the tasks' bar in its own
+// colour; then the count of tasks done and the chips for its state and what needs a look. Live ports and prod close it
+// in the caption's grey. A line with nothing to say is left out: an empty space is the all-clear.
+function TileCard({ t, puertos }: { t: Tile; puertos: LiveServer[] }) {
   const w = words(HOME_PARTS);
-  const pct = t.progress.total === 0 ? 0 : (t.progress.closed / t.progress.total) * 100;
+  const pct = t.progress.total === 0 ? 0 : t.progress.closed / t.progress.total;
   const allDone = t.left.initiatives === 0 && t.left.tickets === 0;
-  // What needs a look, most urgent first; nothing here means nothing waits.
+  // What needs a look, most urgent first. Decisions carry the owner's colour; the rest are quiet chips.
   const signals = [
-    t.waiting > 0 && { icon: MessageCircleQuestionIcon, text: w.decisions(t.waiting), cls: "text-ink-owner font-semibold" },
-    t.onHold > 0 && { icon: PauseIcon, text: w.onHold(t.onHold), cls: "text-foreground/75" },
-    t.orden > 0 && { icon: TriangleAlertIcon, text: w.toSort(t.orden), cls: "text-amber-700 dark:text-amber-400", title: w.toSortTitle },
-  ].filter((x): x is { icon: typeof PauseIcon; text: string; cls: string; title?: string } => Boolean(x));
+    t.waiting > 0 && { kind: "decisiones", text: w.decisions(t.waiting), cls: "toca" },
+    t.orden > 0 && { kind: "orden", text: w.toSort(t.orden), cls: "orden", title: w.toSortTitle },
+    t.onHold > 0 && { kind: "pausa", text: w.paused(t.onHold), cls: "quieto" },
+  ].filter((x): x is { kind: string; text: string; cls: string; title?: string } => Boolean(x));
+  const reducido = useReducedMotion() ?? false;
+  const entra: TargetAndTransition = reducido ? { opacity: 0 } : { opacity: 0, scale: 0.9 };
+  const queda: TargetAndTransition = { opacity: 1, scale: 1, transition: { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] } };
+  const sale: TargetAndTransition = reducido ? { opacity: 0, transition: { duration: 0.1 } } : { opacity: 0, scale: 0.9, transition: { duration: motionTokens.duration.exit, ease: [...motionTokens.ease.standard] } };
   return (
-    <li className="animate-rise" style={rise(index + 3)}>
-      <Link
-        to={`/p/${t.slug}`}
-        className="lift grid h-full content-start gap-3 rounded-[18px] border bg-card px-4 py-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        <span className="flex items-baseline justify-between gap-2">
-          <span className="flex items-center gap-2 font-display text-[22px] leading-none font-extrabold tracking-tight">
-            <ProjectMark slug={t.slug} className="size-[22px]" />
-            {t.title}
-          </span>
-          <span className={cn("inline-flex items-center gap-1.5 text-xs font-semibold", TONE_TEXT[t.state.tone])}>
-            <Glyph tone={t.state.tone} size={7} pulse={t.state.tone === "now"} />
-            {t.state.word}
-          </span>
-        </span>
+    <Link to={`/p/${t.slug}`} className="in-card in-tile" data-tile={t.slug}>
+      <span className="in-tile-cabeza">
+        <ProjectMark slug={t.slug} name={t.title} className="in-marca" />
+        <b className="in-tile-nombre">{t.title}</b>
+        <Ico name="next" size={15} className="in-chevron" />
+      </span>
 
-        {/* What is left to do: open initiatives big, open tickets under it with the bar. */}
-        <span className="grid gap-1.5">
-          {allDone ? (
-            <span className="flex items-baseline gap-1.5 text-[15px] font-semibold text-muted-foreground">
-              <CheckIcon className="size-4 self-center text-status-done" aria-hidden /> {w.allDone}
-            </span>
-          ) : (
-            <span className="flex items-baseline gap-1.5">
-              <span className="font-display text-[30px] leading-none font-extrabold tabular-nums">{t.left.initiatives}</span>
-              <span className="text-[14px] text-foreground/75">{w.initiativesLeft(t.left.initiatives)}</span>
-            </span>
-          )}
-          {t.progress.total > 0 && (
-            <span className="flex items-center gap-2" title={w.tasksDone(t.progress.closed, t.progress.total)}>
-              <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-foreground/[0.08]">
-                <span className="block h-full rounded-full bg-status-done" style={{ width: `${pct}%` }} />
-              </span>
-              <span className="text-[12px] text-muted-foreground tabular-nums">
-                {t.left.tickets} {w.tasksOpen(t.left.tickets)}
-              </span>
-            </span>
-          )}
+      {/* The number that matters: initiatives left, then the tasks' bar. Both move only when they change. */}
+      <span className="in-tile-linea">
+        {allDone ? (
+          w.allDone
+        ) : (
+          <>
+            <Cifra value={t.left.initiatives} /> {w.initiativesLeft(t.left.initiatives)}
+          </>
+        )}
+      </span>
+      {t.progress.total > 0 && (
+        <span className="in-barra" role="img" aria-label={w.tasksDone(t.progress.closed, t.progress.total)}>
+          <span style={{ transform: `scaleX(${pct})`, background: colorDe(t.slug) } as CSSProperties} />
         </span>
+      )}
 
-        <span className="grid gap-1 text-[13px] leading-snug">
-          {signals.length === 0 ? (
-            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-              <CheckIcon className="size-3.5" aria-hidden /> {w.nothingWaits}
-            </span>
-          ) : (
-            signals.map((s) => (
-              <span key={s.text} className={cn("inline-flex items-center gap-1.5", s.cls)} title={s.title}>
-                <s.icon className="size-3.5 shrink-0" aria-hidden /> {s.text}
-              </span>
-            ))
-          )}
+      {/* The count of tasks done, then the chips: the state, and what needs a look, folding in and out (200ms in, 140ms
+          out); a count that changes crossfades in place. Each chip is keyed by its kind, never by its words. */}
+      <span className="in-tile-pie">
+        {t.progress.total > 0 ? <span className="in-tile-hechas">{w.tasksDone(t.progress.closed, t.progress.total)}</span> : null}
+        <span className="flex-1" />
+        <span className={cn("in-chip", TONO[t.state.tone])} data-estado={t.rank}>
+          <i aria-hidden />
+          <Cambia clave={t.state.word}>{t.state.word}</Cambia>
         </span>
+        <AnimatePresence initial={false}>
+          {signals.map((s) => (
+            <motion.span key={s.kind} className={cn("in-chip", s.cls)} title={s.title} initial={entra} animate={queda} exit={sale} data-signal={s.kind}>
+              <i aria-hidden />
+              <Cambia clave={s.text}>{s.text}</Cambia>
+            </motion.span>
+          ))}
+        </AnimatePresence>
+      </span>
 
-        {/* Prod in plain words: when it last got code and what it still lacks. */}
-        <span className="mt-auto grid gap-0.5 border-t pt-2.5 text-xs leading-snug text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <RocketIcon className="size-3.5 shrink-0" aria-hidden /> {t.deploy.text}
-          </span>
-          {t.deploy.lag && <span className="pl-5 text-amber-700 dark:text-amber-400">{t.deploy.lag}</span>}
-        </span>
-      </Link>
-    </li>
+      {/* Its live ports here on the machine, then prod in plain words: when it last got code and what it still lacks. */}
+      <span className="in-tile-prod">
+        <PuertosTile puertos={puertos} />
+        <span>{t.deploy.text}</span>
+        {t.deploy.lag && <span className="lag">{t.deploy.lag}</span>}
+      </span>
+    </Link>
   );
 }
 
-// The projects, as a rail: which one moves, how it goes, what its prod runs, what comes next.
-export function Proyectos({ tiles }: { tiles: Tile[] }) {
+/** A tile's live ports: the first one, and how many more (the machine page lists them all). */
+function PuertosTile({ puertos }: { puertos: LiveServer[] }) {
   const w = words(HOME_PARTS);
-  const moving = tiles.filter((t) => t.rank === 0).length;
-  const waiting = tiles.filter((t) => t.rank === 1).length;
-  const still = tiles.length - moving - waiting;
-  const parts = [
-    moving > 0 && w.moving(moving),
-    waiting > 0 && w.waiting(waiting),
-    still > 0 && w.still(still),
-  ].filter(Boolean);
+  const [primero, ...resto] = puertos;
+  if (!primero) return null;
   return (
-    <section aria-label={w.projects} className="grid gap-3">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="font-display text-[15px] font-bold tracking-[0.08em] text-muted-foreground uppercase">{w.projects}</h2>
-        <span className="text-[13px] text-muted-foreground">{parts.join(" · ")}</span>
+    <span className="in-puerto" title={puertos.map((s) => s.port).join(", ")}>
+      <i aria-hidden />
+      <span className="font-mono tabular-nums">{w.port(primero.port, primero.up)}</span>
+      {resto.length > 0 && <span>{w.morePorts(resto.length)}</span>}
+    </span>
+  );
+}
+
+// La máquina (board Inicio): what this machine runs, as labelled rows. The live ports (with their project and how long
+// they have been up), the databases and the worktrees on disk, and what the last Orden review found; the way in at the
+// foot carries the count of warnings. A row with nothing to say is left out.
+export function LaMaquina({ machine, servers, cifras, nowMs }: { machine: Machine | undefined; servers: LiveServer[]; cifras: boolean; nowMs: number }) {
+  const w = words(HOME_PARTS);
+  const t = machine?.totals;
+  // Each problem once: an orphan or stale row with no project is also a finding, and is not counted twice.
+  const avisos = machine && t ? avisosMaquina(machine) : null;
+  const warn = avisos?.total ?? 0;
+  const seen = machine?.items.reduce((m, it) => (it.last_seen_at && it.last_seen_at > m ? it.last_seen_at : m), "") ?? "";
+  const orden = avisos
+    ? [avisos.hallazgos > 0 && w.findings(avisos.hallazgos), avisos.orphan > 0 && w.orphan(avisos.orphan), avisos.stale > 0 && w.stale(avisos.stale)].filter(Boolean).join(" · ")
+    : "";
+  return (
+    <section id="la-mac" aria-labelledby="la-mac-titulo" className="in-card in-maquina" data-maquina>
+      <div className="in-card-cabeza">
+        <h2 id="la-mac-titulo" className="in-h3">{w.machine}</h2>
+        <span className="flex-1" />
+        {seen && <span className="in-visto">{w.seen(ago(seen, nowMs))}</span>}
       </div>
-      <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,230px),1fr))] items-stretch gap-3">
-        {tiles.map((t, i) => <TileCard key={t.slug} t={t} index={i} />)}
+      <dl className="in-filas">
+        <div className="in-fila" data-fila="puertos">
+          <dt>{w.ports}</dt>
+          <dd>
+            {servers.length === 0
+              ? w.noPorts
+              : // PLA-371: the comma sits outside the no-wrap span, so the list wraps between ports and stays in the card.
+                servers.map((s, n) => (
+                  <Fragment key={`${s.owner}/${s.port}`}>
+                    {n > 0 ? ", " : ""}
+                    <span className="whitespace-nowrap">
+                      <span className="tabular-nums">{s.port}</span> · {s.owner}{s.up ? ` · ${s.up}` : ""}
+                    </span>
+                  </Fragment>
+                ))}
+          </dd>
+        </div>
+        {cifras && t ? (
+          <div className="in-fila" data-fila="bases">
+            <dt>{w.bases}</dt>
+            <dd>
+              <Cifra value={t.databases} /> {w.databases} · <Cifra value={fmtKb(t.worktree_kb)} /> {w.inWorktrees}
+            </dd>
+          </div>
+        ) : null}
+        {orden ? (
+          <div className="in-fila" data-fila="orden" role="status" title={avisos?.primero?.detail} data-aviso-maquina>
+            <dt>{w.orden}</dt>
+            <dd>
+              <Cambia clave={orden}>{orden}</Cambia>
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+      <Link to="/machine" className="in-enlace">
+        {warn > 0 ? w.seeMachineWarnings(warn) : w.seeMachine}
+      </Link>
+    </section>
+  );
+}
+
+// The projects (board Inicio): a kicker and one tile each, the tiles in the order the page ranks them. Motion: a project
+// that changes rank glides to its new place (a spring, no bounce); one added or gone fades and scales from 0.97.
+export function Proyectos({ tiles, servers }: { tiles: Tile[]; servers: LiveServer[] }) {
+  const w = words(HOME_PARTS);
+  const reducido = useReducedMotion() ?? false;
+  const porProyecto = new Map<string, LiveServer[]>();
+  for (const s of servers) if (s.slug) porProyecto.set(s.slug, [...(porProyecto.get(s.slug) ?? []), s]);
+  return (
+    <section aria-labelledby="proyectos-titulo" className="in-proyectos" data-proyectos>
+      <h2 id="proyectos-titulo" className="in-kicker">
+        {w.projects}
+      </h2>
+      <ul className="in-tiles">
+        <AnimatePresence initial={false}>
+          {tiles.map((x) => (
+            <motion.li
+              key={x.slug}
+              layout={reducido ? false : "position"}
+              initial={{ opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.97, transition: { duration: motionTokens.duration.exit } }}
+              transition={{ ...motionTokens.spring.smooth, opacity: { duration: motionTokens.duration.standard } }}
+              className="min-w-0"
+            >
+              <TileCard t={x} puertos={porProyecto.get(x.slug) ?? []} />
+            </motion.li>
+          ))}
+        </AnimatePresence>
       </ul>
     </section>
   );
 }
 
-// 2.10: "Próximo", one line per date in the next two weeks; what is past its due day comes first, in warning tone.
-export function Proximo({ lines, names, nowMs }: { lines: DateLine[]; names: (slug: string) => string; nowMs: number }) {
+/** The line under the greeting: how the projects go, one count per state in the tiles' order (board Inicio). */
+export function resumenProyectos(tiles: Tile[]): string {
   const w = words(HOME_PARTS);
-  if (lines.length === 0) return null;
-  return (
-    <section aria-label={w.next} className="grid animate-rise gap-3 rounded-[22px] border bg-card px-5 py-4" style={{ animationDelay: "200ms" }}>
-      <Kicker>
-        <CalendarIcon className="size-3.5" aria-hidden />
-        {w.next}
-      </Kicker>
-      <ul className="grid gap-1">
-        {lines.map((l) => {
-          const [a] = projectAccent(l.project);
-          return (
-            <li key={`${l.project}:${l.key}:${l.kind}`}>
-              <Link
-                to={`/p/${l.project}?task=${encodeURIComponent(l.key)}`}
-                className={cn(
-                  "flex min-h-9 flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-xl px-2.5 py-1.5 text-sm transition hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                  l.overdue && "bg-status-blocked/10",
-                )}
-              >
-                <span className={cn("w-16 shrink-0 font-mono text-xs tabular-nums", l.overdue ? "font-semibold text-ink-blocked" : "text-muted-foreground")}>{dayText(l.on, nowMs)}</span>
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: accentInk(a) }}>
-                  <span aria-hidden className="size-1.5 rounded-full" style={{ background: a }} />
-                  {names(l.project)}
-                </span>
-                <span className="min-w-0 flex-1 truncate"><span className="mr-1.5 font-mono text-[11px] text-muted-foreground">{l.key}</span>{l.title}</span>
-                <span className={cn("text-xs", l.overdue ? "font-medium text-ink-blocked" : "text-muted-foreground")}>
-                  {l.overdue ? w.overdue : l.kind === "due" ? w.due : w.notBefore}
-                </span>
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
+  const porRango = (r: number) => tiles.filter((x) => x.rank === r).length;
+  return [w.moving, w.waiting, w.still, w.paused, w.upToDate]
+    .map((f, r) => porRango(r) > 0 && f(porRango(r)))
+    .filter(Boolean)
+    .join(" · ");
 }

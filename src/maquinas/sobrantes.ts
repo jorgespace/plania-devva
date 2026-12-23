@@ -95,7 +95,7 @@ export async function findLeftovers(db: Db, p: ProjectRow): Promise<Sobrante[]> 
     const registered = new Set((await fps(db, p.id, "database")).map((f) => f.locator.split("@")[0]!));
     let present: { name: string; size: number | null }[] = [];
     try {
-      const r = await nd.query(base, `select datname as name, pg_database_size(datname) as size from pg_database where datname like $1 or datname = $2`, [`${app}\\_ini\\_%`, `${app}_entrega`]);
+      const r = await nd.query(base, `select datname as name, pg_database_size(datname) as size from pg_database where datname like $1 or datname = $2 or datname = $3`, [`${app}\\_ini\\_%`, `${app}_entrega`, `${app}_antes`]);
       present = r.map((x) => ({ name: String(x.name), size: x.size === null || x.size === undefined ? null : Number(x.size) }));
     } catch {
       present = [];
@@ -104,8 +104,9 @@ export async function findLeftovers(db: Db, p: ProjectRow): Promise<Sobrante[]> 
     for (const d of present) {
       if (keep.has(d.name) || !registered.has(d.name)) continue;
       if (!d.name.startsWith(`${app}_`)) continue;
-      if (d.name === `${app}_entrega`) {
-        if (entregaOn) continue;
+      if (d.name === `${app}_entrega` || d.name === `${app}_antes`) {
+        // PLA-I109-4: no «before» copy runs any more; one an older server left is always a leftover.
+        if (d.name === `${app}_entrega` && entregaOn) continue;
         out.push({ id: `base:${d.name}`, kind: "base", name: d.name, initiative: null, size_bytes: d.size, mem_bytes: null, port: null });
         continue;
       }

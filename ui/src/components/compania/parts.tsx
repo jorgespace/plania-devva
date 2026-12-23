@@ -1,6 +1,6 @@
-// PLA-I30 blocks still in use after PLA-I33: meters, the plan meter, the per-block error, banners, En marcha,
-// the kill switch and the 5i stop sheet (in Máquina's plumbing and the project page). Presentational: data
-// and actions come in as props, so tests render each one with fake data. Spend is tokens, never money.
+// PLA-I30 blocks still in use after PLA-I33: meters, the plan meter, banners, En marcha and the kill switch (in
+// Máquina's plumbing). Presentational: data and actions come in as props, so tests render each one with fake data.
+// Spend is tokens, never money.
 import { cn } from "@/lib/utils";
 import {
   capLine,
@@ -68,23 +68,6 @@ export const PlanMeter = ({ plan, timeZone }: { plan: CompanyPlan; timeZone?: st
           : w.guardLine(plan.guard_pct)}
       </p>
     </div>
-  );
-};
-
-// ---- 5c: one block failed. The others keep their last data.
-
-export const BlockError = ({ what, onRetry }: { what: string; onRetry: () => void }) => {
-  const w = words(COMPANIA_PARTS);
-  return (
-  <div role="alert" className="grid gap-2 rounded-[20px] bg-status-blocked/10 p-4 ring-1 ring-status-blocked/40">
-    <p className="text-sm font-semibold text-ink-blocked">{w.couldNotLoad(what)}</p>
-    <p className="text-sm text-muted-foreground">{w.noAnswer}</p>
-    <div>
-      <button type="button" className={pillGhost} onClick={onRetry}>
-        {w.retry}
-      </button>
-    </div>
-  </div>
   );
 };
 
@@ -233,60 +216,6 @@ export const KillSwitch = ({ company, onStop, onResume }: { company: Plumbed; on
         </button>
       </div>
     </section>
-  );
-};
-
-// ---- 5i: the stop confirmation (company or one project). No typing: it is reversible.
-
-export const StopBody = ({
-  scope,
-  runs,
-  projectTitle,
-  onConfirm,
-  onCancel,
-  busy,
-}: {
-  scope: { kind: "company" } | { kind: "project"; slug: string; title: string };
-  runs: CompanyRun[];
-  projectTitle: (slug: string) => string;
-  onConfirm: () => void;
-  onCancel: () => void;
-  busy?: boolean;
-}) => {
-  const w = words(COMPANIA_PARTS);
-  const affected = scope.kind === "company" ? runs : runs.filter((r) => r.project === scope.slug);
-  const name = scope.kind === "company" ? w.theCompany : scope.title;
-  return (
-    <div className="grid gap-4" data-testid="stop-sheet">
-      <ul className="grid gap-3 text-sm">
-        <li className="grid gap-0.5">
-          <span className="font-semibold">{w.closes}</span>
-          <span className="text-muted-foreground">
-            {affected.length === 0
-              ? w.nothingRuns
-              : affected.map((r) => w.runIn(roleWord(r.role), projectTitle(r.project))).join(" · ") + w.finishStep}
-          </span>
-        </li>
-        <li className="grid gap-0.5">
-          <span className="font-semibold">{w.stopsStarting}</span>
-          <span className="text-muted-foreground">
-            {scope.kind === "company" ? w.noProjectStarts : w.projectStops(name)}
-          </span>
-        </li>
-        <li className="grid gap-0.5">
-          <span className="font-semibold">{w.stays}</span>
-          <span className="text-muted-foreground">{w.staysLine}</span>
-        </li>
-      </ul>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={pillDanger} onClick={onConfirm} disabled={busy}>
-          {scope.kind === "company" ? w.stopCompany : w.pauseProject(scope.title)}
-        </button>
-        <button type="button" className={pillGhost} onClick={onCancel}>
-          {w.keepRunning}
-        </button>
-      </div>
-    </div>
   );
 };
 

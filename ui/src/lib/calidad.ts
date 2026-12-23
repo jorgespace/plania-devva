@@ -1,9 +1,12 @@
 // AUDIT-5: Calidad. The shapes GET /api/scoreboard answers (src/api/scoreboard.ts) and the plain words the page
 // shows for them. No React here, so the wording is testable on its own.
-import { arranqueLine, arranqueReason } from "./arranque";
+import { arranqueLine } from "./arranque";
+import { reasonKey, reasonWord } from "./run-reason.js";
 import { ApiError } from "@/lib/api";
 import { LOCALE } from "./locale.js";
 import { defineWords, getLanguage, words, type Language } from "./i18n.js";
+
+export { reasonWord };
 
 export const GROUPS = ["role", "model", "prompt_version", "skills", "resumed"] as const;
 export type GroupBy = (typeof GROUPS)[number];
@@ -95,21 +98,6 @@ export const CALIDAD_WORDS = defineWords({
     noKey: { role: "Sin rol", model: "Modelo por defecto", prompt_version: "Sin versión registrada", skills: "Sin habilidades", resumed: "Sin dato" } as Record<GroupBy, string>,
     resumedYes: "Retomó una sesión",
     resumedNo: "Empezó de cero",
-    reasons: {
-      error_max_turns: "Llegó al tope de turnos",
-      error_during_execution: "Error durante la ejecución",
-      timeout: "Se acabó el tiempo",
-      "no result": "Terminó sin dar resultado",
-      // PLA-I2-12: Claude Code signed out on this machine; the machine check page has the fix.
-      "signed out": "Sin sesión de Claude en esta máquina",
-      start: "No pudo arrancar",
-      "start lost": "Se perdió al arrancar",
-      orphaned: "Quedó a medias al reiniciar Plania",
-      "base not allowed": "La rama de origen no está permitida",
-      "no repo": "No encontró el repositorio",
-      "pack file in the diff": "Dejó archivos de sus instrucciones en el cambio",
-      unknown: "Sin motivo registrado",
-    } as Record<string, string>,
     turns: (n: string) => ` (${n} turnos)`,
     runOk: (tail: string) => `Terminó bien${tail}`,
     runStopped: (tail: string) => `Se detuvo${tail}`,
@@ -154,20 +142,6 @@ export const CALIDAD_WORDS = defineWords({
     noKey: { role: "No role", model: "Default model", prompt_version: "No version recorded", skills: "No skills", resumed: "No data" },
     resumedYes: "Resumed a session",
     resumedNo: "Started from scratch",
-    reasons: {
-      error_max_turns: "Hit the turn limit",
-      error_during_execution: "Error while running",
-      timeout: "Ran out of time",
-      "no result": "Ended without a result",
-      "signed out": "No Claude session on this machine",
-      start: "Couldn't start",
-      "start lost": "Got lost while starting",
-      orphaned: "Left half done when Plania restarted",
-      "base not allowed": "The starting branch is not allowed",
-      "no repo": "Didn't find the repository",
-      "pack file in the diff": "Left files from its instructions in the change",
-      unknown: "No reason recorded",
-    },
     turns: (n: string) => ` (${n} turns)`,
     runOk: (tail: string) => `Finished fine${tail}`,
     runStopped: (tail: string) => `Stopped${tail}`,
@@ -210,10 +184,6 @@ export function groupName(by: GroupBy, key: string | null, language: Language = 
 // The exact key under the name, when the name alone hides something (a skill's hash).
 export const groupDetail = (by: GroupBy, key: string | null): string | null => (by === "skills" && key ? key.split(", ").map((s) => s.split("@")[1] ?? "").join(" · ") : null);
 
-// NEWPROJ-5: a start-up failure without a word here takes its words from lib/arranque.ts.
-export const reasonWord = (reason: string, language: Language = getLanguage()): string =>
-  words(CALIDAD_WORDS, language).reasons[reason] ?? arranqueReason(reason, language)?.por ?? reason.replace(/_/g, " ");
-
 // "fail: error_max_turns (41 turns, session c1)" → "Falló: llegó al tope de turnos (41 turnos)".
 // A failure comes back as its reason and tail, so logWords can say it without the «Falló:» lead.
 function runParts(summary: string, language: Language): { text: string } | { reason: string; tail: string } {
@@ -225,8 +195,7 @@ function runParts(summary: string, language: Language): { text: string } | { rea
   const state = m[1]!.toLowerCase();
   if (state === "ok") return { text: w.runOk(tail) };
   if (state === "stopped") return { text: w.runStopped(tail) };
-  const reason = /after timeout\s*$/i.test(m[2]!) ? "timeout" : m[2]!.split("(")[0]!.trim() || "unknown";
-  return { reason: reasonWord(reason, language), tail };
+  return { reason: reasonWord(reasonKey(m[2]!), language), tail };
 }
 
 export function runWords(summary: string | null, language: Language = getLanguage()): string | null {

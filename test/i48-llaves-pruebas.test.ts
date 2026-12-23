@@ -110,7 +110,7 @@ describe("Llaves", () => {
     assert.deepEqual(r.body.llaves.slice(0, 2).map((l: Json) => l.name), ["RESEND_API_KEY", "SENTRY_DSN"]);
     assert.ok(!r.text.includes(FAKE_SECRET), "no value in the response");
     assert.ok(!r.text.includes("127.0.0.1:5433"), "not even a harmless one");
-    for (const l of r.body.llaves) assert.deepEqual(Object.keys(l).sort(), ["from", "name", "public", "set"]);
+    for (const l of r.body.llaves) assert.deepEqual(Object.keys(l).sort(), ["builds", "builds_fixed", "from", "name", "public", "set"]); // PLA-298: two booleans, never a value
   });
 });
 

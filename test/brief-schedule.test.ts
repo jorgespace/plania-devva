@@ -1,11 +1,11 @@
-// PLA-I41-6: the scheduled Morning brief (spec §4 triggers, §11; D1, D4) on a test clock. Throwaway test store
-// (test/helpers.ts), a fake spawnPass and a fake liveRuns only: no claude process, no live store, no network.
+// PLA-I41-6: the scheduled Morning brief (spec §4 triggers, §11; D1, D4) on a test clock. Throwaway test DB
+// (test/helpers.ts), a fake spawnPass and a fake liveRuns only: no claude process, no live database, no network.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { makeDb } = await import("../src/db/client.js");
@@ -17,7 +17,7 @@ const { seedOrg } = await import("../scripts/seed-org.js");
 type PassOutcome = import("../src/brief/claude.js").PassOutcome<unknown>;
 
 type Db = ReturnType<typeof makeDb>["db"];
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-brief-schedule-test-"));
 const ENV = { HOME: scratch, PLANIA_TZ: "America/Mexico_City", PLANIA_HOME_PROJECT: "workia", PLANIA_BRIEF_TOKEN: "brief-read-token-value" } as NodeJS.ProcessEnv;
@@ -44,16 +44,9 @@ async function tick(date: string, hhmm: string, settle = true) {
   if (settle) await schedule.waitForScheduledBrief();
   return out;
 }
-const briefsOn = async (date: string) => {
-  const out = [];
-  for (const b of await store.find("morningBriefs", { localDate: date }, { orderBy: [{ column: "generatedAt" }] })) {
-    const r = b.runId ? await store.get("briefRuns", { id: b.runId }) : undefined;
-    out.push({ mode: b.mode, trigger: b.trigger, data: b.data as { items: { app: string; title: string; detail?: string }[] }, status: r?.status ?? null });
-  }
-  return out;
-};
-const runStatus = async (id: string | null) => (id ? (await store.get("briefRuns", { id }))?.status : undefined) as string | undefined;
-const deletePlanReadings = () => store.fix((uow) => uow.delete("planReadings", {}));
+const briefsOn = async (date: string) =>
+  (await raw.query(`select b.mode, b.trigger, b.data, r.status from morning_briefs b left join brief_runs r on r.id = b.run_id where b.local_date = $1 order by b.generated_at`, [date])).rows;
+const runStatus = async (id: string | null) => (await raw.query(`select status from brief_runs where id = $1`, [id])).rows[0]?.status as string | undefined;
 // Lets the pipeline's poll loop run on real timers.
 const settleLoop = () => new Promise((r) => setTimeout(r, 30));
 // Waits (real time, up to 5 s) until cond holds: the pipeline runs in the background.
@@ -66,10 +59,11 @@ async function until(cond: () => boolean | Promise<boolean>, what: string) {
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
+  await raw.query(`update projects set runs_paused = false`); // PLA-379: the brief covers active projects only
   ({ db } = makeDb());
   await seedOrg(db);
-  await deletePlanReadings();
+  await raw.query(`delete from plan_readings`);
   // English texts below; Spanish is the default since PLA-I51-1.
   await saveBriefSettings(db, { github_mode: "off", language: "en" });
 });
@@ -83,12 +77,12 @@ beforeEach(async () => {
   runner.releaseReservation();
   spawned = [];
   await saveBriefSettings(db, { enabled: true, run_at: "07:00", fallback_at: "11:00" });
-  await deletePlanReadings();
+  await raw.query(`delete from plan_readings`);
 });
 
 after(async () => {
   schedule.resetScheduleForTests();
-  await store.end();
+  await raw.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -99,8 +93,8 @@ test("check 1: 06:59 nothing, 07:00 one run, later the same day nothing, next da
   for (const t of ["07:01", "07:30", "09:00", "11:00", "15:00", "23:59"]) assert.equal((await tick("2026-11-20", t)).started, 0, `nothing at ${t}`);
   const first = await briefsOn("2026-11-20");
   assert.equal(first.length, 1);
-  assert.deepEqual([first[0]!.trigger, first[0]!.mode, first[0]!.status], ["schedule", "full", "ok"]);
-  BriefData.parse(first[0]!.data);
+  assert.deepEqual([first[0].trigger, first[0].mode, first[0].status], ["schedule", "full", "ok"]);
+  BriefData.parse(first[0].data);
 
   // The next day: the same, and its brief is full too (yesterday's ideas are read without error).
   assert.equal((await tick("2026-11-21", "06:59")).started, 0);
@@ -115,8 +109,8 @@ test("check 1: 06:59 nothing, 07:00 one run, later the same day nothing, next da
   assert.deepEqual((await briefsOn("2026-11-22")).map((b) => b.mode), ["full"]);
   assert.deepEqual(
     spawned.map((s) => s.at),
-    [at("2026-11-20", "07:00"), at("2026-11-20", "07:00"), at("2026-11-21", "07:00"), at("2026-11-21", "07:00"), at("2026-11-22", "09:12"), at("2026-11-22", "09:12")].map((d) => d.toISOString()),
-    "pass A and pass B once a day",
+    [at("2026-11-20", "07:00"), at("2026-11-20", "07:00"), at("2026-11-21", "07:00"), at("2026-11-22", "09:12")].map((d) => d.toISOString()),
+    "pass A once a day; pass B only the first day, since nothing moved after it (PLA-379)",
   );
 });
 
@@ -139,9 +133,8 @@ test("check 2: a build live 06:50-08:40: the brief waits with the slot reserved,
   assert.equal(runner.slotReservation()?.label, "morning-brief", "the brief reservation is up");
 
   // A Taller run queued meanwhile stays queued: drainQueue starts nothing while the reservation is up.
-  const taller = (await store.find("agents", {}, { orderBy: [{ column: "slug" }] })).find((a) => a.slug.startsWith("taller"))!;
-  const micasa = await store.projectId("micasa");
-  const queued = (await store.fix((uow) => uow.insert("agentRuns", { agentId: taller.id, projectId: micasa, role: "taller", status: "queued", queuedAt: uow.now, summary: "queued: test" }))).id;
+  const ids = (await raw.query(`select a.id as agent, p.id as project from agents a, projects p where a.slug like 'taller%' and p.slug = 'micasa' order by a.slug limit 1`)).rows[0];
+  const queued = (await raw.query(`insert into agent_runs (agent_id, project_id, role, status, queued_at, summary) values ($1, $2, 'taller', 'queued', now(), 'queued: test') returning id`, [ids.agent, ids.project])).rows[0].id;
   const realSpawns: string[] = [];
   for (const t of ["07:30", "08:00", "08:39"]) {
     clock = at("2026-11-25", t);
@@ -152,7 +145,7 @@ test("check 2: a build live 06:50-08:40: the brief waits with the slot reserved,
     assert.equal(await runStatus(runId), "waiting");
   }
   assert.deepEqual(realSpawns, []);
-  assert.equal((await store.get("agentRuns", { id: queued }))!.status, "queued", "no new Taller run started in between");
+  assert.equal((await raw.query(`select status from agent_runs where id = $1`, [queued])).rows[0].status, "queued", "no new Taller run started in between");
   assert.equal(spawned.length, 0, "no brief pass while the build runs");
 
   // 08:40: the build ends; the brief starts on the next poll, before anything else.
@@ -160,15 +153,13 @@ test("check 2: a build live 06:50-08:40: the brief waits with the slot reserved,
   live = [];
   const res = await schedule.waitForScheduledBrief();
   assert.equal(res?.status, "ok");
-  assert.deepEqual(spawned.map((s) => s.at), [clock.toISOString(), clock.toISOString()], "brief and ideas at 08:40");
-  assert.equal(runner.slotReservation(), null, "the slot is released after pass B");
+  assert.deepEqual(spawned.map((s) => s.at), [clock.toISOString()], "the brief at 08:40; nothing moved, so the ideas stay (PLA-379)");
+  assert.equal(runner.slotReservation(), null, "the slot is released after the brief");
   assert.deepEqual((await briefsOn("2026-11-25")).map((b) => b.mode), ["full"]);
-  await store.fix((uow) => uow.delete("agentRuns", { id: queued }));
+  await raw.query(`delete from agent_runs where id = $1`, [queued]);
 });
 
 const crossItems = (data: { items: { app: string; title: string; detail?: string }[] }) => data.items.filter((i) => i.app === "cross");
-// A plan reading at 95 % (status allowed) taken at `when`, its 5-hour window resetting at `resets`.
-const reading = (when: Date, resets: Date) => store.fix((uow) => uow.insert("planReadings", { at: when, source: "stream", status: "allowed", fiveHourPct: 95, fiveHourResetsAt: resets }));
 
 test("check 3: a build live until 11:05: a facts-only brief at 11:00 with one cross item, and no Claude brief that day", async () => {
   live = [{ runId: "long-build", role: "taller" }];
@@ -183,7 +174,7 @@ test("check 3: a build live until 11:05: a facts-only brief at 11:00 with one cr
   const res = await schedule.waitForScheduledBrief();
   assert.equal(res?.status, "fallback");
   assert.equal(res?.mode, "facts_only");
-  const b = (await briefsOn("2026-11-26"))[0]!;
+  const [b] = await briefsOn("2026-11-26");
   assert.deepEqual([b.mode, b.status], ["facts_only", "fallback"]);
   const cross = crossItems(BriefData.parse(b.data));
   assert.equal(cross.length, 1, "one cross item");
@@ -209,7 +200,7 @@ test("check 3: fallback_at 12:00 moves the ceiling", async () => {
   assert.equal((await tick("2026-11-27", "11:59", false)).ceiling, 0);
   assert.equal((await tick("2026-11-27", "12:00", false)).ceiling, 1);
   await schedule.waitForScheduledBrief();
-  const b = (await briefsOn("2026-11-27"))[0]!;
+  const [b] = await briefsOn("2026-11-27");
   assert.equal(b.mode, "facts_only");
   assert.match(JSON.stringify(crossItems(b.data)), /didn't run by 12:00/);
   live = [];
@@ -222,21 +213,21 @@ test("asleep past fallback_at: a facts-only brief on the first tick, once; the p
   const late = await tick("2026-11-28", "11:30");
   assert.deepEqual([late.started, late.fallback], [1, 1]);
   assert.equal((await tick("2026-11-28", "12:00")).started, 0);
-  const b = (await briefsOn("2026-11-28"))[0]!;
+  const [b] = await briefsOn("2026-11-28");
   assert.equal(b.mode, "facts_only");
   assert.equal(spawned.length, 0);
 
   // The plan guard: a reading at 95 % stops the start (waiting), and fallback_at gives the facts-only brief.
   for (const t of ["07:00", "09:00", "10:59"]) {
     // A fresh reading each time (an old one reads as unknown, which does not stop a run).
-    await reading(at("2026-11-29", t), at("2026-11-29", "12:00"));
+    await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, five_hour_resets_at) values ($1, 'stream', 'allowed', 95, $2)`, [at("2026-11-29", t), at("2026-11-29", "12:00")]);
     const out = await tick("2026-11-29", t);
     assert.deepEqual([out.started, out.waiting], [0, 1], `waiting on the plan guard at ${t}`);
   }
-  await reading(at("2026-11-29", "11:00"), at("2026-11-29", "12:00"));
+  await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, five_hour_resets_at) values ($1, 'stream', 'allowed', 95, $2)`, [at("2026-11-29", "11:00"), at("2026-11-29", "12:00")]);
   const fb = await tick("2026-11-29", "11:00");
   assert.deepEqual([fb.started, fb.fallback], [1, 1]);
-  const g = (await briefsOn("2026-11-29"))[0]!;
+  const [g] = await briefsOn("2026-11-29");
   assert.equal(g.mode, "facts_only");
   assert.match(JSON.stringify(crossItems(g.data)), /Claude usage is at its limit \(95 %\)/);
   assert.equal(spawned.length, 0);

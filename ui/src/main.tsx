@@ -11,6 +11,9 @@ import { isUnauthorized } from "@/lib/api";
 import { registerServiceWorker } from "@/lib/pwa";
 import { App } from "./App";
 import "./index.css";
+// The Panel redesign: the floating Pedir and its panel (pedir-flota.tsx). Here, not in a component, because the
+// tests render components under Node, which cannot import a stylesheet; after index.css so it wins over corriente.css.
+import "./pedir-nuevo.css";
 
 // Any 401 means the session expired: re-check it so the guard redirects to /login.
 // Not for the session query itself, or its own 401 would re-trigger it forever.

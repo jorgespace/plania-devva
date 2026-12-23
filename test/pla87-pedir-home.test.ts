@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
-import { resetTestStore, useOwnerCode, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useOwnerCode, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 await useOwnerCode();
@@ -13,35 +13,23 @@ const { makeDb } = await import("../src/db/client.js");
 const { app } = await import("../src/app.js");
 const { createSession, SESSION_COOKIE } = await import("../src/auth/session.js");
 const { seedOrg } = await import("../scripts/seed-org.js");
-const { ne } = await import("../src/store/types.js");
 
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 let closeDb: () => Promise<void>;
 const jorge = () => ({ Cookie: `${SESSION_COOKIE}=${createSession()}`, "Content-Type": "application/json" });
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   const made = makeDb();
   closeDb = made.close;
   await seedOrg(made.db);
-  await store.fix(async (uow) => {
-    await uow.update("runnerSettings", { id: 1 }, { companyPaused: false });
-    await uow.update("projects", { slug: ne("micasa") }, { runsPaused: true });
-    await uow.update("projects", { slug: "micasa" }, { runsPaused: false });
-  });
+  await raw.query(`update runner_settings set company_paused = false`);
+  await raw.query(`update projects set runs_paused = (slug <> 'micasa')`);
 });
 after(async () => {
   await closeDb?.();
-  await store?.end();
-});
-
-test("PLA-87 #1: Inicio opens on the city; its Pedir field and the first-delivery guide are gone (asking lives in La corriente)", async () => {
-  const src = await readFile(new URL("../ui/src/pages/home.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /PedirHome|GuiaPrimeraEntrega/);
-  const city = src.indexOf("<Ciudad ");
-  const hoy = src.indexOf("<Hoy ");
-  assert.ok(city > 0 && hoy > city, "the city comes first, what changed and waits after it");
+  await raw?.end();
 });
 
 // ADR 0008: Inicio's field became the Pedir palette (⌘K, from every screen); the same rules hold for it.
@@ -63,6 +51,6 @@ test("PLA-87 #2: a 501-character request sent as Darle forma arrives whole, as a
   const d = await app.request(`/api/company/projects/micasa/pedidos/${key}`, { headers: jorge() });
   const body = (await d.json()) as Json;
   assert.equal(body.text, text.trim());
-  const row = (await store.get("tasks", { key }))!;
+  const row = (await raw.query(`select kind from tasks where key = $1`, [key])).rows[0];
   assert.equal(row.kind, "idea");
 });

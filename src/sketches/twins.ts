@@ -1,4 +1,4 @@
-// PLA-I3-13: the seam for a service's «conexión de prueba». Work on a service gets a test connection against the
+// PLA-I86-3 (fork PLA-I3-13): the seam for a service's «conexión de prueba». Work on a service gets a test connection against the
 // service's twin, never the service itself. Twins do not exist yet: step 11 of Plania 2 builds them. This file is only
 // the seam: a directory that answers which twin a service has (none, today) and how to try a connection to it. Step 11
 // replaces the directory with setTwinDirectory; nothing else here changes.
@@ -11,9 +11,9 @@ export type TwinDirectory = {
   twinOf(project: Pick<Project, "id" | "slug" | "settings">, service: string): Promise<Twin | null>;
   /** One test connection against a twin. Never against the real service. */
   tryConnection(twin: Twin): Promise<{ ok: boolean; detail: string }>;
-  /** PLA-I3-19: every twin the project has, for the tender's refresh. Missing: none. */
+  /** PLA-I86-8: every twin the project has, for the tender's refresh. Missing: none. */
   twinsOf?(project: Pick<Project, "id" | "slug" | "settings">): Promise<Twin[]>;
-  /** PLA-I3-19: bring one twin up to date with its service's recorded behaviour. Missing: a test connection stands in. */
+  /** PLA-I86-8: bring one twin up to date with its service's recorded behaviour. Missing: a test connection stands in. */
   refresh?(twin: Twin): Promise<{ ok: boolean; detail: string }>;
 };
 

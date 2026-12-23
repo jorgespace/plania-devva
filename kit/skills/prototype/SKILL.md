@@ -22,7 +22,7 @@ Taller builds the real thing from a ticket, from the start, with tests.
 
 1. **Write the question and both outcomes before any code.** «¿Puede X hacer Y con nuestros datos?»,
    what result means yes, what result means no. One question. If you have two, that is two prototypes.
-2. **Set a limit.** About half the run. When it is reached, the answer is "no se pudo saber en este
+2. **Set a limit.** About half your turns (your prompt says how many the run has). When it is reached, the answer is "no se pudo saber en este
    tiempo", with what you learned, and that is a valid result.
 3. **Work outside the tracked code.** Use a folder that git does not track and that you will delete: a
    temporary folder, or an untracked folder in the workspace. Never commit it, never push it, never

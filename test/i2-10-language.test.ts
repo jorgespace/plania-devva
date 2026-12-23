@@ -114,7 +114,7 @@ test("I2-10: words() follows the language, and the helper is typed by the Spanis
 
 test("I2-10 #4: the detector finds Spanish sentences and leaves code, comments and English alone", () => {
   for (const s of ["No se pudo guardar", "Lo que sale de esta máquina", "«Delegada»", "¿Seguro?", "Nada que decidir.", "Entra para ver tus proyectos"]) assert.ok(isSpanish(s), s);
-  for (const s of ["Save", "flex items-center gap-2", "The two passwords are not the same.", "data-control", "en", "es-MX", "Sign in to see your projects"]) assert.equal(isSpanish(s), false, s);
+  for (const s of ["Save", "flex items-center gap-2", "The two passwords are not the same.", "data-control", "en", "es-MX", "Sign in to see your projects", "marca-que-mande-el-repo", "« … »"]) assert.equal(isSpanish(s), false, s);
   const src = [
     `// Una nota en español que no cuenta.`,
     `/* Otra nota: el comentario de bloque tampoco cuenta. */`,
@@ -124,10 +124,12 @@ test("I2-10 #4: the detector finds Spanish sentences and leaves code, comments a
     `const el = <p className="x">Lo que sale de esta máquina</p>;`,
     `const ok = <p>{w.title}</p>;`,
     `const f = (x) => x > 2 && x < 5;`,
+    `const own = x.replace(/^["']|["']$/g, ""); // «una nota»`,
+    `const half = (a + b) / 2, g = "Lo que sigue también cuenta";`,
   ].join("\n");
   assert.deepEqual(
     spanishIn(src).map((f) => f.line),
-    [4, 5, 6],
+    [4, 5, 6, 10],
   );
 });
 

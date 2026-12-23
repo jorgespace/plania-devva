@@ -9,12 +9,13 @@
 // Pure: it reads what GET /api/company (the project, its board, its pedidos, the decisions, the server's move) and
 // GET /api/company/projects/:slug/ficha (open ideas with their state, which idea became which initiative) give.
 import type { Decision, DecisionAction, EtapaHolder, EtapaId, FichaIdea, OrgFicha, OrgMoveAction, OrgProject, PedidoState, PedidoStop, ProjectTicket, Tokens } from "./api";
-import { etapaWord, wordOf } from "./etapas";
+import { etapaWord, planWaits, wordOf } from "./etapas";
 import { ideaName } from "./nombre";
 import { seatName } from "./corriente";
 import { LOCALE } from "./locale";
 import { arranqueLine } from "./arranque";
-import { prodWaits, publicarWords } from "./publicar";
+import { falloAviso, type Fallo } from "./fallo";
+import { prodWaits, publicarWords, publishLine } from "./publicar";
 import { defineWords, getLanguage, words, type Language } from "./i18n.js";
 
 // ---- words
@@ -47,7 +48,6 @@ export const COSAS_WORDS = defineWords({
       publicado: "Publicado",
     } as Record<Parada, string>,
     /** PLA-62: the short names, when the thread is narrow (hilo.tsx). */
-    paradasShort: { entendido: "Entend.", investigacion: "Invest.", publicado: "Public." } as Partial<Record<Parada, string>>,
     tipos: { pedido: "Pedido tuyo", idea: "Idea", iniciativa: "Iniciativa", suelto: "Paso suelto", decision: "Decisión", leccion: "Lección", publicar: "Publicar", jugada: "Tu jugada" } as Record<Tipo, string>,
     grupos: { toca: "Te toca", mueve: "Se mueve", fila: "En fila", quieto: "Quieto", hecho: "Hecho" } as Record<Grupo, string>,
     retry: "Volver a intentar",
@@ -61,6 +61,8 @@ export const COSAS_WORDS = defineWords({
     // PLA-I74-5: the step's turn (src/state/turn.ts) says who has it next.
     queuedRun: (t: string, who: string) => `${t}: en cola, ${who} la toma en cuanto pueda.`,
     busyWorker: (t: string, who: string) => `${t}: ${who} la toma al terminar lo que hace.`,
+    // PLA-301: its initiative was never started; the loop runs nothing of it until the owner does.
+    planWaits: (t: string) => `${t}: la iniciativa espera tu arranque. Nadie la toma hasta que la empieces.`,
     outsideUntil: (t: string, what: string, at: string) => `${t}: espera ${what}, a más tardar a las ${at}.`,
     outsideOn: { ci: "las pruebas de GitHub", photos: "las fotos de la entrega", review: "la revisión", merge: "la integración", deploy: "el despliegue", close: "que Plania la cierre", env: "el entorno", time: "la hora indicada" } as Record<string, string>,
     enRevisionWhy: (t: string, why: string) => `${t}: ${why}. No te necesita.`,
@@ -83,11 +85,16 @@ export const COSAS_WORDS = defineWords({
     couldNotStart: "No pudo arrancar",
     someone: "Alguien",
     works: (who: string, t: string) => `${who} trabaja ${t}.`,
+    // PLA-I88-8: what the run is doing now, before who works it.
+    doing: { writing: () => "Escribiendo el cambio", tests: (n: number) => (n > 1 ? `Corriendo las pruebas (${n}.º intento)` : "Corriendo las pruebas"), pr: () => "Abriendo el PR" },
+    worksDoing: (doing: string, who: string, t: string) => `${doing} · ${who} trabaja ${t}.`,
     // PLA-201
     entregaRota: (t: string, check: string, line: string | null) => `${t}: el PR está listo, pero la entrega no pasó: la revisión local «${check}» falló${line ? ` (${line})` : ""}.`,
     prListo: "PR listo",
     missingStep: (t: string, why: string) => `Falta ${t}. ${why}`,
     stepsDone: "Sus pasos están hechos: espera publicarse.",
+    // PLA-I116-1: every step published, some still held (a check, a question): it closes by itself once they close.
+    publishedWaits: "Ya está publicada: se cierra sola cuando sus pasos queden comprobados.",
     noStepsYet: "Sin pasos todavía.",
     done: "Hecha",
     noSteps: "Sin pasos",
@@ -135,7 +142,6 @@ export const COSAS_WORDS = defineWords({
       construccion: "Building",
       publicado: "Published",
     },
-    paradasShort: { entendido: "Underst.", investigacion: "Research", publicado: "Publ." } as Partial<Record<Parada, string>>,
     tipos: { pedido: "Your request", idea: "Idea", iniciativa: "Initiative", suelto: "Loose step", decision: "Decision", leccion: "Lesson", publicar: "Publish", jugada: "Your move" },
     grupos: { toca: "Your turn", mueve: "Moving", fila: "In line", quieto: "Still", hecho: "Done" },
     retry: "Try again",
@@ -147,6 +153,7 @@ export const COSAS_WORDS = defineWords({
     enQa: (t: string) => `${t} is in QA: it does not need you.`,
     queuedRun: (t: string, who: string) => `${t}: queued, ${who} takes it as soon as it can.`,
     busyWorker: (t: string, who: string) => `${t}: ${who} takes it after what it is doing.`,
+    planWaits: (t: string) => `${t}: the initiative waits for your go. Nobody takes it until you start it.`,
     outsideUntil: (t: string, what: string, at: string) => `${t}: waits for ${what}, at the latest by ${at}.`,
     outsideOn: { ci: "GitHub's checks", photos: "the delivery's pictures", review: "the review", merge: "the merge", deploy: "the deploy", close: "Plania to close it", env: "the environment", time: "the set time" } as Record<string, string>,
     enRevisionWhy: (t: string, why: string) => `${t}: ${why}. It does not need you.`,
@@ -169,10 +176,13 @@ export const COSAS_WORDS = defineWords({
     couldNotStart: "Could not start",
     someone: "Someone",
     works: (who: string, t: string) => `${who} is working on ${t}.`,
+    doing: { writing: () => "Writing the change", tests: (n: number) => (n > 1 ? `Running the tests (attempt ${n})` : "Running the tests"), pr: () => "Opening the PR" },
+    worksDoing: (doing: string, who: string, t: string) => `${doing} · ${who} is working on ${t}.`,
     entregaRota: (t: string, check: string, line: string | null) => `${t}: the PR is ready, but the delivery did not go through: the local check “${check}” failed${line ? ` (${line})` : ""}.`,
     prListo: "PR ready",
     missingStep: (t: string, why: string) => `Still to do: ${t}. ${why}`,
     stepsDone: "Its steps are done: it waits to be published.",
+    publishedWaits: "Already published: it closes by itself once its steps are checked.",
     noStepsYet: "No steps yet.",
     done: "Done",
     noSteps: "No steps",
@@ -211,11 +221,12 @@ export const COSAS_WORDS = defineWords({
 type W = (typeof COSAS_WORDS)["es"];
 
 export const PARADA_NAME: Record<Parada, string> = COSAS_WORDS.es.paradas;
+/** PLA-I88-8: what Taller is doing in a live run, in words (Compañía's stream reuses it). */
+export const doingWords = (d: { doing: "writing" | "tests" | "pr"; attempt: number }, language: Language = getLanguage()): string => words(COSAS_WORDS, language).doing[d.doing](d.attempt);
 export const TIPO_NAME: Record<Tipo, string> = COSAS_WORDS.es.tipos;
 export const GRUPO_NAME: Record<Grupo, string> = COSAS_WORDS.es.grupos;
 export const paradaName = (p: Parada, language: Language = getLanguage()): string => words(COSAS_WORDS, language).paradas[p];
 export const tipoName = (t: Tipo, language: Language = getLanguage()): string => words(COSAS_WORDS, language).tipos[t];
-export const paradaShort = (p: Parada, language: Language = getLanguage()): string => { const w = words(COSAS_WORDS, language); return w.paradasShort[p] ?? w.paradas[p]; };
 export const grupoName = (g: Grupo, language: Language = getLanguage()): string => words(COSAS_WORDS, language).grupos[g];
 
 // ---- shapes
@@ -253,6 +264,8 @@ export type Palanca =
   | { kind: "entregas"; ids: string[] }
   | { kind: "responder"; key: string; question: string }
   | { kind: "construir"; key: string }
+  // PLA-301: the owner's go on an initiative nobody started (POST …/iniciativas/:key/empezar).
+  | { kind: "empezar"; key: string }
   | { kind: "despertar"; key: string }
   | { kind: "cerrar"; key: string; version: number | null }
   | { kind: "reenviar"; key: string }
@@ -292,6 +305,8 @@ export type Cosa = {
   tokens?: Tokens | null;
   /** PLA-190: who works one of its steps now, when the thing sits in another group (a step of it waits on him). */
   trabaja?: string;
+  /** PLA-356: an idea whose last run failed: the one word for it («Falló»), where a card has no room for why. */
+  falla?: string;
 };
 export type Hecha = { key: string; title: string; idea_key: string | null; done_at: string | null };
 export type Cosas = {
@@ -325,9 +340,13 @@ const refsOf = (d: Decision) => [d.ref, ...(d.links ?? []).filter((l) => l.kind 
 // the turn sends etapa.live alone.
 export const isWorking = (t: Pick<ProjectTicket, "etapa" | "turn">): boolean => (t.turn ? t.turn.turn === "agent_working" : t.etapa.live);
 
-export function tonoOf(t: Pick<ProjectTicket, "etapa" | "turn">, paused: boolean): TramoTono {
+// PLA-344: a step the owner accepted on an initiative built on one branch is done for the Panel's count too (it stays
+// In review until the initiative's one pull request lands), unless it waits on the owner or went back to its builder.
+const acceptedStep = (t: Pick<ProjectTicket, "etapa" | "accepted">): boolean => !!t.accepted && t.etapa.etapa !== "te_toca" && t.etapa.etapa !== "devuelto" && t.etapa.etapa !== "construyendo";
+
+export function tonoOf(t: Pick<ProjectTicket, "etapa" | "turn" | "accepted">, paused: boolean): TramoTono {
   const e = t.etapa;
-  if (DONE.has(e.etapa)) return "hecho";
+  if (DONE.has(e.etapa) || acceptedStep(t)) return "hecho";
   if (e.etapa === "te_toca") return "toca";
   if (isWorking(t) && !paused) return "vivo";
   if (QUIET.has(e.etapa)) return "quieto";
@@ -338,7 +357,7 @@ const runOn = (key: string, p: OrgProject): string | null => p.team.find((m) => 
 const workerOn = (key: string, p: OrgProject) => p.team.find((m) => m.state === "running" && m.now?.ticket === key) ?? null;
 
 /** NEWPROJ-5: the teammate whose next start is this step (its hold, else its queue). */
-const starterOf = (key: string, p: OrgProject): string | null =>
+export const starterOf = (key: string, p: OrgProject): string | null =>
   p.team.find((m) => m.next_start?.key === key)?.agent ?? p.team.find((m) => (m.queue ?? []).some((q) => q.key === key))?.agent ?? null;
 /** NEWPROJ-5: the retry on a step whose run could not start (Spanish; the rows read the screen's language). */
 export const RETRY = COSAS_WORDS.es.retry;
@@ -363,6 +382,7 @@ function filaWords(t: ProjectTicket, paused: boolean, w: W, language: Language, 
   };
   if (!paused && turn?.turn === "agent_queued" && turn.reason === "run_queued") return w.queuedRun(q, seat(turn.agent));
   if (!paused && turn?.turn === "agent_queued" && turn.reason === "agent_busy") return w.busyWorker(q, seat(turn.agent));
+  if (turn?.turn === "owner" && turn.card === "plan_not_started") return w.planWaits(q);
   if (turn?.turn === "outside" && turn.until) {
     const at = new Date(turn.until).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
     return w.outsideUntil(q, w.outsideOn[turn.on] ?? w.outsideOn.env!, at);
@@ -410,7 +430,8 @@ function ticketThing(
     publicado: allDone && ts.every((t) => t.etapa.etapa === "publicado" || t.etapa.etapa === "hecho"),
     at: allDone ? "publicado" : "construccion",
   };
-  const count = base.tipo === "iniciativa" ? w.of(ctx.done, ctx.total) : null;
+  // PLA-344: the server counts landed steps; accepted ones (done here) count too, so the row agrees with its thread.
+  const count = base.tipo === "iniciativa" ? w.of(Math.max(ctx.done, tramos.filter((t) => t.tono === "hecho").length), ctx.total) : null;
   const cap = (word: string) => [count, word].filter(Boolean).join(" · ").toUpperCase();
   const since = (t: ProjectTicket | null) => t?.etapa.since ?? null;
   // A loose step is its own only step: its sentence does not repeat its title.
@@ -426,7 +447,8 @@ function ticketThing(
     ? (() => {
         const m = workerOn(vivo.key, p);
         const who = m ? seatName(m.role) : vivo.etapa.holder ? seatName(vivo.etapa.holder.role) : w.someone;
-        return w.works(who, quote(vivo.title));
+        const d = vivo.etapa.doing;
+        return d ? w.worksDoing(w.doing[d.doing](d.attempt), who, quote(vivo.title)) : w.works(who, quote(vivo.title));
       })()
     : null;
   const out = (grupo: Cosa["grupo"], espera: string, word: string, palanca: Palanca | null, s: string | null): Cosa => ({
@@ -484,6 +506,10 @@ function ticketThing(
     return out("toca", base.tipo === "iniciativa" ? `${quote(roto.title)}: ${line}` : line, w.couldNotStart, palanca, roto.arranque!.at ?? since(roto));
   }
 
+  // PLA-301: an initiative whose steps wait for the owner's go: nothing of it moves until he starts it.
+  const sinArranque = !vivo && base.tipo === "iniciativa" ? ts.find((t) => planWaits(t)) : undefined;
+  if (sinArranque) return out("toca", w.planWaits(quote(sinArranque.title)), w.waitsForYou, { kind: "empezar", key: base.key }, since(sinArranque));
+
   // Se mueve: someone works one of its steps now.
   if (vivo) {
     const m = workerOn(vivo.key, p);
@@ -505,11 +531,11 @@ function ticketThing(
     return out("quieto", espera, etapaWord(q.etapa.etapa, language), quietLever(q), since(q));
   }
   // Every step landed but the initiative is not closed (it waits to be published or closed by Plania).
-  return out("fila", allDone ? w.stepsDone : w.noStepsYet, allDone ? w.done : w.noSteps, null, null);
+  return out("fila", allDone ? (hilo.publicado ? w.publishedWaits : w.stepsDone) : w.noStepsYet, allDone ? w.done : w.noSteps, null, null);
 }
 
 /** An idea not promoted yet: a pedido (origin owner) or the team's idea. */
-function ideaThing(i: { key: string; title: string; origin: string | null; stop: PedidoStop; state: PedidoState | null; question: { id: string; text: string } | null; waits: string | null; at: string | null; ordered_at?: string | null }, ctx: { p: OrgProject; paused: boolean; mine: Decision[]; w: W }): Cosa {
+function ideaThing(i: { key: string; title: string; origin: string | null; stop: PedidoStop; state: PedidoState | null; question: { id: string; text: string } | null; waits: string | null; at: string | null; ordered_at?: string | null; fallo?: Fallo | null }, ctx: { p: OrgProject; paused: boolean; mine: Decision[]; w: W; language: Language }): Cosa {
   const { p, paused, w } = ctx;
   const tipo: Tipo = i.origin === "owner" ? "pedido" : "idea";
   const worker = workerOn(i.key, p);
@@ -531,19 +557,25 @@ function ideaThing(i: { key: string; title: string; origin: string | null; stop:
   const d = decisions[0];
   if (d) return { ...base, grupo: "toca", hilo: hilo("toca", "cerrada"), espera: d.title, cap: stopName.toUpperCase(), palanca: decisionLever(d, p, w), since: d.at };
   if (valve && live) return { ...base, grupo: "mueve", hilo: hilo("hecho", "pasando"), espera: w.putsOnBoard(seatName(worker!.role)), cap: w.movingToBoard, palanca: worker?.now?.run_id ? { kind: "detener", run: worker.now.run_id } : null, since: worker?.now?.since ?? i.at };
+  // PLA-356: nobody works it because its last run failed: it says that instead of «nadie la trabaja».
+  const fallo = i.state === "trabajando" || live ? null : falloAviso(i.fallo, ctx.language);
   // PLA-62: the valve's clock is the «Constrúyelo» itself, not the idea's last edit.
-  if (valve) return { ...base, grupo: "toca", hilo: hilo("hecho", "atorada"), espera: w.stuckValve, cap: w.stuck, palanca: { kind: "despertar", key: i.key }, since: i.ordered_at ?? i.at };
+  if (valve) return { ...base, grupo: "toca", hilo: hilo("hecho", "atorada"), espera: fallo ? `${fallo.por} ${fallo.sigue}` : w.stuckValve, cap: w.stuck, palanca: { kind: "despertar", key: i.key }, since: i.ordered_at ?? i.at };
   if (i.stop === "lista" && tipo === "pedido") return { ...base, grupo: "toca", hilo: hilo("hecho", "toca"), espera: w.planReady, cap: w.readyToBuild, palanca: { kind: "construir", key: i.key }, since: i.at };
   if (live || i.state === "trabajando") {
     const who = worker ? seatName(worker.role) : w.theTeam;
     return { ...base, grupo: "mueve", hilo: hilo("vivo", "cerrada"), espera: w.worksIt(who, stopName), cap: stopName.toUpperCase(), palanca: worker?.now?.run_id ? { kind: "detener", run: worker.now.run_id } : null, since: worker?.now?.since ?? i.at };
   }
+  if (fallo) return { ...base, grupo: "quieto", hilo: hilo("quieto", "cerrada"), falla: fallo.cap, espera: `${fallo.por} ${fallo.sigue}`, cap: `${fallo.cap} · ${stopName}`.toUpperCase(), palanca: paused ? null : { kind: "despertar", key: i.key }, since: i.fallo?.at ?? i.at };
   if (i.state === "cola") return { ...base, grupo: "fila", hilo: hilo("fila", "cerrada"), espera: paused ? w.inboxPaused : w.inbox, cap: stopName.toUpperCase(), palanca: null, since: i.at };
   // Quieta: nobody works it; it says what its stop still needs.
   const espera = i.stop === "lista" ? w.readyIdea : w.nobodyWorksIt(waits && waits !== "Puede avanzar" ? waits : w.atStop(stopName));
   return { ...base, grupo: "quieto", hilo: hilo("quieto", "cerrada"), espera, cap: stopName.toUpperCase(), palanca: paused ? null : { kind: "despertar", key: i.key }, since: i.at };
 }
 
+
+/** PLA-I116-1: every step landed and nothing else holds it: the last branch of ticketThing (it waits to be published). */
+export const landedOnly = (c: Cosa): boolean => c.grupo === "fila" && c.hilo.tramos.length > 0 && c.hilo.tramos.every((t) => t.tono === "hecho");
 
 // Te toca: the row carrying the server's move first (it gets the screen's white button and matches the sentence),
 // then the longest waiting.
@@ -589,8 +621,9 @@ export function cosasOf({ p, decisions, ficha, companyPaused = false }: CosasInp
           waits: i.waits,
           at: i.updated_at,
           ordered_at: i.ordered_at ?? null,
+          fallo: i.fallo ?? null,
         },
-        { p, paused, mine, w },
+        { p, paused, mine, w, language },
       ),
     );
   }
@@ -601,15 +634,17 @@ export function cosasOf({ p, decisions, ficha, companyPaused = false }: CosasInp
       guardadasList.push({ key: pd.key, title: ideaName(pd.title) || pd.title });
       continue;
     }
-    out.push(ideaThing({ key: pd.key, title: pd.title, origin: "owner", stop: pd.stop, state: pd.state, question: pd.question, waits: null, at: pd.at }, { p, paused, mine, w }));
+    out.push(ideaThing({ key: pd.key, title: pd.title, origin: "owner", stop: pd.stop, state: pd.state, question: pd.question, waits: null, at: pd.at, fallo: pd.fallo ?? null }, { p, paused, mine, w, language }));
   }
 
   // Open initiatives and loose steps from the board.
   const board = p.tablero;
+  // PLA-I116-1: the release waiting to be published, and the steps it ships.
+  const release = decisions.find((d) => d.project === p.slug && d.kind === "release" && d.state === null);
+  const shipping = new Set((release?.release?.tickets ?? []).map((t) => t.key));
   for (const ini of board?.initiatives ?? []) {
     const idea = promoted.get(ini.key) ?? null;
-    out.push(
-      ticketThing({ key: ini.key, tipo: "iniciativa", title: ini.title, idea_key: idea, ideaDone: !!idea, tokens: ini.tokens ?? null }, ini.tickets, {
+    const c = ticketThing({ key: ini.key, tipo: "iniciativa", title: ini.title, idea_key: idea, ideaDone: !!idea, tokens: ini.tokens ?? null }, ini.tickets, {
         p,
         paused,
         mine,
@@ -619,8 +654,13 @@ export function cosasOf({ p, decisions, ficha, companyPaused = false }: CosasInp
         total: ini.total,
         w,
         language,
-      }),
+      },
     );
+    // PLA-I116-1: an initiative whose steps have all landed and ride in the release is part of Publicar, not a thing of
+    // its own: it showed twice (inside «N cambios listos para publicar» and as «listo · en fila»), while a landed loose
+    // step showed once. Finished work lives in one place, and leaves the map once it is published and closed.
+    if (landedOnly(c) && ini.tickets.some((t) => shipping.has(t.key))) continue;
+    out.push(c);
   }
   for (const t of board?.loose ?? []) {
     if (DONE.has(t.etapa.etapa)) continue;
@@ -628,8 +668,10 @@ export function cosasOf({ p, decisions, ficha, companyPaused = false }: CosasInp
   }
 
   // A request of his nobody took: Reenviar on its row (or a row of its own).
+  // PLA-I88-7: a step inside an initiative is that initiative's row, not a second row of its own (a project with five
+  // such requests counted five things twice, and the count jumped each time the server's list changed).
   for (const s of p.stale_requests ?? []) {
-    const c = out.find((x) => x.key === s.key);
+    const c = out.find((x) => x.key === s.key || x.hilo.tramos.some((t) => t.key === s.key));
     if (c) Object.assign(c, { grupo: "toca", espera: w.nobodyTook(quote(s.title)), cap: w.notTaken, palanca: { kind: "reenviar", key: s.key }, since: s.since });
     else
       out.push({
@@ -668,7 +710,6 @@ export function cosasOf({ p, decisions, ficha, companyPaused = false }: CosasInp
   }
 
   // Publicar lo aceptado: one row while a release waits.
-  const release = decisions.find((d) => d.project === p.slug && d.kind === "release" && d.state === null);
   // PLA-I68-1: a release with migrations and nobody named to migrate production waits; its lever is the setting.
   const waits = !!release && prodWaits(release.release);
   const pw = publicarWords();
@@ -680,7 +721,8 @@ export function cosasOf({ p, decisions, ficha, companyPaused = false }: CosasInp
       title: waits ? pw.waitTitle : release.title || w.publishTitle(p.title),
       grupo: "toca",
       hilo: { idea: null, ideaTono: null, valvula: "abierta", tramos: [], publicado: false, at: "publicado" },
-      espera: waits ? pw.waitWhy : (release.detail ?? w.acceptedWaits),
+      // PLA-I116-2: the initiatives it ships by name, the ones folded into it above.
+      espera: waits ? pw.waitWhy : (publishLine(release.release ?? { tickets: [] }, board?.initiatives ?? [], language) ?? release.detail ?? w.acceptedWaits),
       cap: w.tipos.publicar,
       palanca: waits ? { kind: "camino", sec: "resumen", label: pw.setIt } : { kind: "publicar" },
       decisions: [release.id],

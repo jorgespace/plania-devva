@@ -16,7 +16,7 @@ type Json = Record<string, any>;
 const A = { agent: "test-agent", session_id: "s1", machine: "MacBook-Air" };
 const P = { project: "filmia" };
 let client: Client;
-let raw: TestStore;
+let _raw: TestStore;
 let closeDb: () => Promise<void>;
 let cookie: string;
 
@@ -34,7 +34,7 @@ const patch = async (key: string, body: Json) => {
 };
 
 before(async () => {
-  raw = await resetTestStore();
+  _raw = await resetTestStore();
   cookie = `${SESSION_COOKIE}=${createSession()}`;
   const { db, close } = makeDb();
   closeDb = close;

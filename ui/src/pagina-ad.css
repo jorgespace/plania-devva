@@ -1,0 +1,100 @@
+/* Ajustes and Despliegue redesign (canvas «Ajustes y Despliegue redesign»): the page around those two doors in the
+   new look: the night background, the strip, the bar and its doors. Every rule is scoped to a page that holds
+   .ad-page, the marker both roots carry, because the bar and the strip are shared with pages still in the old look.
+   What is inside each door is ajustes-nuevo.css and despliegue-nuevo.css. */
+.cor:has(.ad-page) {
+  --cor-bg: #0b1222; --cor-surface: rgba(255, 255, 255, 0.045); --cor-raised: rgba(255, 255, 255, 0.07);
+  --cor-line: rgba(255, 255, 255, 0.1); --cor-line-strong: rgba(255, 255, 255, 0.16);
+  --cor-text: #f4f7fc; --cor-body: #c6cfdf; --cor-muted: #8b97ad;
+  --cor-violet: #8fd0ff; --cor-violet-2: #8fd0ff; --cor-violet-3: #a9dcff; --cor-violet-4: #cfeaff;
+  --cor-amber: #ffc46b; --cor-green: #7fe0a8; --cor-red: #ff9a9a;
+  background:
+    radial-gradient(1000px 700px at 50% 35%, #22355c 0%, rgba(34, 53, 92, 0) 72%),
+    radial-gradient(800px 600px at 100% 100%, #1a2a4a 0%, rgba(26, 42, 74, 0) 70%),
+    radial-gradient(700px 500px at 0% 0%, #141f38 0%, rgba(20, 31, 56, 0) 70%),
+    #0b1222;
+}
+.cor:has(.ad-page) ::selection { background: rgba(143, 208, 255, 0.3); }
+.cor:has(.ad-page) :is(a, button, input, textarea, select, summary, [tabindex]):focus-visible { outline-color: #8fd0ff; }
+
+/* ---- the strip: back to Corriente and one pill per project, its mark, its name and its mini stream as ticks */
+.cor:has(.ad-page) .cor-strip { gap: 14px; height: 44px; padding: 8px 40px 0; border-bottom: 0; }
+.cor:has(.ad-page) .cor-strip > .cor-strip-back { min-height: 32px; gap: 4px; padding: 0; font-size: 13px; font-weight: 500; color: #a9b4c8; }
+.cor:has(.ad-page) .cor-strip-back:hover { color: #f4f7fc; }
+.cor:has(.ad-page) .cor-chips { gap: 8px; align-items: center; }
+.cor:has(.ad-page) .cor-chips > .cor-chip { flex: 0 1 auto; }
+.cor:has(.ad-page) .cor-chip { flex-direction: row; align-items: center; gap: 10px; min-height: 32px; height: 32px; padding: 0 12px 0 6px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.04); }
+.cor:has(.ad-page) .cor-chip:hover { background: rgba(255, 255, 255, 0.08); }
+.cor:has(.ad-page) .cor-chip[aria-current="page"] { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); }
+.cor:has(.ad-page) .cor-chip-name { gap: 10px; font-size: 13px; font-weight: 500; color: #c6cfdf; }
+.cor:has(.ad-page) .cor-chip[aria-current="page"] .cor-chip-name { color: #fff; }
+.cor:has(.ad-page) .cor-chip .cor-logo.sm { width: 20px; height: 20px; }
+.cor:has(.ad-page) .cor-mini { display: inline-flex; flex: none; gap: 2px; width: auto; height: 10px; }
+.cor:has(.ad-page) .cor-mini::before, .cor:has(.ad-page) .cor-mini::after { display: none; }
+.cor:has(.ad-page) .cor-mini .t { width: 4px; height: 10px; border: 0; border-radius: 2px; transform: none; box-shadow: none; background: rgba(255, 255, 255, 0.12); }
+.cor:has(.ad-page) .cor-mini .t.on { background: rgba(255, 255, 255, 0.4); }
+.cor:has(.ad-page) .cor-mini .t.ag { background: #fff; }
+.cor:has(.ad-page) .cor-mini .t.yo { background: #ffc46b; }
+
+/* ---- the project's bar: its name, the doors as pills, its state and Pausar */
+.cor:has(.ad-page) .cor-topbar { gap: 0 22px; height: 60px; padding: 0 40px; border-bottom: 0; }
+.cor:has(.ad-page) .cor-switch-btn { gap: 10px; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; color: #f4f7fc; }
+.cor:has(.ad-page) .cor-switch-btn:hover, .cor:has(.ad-page) .cor-switch-logo:hover { background: rgba(255, 255, 255, 0.05); }
+.cor:has(.ad-page) .cor-switch-logo .cor-logo.md { width: 28px; height: 28px; }
+.cor:has(.ad-page) .cor-topbar .cor-doors { gap: 2px; margin-left: 0; }
+.cor:has(.ad-page) .cor-topbar .cor-door { min-height: 36px; height: 36px; margin: 0; padding: 0 14px; gap: 8px; border: 1px solid transparent; border-radius: 999px; font-size: 13px; font-weight: 500; color: #a9b4c8; }
+.cor:has(.ad-page) .cor-topbar .cor-door:hover { color: #f4f7fc; background: rgba(255, 255, 255, 0.05); }
+.cor:has(.ad-page) .cor-topbar .cor-door[aria-current="page"] { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); color: #fff; }
+.cor:has(.ad-page) .cor-door .n { font-family: var(--cor-mono); font-size: 11px; letter-spacing: 0.06em; color: #8b97ad; }
+.cor:has(.ad-page) .cor-topbar-end { gap: 14px; }
+.cor:has(.ad-page) .cor-topbar-state { gap: 8px; font-family: inherit; font-size: 13px; font-weight: 500; letter-spacing: 0; text-transform: none; color: #dfe6f2; }
+.cor:has(.ad-page) .cor-topbar-state i { background: #7fe0a8; box-shadow: none; }
+.cor:has(.ad-page) .cor-topbar-state.off { color: #a9b4c8; }
+.cor:has(.ad-page) .cor-topbar-state.off i { background: #8b97ad; }
+.cor:has(.ad-page) .cor-topbar .cor-btn.secondary { min-height: 32px; height: 32px; padding: 0 14px; border-radius: 999px; border-color: rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: #dfe6f2; font-size: 13px; font-weight: 500; }
+.cor:has(.ad-page) .cor-topbar .cor-btn.secondary:not(:disabled):hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+@media (max-width: 1360px) { .cor:has(.ad-page) .cor-topbar { gap: 0 16px; } }
+@media (min-width: 900px) and (max-width: 1023px) { .cor:has(.ad-page) .cor-topbar { padding: 0 20px; } .cor:has(.ad-page) .cor-strip { padding: 8px 20px 0; } }
+
+/* ---- the pause notice: one amber pill over the tab */
+.cor:has(.ad-page) > .cor-notice { position: relative; z-index: 4; min-height: 52px; margin: 4px 40px 0; padding: 8px 8px 8px 20px; gap: 8px 16px; border: 1px solid rgba(255, 196, 107, 0.28); border-radius: 999px; background: linear-gradient(180deg, rgba(255, 196, 107, 0.1), rgba(255, 196, 107, 0.04)); font-size: 14px; color: #dfe6f2; }
+.cor:has(.ad-page) > .cor-notice::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: #ffc46b; box-shadow: 0 0 0 4px rgba(255, 196, 107, 0.15); }
+.cor:has(.ad-page) > .cor-notice > span { flex: 1; min-width: 200px; }
+.cor:has(.ad-page) > .cor-notice .cor-btn.amber { flex: none; min-height: 36px; height: 36px; padding: 0 16px; border-radius: 999px; border-color: rgba(255, 196, 107, 0.45); background: rgba(255, 196, 107, 0.08); color: #ffc46b; font-size: 13px; font-weight: 600; }
+.cor:has(.ad-page) > .cor-notice .cor-btn.amber:not(:disabled):hover { background: rgba(255, 196, 107, 0.16); }
+
+/* ---- a phone: back, the name and the state on one row of 56 px, the doors on a row of their own */
+@media (max-width: 899px) {
+  .cor:has(.ad-page) .cor-topbar { height: auto; padding: 0 14px; gap: 0 10px; }
+  .cor:has(.ad-page) .cor-topbar .cor-door { min-height: 44px; height: 36px; }
+}
+@media (max-width: 639px) {
+  .cor:has(.ad-page) .cor-topbar .cor-strip-back { min-height: 44px; min-width: 32px; color: #a9b4c8; }
+  .cor:has(.ad-page) .cor-topbar .cor-door { min-height: 44px; }
+  .cor:has(.ad-page) > .cor-notice { margin: 4px 10px 0; border-radius: var(--fh-r-box, 18px); }
+  .cor:has(.ad-page) > .cor-notice .cor-btn.amber { min-height: 44px; }
+}
+
+/* ---- the «⋯» menu opened from these tabs (.fh-pop, through EnHoja): the red stays an outline, never filled */
+body:has(.ad-page) .cor-mando.fh-pop .cor-mando-foot .cor-btn.danger { border: 1px solid rgba(255, 154, 154, 0.45); background: rgba(255, 154, 154, 0.07); color: #ff9a9a; }
+body:has(.ad-page) .cor-mando.fh-pop .cor-mando-foot .cor-btn.danger:not(:disabled):hover { background: rgba(255, 154, 154, 0.14); }
+body:has(.ad-page) .cor-mando.fh-pop .cor-btn.quiet { border-color: transparent; background: none; color: #c6cfdf; }
+
+/* ---- toasts on these tabs: a navy glass pill, its action in the accent */
+body:has(.ad-page) [data-sonner-toast] {
+  --normal-bg: #1a253f; --normal-text: #dfe6f2; --normal-border: rgba(255, 255, 255, 0.1);
+  border-radius: 999px !important; border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: linear-gradient(180deg, rgba(31, 44, 72, 0.97), rgba(19, 28, 50, 0.98)) !important; color: #dfe6f2 !important;
+  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  font-family: "Geist Variable", Geist, system-ui, sans-serif; font-size: 13px; min-height: 44px; padding: 8px 18px !important;
+}
+body:has(.ad-page) [data-sonner-toast] [data-button] { border: 0; background: none !important; color: #8fd0ff !important; font-weight: 600; font-size: 13px; padding: 0; }
+body:has(.ad-page) [data-sonner-toast] [data-button]:hover { color: #bfe4ff !important; }
+body:has(.ad-page) [data-sonner-toast][data-type="error"] { color: #ff9a9a !important; }
+/* the menu's measures on a computer (a phone keeps its 44 px rows) */
+@media (min-width: 640px) {
+  body:has(.ad-page) .cor-mando.fh-pop { width: 320px; }
+  body:has(.ad-page) .cor-mando.fh-pop .cor-mando-item { min-height: 36px; padding: 5px 10px; font-size: 13px; font-weight: 400; }
+  body:has(.ad-page) .cor-mando.fh-pop .cor-mando-chip { min-height: 34px; padding: 0 13px; }
+  body:has(.ad-page) .cor-mando.fh-pop .cor-btn { min-height: 44px; border-radius: 999px; }
+}

@@ -815,7 +815,7 @@ describe("PLA-I79-10: a production that is not published yet", () => {
 
   test("#2 #4 the page shows only «elige dónde vivirá»; picking a server shows the full page", () => {
     const src = FS.readFileSync(new URL("../ui/src/components/corriente/camino-entornos.tsx", import.meta.url), "utf8");
-    const early = src.slice(src.indexOf("if (notLiveYet(e, r.plania.envs))"), src.indexOf("return (\n    <Ed id={`env-${e.id}`} title={e.name} lead={`${w.leadKind"));
+    const early = src.slice(src.indexOf("if (notLiveYet(e, r.plania.envs))"), src.indexOf("return (\n    <Ed id={`env-${e.id}`} title={e.name} lead={lead}>"));
     assert.ok(early.includes("w.notLivePick") && early.includes('data-servidor'), "the server picker");
     for (const hidden of ["w.db", "w.backup", "sqlReview", "approve", "Recom", "Migraciones"]) assert.ok(!early.includes(hidden), hidden);
     // Picking a server makes it a normal production environment.

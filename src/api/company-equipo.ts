@@ -11,7 +11,7 @@
 // PLA-I71-4:
 //   GET  /api/company/projects/:slug/tienda                 the skill store (src/api/company-tienda.ts)
 // Errors: 400 PUESTO_INVALID | MANAGER_NOT_ON_TEAM, 404 AGENT_NOT_FOUND | PROPOSAL_NOT_FOUND, 409 MANAGER_LOOP |
-// TEAM_FULL | SEAT_REQUIRED | SEAT_TAKEN | PROPOSAL_DECIDED.
+// SEAT_REQUIRED | SEAT_TAKEN | PROPOSAL_DECIDED.
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { withDb } from "../db/client.js";

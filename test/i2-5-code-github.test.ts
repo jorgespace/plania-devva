@@ -290,7 +290,7 @@ test("I2-5: the working branch is a setting read through one function; protected
   mkdirSync(repo, { recursive: true });
   await ensureWorktree({ repo, root: path.join(scratch, "wt"), project: "micasa", key: "MIC-1", branch: "jl/mic-1", base: "develop" }, git);
   assert.deepEqual(calls.find((a) => a[0] === "fetch"), ["fetch", "origin", "develop"]);
-  assert.ok(calls.find((a) => a[0] === "worktree")!.includes("origin/develop"));
+  assert.ok(calls.find((a) => a[0] === "worktree" && a[1] === "add")!.includes("origin/develop"));
   calls.length = 0;
   await ensureReadCopy({ repo, root: path.join(scratch, "wt"), project: "micasa", base: "develop" }, git);
   assert.deepEqual(calls.find((a) => a[0] === "fetch"), ["fetch", "origin", "develop"]);

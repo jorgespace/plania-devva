@@ -16,21 +16,29 @@
 //   snapshots      the in-memory state as of one commit, in <prefix>_snap. Boot loads the newest one that matches
 //                  the log and replays only the commits after it; with none it replays the whole log, as before.
 //                  One is taken after a write once snapshotEvery commits have passed the last one, and at boot
-//                  when the replay was that long. docs/adr/0010-one-serialized-writer.md has why there is one writer.
+//                  when the replay was that long. docs/adr/0902-one-serialized-writer.md has why there is one writer.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Q } from "../mcp/tx.js";
 import type { Db } from "../db/client.js";
-import { withDefaults } from "./defaults.js";
+import { completeStored, withDefaults } from "./defaults.js";
 import { deriveDomainEvents, emitDomainEvent } from "./domain-events.js";
 import { registerStore, registerUnit } from "./handles.js";
 import { keyOf, metaOf, tableNames } from "./meta.js";
 import { Cond, RequestIdReused, type Change, type Committed, type FindOptions, type Idempotency, type NewRow, type Reader, type Row, type Store, type TableName, type UnitOfWork, type Where } from "./types.js";
 
 type AnyRow = Record<string, unknown>;
-const REQUEST_TTL_MS = 30 * 24 * 3_600_000;
+
+// Tables the schema no longer has (El mundo, the night shift, simulated users and level landings, dropped with
+// upstream's PLA-I93). The log is insert-only, so a store that ever used them still holds their changes: boot, a
+// restore and an old snapshot skip those rows. Any other unknown table is an error, as before.
+export const RETIRED_TABLES: ReadonlySet<string> = new Set([
+  "behaviours", "scenarios", "scenarioResults", "walks", "walkReplays", "walkRepairs", "scenarioClips",
+  "nightMissions", "simulatedUsers", "simulatedUserResults", "levelLandings",
+]);
+const kept = (changes: Change[]): Change[] => (changes.some((ch) => RETIRED_TABLES.has(ch.table)) ? changes.filter((ch) => !RETIRED_TABLES.has(ch.table)) : changes);
 
 // The part of the devva TypeScript client this adapter uses. The client is loaded at run time (see loadClient).
 type DevvaRecord = { getString(key: string): string | undefined; getNumber(key: string): number | undefined };
@@ -404,11 +412,11 @@ export class DevvaStore implements Store {
   }
 
   private fold(c: Commit): void {
-    for (const ch of c.changes) {
+    for (const ch of kept(c.changes)) {
       const k = JSON.stringify(metaOf(ch.table).key.map((p) => encode(ch.key[p])));
       if (ch.op === "delete") this.table(ch.table).delete(k);
       else {
-        this.table(ch.table).set(k, ch.row!);
+        this.table(ch.table).set(k, completeStored(ch.table, ch.row!));
         for (const col of metaOf(ch.table).numbered) {
           const n = Number(ch.row![col]);
           if (n > (this.counters.get(`${ch.table}.${col}`) ?? 0)) this.counters.set(`${ch.table}.${col}`, n);
@@ -446,10 +454,11 @@ export class DevvaStore implements Store {
     let repaired = 0;
     for (const c of commits) {
       if (trusted && c.seq > mark) {
-        const moved = this.movedBy(c.changes);
+        const changes = kept(c.changes);
+        const moved = this.movedBy(changes);
         this.fold(c);
-        await this.apply(c.changes, moved);
-        repaired += c.changes.length;
+        await this.apply(changes, moved);
+        repaired += changes.length;
       } else this.fold(c);
     }
     if (!trusted) repaired = await this.repair();
@@ -496,8 +505,9 @@ export class DevvaStore implements Store {
       if (body.seq !== head.seq) return null;
       const tables: Tables = new Map();
       for (const [name, rows] of Object.entries(body.tables)) {
+        if (RETIRED_TABLES.has(name)) continue;
         const t = new Map<string, AnyRow>();
-        for (const row of rows) t.set(keyText(name as TableName, row), row);
+        for (const row of rows) t.set(keyText(name as TableName, row), completeStored(name as TableName, row));
         tables.set(name as TableName, t);
       }
       for (const [name, t] of tables) this.tables.set(name, t);
@@ -710,7 +720,7 @@ export class DevvaStore implements Store {
         // PLA-I3-3: the domain events this write's row changes say, inserted in the same commit.
         for (const event of deriveDomainEvents(uow.changes, (table, key) => this.tables.get(table)?.get(keyText(table, key)))) await emitDomainEvent(uow, event);
         if (idem.requestId) {
-          for (const old of await uow.find("writeRequests", { projectId })) if (old.createdAt.getTime() < uow.now.getTime() - REQUEST_TTL_MS) await uow.delete("writeRequests", { projectId, requestId: old.requestId });
+          // PLA-I87-1: old request ids are trimmed by the leases job (trimWriteRequests in src/mcp/tx.ts), not here.
           await uow.insert("writeRequests", { projectId, requestId: idem.requestId, tool: idem.tool ?? "", response: value === undefined ? { __void: true } : JSON.parse(JSON.stringify(value)) });
         }
         if (uow.changes.length === 0) return value;

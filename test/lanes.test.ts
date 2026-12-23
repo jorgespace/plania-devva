@@ -3,12 +3,10 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
   LOOSE_LANE_ID,
-  branchEdges,
   buildLanes,
   firstLine,
   projectProgress,
   statements,
-  statusCounts,
   yourTurn,
   type LaneTask,
 } from "../ui/src/lib/lanes.js";
@@ -183,14 +181,12 @@ describe("buildLanes", () => {
 });
 
 describe("summaries", () => {
-  test("progress and counts ignore initiatives and Won't do", () => {
+  test("progress ignores initiatives and Won't do", () => {
     const tasks = [...filmia(), t("FIL-99", "Won't do")];
     assert.deepEqual(projectProgress(tasks), { closed: 1, total: 10 });
     assert.deepEqual(projectProgress([...tasks, t("FIL-98", "Needs owner")]), { closed: 1, total: 11 });
-    assert.deepEqual(statusCounts([...tasks, t("FIL-98", "Needs owner")]), { inProgress: 1, inReview: 2, ready: 1, needsOwner: 1, blocked: 0 });
     const withIdea = [...tasks, t("FIL-IDEA1", "Open", { kind: "idea", priority: null }), t("FIL-IDEA2", "Done", { kind: "idea", priority: null })];
     assert.deepEqual(projectProgress(withIdea), projectProgress(tasks));
-    assert.deepEqual(statusCounts(withIdea), statusCounts(tasks));
   });
 
   test("yourTurn lists Needs owner tickets, best priority first", () => {
@@ -203,18 +199,6 @@ describe("summaries", () => {
     assert.deepEqual(items.map((i) => [i.task.key, i.ask]), [
       ["C", "¿sandbox → main?"],
       ["A", "¿Aplicar 0009 ya?"],
-    ]);
-  });
-
-  test("branchEdges links each open initiative's branches to its base", () => {
-    const edges = branchEdges([
-      ...filmia(),
-      t("FIL-01-F6", "In progress", { parent_key: "FIL-01", branch: "jl/catalog-f6" }),
-      init("OLD", "Done", { branch: "jl/old", base_branch: "main" }),
-    ]);
-    assert.deepEqual(edges, [
-      { branch: "jl/catalog-f6", base: "sandbox", lanes: ["Catalog split"] },
-      { branch: "jl/catalog-split", base: "sandbox", lanes: ["Catalog split"] },
     ]);
   });
 

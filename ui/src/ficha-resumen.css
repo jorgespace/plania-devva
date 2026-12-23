@@ -1,0 +1,141 @@
+/* PLA-I94-2: styles of ficha-resumen.tsx (class-only selectors, scoped under .fr). A top row (Te toca + Avance), the
+   timeline, a row of three panels.
+   PLA-I106-3: no row has a fixed height and nothing clamps: the question, the step names, his decisions, the risk and
+   the feed are written whole, every row is as tall as what it holds, and the ficha's one scroll moves the page. */
+
+.fr { flex: 1 0 auto; display: flex; flex-direction: column; gap: var(--fi-card-gap); }
+.fr-flex { flex: 1; }
+.fr-h3 { margin: 0; font-size: var(--fi-t-ui); font-weight: 600; color: var(--cor-text); letter-spacing: -0.005em; }
+.fr-head { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; flex: none; min-width: 0; min-height: var(--fi-h); margin-top: -6px; }
+.fr-head-pad { padding: 0 8px; }
+.fr-link { display: inline-flex; align-items: center; gap: 4px; min-height: var(--fi-h); font-size: var(--fi-t-note); color: var(--cor-violet-3) !important; white-space: nowrap; text-decoration: none; }
+.fr-link:hover { color: var(--cor-violet-4) !important; }
+.fr-muted { margin: 0; font-size: var(--fi-t-note); line-height: 1.45; color: var(--cor-muted); }
+.fr-num { letter-spacing: 0; font-variant-numeric: tabular-nums; }
+
+/* ---- the top row */
+.fr-row1 { flex: none; display: flex; align-items: stretch; gap: var(--fi-card-gap); position: relative; }
+.fr-toca { position: relative; flex: 1 1 0; min-width: 0; display: flex; gap: 16px; padding: var(--fi-card-pad); border-radius: var(--fi-r); border: 1px solid rgba(139, 92, 246, 0.35); background: var(--cor-surface); }
+.fr-toca.waits { border-color: rgba(255, 180, 84, 0.42); background: linear-gradient(180deg, rgba(255, 180, 84, 0.075), var(--cor-surface) 75%); }
+.fr-toca-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.fr-toca-eye { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; min-height: 22px; }
+.fr-eye.you { color: var(--cor-amber); }
+.fr-eye.calm { color: var(--cor-violet-3); }
+.fr-eye.live { color: var(--cor-violet-3); }
+.fr-eye.bad { color: var(--cor-red, #f87171); }
+.fr-okchip { flex: none; }
+.fr-dt { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.fr-toca-title { margin: 0; max-width: 80ch; font-size: var(--fi-t-lead); font-weight: 600; line-height: 1.4; color: var(--cor-text); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.fr-toca-body { margin: 0; max-width: 80ch; font-size: var(--fi-t-read); line-height: 1.55; color: var(--fi-read-2); overflow-wrap: anywhere; }
+.fr-err { margin: 0; font-size: var(--fi-t-note); line-height: 1.45; color: var(--cor-red); }
+.fr-hold { margin: 0; max-width: 80ch; font-size: var(--fi-t-note); line-height: 1.45; color: var(--cor-amber); }
+.fr-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; flex: none; padding-top: 6px; }
+.fr-btn { flex: none; height: var(--fi-h-lg); padding: 0 16px; border-radius: var(--fi-r-s); border: 1px solid rgba(255, 255, 255, 0.14) !important; font-size: var(--fi-t-ui); font-weight: 500; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; color: var(--cor-text) !important; transition: background 0.12s; }
+.fr-btn:hover:not(:disabled) { background: #17171f !important; }
+.fr-btn:disabled { opacity: var(--fi-off); cursor: default; }
+.fr-btn.amber { background: var(--cor-amber) !important; color: #1a1204 !important; border-color: var(--cor-amber) !important; font-weight: 600; }
+.fr-btn.amber:hover:not(:disabled) { background: #ffc677 !important; }
+.fr-btn.light { background: var(--cor-text) !important; color: #0c0c10 !important; border-color: var(--cor-text) !important; font-weight: 600; }
+.fr-btn.light:hover:not(:disabled) { background: #fff !important; }
+
+.fr-strip { width: 250px; flex: none; display: flex; flex-direction: column; gap: 6px; }
+.fr-strip-head { display: flex; justify-content: space-between; gap: 8px; }
+.fr-thumbs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-items: start; }
+.fr-thumb { border-radius: var(--fi-r-s); overflow: hidden; background: #101016 !important; border: 1px solid rgba(255, 255, 255, 0.09) !important; display: flex; flex-direction: column; transition: border-color 0.12s; }
+.fr-thumb:hover { border-color: rgba(196, 181, 253, 0.6) !important; }
+.fr-thumb-img { flex: none; height: 84px; width: 100%; object-fit: cover; object-position: top; display: block; }
+.fr-thumb-cap { flex: none; padding: 4px 7px 5px; font-size: var(--fi-t-cap); line-height: 1.35; color: var(--cor-muted); overflow-wrap: anywhere; }
+@media (max-width: 1399px) {
+  .fr-strip { display: none; }
+}
+
+/* The Ajuste form (corriente.css) inside the ficha, whose button reset (.fi :where(button)) comes later: its
+   buttons and options get their borders back here, at the frame's control height. */
+.fr-ajuste .cor-ajuste { margin-top: 0; padding-top: 0; border-top: 0; }
+.fr-ajuste .cor-btn { min-height: var(--fi-h); padding: 0 13px; border-radius: var(--fi-r-s); font-size: var(--fi-t-ui); }
+.fr-ajuste .cor-btn.secondary { border: 1px solid var(--cor-line-strong); }
+.fr-ajuste .cor-opt { min-height: var(--fi-h); padding: 0 11px; border-radius: var(--fi-r-s); border: 1px solid var(--cor-line-strong); text-align: center; }
+.fr-ajuste .cor-opt[aria-checked="true"] { border-color: rgba(167, 139, 250, 0.6); background: rgba(139, 92, 246, 0.14); color: var(--cor-violet-4); }
+.fr-ajuste { position: absolute; z-index: 20; left: -1px; right: -1px; top: calc(100% + 6px); padding: 12px 14px; border-radius: var(--fi-r); background: #121218; border: 1px solid rgba(255, 180, 84, 0.42); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6); }
+
+/* Avance */
+.fr-avance { width: 300px; flex: none; display: flex; flex-direction: column; gap: 6px; padding: var(--fi-card-pad); border-radius: var(--fi-r); border: 1px solid var(--cor-line); background: var(--cor-surface); }
+.fr-ago { white-space: nowrap; }
+.fr-avance-body { flex: 1; display: flex; align-items: center; gap: 14px; }
+.fr-ring { position: relative; width: 84px; height: 84px; flex: none; }
+.fr-ring-svg { width: 100%; height: 100%; transform: rotate(-90deg); display: block; }
+.fr-arc { fill: none; stroke-width: 8; stroke: rgba(255, 255, 255, 0.09); transition: stroke 0.3s; }
+.fr-arc.base { stroke: #121218; }
+.fr-arc.ok { stroke: var(--cor-green); }
+.fr-arc.you { stroke: var(--cor-amber); }
+.fr-arc.live { stroke: var(--cor-violet-2); }
+.fr-ring-mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.fr-ring-n { font-size: var(--fi-t-title); font-weight: 600; color: var(--cor-text); line-height: 1; font-variant-numeric: tabular-nums; }
+.fr-ring-of { font-size: var(--fi-t-ui); font-weight: 500; color: #7d7d8a; }
+.fr-ring-cap { font-size: var(--fi-t-cap); letter-spacing: 0.06em; margin-top: 2px; }
+.fr-legend { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fr-kv { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: var(--fi-t-note); line-height: 18px; }
+.fr-kv-k { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.fr-kv-v { flex: none; color: var(--cor-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fr-kv-v.ok { color: var(--cor-green); }
+.fr-sw { width: 8px; height: 8px; border-radius: 2px; flex: none; background: rgba(255, 255, 255, 0.18); }
+.fr-sw.ok { background: var(--cor-green); }
+.fr-sw.you { background: var(--cor-amber); }
+.fr-sw.live { background: var(--cor-violet-2); }
+.fr-sep { height: 1px; background: rgba(255, 255, 255, 0.07); margin: 4px 0; flex: none; }
+@media (max-width: 1399px) {
+  .fr-avance { width: 268px; }
+  .fr-ring { width: 74px; height: 74px; }
+}
+
+/* ---- the timeline's slot: a drawing 264px tall (its lanes share it), taller when a lane stacks its bars */
+.fr-tl { flex: none; min-height: 264px; min-width: 0; display: flex; flex-direction: column; }
+.fr-tl > * { flex: 1 0 auto; }
+
+/* ---- the three panels: as tall as the tallest; with many steps each keeps its own height */
+.fr-row3 { flex: none; display: flex; align-items: stretch; gap: var(--fi-card-gap); }
+.fr-row3.many { align-items: flex-start; }
+.fr-panel { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: var(--fi-card-pad); border-radius: var(--fi-r); border: 1px solid var(--cor-line); background: var(--cor-surface); }
+.fr-steps { flex: 1.2 1 0; gap: 2px; padding: 16px 10px 10px; }
+.fr-decs, .fr-feed { flex: 1 1 0; }
+.fr-steps-list { display: flex; flex-direction: column; gap: 2px; }
+.fr-step { position: relative; display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: var(--fi-h); padding: 5px 8px; border-radius: var(--fi-r-s); transition: background 0.12s; }
+.fr-step:hover { background: var(--fi-hover) !important; }
+.fr-ic-box { position: relative; width: 16px; height: 16px; margin-top: 3px; flex: none; }
+.fr-ic-box .fi-ic { left: 0; top: 0; margin-top: 0; }
+.fr-step-name { flex: 1; min-width: 0; padding-top: 2px; line-height: 1.4; color: var(--fi-read); overflow-wrap: anywhere; }
+.fr-step-pr { flex: none; font-size: var(--fi-t-note); line-height: 22px; color: #7d7d8a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fr-chip { min-width: 86px; justify-content: center; }
+
+.fr-dec { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.fr-dia { width: 7px; height: 7px; margin-top: 6px; flex: none; background: var(--cor-amber); transform: rotate(45deg); border-radius: 1px; }
+.fr-dec-t { min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.fr-dec-a { color: var(--cor-text); font-weight: 500; }
+.fr-dec-b { color: var(--cor-muted); }
+.fr-risk { margin-top: auto; display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: var(--fi-r-s); background: rgba(255, 122, 122, 0.07); color: #ffb3b3; font-size: var(--fi-t-note); line-height: 1.45; min-width: 0; }
+.fr-warn-ic { flex: none; margin-top: 2px; color: #ff9b9b; }
+.fr-risk-t { min-width: 0; overflow-wrap: anywhere; }
+.fr-risk-k { font-weight: 600; }
+
+.fr-feed-row { display: flex; gap: 10px; align-items: flex-start; font-size: var(--fi-t-ui); min-width: 0; }
+.fr-feed-row .fr-av { width: 22px; height: 22px; margin-left: 0; flex: none; font-size: var(--fi-t-cap); box-shadow: none; }
+.fr-feed-row .fr-av.owner { background: rgba(255, 180, 84, 0.16); color: var(--cor-amber); }
+.fr-feed-t { flex: 1; min-width: 0; padding-top: 2px; line-height: 1.4; color: var(--cor-body); overflow-wrap: anywhere; }
+.fr-feed-row .fi-ri-time { line-height: 22px; white-space: nowrap; }
+.fr-feed-row.first .fr-feed-t { color: var(--cor-text); }
+.fr-folded { margin: auto 0 -6px; display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; font-size: var(--fi-t-note); line-height: 1.45; color: #7d7d8a; }
+
+/* A narrow page: Avance goes under Te toca and the panels stack. PLA-325: on a phone the main action is 44 px. */
+@media (max-width: 899px) {
+  .fr-row1, .fr-row3 { flex-direction: column; }
+  .fr-toca { flex: none; flex-direction: column; }
+  .fr-avance { width: auto; }
+  .fr-steps, .fr-decs, .fr-feed { flex: none; }
+}
+@media (max-width: 639px) {
+  .fr { flex: none; }
+  .fr-btn { height: 44px; }
+  .fr-strip { width: 100%; }
+  .fr-tl { min-height: 320px; }
+  .fr-step { min-height: 44px; }
+}

@@ -1,10 +1,11 @@
-// PLA-I3-19 (Mantenimiento, docs/maintenance.md): the tender's own schedule. The tender seat of a project on the four
+// PLA-I86-8 (fork PLA-I3-19, Mantenimiento, docs/maintenance.md): the tender's own schedule. The tender seat of a project on the four
 // functions (tender-<slug>, src/runner/function-seats.ts) is woken on its own cadence, the seat's heartbeat_minutes, which
 // is null (no schedule) until someone sets it. The heartbeat (src/jobs/heartbeat.ts) hands a due tender seat to
 // wakeTender instead of the generic wake:
 //   1. Off unless the project is on the four functions and not paused: a tender seat left behind by a switch back to
 //      the ten roles, or with no cadence, starts nothing.
-//   2. The cadence is taken in one serialized write, the same rule as every seat's (two ticks never both pass).
+//   2. The cadence is taken in one serialized write, the same rule as every seat's wakeAgent (two ticks never both
+//      pass).
 //   3. The three jobs (src/runner/tender/jobs.ts) decide what the pass does: twins are refreshed in code, and the
 //      documents and tidy-ups found become the run's reason. Each job's outcome is a routine run of the seat
 //      (record_routine_run's history: tender.twins, tender.docs, tender.tidy), so list_routine_runs shows what each pass
@@ -30,14 +31,12 @@ export const isTenderSeat = (a: Pick<Agent, "roleTemplate">): boolean => functio
 
 /** One due check of a tender seat. See the top of the file. */
 export async function wakeTender(db: Db, seat: Agent, now: Date, deps: TenderDeps = {}): Promise<TenderWake> {
-  const r = readerOf(db);
-  const p = seat.projectId ? await r.get("projects", { id: seat.projectId }) : undefined;
+  const p = seat.projectId ? await readerOf(db).get("projects", { id: seat.projectId }) : undefined;
   if (!p || !onFunctions(p.settings) || p.runsPaused || seat.status === "retired" || seat.heartbeatMinutes == null) return { kind: "off", plan: null, runId: null };
   const dueBefore = new Date(now.getTime() - seat.heartbeatMinutes * MINUTE);
   const claimed = await storeOf(db).write(COMPANY, {}, async (uow) => {
     const cur = await uow.get("agents", { id: seat.id });
-    if (!cur) return false;
-    if (cur.lastHeartbeatAt != null && cur.lastHeartbeatAt.getTime() > dueBefore.getTime()) return false;
+    if (!cur || (cur.lastHeartbeatAt && cur.lastHeartbeatAt.getTime() > dueBefore.getTime())) return false;
     await uow.update("agents", { id: seat.id }, { lastHeartbeatAt: now, updatedAt: uow.now });
     return true;
   });

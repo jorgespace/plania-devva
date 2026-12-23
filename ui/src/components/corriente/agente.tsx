@@ -21,7 +21,7 @@ import { ORGANIGRAMA_WORDS } from "@/lib/organigrama-words";
 import { EFFORTS, MODELS, effortWord, type EffortId, type ModelId } from "@/lib/motores";
 import { MAX } from "@/lib/a-la-vez";
 import { numWord, shelfNext, skillWords, type Oficio } from "@/lib/oficio";
-import { dotOf } from "@/lib/organigrama";
+import { dotOf, seatTask } from "@/lib/organigrama";
 import { Btn, Label, Opt, ReadError, Switch, useOnce } from "./parts";
 import { NewSkillPanel, PuestoPanel, SkillPanel } from "./oficio-skill";
 import { ImportPanel, TrialCompare, TrialPanel } from "./oficio-trial";
@@ -30,7 +30,8 @@ import { SKILL_CARD_WORDS } from "@/lib/oficio-skill-words";
 import { BudgetBar, HistoryPanel, LessonsPanel, ProposalCard, Reading, TeachBar } from "./oficio-lessons";
 import { refsApi } from "@/lib/references-api";
 import { RefCard, RefPanel, useRefUpload } from "./oficio-refs";
-import { cardLine } from "./organigrama";
+import { RingMark, XIcon, cardLine } from "./organigrama";
+import { SemanaRow } from "./gasto";
 import { SUMAR_PAGE_WORDS } from "@/lib/sumar-page-words";
 import { CatalogPanel, ConexionesTab, ConnectSheet, ExpertPanel } from "./conexiones";
 import { conexionesApi } from "@/lib/conexiones-api";
@@ -149,7 +150,8 @@ const MotorTab = ({ p, m }: { p: OrgProject; m: OrgMember }) => {
     // PLA-I82-20: every read that shows this seat's motor, not only the company's.
     onSuccess: () => refreshAfter(client, "motores", p.slug),
   });
-  const floor = p.runner?.limits.max_per_agent ?? 1;
+  // PLA-I89-4: the cap admission applies to this seat (Taller's lanes included), else the project's «por agente».
+  const floor = p.runner?.seats.find((s) => s.agent === m.agent)?.cap ?? p.runner?.limits.max_per_agent ?? 1;
   const at = d.at ?? floor;
   const share = m.used_week?.share;
   return (
@@ -229,13 +231,14 @@ const MoveRow = ({ p, m }: { p: OrgProject; m: OrgMember }) => {
       <div>
         <dt>{words(AGENTE_WORDS).reportsTo}</dt>
         <dd>
-          {bossOf(m, p.team)}{" "}
+          <span className={bossOf(m, p.team) === words(ORGANIGRAMA_WORDS).noBoss ? "agt-warn" : undefined}>{bossOf(m, p.team)}</span>
           <Btn kind="link" aria-expanded={open} onClick={() => (setOpen(!open), setTo(current))} data-control="mover">
             {w.move}
           </Btn>
         </dd>
       {open && (
         <dd className="agt-move" data-move>
+          {bossOf(m, p.team) === words(ORGANIGRAMA_WORDS).noBoss && <p className="cor-state warn">{words(ORGANIGRAMA_WORDS).noBossLine}</p>}
           <label className="sr-only" htmlFor="agt-move-to">
             {w.moveTo}
           </label>
@@ -247,7 +250,7 @@ const MoveRow = ({ p, m }: { p: OrgProject; m: OrgMember }) => {
               </option>
             ))}
           </select>
-          <Btn kind="secondary" disabled={move.isPending || to === current} onClick={() => onceMove(() => move.mutateAsync())} data-control="mover-guardar">
+          <Btn kind="primary" disabled={move.isPending || to === current} onClick={() => onceMove(() => move.mutateAsync())} data-control="mover-guardar">
             {w.moveSave}
           </Btn>
           <Btn kind="quiet" onClick={() => setOpen(false)}>
@@ -282,20 +285,22 @@ const SeatActions = ({ p, m, onGone }: { p: OrgProject; m: OrgMember; onGone: ()
   const po = m.template === "product-owner";
   return (
     <div className="agt-seat" data-seat-actions>
-      {paused && <p className="cor-cap cor-state warn">{w.pausedLine}</p>}
+      {paused && !asking && <p className="cor-state warn">{w.pausedLine}</p>}
       {asking ? (
-        <div className="agt-retire" role="group" aria-label={w.retire}>
+        <div className="eq-danger agt-retire" role="alertdialog" aria-label={w.retire}>
           <p className="cor-text">{w.retireAsk(m.puesto ?? seatName(m.role))}</p>
-          <Btn kind="secondary" disabled={retire.isPending} onClick={() => onceRetire(() => retire.mutateAsync())} data-control="retirar-si">
-            {w.retireYes}
-          </Btn>
-          <Btn kind="quiet" onClick={() => setAsking(false)} data-control="retirar-no">
-            {w.retireNo}
-          </Btn>
+          <div className="eq-row">
+            <Btn kind="danger" disabled={retire.isPending} onClick={() => onceRetire(() => retire.mutateAsync())} data-control="retirar-si">
+              {w.retireYes}
+            </Btn>
+            <Btn kind="quiet" onClick={() => setAsking(false)} data-control="retirar-no">
+              {w.retireNo}
+            </Btn>
+          </div>
         </div>
       ) : (
         <div className="agt-seat-row">
-          <Btn kind="secondary" disabled={pause.isPending} onClick={() => oncePause(() => pause.mutateAsync())} data-control={paused ? "reanudar-puesto" : "pausar-puesto"}>
+          <Btn kind={paused ? "primary" : "secondary"} disabled={pause.isPending} onClick={() => oncePause(() => pause.mutateAsync())} data-control={paused ? "reanudar-puesto" : "pausar-puesto"}>
             {paused ? w.resume : w.pause}
           </Btn>
           <Btn kind="quiet" disabled={po} title={po ? w.retirePo : undefined} onClick={() => setAsking(true)} data-control="retirar">
@@ -303,6 +308,7 @@ const SeatActions = ({ p, m, onGone }: { p: OrgProject; m: OrgMember; onGone: ()
           </Btn>
         </div>
       )}
+      {po && !asking && <p className="cor-cap">{w.retirePo}</p>}
       {(pause.error || retire.error) && <p className="cor-state bad">{w.failed((pause.error ?? retire.error) instanceof ApiError ? ((pause.error ?? retire.error) as ApiError).code : "NETWORK")}</p>}
     </div>
   );
@@ -363,6 +369,8 @@ export const AgentePanel = ({ p, m, paused, tab, links, onTab, motorLink, openSk
   const active = lessons.filter((l) => l.state === "active");
   const reports = p.team.filter((x) => x.reports_to === m.agent);
   const manner = puesto.data?.manner?.trim();
+  const task = seatTask(m, p.orders);
+  const dot = dotOf(m, paused);
   const onTabKey = (e: React.KeyboardEvent) => {
     const i = FICHA_TABS.indexOf(tab);
     const n = FICHA_TABS.length;
@@ -398,8 +406,14 @@ export const AgentePanel = ({ p, m, paused, tab, links, onTab, motorLink, openSk
       case "refs":
         return <RefPanel slug={p.slug} agent={m.agent} seat={seat} refs={refsQ.data ?? []} upload={upload} onOpen={(id) => setWide({ kind: "ref", id })} onClose={back} />;
       case "ref": {
+        // Board FichaReferencias: the list stays on the left, the open reference on the right (stacked on the phone).
         const r = refsQ.data?.find((x) => x.id === wide.id);
-        return r ? <RefCard key={r.id} slug={p.slug} agent={m.agent} seat={seat} r={r} now={Date.now()} onClose={() => setWide({ kind: "refs" })} /> : null;
+        return (
+          <div className="ofi-refs-two">
+            <RefPanel slug={p.slug} agent={m.agent} seat={seat} refs={refsQ.data ?? []} upload={upload} open={wide.id} onOpen={(id) => setWide({ kind: "ref", id })} onClose={back} />
+            {r ? <RefCard key={r.id} slug={p.slug} agent={m.agent} seat={seat} r={r} now={Date.now()} onClose={() => setWide({ kind: "refs" })} /> : null}
+          </div>
+        );
       }
       case "catalogo":
         return <CatalogPanel p={p} m={m} seat={seat} onClose={back} onConnect={(server) => setWide({ kind: "conectar", server, request: null })} onExpert={() => setWide({ kind: "experto" })} />;
@@ -410,34 +424,42 @@ export const AgentePanel = ({ p, m, paused, tab, links, onTab, motorLink, openSk
     }
   };
   return (
-    <aside className={`cor-card eq-side agt ${wide ? "wide" : ""}`} aria-label={w.tabsOf(seat)} data-ficha={m.agent} data-wide={wide?.kind}>
-      <div className="eq-side-head">
-        <span className="org-glyph" aria-hidden>
-          {seat.slice(0, 2)}
-        </span>
-        <span className="org-who">
-          <b className="eq-side-name">{wide?.kind === "puesto" ? w.postTitle(seat) : seat}</b>
-          <span className="org-line">{wide ? w.wideHint : cardLine(m)}</span>
+    <aside className={`eq-drawer agt ${wide ? "wide" : ""}`} aria-label={w.tabsOf(seat)} data-ficha={m.agent} data-wide={wide?.kind}>
+      <header className="eq-drawer-head agt-head">
+        <RingMark d={40} glyph={seat.slice(0, 2)} tone={dot} />
+        <span className="eq-drawer-who">
+          <h2 className="agt-name">{wide?.kind === "puesto" ? w.postTitle(seat) : seat}</h2>
+          {wide ? (
+            <span className="agt-status">{w.wideHint}</span>
+          ) : (
+            <span className={`agt-status ${dot}`}>
+              <i aria-hidden />
+              {wo.dot[dot]}
+              <span className="agt-counts">· {[wo.skills(o?.skills.filter((s) => s.on).length ?? m.skills_on ?? 0), wo.lessons(active.length || (m.lessons?.active ?? 0)), wo.connections(m.connections ?? 0)].join(" · ")}</span>
+            </span>
+          )}
         </span>
         {wide ? (
-          <Btn kind="secondary" onClick={() => setWide(null)} data-control="ficha-angosta">
+          <Btn kind="secondary" small onClick={() => setWide(null)} data-control="ficha-angosta">
             {w.wideBack}
           </Btn>
         ) : (
-          <>
-            <span className="cor-label">{wo.dot[dotOf(m, paused)]}</span>
-            <Link to={links.equipo} className="cor-btn quiet small agt-x" aria-label={w.close} data-control="cerrar-ficha">
-              ×
-            </Link>
-          </>
+          <Link to={links.equipo} className="eq-x agt-x" aria-label={w.close} data-control="cerrar-ficha">
+            <XIcon />
+          </Link>
         )}
-      </div>
+      </header>
+      <div className="eq-drawer-body agt-in">
+      {!wide && <p className="agt-role">{cardLine(m)}</p>}
       {q.isError ? (
         <ReadError what={w.readError} onRetry={() => void q.refetch()} />
       ) : !o ? (
-        <p className="cor-text cor-muted" role="status" aria-busy="true">
-          {w.loading}
-        </p>
+        <div className="agt-loading" role="status" aria-busy="true">
+          <p className="cor-text">{w.loading}</p>
+          {[70, 92, 55, 80].map((x) => (
+            <i key={x} style={{ width: `${x}%` }} aria-hidden />
+          ))}
+        </div>
       ) : wide ? (
         <div className="agt-wide-body">{wideBody(o)}</div>
       ) : (
@@ -480,6 +502,7 @@ export const AgentePanel = ({ p, m, paused, tab, links, onTab, motorLink, openSk
                   <div>
                     <dt>{w.post}</dt>
                     <dd>
+                      <span>{m.puesto ? w.postOwn : w.postFactory}</span>
                       <Btn kind="link" onClick={() => setWide({ kind: "puesto" })} data-control="leer-puesto">
                         {w.readText}
                       </Btn>
@@ -488,19 +511,23 @@ export const AgentePanel = ({ p, m, paused, tab, links, onTab, motorLink, openSk
                   <div>
                     <dt>{w.manner}</dt>
                     <dd className="agt-manner">
+                      <span className="agt-manner-text">{manner ? w.mannerPreview(manner.split("\n")[0]!.slice(0, 28), manner.length > 28) : w.mannerNone}</span>
                       <Btn kind="link" onClick={() => setWide({ kind: "puesto" })} data-control="abrir-manera">
-                        {manner ? w.mannerPreview(manner.split("\n")[0]!.slice(0, 28), manner.length > 28) : w.mannerNone}
+                        {manner ? w.mannerChange : w.mannerWrite}
                       </Btn>
                     </dd>
                   </div>
                   <div>
                     <dt>{w.work}</dt>
                     <dd>
+                      <span>{task ? w.workTask(task.title, task.step, task.steps) : m.state === "running" ? w.workNow : m.waiting ? w.workWaits : w.workNone}</span>
                       <Link className="cor-btn link" to={links.work} data-control="ver-trabajo">
                         {w.seeInTodo}
                       </Link>
                     </dd>
                   </div>
+                  {/* PLA-I96-3: this week in this project; per run, share, time and list price behind a click. */}
+                  <SemanaRow m={m} />
                 </dl>
                 <SeatActions p={p} m={m} onGone={() => navigate(links.equipo, { replace: true })} />
               </>
@@ -558,6 +585,7 @@ export const AgentePanel = ({ p, m, paused, tab, links, onTab, motorLink, openSk
         </>
       )}
       {o && <TeachBar o={o} seat={seat} onSkill={() => setWide({ kind: "new" })} />}
+      </div>
     </aside>
   );
 };

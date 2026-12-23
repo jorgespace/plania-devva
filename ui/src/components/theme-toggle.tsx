@@ -13,9 +13,19 @@ import { words } from "@/lib/i18n";
 import { SHELL } from "@/lib/shell-words";
 
 // The three choices, shared by the header toggle and the phone menu.
-export function ThemeChoices() {
+// pills: the «Más» menu's night look (board BarraMas), the three choices as one row of pills with no icons.
+export function ThemeChoices({ pills }: { pills?: boolean } = {}) {
   const { theme = "system", setTheme } = useTheme();
   const w = words(SHELL);
+  if (pills) {
+    return (
+      <DropdownMenuRadioGroup value={theme} onValueChange={setTheme} className="bi-seg">
+        <DropdownMenuRadioItem value="light" className="bi-seg-b">{w.themeLight}</DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="dark" className="bi-seg-b">{w.themeDark}</DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="system" className="bi-seg-b">{w.themeSystem}</DropdownMenuRadioItem>
+      </DropdownMenuRadioGroup>
+    );
+  }
   return (
     <DropdownMenuRadioGroup value={theme} onValueChange={setTheme}>
       <DropdownMenuRadioItem value="light"><SunIcon /> {w.themeLight}</DropdownMenuRadioItem>

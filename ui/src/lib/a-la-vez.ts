@@ -3,11 +3,12 @@
 // previewAdmission mirrors the server's admission (src/runner/runner.ts admit) on the screen's data, so the footer
 // can say what Guardar would start and the queue can say why each thing waits, with a one-click fix when a number
 // would unblock it. It is a preview: the server decides.
-// What Motores reads about «a la vez» (src/api/company-runner.ts). Tests load this file directly: its only import is
-// the pure lib/i18n.ts (PLA-I2-10: the words in both languages).
+// What Motores reads about «a la vez» (src/api/company-runner.ts). Tests load this file directly: its only imports are
+// the pure lib/i18n.ts (PLA-I2-10: the words in both languages) and lib/maquina-lenta.ts (PLA-I92-6).
 import { defineWords, getLanguage, words, type Language } from "./i18n.js";
+import { overloadHeld, slowLine } from "./maquina-lenta.js";
 
-/** PLA-I3-13: sketch runs live at once per project (SKETCH_SLOTS in src/runner/hold.ts). */
+/** PLA-I86-3: sketch runs live at once per project (SKETCH_SLOTS in src/runner/hold.ts). */
 export const SKETCH_SLOTS = 3;
 
 export const A_LA_VEZ = defineWords({
@@ -19,7 +20,7 @@ export const A_LA_VEZ = defineWords({
     planWould: (pct: number, guard: number) => `El plan llegaría a ${pct} % (tope ${guard} %); sigue cuando baje`,
     waitQuestions: (n: number) => `Esperando: ya hay ${n} ${n === 1 ? "pregunta" : "preguntas"} en curso`,
     allowQuestions: (next: number) => `Dejar ${next} preguntas a la vez`,
-    // PLA-I3-13: a sketch run («Borrador») waits only for the other sketches.
+    // PLA-I86-3: a sketch run («Borrador») waits only for the other sketches.
     waitSketches: (n: number) => `Borrador esperando: ya hay ${n} borradores armándose`,
     waitProject: (project: string, work: number, max: number) => `Esperando lugar: ${project} ya tiene ${work} de ${max} trabajando`,
     allowProject: (next: number, project: string) => `Dejar ${next} a la vez en ${project}`,
@@ -34,8 +35,7 @@ export const A_LA_VEZ = defineWords({
     heldRest: (who: string) => `${who} descansa entre corridas`,
     heldLock: "Espera a que termine el trabajo en la misma rama o ticket",
     heldSeatPaused: (who: string) => `${who} está en pausa: lo reanudas desde su ficha en Equipo`,
-    // PLA-I3-8: a worker waits for the hidden tests of what the owner approved.
-    heldScenarios: "Espera a que QA escriba las pruebas ocultas de lo que aprobaste",
+    // PLA-I84-1: a worker waits for the hidden tests of what the owner approved.
     heldAreas: "Espera: otro trabajo toca los mismos archivos",
     heldAreasFiles: (other: string, files: string) => `Espera a ${other}: cambia ${files}`,
     heldAreasWith: (other: string) => `Espera a ${other}: toca los mismos archivos`,
@@ -73,7 +73,6 @@ export const A_LA_VEZ = defineWords({
     heldRest: (who: string) => `${who} rests between runs`,
     heldLock: "Waits for the work on the same branch or ticket to end",
     heldSeatPaused: (who: string) => `${who} is paused: resume it from its panel in Equipo`,
-    heldScenarios: "Waits for QA to write the hidden tests of what you approved",
     heldAreas: "Waits: other work touches the same files",
     heldAreasFiles: (other: string, files: string) => `Waits for ${other}: it changes ${files}`,
     heldAreasWith: (other: string) => `Waits for ${other}: it touches the same files`,
@@ -86,7 +85,7 @@ export const A_LA_VEZ = defineWords({
     machineShortDisk: (holds: number, freeGb: number, floorGb: number) => `This machine holds ${holds} at once now: it has ${freeGb} GB of disk left and always keeps ${floorGb} GB free.`,
   },
 });
-export type RunnerHeld = "project_cap" | "agent_cap" | "ceiling" | "machine" | "start_rate" | "plan" | "rest" | "lock" | "areas" | "seat_paused" | "scenarios";
+export type RunnerHeld = "project_cap" | "agent_cap" | "ceiling" | "machine" | "start_rate" | "plan" | "rest" | "lock" | "areas" | "seat_paused";
 export type RunnerLive = { run_id: string; ticket: string | null; title: string | null; kind: "ticket" | "idea" | "pregunta" | "general" | "borrador"; since: string | null; model: string | null; effort: string | null };
 export type RunnerQueued = {
   run_id: string;
@@ -102,7 +101,8 @@ export type RunnerQueued = {
 };
 export type RunnerSeat = { agent: string; max_parallel: number | null; cap: number; live: RunnerLive[]; queued: number };
 // PLA-I82-1: what this machine holds now (src/runner/admission.ts machineRoom).
-export type MachineRoom = { holds: number; live: number; capacity: number; free_mb: number; min_free_mb: number; run_mb?: number; free_disk_gb: number; min_free_disk_gb: number; short: "memory" | "disk" | null };
+// PLA-I92-6: short swap or pressure, the machine is overloaded (admission holds new runs); swap and pressure as read.
+export type MachineRoom = { holds: number; live: number; capacity: number; free_mb: number; min_free_mb: number; run_mb?: number; free_disk_gb: number; min_free_disk_gb: number; short: "memory" | "disk" | "swap" | "pressure" | null; swap_used_mb?: number; swap_total_mb?: number; pressure?: string };
 export type RunnerView = {
   limits: { max_concurrent: number; consulta_slots: number; max_per_agent: number; serialize_areas: boolean };
   // PLA-I82-19: total, every live run of the project (absent on older servers).
@@ -110,10 +110,10 @@ export type RunnerView = {
   ceiling: { max: number; live: number; live_other_projects: number; reserved: number; capacity: number };
   plan: { pct: number | null; read_at: string | null; guard: number; state: string; override: boolean; est_pct: number; live_weight: number };
   queue: RunnerQueued[];
+  // PLA-I86-3: the project's live sketch runs (absent on older servers).
+  sketches?: RunnerLive[];
   seats: RunnerSeat[];
   machine?: MachineRoom | null;
-  // PLA-I3-13: the project's live sketch runs (absent on older servers).
-  sketches?: RunnerLive[];
 };
 // Structural stand-ins for api.ts's OrgMember and MotoresSave (only the fields used here).
 type OrgMember = { agent: string; role: string };
@@ -128,6 +128,8 @@ export type Counts = {
   seats: Record<string, number | null>;
   floor: { max_concurrent: number; max_per_agent: number; consulta_slots: number };
   ceiling: number;
+  // PLA-I89-4: a seat with no own value whose server cap is above the project's «por agente» (Taller's lanes).
+  lanes?: Record<string, number>;
 };
 
 export const MAX = { seat: 6, floor: 12, perAgent: 6, consulta: 6, ceiling: 12 };
@@ -135,11 +137,17 @@ export const MAX = { seat: 6, floor: 12, perAgent: 6, consulta: 6, ceiling: 12 }
 export function countsOf(r: RunnerView | undefined, team: OrgMember[]): Counts | null {
   if (!r) return null;
   const seats: Record<string, number | null> = {};
-  for (const m of team) seats[m.agent] = r.seats.find((s) => s.agent === m.agent)?.max_parallel ?? null;
-  return { seats, floor: { max_concurrent: r.limits.max_concurrent, max_per_agent: r.limits.max_per_agent, consulta_slots: r.limits.consulta_slots }, ceiling: r.ceiling.max };
+  const lanes: Record<string, number> = {};
+  for (const m of team) {
+    const seat = r.seats.find((s) => s.agent === m.agent);
+    seats[m.agent] = seat?.max_parallel ?? null;
+    if (seat && seat.max_parallel == null && seat.cap > r.limits.max_per_agent) lanes[m.agent] = seat.cap;
+  }
+  return { seats, floor: { max_concurrent: r.limits.max_concurrent, max_per_agent: r.limits.max_per_agent, consulta_slots: r.limits.consulta_slots }, ceiling: r.ceiling.max, lanes };
 }
 
-export const seatCap = (c: Counts, agent: string): number => c.seats[agent] ?? c.floor.max_per_agent;
+// PLA-I89-4: the seat's own value, else the larger of the project's «por agente» and its lanes (what admission applies).
+export const seatCap = (c: Counts, agent: string): number => c.seats[agent] ?? Math.max(c.floor.max_per_agent, c.lanes?.[agent] ?? 0);
 
 export function pendingCounts(saved: Counts | null, draft: Counts | null): { seats: string[]; floor: boolean; ceiling: boolean; n: number } {
   if (!saved || !draft) return { seats: [], floor: false, ceiling: false, n: 0 };
@@ -206,8 +214,8 @@ export function previewAdmission(r: RunnerView, c: Counts, team: OrgMember[], pr
       verdicts.push({ ...base, code: run.held_code, text: heldText(run.held_code, run.held_detail, who, language) });
       continue;
     }
-    // PLA-I3-13: a sketch takes SKETCH_SLOTS of its own (src/runner/hold.ts), never the project's or the machine's
-    // ceiling numbers; only the plan stops it too.
+    // PLA-I86-3: a sketch takes SKETCH_SLOTS of its own (src/runner/hold.ts), never the project's or the ceiling's
+    // numbers; only the plan stops it too here (on a small machine the runner also takes them one at a time).
     if (run.lane === "sketch") {
       if (sketches >= SKETCH_SLOTS) {
         verdicts.push({ ...base, code: "project_cap", text: w.waitSketches(sketches) });
@@ -274,7 +282,8 @@ export function heldText(code: RunnerHeld | null, d: Record<string, unknown> | n
     case "ceiling":
       return w.heldCeiling(n("running") ?? "?", n("cap") ?? "?");
     case "machine":
-      return w.heldMachine;
+      // PLA-I92-6: held for swap or memory pressure, not for free memory or disk.
+      return overloadHeld(d, language) ?? w.heldMachine;
     case "start_rate":
       return w.heldStartRate(n("per_minute") ?? "?");
     case "plan":
@@ -285,8 +294,6 @@ export function heldText(code: RunnerHeld | null, d: Record<string, unknown> | n
       return w.heldLock;
     case "seat_paused":
       return w.heldSeatPaused(who);
-    case "scenarios":
-      return w.heldScenarios;
     case "areas": {
       // PLA-58: which ticket, and which files («Espera a MIA-I7-2: cambia src/components/ui/native-select.tsx»).
       const other = typeof d?.with === "string" ? d.with : null;
@@ -318,6 +325,11 @@ export function machineLine(r: Pick<RunnerView, "machine"> | undefined, language
   if (!m) return null;
   const w = words(A_LA_VEZ, language);
   if (m.short === "disk") return w.machineShortDisk(m.holds, m.free_disk_gb, m.min_free_disk_gb);
+  // PLA-I92-6: overloaded (swap or memory pressure): the same line the rest of the screen shows.
+  if (m.short === "swap" || m.short === "pressure") {
+    const line = slowLine({ stall: null, overload: { reason: m.short, swap_used_mb: m.swap_used_mb ?? null, swap_total_mb: m.swap_total_mb ?? null, pressure: m.pressure ?? null } }, { language });
+    if (line) return `${line.label}: ${line.text}`;
+  }
   if (m.live > 0 && m.run_mb) return w.machineHoldsRun(m.holds, gb(m.free_mb, language), gb(m.run_mb, language), gb(m.min_free_mb, language));
   return w.machineHolds(m.holds, gb(m.free_mb, language), gb(m.min_free_mb, language));
 }

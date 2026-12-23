@@ -347,6 +347,13 @@ export async function promoteUnblocked(tx: Q, emit: Emit, projectId: string): Pr
 const CHAIN_LANDED: readonly string[] = LANDED;
 // apilar is on unless the project's settings say false (a missing project or setting is the default, on).
 const apilarOn = (p: { settings: { velocidad?: { apilar?: unknown } } } | undefined) => String(p?.settings?.velocidad?.apilar ?? "true") !== "false";
+// PLA-I99-10 (ADR 0022): a step of an initiative on one branch (its `initiative.one_branch` marker) counts a sibling it
+// waits on once that sibling is delivered (In review), whatever apilar says: accepting a step merges nothing, so waiting
+// for a merge would wait for the initiative's close. The name is spelled here: the runner's module loads after this one.
+const ONE_BRANCH = "initiative.one_branch";
+// oneBranch: the ids of the initiatives that carry that marker.
+const oneBranchSibling = (t: Task, b: Task, oneBranch: ReadonlySet<string>) =>
+  b.status === ST.inReview && b.parentId !== null && b.parentId === t.parentId && oneBranch.has(b.parentId);
 
 // PLA-214 (guided test 4): an initiative is building once it is Active or Shipping, or, still in Planning, once the
 // owner said «Constrúyelo» to the idea it came from (PLA-164's rule): a PO that never moved it to Active left every
@@ -384,6 +391,7 @@ async function chainedReady(r: Reader, candidates: Task[], now: Date): Promise<{
   const parentIds = [...new Set(steps.filter((t) => t.parentId !== null).map((t) => t.parentId!))];
   const building = await buildingInitiatives(r, parentIds.length ? await r.find("tasks", { id: parentIds }) : []);
   const isBuilding = (t: Task) => t.parentId !== null && building.has(t.parentId);
+  const oneBranch = new Set(building.size ? (await r.find("events", { taskId: [...building], type: ONE_BRANCH })).map((e) => e.taskId!) : []);
   const loose = (t: Task) => t.parentId === null;
   const considered = steps.filter((t) => isBuilding(t) || loose(t));
   if (!considered.length) return [];
@@ -409,8 +417,9 @@ async function chainedReady(r: Reader, candidates: Task[], now: Date): Promise<{
     const mine = new Set(on.map((b) => b!.id));
     const waitedKeys = () => [...blockerTask.values()].filter((b) => mine.has(b.id)).map((b) => b.key);
     if (isBuilding(t) && on.length) {
-      // At most one blocker that has not landed, and that one In review with a branch while apilar is on.
-      const pending = on.filter((b) => !CHAIN_LANDED.includes(b!.status));
+      // At most one blocker that has not landed, and that one In review with a branch while apilar is on. A delivered
+      // sibling on the initiative's one branch holds nothing.
+      const pending = on.filter((b) => !CHAIN_LANDED.includes(b!.status) && !oneBranchSibling(t, b!, oneBranch));
       if (pending.length > 1) continue;
       if (pending.some((b) => !(b!.status === ST.inReview && b!.branch !== null && apilarOn(projectRows.get(t.projectId))))) continue;
       if (!(await freeOfBlockers(t))) continue;
@@ -420,7 +429,7 @@ async function chainedReady(r: Reader, candidates: Task[], now: Date): Promise<{
       // before it by phase: it goes Ready once every lower-phase step of its initiative has landed.
       const before = siblings.filter((s) => s.parentId === t.parentId && s.phase !== null && s.phase < t.phase!);
       if (!before.length) continue;
-      if (before.some((s) => !CHAIN_LANDED.includes(s.status) && s.status !== ST.wontDo)) continue;
+      if (before.some((s) => !CHAIN_LANDED.includes(s.status) && s.status !== ST.wontDo && !oneBranchSibling(t, s, oneBranch))) continue;
       if (!(await freeOfBlockers(t))) continue;
       out.push({ task: t, waited: before.map((s) => s.key) });
     } else if (loose(t) && on.length) {

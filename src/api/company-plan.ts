@@ -10,13 +10,17 @@
 // done_pct how much of the plan's tickets are done. weeks_behind = max(0, round((today_pct - done_pct) * weeks));
 // 0 ok, 1 late, 2 or more bad; forecast_on = delivery + weeks_behind weeks. Without a delivery date there is no
 // bar and no pace: only the active initiative and its tickets done of total.
+import { NOT_ACTIVITY } from "../state/activity.js"; // PLA-I83-5: loop.diff is not activity
 import type { Db } from "../db/client.js";
 import type { Project, Task } from "../db/schema.js";
 import { blockedTaskIds } from "../mcp/blockers.js";
 import { roleOf } from "../runner/limits.js";
 import { CLOSED, DONE_LIKE as DONE, OPEN_INITIATIVE, ST, isIn } from "../state/status.js";
 import { readerOf } from "../store/port.js";
-import { gte, notNull, type Reader } from "../store/types.js";
+import { gte, ne, notNull, type Reader } from "../store/types.js";
+
+// The one kind of event that is not activity; a second one in NOT_ACTIVITY stops this from type-checking.
+const [QUIET_EVENT]: readonly [string] = NOT_ACTIVITY;
 
 const DAY = 86_400_000;
 
@@ -200,7 +204,7 @@ export async function thisWeekOf(db: Db, p: Project, now = new Date()): Promise<
   const docPuts = await r.find("events", { projectId: p.id, type: "doc.put", taskId: notNull(), createdAt: gte(since) });
   const docs = new Set(docPuts.map((e) => jsonText(e.payload.doc_id)).filter((id) => id !== null)).size;
   const prs = await r.count("events", { projectId: p.id, type: "pr.merged", createdAt: gte(since) });
-  const [last] = await r.find("events", { projectId: p.id }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 });
+  const [last] = await r.find("events", { projectId: p.id, type: ne(QUIET_EVENT) }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 });
   return { done, docs, prs, last_at: last ? last.createdAt.toISOString() : null };
 }
 

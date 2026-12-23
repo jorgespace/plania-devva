@@ -15,6 +15,7 @@ const SQL_DEFAULTS: Record<string, Fill> = {
   "now()": (now) => now,
   "gen_random_uuid()": () => randomUUID(),
   "'{}'::text[]": () => [],
+  "'{}'": () => [], // only on text[] columns (app_map_screens.files, app_map_pieces.routes)
   "'[]'::jsonb": () => [],
   "'{}'::jsonb": () => ({}),
 };
@@ -56,4 +57,18 @@ export function withDefaults(table: TableName, row: Record<string, unknown>, now
   const out: Record<string, unknown> = { ...row };
   for (const [prop, fill] of fillsOf(table)) if (out[prop] === undefined) out[prop] = fill(now);
   return out;
+}
+
+// The columns a stored row lacks because the schema gained them after it was written, filled the way a Postgres
+// "add column" does: a literal default, else null. A default that needs a clock or a new id has no such answer: null.
+const added = new Map<TableName, [prop: string, value: unknown][]>();
+export function completeStored(table: TableName, row: Record<string, unknown>): Record<string, unknown> {
+  let cols = added.get(table);
+  if (!cols) {
+    const t = schema[table] as unknown as PgTable;
+    cols = Object.entries(getTableColumns(t) as Record<string, PgColumn>).map(([prop, col]) => [prop, col.hasDefault && col.default !== undefined && !is(col.default, SQL) ? col.default : null]);
+    added.set(table, cols);
+  }
+  for (const [prop, value] of cols) if (row[prop] === undefined) row[prop] = value !== null && typeof value === "object" ? structuredClone(value) : value;
+  return row;
 }

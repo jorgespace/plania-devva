@@ -12,7 +12,7 @@ import { RunList } from "@/components/compania/sheets";
 import { words } from "@/lib/i18n";
 import { COMPANIA_PLUMBING } from "@/lib/compania-words";
 
-// PLA-21: no weekly budgets. The week's tokens per team and for Asistente, shown only (PLA-I46-5: input + output).
+// PLA-21: no weekly budgets. The week's tokens per team and for Asistente, shown only (PLA-I96-1: every kind of token).
 const UsageRow = ({ label, used, paused }: { label: string; used: number; paused?: boolean }) => (
   <li className={cn("flex min-w-0 items-baseline justify-between gap-3 text-sm", paused && "opacity-60")} data-usage={label}>
     <span className="truncate text-muted-foreground">{paused ? words(COMPANIA_PLUMBING).paused(label) : label}</span>
@@ -20,8 +20,8 @@ const UsageRow = ({ label, used, paused }: { label: string; used: number; paused
   </li>
 );
 
-// PLA-I46-5: the week's main number is input + output, the work the models did. Cache reads and cache writes are
-// lines of their own: a resumed session re-reads its context each turn and can be 99% of the raw total.
+// PLA-I96-1: the week's main number is every kind of token (the server's used); cache reads and cache writes are
+// also lines of their own, so the owner sees how much of it was re-reading.
 export const weekParts = (plumbing: MachinePlumbing) => {
   const w = plumbing.usage.week;
   const rows = [plumbing.usage.asistente, ...plumbing.usage.projects.map((p) => p.usage)];

@@ -52,12 +52,14 @@ export const INITIATIVE_MOVES: Record<string, string[]> = {
 export const IDEA_MOVES: Record<string, string[]> = { [ST.open]: [ST.done] };
 // Where an agent may close a ticket, by work type: code-like work once it merged, ops and research once in review, a
 // decision once answered. An initiative from any open status, an idea from Open.
+// PLA-I87-4: ops and research also straight from Backlog, Ready or In progress, in one call, when the step's evidence is
+// there (the In review rule, writes.ts) and every check is closed: claim, add_result, In review, Done was four calls.
 export const DONE_FROM: Record<string, string[]> = {
   code: [ST.merged, ST.released],
   bug: [ST.merged, ST.released],
   debt: [ST.merged, ST.released],
-  ops: [ST.inReview, ST.merged, ST.released],
-  research: [ST.inReview, ST.merged, ST.released],
+  ops: [ST.backlog, ST.ready, ST.inProgress, ST.inReview, ST.merged, ST.released],
+  research: [ST.backlog, ST.ready, ST.inProgress, ST.inReview, ST.merged, ST.released],
   "decision-needed": [ST.backlog, ST.ready, ST.inProgress],
 };
 export const INITIATIVE_DONE_FROM: string[] = [ST.planning, ST.active, ST.shipping, ST.onHold];

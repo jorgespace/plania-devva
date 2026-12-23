@@ -38,6 +38,36 @@ test("plan progress lines and links (the desk's Ideas in motion uses them)", () 
   assert.deepEqual(lib.planLine(done.ideas[2]), { kind: "waiting", project: "Filmia" });
 });
 
+// PLA-I88-15: each shape the product bot chose has its own line, in both languages.
+test("plan progress lines for every shape", async () => {
+  const { BRIEF_LABELS } = await load("lib/brief-i18n.ts");
+  const shaped = progress("done", [
+    row("W1", "workia", "Workia", "done", { result: { code: "W1", status: "created", shape: "ticket", idea_key: "WRK-IDEA3", ticket_keys: ["WRK-31"] } }),
+    row("W2", "workia", "Workia", "done", { result: { code: "W2", status: "created", shape: "extend", initiative_key: "WRK-I14", ticket_keys: ["WRK-I14-6", "WRK-I14-7"] } }),
+    row("W3", "workia", "Workia", "done", { result: { code: "W3", status: "created", shape: "sketch_first", idea_key: "WRK-IDEA9", ticket_keys: [] } }),
+    row("Z1", "zigzag", "ZigZag", "done", { result: { code: "Z1", status: "created", shape: "research_first", idea_key: "ZIG-IDEA4", ticket_keys: [] } }),
+    row("F1", "filmia", "Filmia", "done", { result: { code: "F1", status: "not_now", shape: "not_now", why: "the goal is retention" } }),
+  ]);
+  const lines = shaped.ideas.map((i) => lib.planLine(i));
+  assert.deepEqual(lines, [
+    { kind: "ticket", key: "WRK-31" },
+    { kind: "extended", key: "WRK-I14", tickets: 2 },
+    { kind: "sketchFirst", key: "WRK-IDEA9" },
+    { kind: "researchFirst", key: "ZIG-IDEA4" },
+    { kind: "notNow", why: "the goal is retention" },
+  ]);
+  assert.deepEqual(lib.planLink(shaped.ideas[0]!), { key: "WRK-31", href: "/p/workia?task=WRK-31" });
+  assert.equal(lib.planLink(shaped.ideas[4]!), null);
+  assert.deepEqual(lines.map((l: unknown) => BRIEF_LABELS.es.planLine(l)), [
+    "Planeada como un ticket, WRK-31, Backlog",
+    "Sumada a WRK-I14: 2 tickets nuevos, Backlog",
+    "Primero un boceto, como WRK-IDEA9",
+    "Primero investigación, como ZIG-IDEA4",
+    "Ahora no: the goal is retention",
+  ]);
+  assert.equal(BRIEF_LABELS.en.planLine(lines[1]!), "Added to WRK-I14: 2 new tickets, Backlog");
+});
+
 // PLA-I49-6: Copy reply and the "yes W1 Z3" box are gone; ideas get their fates on the ficha (PLA-I51).
 test("check 6: the Copy reply button and the reply box are gone from the brief (PLA-I63-5: in Compañía)", () => {
   for (const f of ["brief.tsx", "brief-card.tsx", "brief-delta.tsx"]) {

@@ -241,6 +241,9 @@ test("I75 UI #7: the connect sheet: reads on, writes off, never listed; keys by 
   assert.match(out, /De GitHub/);
   assert.match(out, /role="switch" aria-checked="true" class="cor-switch" disabled=""[^>]*data-lee="get_issue"/);
   assert.match(out, /role="switch" aria-checked="false"[^>]*data-control="hoja-escribe-create_issue"/);
+  // The canvas: a tool's switch shows only its name; the state is aria-checked, not a «· encendido» word.
+  assert.match(out, /data-lee="get_issue"><i aria-hidden="true"><\/i><span>get_issue<\/span><\/button>/);
+  assert.doesNotMatch(out, /get_issue · encendido|create_issue · apagado/);
   assert.match(out, /merge_pull_request<\/span><span class="cnx-chip rd">nunca/);
   assert.match(out, /<option value="GITHUB_PERSONAL_ACCESS_TOKEN" selected="">GITHUB_PERSONAL_ACCESS_TOKEN<\/option><option value="GH_TOKEN">GH_TOKEN<\/option>/);
   assert.match(out, /puede leer esta llave\. Usa una de solo lectura/);

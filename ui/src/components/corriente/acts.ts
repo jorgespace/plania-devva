@@ -9,7 +9,11 @@ import { ApiError, api, uploadPedidoImages, type Decision, type DecisionInput, t
 import { arranqueLine } from "@/lib/arranque";
 import { refreshAfter } from "@/lib/refresco";
 import { words } from "@/lib/i18n";
-import { ACTS_WORDS } from "@/lib/acts-words";
+import { ACTS_WORDS, decisionRefusalText } from "@/lib/acts-words";
+// PLA-I102-4: «Investigar»'s toasts.
+import { FICHA_INVESTIGAR_WORDS } from "@/lib/ficha-investigar-words";
+import { FICHA_CUADRA_WORDS } from "@/lib/ficha-cuadra-words"; // PLA-I102-2
+import { FICHA_FUENTES_WORDS } from "@/lib/ficha-fuentes-words"; // PLA-I102-3
 
 // PLA-I2-10: the words live in @/lib/acts-words; these exports stay for the files that import them (the language is
 // fixed for the page's life, so reading them once at load is the same as reading them at use).
@@ -40,6 +44,8 @@ export function useCorrienteActs() {
   const [acted, setActed] = useState<Record<string, Decision>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<DecisionBusy>(null);
+  // PLA-347: the last decision that went in, and when: the Publicar sheet waits for what that approval merged.
+  const [landed, setLanded] = useState<{ id: string; key: string; at: number } | null>(null);
   // Cambiar algo hands the order's words back, per project.
   const [prefill, setPrefill] = useState<Record<string, string>>({});
   const act = useMutation({
@@ -50,6 +56,7 @@ export function useCorrienteActs() {
     },
     onSuccess: (r, v) => {
       if (v.input.action === "verificar") return refresh();
+      setLanded({ id: v.d.id, key: v.key, at: Date.now() });
       setActed((a) => ({ ...a, [v.d.id]: r.decision ?? { ...v.d, state: r.state, actions: [] } }));
       if (v.input.action === "cambiar" && v.d.project && typeof r.state?.result?.text === "string") setPrefill((x) => ({ ...x, [v.d.project!]: r.state.result.text as string }));
       refresh();
@@ -69,7 +76,7 @@ export function useCorrienteActs() {
         ...x,
         [v.d.id]:
           e instanceof ApiError
-            ? (w.decisionRefusal[e.code] ?? ((e.code.startsWith("FILE_") || e.code === "NOT_WOKEN" || e.code === "NO_OWNER") && typeof e.detail.hint === "string" ? e.detail.hint : w.decisionFailed(e.code)))
+            ? decisionRefusalText(e.code, e.detail, w)
             : w.sleepy,
       }));
     },
@@ -103,11 +110,12 @@ export function useCorrienteActs() {
 
   return {
     refresh,
-    decisions: { decide, withActed, busy, errors, prefill, setPrefill },
+    decisions: { decide, withActed, busy, landed, errors, prefill, setPrefill },
     busy: quick,
     failed,
     stopRun: (id: string) => run(`stop-${id}`, () => api.stopRun(id)),
     entregar: (slug: string, key: string) => run(`entregar-${key}`, () => api.entregar(slug, key), () => w.entregado),
+    destrabar: (slug: string, key: string, salida: "taller" | "po" | "yo" | "descartar") => run(`destrabar-${key}`, () => api.destrabar(slug, key, salida), () => w.destrabado[salida] ?? null),
     resumeRun: (id: string) => run(`resume-${id}`, () => api.resumeRun(id)),
     start: (slug: string, agent: string, pastGuard = false, key: string | null = null) => run(`${slug}:start`, () => api.startTeammate(slug, agent, pastGuard, key), (r) => (r.started ? null : ((r.reason === "fail" && arranqueLine(r.summary)) || (w.start[r.reason] ?? w.notStarted)))),
     plan: (slug: string, text: string) => run(`${slug}:plan`, () => api.askProject(slug, { text, mode: "ya" }), () => w.planAsked),
@@ -120,6 +128,16 @@ export function useCorrienteActs() {
     closeRequest: (slug: string, key: string) => run(`${slug}:request`, () => api.cancelOrder(slug, key), () => w.requestClosed),
     cancelOrder: (slug: string, key: string) => run(`cancel-${key}`, () => api.cancelOrder(slug, key)),
     pickNext: (slug: string, key: string) => run(`next-${key}`, () => api.pickNext(slug, key)),
+    // PLA-301: «Empezar» on an initiative that waits for the owner's go (one of its steps shows it).
+    empezar: (slug: string, key: string) =>
+      run(
+        `empezar-${key}`,
+        async () => {
+          await api.empezar(slug, key);
+          await refreshAfter(client, "empezar", slug, key);
+        },
+        () => w.started,
+      ),
     note: (slug: string, key: string, text: string) => run(`note-${key}`, () => api.noteTask(slug, key, text), () => w.noteSent),
     resume: (slug: string) => run(`${slug}:resume`, () => api.setProjectPaused(slug, false)),
     // PLA-I54-3/4, PLA-I61: a request or idea (Guardar, Restaurar, Descartar, Constrúyelo), its question, a wake.
@@ -133,9 +151,36 @@ export function useCorrienteActs() {
         await api.answer(slug, questionId, text);
         void client.invalidateQueries({ queryKey: ["idea", slug, key] });
       }),
+    marcos: (slug: string, key: string) =>
+      run(`pedido-${key}:marcos`, async () => {
+        await api.ideaMarcos(slug, key);
+        void client.invalidateQueries({ queryKey: ["idea", slug, key] });
+      }),
+    // PLA-I111-2: a stop put back on the idea's route, or taken off it.
+    ruta: (slug: string, key: string, stage: "research" | "design", needed: boolean) =>
+      run(`pedido-${key}:ruta-${stage}`, async () => {
+        await api.ideaRuta(slug, key, { stage, needed });
+        void client.invalidateQueries({ queryKey: ["idea", slug, key] });
+      }),
     despertar: (slug: string, key: string) =>
       run(`pedido-${key}:despertar`, async () => {
-        await api.ideaDespertar(slug, key);
+        try {
+          await api.ideaDespertar(slug, key);
+        } catch (e) {
+          // PLA-356: Claude is signed out, so nothing was queued: it says why, and he can say he signed in again.
+          if (!(e instanceof ApiError) || e.code !== "CLAUDE_SIGNED_OUT") throw e;
+          toast.error(w.signedOut, {
+            duration: 20_000,
+            action: {
+              label: w.signedInAgain,
+              onClick: () =>
+                run(`pedido-${key}:despertar`, async () => {
+                  await api.ideaDespertar(slug, key, true);
+                  void client.invalidateQueries({ queryKey: ["idea", slug, key] });
+                }),
+            },
+          });
+        }
         void client.invalidateQueries({ queryKey: ["idea", slug, key] });
       }),
     // PLA-I61: an answer to a stop (Me gusta, notes, an option, Deshacer), a note with its pictures, and «seen».
@@ -161,6 +206,41 @@ export function useCorrienteActs() {
           }
         },
         (r) => (!r ? null : r.changed ? w.decisionChanged : w.decisionKept),
+      ),
+    // PLA-I102-4: a question to Research about the idea (Sigue investigando). The server's refusal is in his words.
+    investigar: (slug: string, key: string, question: string) =>
+      run(
+        `pedido-${key}:investigar`,
+        async () => {
+          const r = await api.ideaInvestigar(slug, key, question);
+          void client.invalidateQueries({ queryKey: ["idea", slug, key] });
+          return r;
+        },
+        (r: { wake: string }) => {
+          const iw = words(FICHA_INVESTIGAR_WORDS);
+          return r.wake === "queued" ? iw.sent : r.wake === "busy" ? iw.sentBusy : iw.sentOff;
+        },
+        (e) => (e instanceof ApiError && e.status !== 401 && typeof e.detail.hint === "string" ? e.detail.hint : refusal(e)),
+      ),
+    // PLA-I102-2: «Quedarme con esta» in «No cuadra»: the PO is woken to fix the docs that say otherwise.
+    cuadra: (slug: string, key: string, input: { id: string; answer: string }) =>
+      run(
+        `pedido-${key}:cuadra`,
+        async () => {
+          await api.ideaCuadra(slug, key, input);
+          void client.invalidateQueries({ queryKey: ["idea", slug, key] });
+        },
+        () => words(FICHA_CUADRA_WORDS).sent,
+      ),
+    // PLA-I102-3: «+ Agregar una fuente»: the next Research or Artist run reads it.
+    fuente: (slug: string, key: string, input: { line: string; url?: string }) =>
+      run(
+        `pedido-${key}:fuente`,
+        async () => {
+          await api.ideaFuente(slug, key, input);
+          void client.invalidateQueries({ queryKey: ["idea", slug, key] });
+        },
+        () => words(FICHA_FUENTES_WORDS).added,
       ),
     notePedido: (slug: string, key: string, text: string, files: File[]) =>
       run(`pedido-${key}:note`, async () => {

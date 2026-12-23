@@ -1,7 +1,7 @@
 // PLA-I46-9: the QA lane. A code delivery on a project with a QA teammate gets the verify list, captures, a fresh
 // review and the PO's check-list marks before the floor shows it; a failing pass goes back to Taller once; a usage
 // hold stops the QA run; nothing is written to the app repo. Every process is fake (git, the verify commands, the
-// app, Chrome, claude); throwaway store; nothing reaches a real repo or a real claude.
+// app, Chrome, claude); throwaway DB; nothing reaches a real repo or a real claude.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, beforeEach, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 process.env.PLANIA_EVENT_WAKES = "1";
@@ -35,7 +35,7 @@ const { parseQaSettings, modelFor } = await import("../src/runner/qa-settings.js
 
 type Db = ReturnType<typeof makeDb>["db"];
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
 let closeDb: () => Promise<void>;
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-i46-qa-"));
@@ -123,30 +123,12 @@ function runnerFakes() {
   return { deps, spawned };
 }
 let rf = runnerFakes();
-const qaDeps = () => ({ exec, git, env: rf.deps.env, worktreeRoot: ROOT, startApp, capture, freePort: async () => 4455, runner: rf.deps as never, publicUrl: "http://127.0.0.1:3737" }) as never;
+const qaDeps = () => ({ exec, git, env: rf.deps.env, appEnv: () => new Map<string, string>(), load: () => 0, worktreeRoot: ROOT, startApp, capture, freePort: async () => 4455, runner: rf.deps as never, publicUrl: "http://127.0.0.1:3737" }) as never;
 
-const pid = (slug: string) => store.projectId(slug);
-// The newest lane (two in the same millisecond: the one written last).
-const lane = async (key: string) => (await store.find("qaLanes", { taskKey: key }, { orderBy: [{ column: "createdAt" }] })).at(-1)!;
-// settings.velocidad of zigzag: merged in (settings || '{"velocidad": ...}'), or removed with null.
-const velocidad = (v: Record<string, unknown> | null) =>
-  store.fix(async (uow) => {
-    const p = (await uow.get("projects", { slug: "zigzag" }))!;
-    const { velocidad: _old, ...rest } = p.settings ?? {};
-    await uow.update("projects", { id: p.id }, { settings: (v ? { ...rest, velocidad: v } : rest) as typeof p.settings });
-  });
-const taskOf = async (key: string) => (await store.get("tasks", { projectId: await pid("zigzag"), key }))!;
-const ticket = async (key: string) => {
-  const t = await taskOf(key);
-  return { status: t.status, version: t.version };
-};
-const runs = async () => {
-  const slugs = new Map((await store.find("agents")).map((a) => [a.id, a.slug]));
-  return (await store.find("agentRuns", {}, { orderBy: [{ column: "queuedAt" }] }))
-    .filter((r) => slugs.has(r.agentId))
-    .map((r) => ({ slug: slugs.get(r.agentId)!, status: r.status, task_key: r.taskKey, summary: r.summary }));
-};
-const usage = (fiveHourPct: number) => store.fix((uow) => uow.update("planReadings", {}, { fiveHourPct }));
+const pid = async (slug: string) => (await raw.query(`select id from projects where slug = $1`, [slug])).rows[0].id as string;
+const lane = async (key: string) => (await raw.query(`select * from qa_lanes where task_key = $1 order by created_at desc limit 1`, [key])).rows[0];
+const ticket = async (key: string) => (await raw.query(`select status, version from tasks where key = $1`, [key])).rows[0];
+const runs = async () => (await raw.query(`select a.slug, r.status, r.task_key, r.summary from agent_runs r join agents a on a.id = r.agent_id order by r.queued_at`)).rows;
 const card = async (key: string) => (await decisionsRead(db)).find((d) => d.ref === key && (d.kind === "pr" || d.kind === "deliverable")) ?? null;
 const promptOf = (s: { args: string[] }) => s.args[s.args.indexOf("-p") + 1]!;
 const report = (review: "pass" | "fail", marks: ("pass" | "fail")[], notes = "Hace lo que pide el ticket.") =>
@@ -155,29 +137,27 @@ const report = (review: "pass" | "fail", marks: ("pass" | "fail")[], notes = "Ha
 // A Taller delivery: the ticket In review with its PR, the PR row at head, and Taller's message with the PR.
 async function deliver(key: string, head: string, prNumber: number) {
   const url = `https://github.com/jorg3l3on/zigzag/pull/${prNumber}`;
-  const t = await taskOf(key);
-  const projectId = await pid("zigzag");
+  const t = await ticket(key);
+  if (t.status !== "In review") await raw.query(`update tasks set status = 'In review', status_changed_at = now(), pr_url = $2, branch = $3 where key = $1`, [key, url, `jl/${key.toLowerCase()}`]);
+  // Taller ticked its Done when before delivering.
+  await raw.query(`update checks set done = true, done_at = now() where task_id = (select id from tasks where key = $1)`, [key]);
+  // PLA-I85-1: Taller's run on it (the loop queued it when the ticket was made Ready) is what delivered it.
+  await raw.query(`delete from agent_runs where task_key = $1 and role = 'taller' and status = 'queued'`, [key]);
+  await raw.query(
+    `insert into pull_requests (project_id, repo, number, url, task_id, state, head_sha, head_branch, base_branch, ci_state)
+     values ($1, 'jorg3l3on/zigzag', $2, $3, (select id from tasks where key = $4), 'open', $5, $6, 'sandbox', 'none')
+     on conflict (project_id, repo, number) do update set head_sha = excluded.head_sha, updated_at = now()`,
+    [await pid("zigzag"), prNumber, url, key, head, `jl/${key.toLowerCase()}`],
+  );
   const { thread } = await resolveThread(db, "zigzag");
-  await store.fix(async (uow) => {
-    if (t.status !== "In review") await uow.update("tasks", { id: t.id }, { status: "In review", statusChangedAt: uow.now, prUrl: url, branch: `jl/${key.toLowerCase()}` });
-    // Taller ticked its Done when before delivering.
-    await uow.update("checks", { taskId: t.id }, { done: true, doneAt: uow.now });
-    // PLA-I3-5: Taller's run on it (the loop queued it when the ticket was made Ready) is what delivered it.
-    await uow.delete("agentRuns", { taskKey: key, role: "taller", status: "queued" });
-    const pr = { projectId, repo: "jorg3l3on/zigzag", number: prNumber };
-    if (await uow.get("pullRequests", pr)) await uow.update("pullRequests", pr, { headSha: head, updatedAt: uow.now });
-    else await uow.insert("pullRequests", { ...pr, url, taskId: t.id, state: "open", headSha: head, headBranch: `jl/${key.toLowerCase()}`, baseBranch: "sandbox", ciState: "none" });
-    await uow.insert("threadMessages", {
-      threadId: thread.id,
-      authorAgent: "taller-zz",
-      authorRole: "taller",
-      body: `Listo ${key}: PR #${prNumber}`,
-      links: [
-        { kind: "ticket", ref: key, title: `Paso ${key}` },
-        { kind: "pr", ref: url, title: `PR #${prNumber}` },
-      ],
-    });
-  });
+  await raw.query(`insert into thread_messages (thread_id, author_agent, author_role, body, links) values ($1, 'taller-zz', 'taller', $2, $3)`, [
+    thread.id,
+    `Listo ${key}: PR #${prNumber}`,
+    JSON.stringify([
+      { kind: "ticket", ref: key, title: `Paso ${key}` },
+      { kind: "pr", ref: url, title: `PR #${prNumber}` },
+    ]),
+  ]);
   repo.head = head;
   repo.branch = `jl/${key.toLowerCase()}`;
   mkdirSync(worktreePathFor(ROOT, "zigzag", key), { recursive: true });
@@ -189,17 +169,20 @@ async function newTicket(title: string): Promise<string> {
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
   mkdirSync(REPO, { recursive: true });
-  const actor = { agent: "test", session_id: "s" };
-  const micasa = await pid("micasa");
+  const actor = JSON.stringify({ agent: "test", session_id: "s" });
+  for (const title of ["Prompt: Taller", "Prompt: QA"]) {
+    await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, $2, $3, $4)`, [await pid("micasa"), title, `# ${title}\nNever main.`, actor]);
+  }
   const z = await pid("zigzag");
-  await store.fix(async (uow) => {
-    for (const title of ["Prompt: Taller", "Prompt: QA"]) await uow.insert("docs", { projectId: micasa, title, markdown: `# ${title}\nNever main.`, actor });
-    await uow.insert("agents", { slug: "taller-zz", name: "Taller", role: "engineer", kind: "coder", adapter: "claude_code", projectId: z, roleTemplate: "taller" });
-    await uow.insert("agents", { slug: "qa-zz", name: "QA Zigzag", role: "qa", kind: "bot", adapter: "claude_code", projectId: z, roleTemplate: "qa" });
-  });
+  await raw.query(
+    `insert into agents (slug, name, role, kind, adapter, project_id, role_template) values
+       ('taller-zz', 'Taller', 'engineer', 'coder', 'claude_code', $1, 'taller'),
+       ('qa-zz', 'QA Zigzag', 'qa', 'bot', 'claude_code', $1, 'qa')`,
+    [z],
+  );
   // QA has run before in this checkout: its session must not be resumed (a fresh review).
   const p = await findProject(db, "zigzag");
   await setProject(
@@ -214,10 +197,7 @@ before(async () => {
     } as never,
     A,
   );
-  await store.fix(async (uow) => {
-    const zz = (await uow.get("projects", { slug: "zigzag" }))!;
-    await uow.update("projects", { id: zz.id }, { settings: { ...zz.settings, local: { repo_path: REPO } } });
-  });
+  await raw.query(`update projects set settings = settings || $2::jsonb where slug = $1`, ["zigzag", JSON.stringify({ local: { repo_path: REPO } })]);
 });
 
 beforeEach(async () => {
@@ -225,17 +205,15 @@ beforeEach(async () => {
   await runner.waitForAllRuns();
   runner.resetRunnerForTests();
   rf = runnerFakes();
-  await store.fix(async (uow) => {
-    await uow.update("runnerSettings", {}, { companyPaused: false, maxConcurrent: 2, cooldownMinutes: 0, planGuardPct: 70 });
-    await uow.update("projects", { slug: "zigzag" }, { runsPaused: false });
-    await uow.delete("planReadings", {});
-    await uow.insert("planReadings", { at: uow.now, source: "stream", status: "allowed", fiveHourPct: 10, fiveHourResetsAt: new Date(uow.now.getTime() + 3 * 3_600_000) });
-    await uow.delete("agentRuns", {});
-    // PLA-182: each test drives its own delivery. A lane an earlier test left open would share the sweep's single
-    // checking slot with this test's lane: whichever loses that race stays queued with an empty verify list after
-    // one tick (seen on a slow macOS runner). Close them so a test's tick only runs its own lane.
-    await uow.update("qaLanes", { status: ["queued", "checking", "reviewing"] }, { status: "error", hold: "closed between tests", endedAt: uow.now });
-  });
+  await raw.query(`update runner_settings set company_paused = false, max_concurrent = 2, cooldown_minutes = 0, plan_guard_pct = 70`);
+  await raw.query(`update projects set runs_paused = false where slug = 'zigzag'`);
+  await raw.query(`delete from plan_readings`);
+  await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, five_hour_resets_at) values (now(), 'stream', 'allowed', 10, now() + interval '3 hours')`);
+  await raw.query(`delete from agent_runs`);
+  // PLA-182: each test drives its own delivery. A lane an earlier test left open would share the sweep's single
+  // checking slot with this test's lane: whichever loses that race stays queued with an empty verify list after
+  // one tick (seen on a slow macOS runner). Close them so a test's tick only runs its own lane.
+  await raw.query(`update qa_lanes set status = 'error', hold = 'closed between tests', ended_at = now() where status in ('queued', 'checking', 'reviewing')`);
   execCalls.length = 0;
   repo.calls.length = 0;
   verifyOut = { "pnpm test": { code: 0, out: "ℹ tests 14\nℹ pass 14\nℹ fail 0\n" }, "pnpm typecheck": { code: 0, out: "" } };
@@ -245,7 +223,7 @@ after(async () => {
   await qa.waitForQa();
   await runner.waitForAllRuns();
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -271,13 +249,12 @@ test("I46-9 settings: settings.qa is validated by set_project; the review model 
   assert.equal(qa.parseReport(report("pass", ["pass"]), [1, 2]), null, "every check-list item must be marked");
 });
 
-test("I46-9 #1 #4: a code delivery gets tests, captures, a fresh review and check-list marks before Te toca; nothing is written to the repo", async () => {
+test("I46-9 #1 #4: a code delivery gets tests, a fresh review and check-list marks before Te toca; nothing is written to the repo", async () => {
   const key = await newTicket("Formulario de registro");
   await qa.setPoChecks(db, { project: "zigzag", key, items: ["El correo se guarda", "Se ve bien a 390", "Muestra el error si falta el correo"] }, A.actor);
   await deliver(key, SHA1, 11);
-  const qaAgent = (await store.get("agents", { slug: "qa-zz" }))!;
-  const zigzag = await pid("zigzag");
-  await store.fix((uow) => uow.insert("agentSessions", { agentId: qaAgent.id, projectId: zigzag, claudeSessionId: "old-session", cwd: worktreePathFor(ROOT, "zigzag", key), runs: 1 }));
+  const [qaAgent] = (await raw.query(`select id from agents where slug = 'qa-zz'`)).rows;
+  await raw.query(`insert into agent_sessions (agent_id, project_id, claude_session_id, cwd, runs) values ($1, $2, 'old-session', $3, 1)`, [qaAgent.id, await pid("zigzag"), worktreePathFor(ROOT, "zigzag", key)]);
 
   // Before QA: the floor shows no card for it (not the owner's turn yet).
   assert.equal(await card(key), null);
@@ -286,17 +263,17 @@ test("I46-9 #1 #4: a code delivery gets tests, captures, a fresh review and chec
   let l = await lane(key);
   assert.equal(l.status, "reviewing");
   assert.equal(l.commit, SHA1);
-  assert.equal(l.diffLines, 13);
+  assert.equal(l.diff_lines, 13);
   assert.equal(l.model, "sonnet", "a 13-line change reviews on the smaller model");
   assert.deepEqual(l.verify.map((v: Json) => [v.name, v.ok, v.pass, v.fail]), [["test", true, 14, 0], ["typecheck", true, null, null]]);
-  assert.deepEqual(l.capture!.still_ids.length, 2);
+  assert.equal(l.capture, null, "PLA-I109-4: QA takes no photos: the builder's are the delivery's");
   // The verify commands ran in the delivery's checkout with the shell basics only (never Plania's env).
   assert.deepEqual(execCalls.map((c) => c.command), ["pnpm test", "pnpm typecheck"]);
   assert.equal(execCalls[0]!.cwd, worktreePathFor(ROOT, "zigzag", key));
   // PLA-I2-13 #1: none of Plania's secrets, and no Claude sign-in, reach a QA command.
   for (const k of ["DATABASE_URL", "MCP_BEARER_TOKEN", "MCP_READ_TOKEN", "SESSION_SECRET", "GITHUB_TOKEN", "VAPID_PRIVATE_KEY", "PLANIA_CI_TOKEN", "ANTHROPIC_API_KEY"]) assert.equal(execCalls[0]!.env![k], undefined, k);
   assert.deepEqual(Object.keys(execCalls[0]!.env!).filter((k) => k.startsWith("PLANIA_")), []);
-  assert.deepEqual([appStarts.at(-1)!.command, appStops], ["pnpm dev --port 4455", 1]);
+  assert.deepEqual([appStarts.length, appStops], [0, 0], "no app started for photos");
   assert.equal(await card(key), null, "still QA's turn");
 
   // The review: one QA run, queued through the runner, fresh session, read-only, on the smaller model.
@@ -325,19 +302,18 @@ test("I46-9 #1 #4: a code delivery gets tests, captures, a fresh review and chec
   assert.equal(done.concluded, 1);
   l = await lane(key);
   assert.equal(l.status, "pass");
-  assert.equal(l.headAfter, SHA1, "the branch did not move");
+  assert.equal(l.head_after, SHA1, "the branch did not move");
   assert.deepEqual(l.marks.map((m: Json) => m.mark), ["pass", "pass", "pass"]);
   assert.equal((await ticket(key)).status, "In review");
   // Nothing written: no git call that commits, pushes, resets or moves a branch.
   assert.equal(repo.calls.some((a) => ["commit", "push", "reset", "checkout", "switch", "rebase", "add", "stash"].includes(a[0]!)), false, JSON.stringify(repo.calls));
 
   // Results on the ticket, the QA summary last.
-  const results = await store.find("results", { taskId: (await taskOf(key)).id }, { orderBy: [{ column: "createdAt" }] });
-  assert.deepEqual(results.map((r) => [r.kind, r.verdict]), [["test", "pass"], ["visual", "pass"], ["subagent", "pass"], ["verify", "pass"]]);
-  assert.deepEqual(results[0]!.counts, { pass: 14, fail: 0 });
-  assert.equal(results[1]!.attachments[0], "http://127.0.0.1:3737/api/projects/zigzag/captures/22222222-2222-4222-8222-222222222222.png");
-  assert.match(results[3]!.cite, /QA pasa \(intento 1\) · pruebas 14 de 14 · revisión pasa · check list 3 de 3 · 2 capturas/);
-  assert.equal(results[3]!.commit, SHA1);
+  const results = (await raw.query(`select kind, verdict, cite, counts, attachments, commit from results where task_id = (select id from tasks where key = $1) order by created_at`, [key])).rows;
+  assert.deepEqual(results.map((r) => [r.kind, r.verdict]), [["test", "pass"], ["subagent", "pass"], ["verify", "pass"]], "PLA-I109-4: no visual result of QA's own");
+  assert.deepEqual(results[0].counts, { pass: 14, fail: 0 });
+  assert.match(results[2].cite, /QA pasa \(intento 1\) · pruebas 14 de 14 · revisión pasa · check list 3 de 3$/);
+  assert.equal(results[2].commit, SHA1);
 
   // Now it is the owner's turn: the card shows, with no QA hold.
   const c = await card(key);
@@ -362,8 +338,7 @@ test("I46-9 #1 #4: a code delivery gets tests, captures, a fresh review and chec
   });
   assert.deepEqual(ev.review, { verdict: "pass", notes: "Hace lo que pide el ticket.", model: "sonnet" });
   assert.deepEqual(ev.checklist.map((x: Json) => [x.n, x.text, x.mark]), [[1, "El correo se guarda", "pass"], [2, "Se ve bien a 390", "pass"], [3, "Muestra el error si falta el correo", "pass"]]);
-  assert.deepEqual(ev.captures.ids, ["22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"]);
-  assert.equal(ev.captures.image_urls[0], "/api/projects/zigzag/captures/22222222-2222-4222-8222-222222222222.png");
+  assert.equal(ev.captures, null, "no photos of QA's own");
   assert.deepEqual([ev.lane.attempt, ev.lane.commit, ev.lane.head_after, ev.lane.returned], [1, SHA1, SHA1, false]);
   assert.equal((await app.request(`/api/projects/zigzag/qa/${key}`)).status, 401, "screen cookie only");
   assert.equal((await app.request(`/api/projects/zigzag/qa/ZIG-999`, { headers: jorge() })).status, 404);
@@ -385,7 +360,7 @@ test("I46-9 #2: a failing lane returns the ticket to Taller with exact notes, on
   assert.deepEqual((await runs()).filter((r) => r.slug === "qa-zz").length, 0, "no tokens spent on a red test run");
   // Back to Taller, with the exact notes, and Taller is woken.
   assert.equal((await ticket(key)).status, "Ready");
-  const note = (await store.find("events", { taskKey: key, type: "note" }, { orderBy: [{ column: "id", desc: true }], limit: 1 }))[0]?.payload.text as string;
+  const note = (await raw.query(`select payload from events where task_key = $1 and type = 'note' order by created_at desc limit 1`, [key])).rows[0]?.payload.text as string;
   assert.match(note, /^QA devolvió la entrega \(a1b2c3d\), intento 1:\n- test falló: 2 de 14 fallan\. `pnpm test`/);
   assert.match(note, /not ok 3 - guarda el correo/);
   assert.ok((await runs()).some((r) => r.slug === "taller-zz" && r.status === "queued" && r.task_key === key), "Taller wakes on it");
@@ -395,7 +370,7 @@ test("I46-9 #2: a failing lane returns the ticket to Taller with exact notes, on
   assert.deepEqual([back!.actions, back!.state?.action, back!.state?.result.by], [[], "cambios", "qa"]);
 
   // Taller fixes it and delivers again on a new commit; this time the review fails: it stays for the owner.
-  await store.fix((uow) => uow.delete("agentRuns", {}));
+  await raw.query(`delete from agent_runs`);
   verifyOut["pnpm test"] = { code: 0, out: "ℹ pass 14\nℹ fail 0\n" };
   await deliver(key, SHA2, 12);
   assert.equal(await card(key).then((c) => c?.actions.length ?? 0), 0, "pending QA again: no buttons yet");
@@ -409,8 +384,8 @@ test("I46-9 #2: a failing lane returns the ticket to Taller with exact notes, on
   await tick();
   l = await lane(key);
   assert.deepEqual([l.status, l.returned], ["fail", false]);
-  assert.match(l.notes!, /Revisión aparte: src\/invitados\.ts:12 no filtra/);
-  assert.match(l.notes!, /Check list 1 «La lista muestra a los invitados»: no se cumple\. revisado 1/);
+  assert.match(l.notes, /Revisión aparte: src\/invitados\.ts:12 no filtra/);
+  assert.match(l.notes, /Check list 1 «La lista muestra a los invitados»: no se cumple\. revisado 1/);
   assert.equal((await ticket(key)).status, "In review", "the second failure is not sent back");
   const c = await card(key);
   assert.ok(c);
@@ -429,27 +404,27 @@ test("I46-9 #3: a usage hold stops the QA run like any other run; it starts once
   await tick();
   assert.equal((await lane(key)).status, "reviewing");
   // Over the plan guard: the review is not queued, and the lane says why.
-  await usage(95);
+  await raw.query(`update plan_readings set five_hour_pct = 95`);
   await tick();
   let l = await lane(key);
-  assert.equal(l.runId, null);
-  assert.match(l.hold!, /plan|guard|usage|uso|%/i);
+  assert.equal(l.run_id, null);
+  assert.match(l.hold, /plan|guard|usage|uso|%/i);
   assert.equal((await runs()).length, 0);
   // A run already queued when the hold comes is dropped by the runner's own checks, and the lane waits again.
-  await usage(10);
+  await raw.query(`update plan_readings set five_hour_pct = 10`);
   await tick();
   assert.equal((await runs()).at(-1)?.status, "queued");
-  await usage(95);
+  await raw.query(`update plan_readings set five_hour_pct = 95`);
   await runner.drainQueue(db, new Date(), rf.deps as never);
   assert.equal(rf.spawned.length, 0, "never spawned under the hold");
   assert.equal((await runs()).at(-1)?.status, "skipped");
   await tick();
   l = await lane(key);
-  assert.deepEqual([l.status, l.runId], ["reviewing", null]);
+  assert.deepEqual([l.status, l.run_id], ["reviewing", null]);
   assert.equal(await card(key), null, "the floor still waits for QA");
   // A paused project holds the checks too.
-  await usage(10);
-  await store.fix((uow) => uow.update("projects", { slug: "zigzag" }, { runsPaused: true }));
+  await raw.query(`update plan_readings set five_hour_pct = 10`);
+  await raw.query(`update projects set runs_paused = true where slug = 'zigzag'`);
   const other = await newTicket("Otra entrega");
   await deliver(other, SHA2, 14);
   const out = await tick();
@@ -457,7 +432,7 @@ test("I46-9 #3: a usage hold stops the QA run like any other run; it starts once
   assert.equal((await lane(other)).hold, "El proyecto está en pausa");
   assert.ok(out.held >= 1);
   // The hold lifts: the review runs.
-  await store.fix((uow) => uow.update("projects", { slug: "zigzag" }, { runsPaused: false }));
+  await raw.query(`update projects set runs_paused = false where slug = 'zigzag'`);
   await tick();
   await runner.drainQueue(db, new Date(), rf.deps as never);
   assert.ok(rf.spawned.length >= 1);
@@ -466,9 +441,9 @@ test("I46-9 #3: a usage hold stops the QA run like any other run; it starts once
 });
 
 test("I46-9: without a QA teammate a delivery reaches the floor as before; the check list is editable from the screen", async () => {
-  await store.fix((uow) => uow.update("agents", { slug: "qa-zz" }, { status: "retired" }));
+  await raw.query(`update agents set status = 'retired' where slug = 'qa-zz'`);
   // PLA-I73-2: with the verification lane off; on (the default) Plania runs the checks itself (below).
-  await velocidad({ verificar: false });
+  await raw.query(`update projects set settings = settings || '{"velocidad": {"verificar": false}}'::jsonb where slug = 'zigzag'`);
   try {
     const key = await newTicket("Sin QA");
     await deliver(key, SHA1, 15);
@@ -485,40 +460,35 @@ test("I46-9: without a QA teammate a delivery reaches the floor as before; the c
     assert.deepEqual(((await put.json()) as Json).items, [{ n: 1, text: "Uno" }, { n: 2, text: "Dos" }]);
     const four = await app.request(`/api/projects/zigzag/qa/${key}/checklist`, { method: "PUT", headers: jorge(), body: JSON.stringify({ items: ["1", "2", "3", "4"] }) });
     assert.equal(four.status, 400);
-    const written = await store.find("events", { type: "po_checks.set", taskKey: key }, { orderBy: [{ column: "id", desc: true }], limit: 1 });
-    assert.equal(written[0]!.actor.agent, "owner");
-    const stored = (await taskOf(key)).poChecklist;
+    const written = (await raw.query(`select actor from events where type = 'po_checks.set' and task_key = $1 order by created_at desc limit 1`, [key])).rows;
+    assert.equal(written[0].actor.agent, "owner");
+    const stored = (await raw.query(`select po_checklist from tasks where key = $1`, [key])).rows[0].po_checklist;
     assert.deepEqual(stored.map((c: Json) => [c.n, c.text, c.done]), [[1, "Uno", false], [2, "Dos", false]], "one storage: tasks.po_checklist");
   } finally {
-    await store.fix((uow) => uow.update("agents", { slug: "qa-zz" }, { status: "idle" }));
-    await velocidad(null);
+    await raw.query(`update agents set status = 'idle' where slug = 'qa-zz'`);
+    await raw.query(`update projects set settings = settings - 'velocidad' where slug = 'zigzag'`);
   }
   assert.ok(DENY_RULES.length > 0 && QA_DENY_RULES.includes("Edit"));
 });
 
 test("PLA-I73-2: without a QA teammate the verification lane still runs the project's checks and decides on them", async () => {
-  await store.fix((uow) => uow.update("agents", { slug: "qa-zz" }, { status: "retired" }));
+  await raw.query(`update agents set status = 'retired' where slug = 'qa-zz'`);
   try {
     const key = await newTicket("Solo pruebas");
     await deliver(key, SHA1, 15);
-    const verify = (await store.get("projects", { slug: "zigzag" }))!.settings.qa?.verify;
+    const verify = (await raw.query(`select settings->'qa'->'verify' as v from projects where slug = 'zigzag'`)).rows[0].v;
     if (!Array.isArray(verify) || verify.length === 0) return; // this project has no checks to run
     assert.ok((await qa.sweepQa(db, new Date(), qaDeps())).opened >= 1, "lanes open without a QA seat");
-    const opened = (await store.find("qaLanes", { taskKey: key }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 }))[0];
-    assert.ok(opened, "a lane was opened");
+    const lane = (await raw.query(`select status from qa_lanes where task_key = $1 order by created_at desc limit 1`, [key])).rows[0];
+    assert.ok(lane, "a lane was opened");
   } finally {
-    await store.fix((uow) => uow.update("agents", { slug: "qa-zz" }, { status: "idle" }));
+    await raw.query(`update agents set status = 'idle' where slug = 'qa-zz'`);
   }
 });
 
 test("PLA-I74-9: a checkout with a build script gets the host's build as the last check; a failing build sends the delivery back; removed with a reason it does not run", async () => {
   verifyOut = { "pnpm run build": { code: 1, out: "Type error: Property 'precio' does not exist on type 'Item'.\nError: Command \"next build\" exited with 1\n" } };
-  await store.fix(async (uow) => {
-    await uow.delete("agentRuns", {});
-    // The lanes the test before left open (one queued behind another's checks, one waiting on a review it never got)
-    // would run first: QA checks one delivery at a time. They end here, so this test's lane is the next one checked.
-    await uow.update("qaLanes", { status: ["queued", "checking", "reviewing"] }, { status: "error", endedAt: uow.now });
-  });
+  await raw.query(`delete from agent_runs`);
   const key = await newTicket("Precio en la lista");
   await deliver(key, SHA1, 21);
   const dir = worktreePathFor(ROOT, "zigzag", key);
@@ -531,13 +501,13 @@ test("PLA-I74-9: a checkout with a build script gets the host's build as the las
   assert.ok(execCalls.some((c) => c.command === "pnpm run build" && c.cwd === dir), "run in the delivery's checkout");
   assert.equal(l.status, "fail");
   assert.equal((await ticket(key)).status, "Ready", "back to Taller");
-  const note = (await store.find("events", { taskKey: key, type: "note" }, { orderBy: [{ column: "id", desc: true }], limit: 1 }))[0]?.payload.text as string;
+  const note = (await raw.query(`select payload from events where task_key = $1 and type = 'note' order by created_at desc limit 1`, [key])).rows[0]?.payload.text as string;
   assert.match(note, /build falló[\s\S]*`pnpm run build`[\s\S]*Property 'precio' does not exist/);
 
   // Removed with a reason: the list runs without it.
   const p = await findProject(db, "zigzag");
   await setProject(db, { project: "zigzag", version: p.version, settings: { qa: { ...p.settings.qa!, no_build: { reason: "La compila el servicio con otra versión de Node" } } } } as never, A);
-  await store.fix((uow) => uow.delete("agentRuns", {}));
+  await raw.query(`delete from agent_runs`);
   const key2 = await newTicket("Precio sin construir");
   await deliver(key2, SHA2, 22);
   const dir2 = worktreePathFor(ROOT, "zigzag", key2);
@@ -554,100 +524,178 @@ test("PLA-I74-9: a checkout with a build script gets the host's build as the las
   await setProject(db, { project: "zigzag", version: p2.version, settings: { qa: rest } } as never, A);
 });
 
-// PLA-191: with capture.database, QA's photos run on a throwaway copy of the app's database: the app and the photo
-// step (where the test-user command runs) get its address, and it is dropped when the photos end, even on failure.
-// The copy maker is faked: no database is made here.
-async function withCaptureDb<T>(fn: (key: string) => Promise<T>, title: string): Promise<T> {
-  const key = await newTicket(title);
-  const db0 = { env_var: "DATABASE_URL", migrate_command: "npm run db:migrate" };
-  const projectId = (await store.get("tasks", { key }))!.projectId;
-  const setCaptureDb = (database: typeof db0 | null) =>
-    store.fix(async (uow) => {
-      const p = (await uow.get("projects", { id: projectId }))!;
-      const { database: _old, ...kept } = (p.settings.capture ?? {}) as Record<string, unknown>;
-      await uow.update("projects", { id: projectId }, { settings: { ...p.settings, capture: database ? { ...kept, database } : kept } as never });
-    });
-  await setCaptureDb(db0);
-  try {
-    return await fn(key);
-  } finally {
-    await setCaptureDb(null);
-  }
-}
-const COPY_URL = "postgres://localhost:5432/app_qa";
-function copyFake(result: "ok" | "fail") {
-  const calls: Json[] = [];
-  let drops = 0;
-  const fn = async (_db: Db, input: Json) => {
-    calls.push(input);
-    return result === "ok"
-      ? { ok: true as const, env: { DATABASE_URL: COPY_URL }, name: "app_qa", drop: async () => void drops++ }
-      : { ok: false as const, error: "No se pudo copiar la base de la app (app_qa)", tail: [] };
-  };
-  return { fn, calls, drops: () => drops };
-}
+// PLA-I109-4: QA takes no photos, so it makes no copy of the app's database for them (PLA-191's tests went with it).
+
 async function tickWith(over: Json) {
   const out = await qa.sweepQa(db, new Date(), { ...(qaDeps() as Json), ...over } as never);
   await qa.waitForQa();
   return out;
 }
 
-test("PLA-191 #1: QA's app and photo step get the throwaway database, which is dropped after the photos", async () => {
-  await withCaptureDb(async (key) => {
-    await deliver(key, SHA1, 31);
-    const copy = copyFake("ok");
-    const starts: Json[] = [];
-    const caps: Json[] = [];
-    await tickWith({
-      copyDatabase: copy.fn,
-      startApp: async (i: Json) => (starts.push(i), { ok: true, error: null, stop: async () => undefined }),
-      capture: async (d: Db, i: Json) => (caps.push(i), capture(d, i as never)),
-    });
+test("PLA-I87-13: a failed install ends the lane as Plania's problem; the later steps are not counted against the delivery", async () => {
+  const p = await findProject(db, "zigzag");
+  const before = p.settings.qa;
+  await setProject(db, { project: "zigzag", version: p.version, settings: { qa: { verify: [{ name: "install", command: "npm ci --prefer-offline" }, { name: "test", command: "pnpm test" }] } } } as never, A);
+  try {
+    const key = await newTicket("Instalación rota");
+    verifyOut["npm ci --prefer-offline"] = { code: 1, out: "npm error code MODULE_NOT_FOUND\n" };
+    // PLA-I92-2: its own PR number. Reusing #12 moved an earlier ticket's PR head, reopened that ticket's lane, and the
+    // two lanes raced for the one checking slot.
+    await deliver(key, SHA1, 35);
+    await tick();
     const l = await lane(key);
-    assert.equal(copy.calls.length, 1);
-    assert.equal(copy.calls[0]!.suffix, "_qa");
-    assert.equal(copy.calls[0]!.wt, worktreePathFor(ROOT, copy.calls[0]!.slug, key), "in the delivery's own checkout");
-    assert.deepEqual(copy.calls[0]!.cfg, { env_var: "DATABASE_URL", migrate_command: "npm run db:migrate" });
-    assert.deepEqual(starts[0]!.env, { DATABASE_URL: COPY_URL }, "the app runs on the copy");
-    assert.deepEqual(caps[0]!.env, { DATABASE_URL: COPY_URL }, "the test-user command gets the copy");
-    assert.equal(copy.drops(), 1, "dropped when the photos end");
-    assert.equal(l.capture!.still_ids.length, 2);
-  }, "Fotos con base propia");
+    assert.equal(l.status, "error");
+    assert.match(l.hold, /^No se pudieron instalar las dependencias \(npm ci --prefer-offline\): npm error code MODULE_NOT_FOUND/);
+    assert.equal(l.returned, false);
+    assert.equal((await ticket(key)).status, "In review", "not sent back to Taller");
+    assert.ok(!execCalls.some((c) => c.command === "pnpm test"), "the steps after a failed install do not run");
+  } finally {
+    const q = await findProject(db, "zigzag");
+    await setProject(db, { project: "zigzag", version: q.version, settings: { qa: before } } as never, A);
+  }
 });
 
-test("PLA-191 #1: the copy is dropped even when the photos fail", async () => {
-  await withCaptureDb(async (key) => {
-    await deliver(key, SHA1, 32);
-    const copy = copyFake("ok");
-    await tickWith({
-      copyDatabase: copy.fn,
-      capture: async () => {
-        throw new Error("Chrome se cerró");
-      },
-    });
-    const l = await lane(key);
-    assert.match(l.capture!.error ?? "", /Chrome se cerró/);
-    assert.equal(copy.drops(), 1);
-  }, "Fotos que fallan");
+test("PLA-I87-13: installs of one project run one at a time; another project's do not wait", async () => {
+  const { withInstallLock, isInstallStep } = await import("../src/captures/install-lock.js");
+  const order: string[] = [];
+  const job = (tag: string, ms: number) => async () => {
+    order.push(`${tag}+`);
+    await new Promise((r) => setTimeout(r, ms));
+    order.push(`${tag}-`);
+  };
+  await Promise.all([withInstallLock("zigzag", job("qa", 40)), withInstallLock("zigzag", job("copia", 10)), withInstallLock("filmia", job("otro", 5))]);
+  assert.ok(order.indexOf("qa-") < order.indexOf("copia+"), order.join(" "));
+  assert.ok(order.indexOf("otro+") < order.indexOf("qa-"), "another project does not wait");
+  assert.equal(isInstallStep({ name: "install", command: "make deps" }), true);
+  assert.equal(isInstallStep({ name: "deps", command: "npm ci --prefer-offline" }), true);
+  assert.equal(isInstallStep({ name: "test", command: "pnpm test" }), false);
 });
 
-test("PLA-191 #2 #3: a copy that cannot be made is the photo step's error; without capture.database no copy is asked", async () => {
-  await withCaptureDb(async (key) => {
-    await deliver(key, SHA1, 33);
-    const copy = copyFake("fail");
-    const starts: Json[] = [];
-    await tickWith({ copyDatabase: copy.fn, startApp: async (i: Json) => (starts.push(i), { ok: true, error: null, stop: async () => undefined }) });
-    const l = await lane(key);
-    assert.equal(l.capture!.error, "No se pudo copiar la base de la app (app_qa)");
-    assert.deepEqual([l.capture!.ok, l.capture!.failed], [0, 0]);
-    assert.equal(starts.length, 0, "the app is not started without its database");
-  }, "Sin copia posible");
-  const key = await newTicket("Sin base en los ajustes");
-  await deliver(key, SHA1, 34);
-  const copy = copyFake("ok");
-  const caps: Json[] = [];
-  await tickWith({ copyDatabase: copy.fn, capture: async (d: Db, i: Json) => (caps.push(i), capture(d, i as never)) });
-  assert.equal(copy.calls.length, 0);
-  assert.deepEqual(caps[0]!.env, {});
-  assert.equal((await lane(key)).capture!.still_ids.length, 2);
+test("PLA-I87-20: the builder's re-delivery of the same commit gets its own lane and reads «en cola de QA»; an owner move opens none", async () => {
+  const { projectEtapas } = await import("../src/api/etapa.js");
+  const statusEvent = (key: string, from: string) =>
+    raw.query(`insert into events (project_id, task_id, task_key, type, actor, payload) select project_id, id, key, 'task.status', '{"agent":"taller-zz","session_id":"run-x"}'::jsonb, $2::jsonb from tasks where key = $1`, [key, JSON.stringify({ from, to: "In review" })]);
+  const etapa = async (key: string) => (await projectEtapas(db, await findProject(db, "zigzag"))).byTicket.get(key)?.etapa;
+  const key = await newTicket("Reentrega igual");
+  verifyOut["pnpm test"] = { code: 1, out: "ℹ tests 14\nℹ pass 12\nℹ fail 2\n" };
+  await deliver(key, SHA1, 51);
+  await tick();
+  assert.equal((await lane(key)).status, "fail");
+  assert.equal((await ticket(key)).status, "Ready");
+  await new Promise((r) => setTimeout(r, 5));
+  // The builder delivers the same commit again (In progress → In review).
+  await deliver(key, SHA1, 51);
+  await statusEvent(key, "In progress");
+  const e = await etapa(key);
+  assert.deepEqual([e?.etapa, e?.qa], ["en_qa", "queued"], "not «devuelto»: the old verdict is not this delivery's");
+  const out = await tick();
+  assert.equal(out.opened, 1);
+  const l2 = await lane(key);
+  assert.equal(l2.status, "fail", "nothing holds it for photos any more: it ran, and failed again");
+  assert.equal(l2.attempt, 2, "a second fail comes to the owner, as before");
+
+  // An owner move back to In review is not a new delivery.
+  const other = await newTicket("Movida del dueño");
+  await deliver(other, SHA2, 52);
+  verifyOut["pnpm test"] = { code: 0, out: "ℹ pass 14\nℹ fail 0\n" };
+  await tick();
+  await new Promise((r) => setTimeout(r, 5));
+  await raw.query(`update tasks set status_changed_at = now() where key = $1`, [other]);
+  await statusEvent(other, "Needs owner");
+  assert.equal((await tick()).opened, 0);
+});
+
+test("PLA-I87-23: QA's checks get the app's env for names the checkout lacks, and its values never reach a tail", async () => {
+  const APP_DB = "postgres://app:pw-i87-23@localhost:5433/app_own_i87_23"; // gitleaks:allow
+  const appEnv = () => new Map([["DATABASE_URL", APP_DB], ["AUTH_SECRET", "secret-i87-23-value"]]);
+  const key = await newTicket("Build con el env de la app");
+  await deliver(key, SHA1, 43);
+  const before = execCalls.length;
+  await tickWith({ appEnv });
+  const ran = execCalls.slice(before);
+  assert.ok(ran.length > 0, "the verify list ran");
+  for (const c of ran) {
+    assert.equal(c.env?.DATABASE_URL, APP_DB, `${c.command} got the app's database address`);
+    assert.equal(c.env?.AUTH_SECRET, "secret-i87-23-value");
+  }
+  // A failing step that prints a value: the kept tail and the note never carry it.
+  const other = await newTicket("Build que imprime el env");
+  await deliver(other, SHA2, 44);
+  const cmd = ran[ran.length - 1]!.command;
+  verifyOut = { [cmd]: { code: 1, out: `connecting to ${APP_DB}\nError: build failed with secret-i87-23-value\n` } };
+  try {
+    await tickWith({ appEnv });
+    const l = await lane(other);
+    const failed = (l.verify as Json[]).find((v) => v.command === cmd)!;
+    assert.equal(failed.ok, false);
+    assert.doesNotMatch(failed.tail, /pw-i87-23|secret-i87-23-value/);
+    assert.match(failed.tail, /Error: build failed/);
+  } finally {
+    verifyOut = {};
+  }
+});
+
+test("PLA-I87-27: a failed QA step is tried once more when the commit's CI is green or the machine is loaded; never otherwise", async () => {
+  // Which commands the lane runs, from a plain pass.
+  const probe = await newTicket("Lista de QA");
+  await deliver(probe, SHA1, 45);
+  const before = execCalls.length;
+  await tickWith({});
+  const cmds = execCalls.slice(before).map((c) => c.command);
+  const target = cmds[cmds.length - 1]!;
+  // A step that fails once, then passes.
+  const flakyExec = () => {
+    let failed = false;
+    return async (command: string, opts: { cwd: string; env?: NodeJS.ProcessEnv }) => {
+      execCalls.push({ command, cwd: opts.cwd, env: opts.env });
+      if (command === target && !failed) {
+        failed = true;
+        return { code: 1, stdout: "Error: Exceeded timeout of 5000 ms for a test.\n", stderr: "" };
+      }
+      return { code: 0, stdout: "", stderr: "" };
+    };
+  };
+  const rowOf = async (key: string) => ((await lane(key)).verify as Json[]).find((v) => v.command === target)!;
+
+  // CI green on this exact commit: tried again, the pass counts.
+  const green = await newTicket("CI en verde");
+  await deliver(green, SHA2, 46);
+  await raw.query(`update pull_requests set ci_state = 'success' where task_id = (select id from tasks where key = $1)`, [green]);
+  await tickWith({ exec: flakyExec() });
+  const g = await rowOf(green);
+  assert.equal(g.ok, true, JSON.stringify(g));
+  assert.equal(g.attempts, 2);
+
+  // The machine loaded around the step: tried again too.
+  const loaded = await newTicket("Máquina cargada");
+  await deliver(loaded, SHA1, 47);
+  await tickWith({ exec: flakyExec(), load: () => 3 });
+  const l = await rowOf(loaded);
+  assert.equal(l.ok, true);
+  assert.equal(l.attempts, 2);
+
+  // Neither: the failure stands, tried once.
+  const plain = await newTicket("Sin motivo para repetir");
+  await deliver(plain, SHA2, 48);
+  await tickWith({ exec: flakyExec() });
+  const p = await rowOf(plain);
+  assert.equal(p.ok, false);
+  assert.equal(p.attempts, undefined);
+  assert.match(p.tail, /Exceeded timeout/);
+});
+
+test("PLA-I87-27: QA's verify list waits while another verify list holds the heavy lane", async () => {
+  const { inHeavyLane } = await import("../src/runner/verify.js");
+  let release!: () => void;
+  const held = inHeavyLane(() => new Promise<void>((r) => (release = r)));
+  const key = await newTicket("Espera el carril pesado");
+  await deliver(key, SHA1, 49);
+  const before = execCalls.length;
+  await qa.sweepQa(db, new Date(), qaDeps());
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(execCalls.length, before, "no verify step ran while the lane was held");
+  release();
+  await held;
+  await qa.waitForQa();
+  assert.ok(execCalls.length > before, "it ran once the lane was free");
 });

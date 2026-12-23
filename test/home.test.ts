@@ -1,7 +1,7 @@
 // Inicio's model (ui/src/lib/home.ts): the headline sentence, flights, what comes next and the tiles. Pure, no database.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { deployOf, doneToday, envLine, flightsOf, headlineOf, joinNames, liveServersOf, nextLine, numberWord, tileOf, type HomeProject, type HomeTask } from "../ui/src/lib/home.js";
+import { deployOf, doneToday, flightsOf, headlineOf, joinNames, liveServersOf, nextLine, numberWord, tileOf, type HomeProject, type HomeTask } from "../ui/src/lib/home.js";
 
 const NOW = new Date("2026-10-11T05:02:00Z").getTime();
 
@@ -96,14 +96,6 @@ describe("tiles", () => {
     const quiet = { state: "no_context" as const, reasons: [], line: "No hay contexto reciente para retomar." };
     assert.deepEqual(nextLine({ line: "Último movimiento hace 8 días: MC-12 nota (agente): siguió el corte", next_claimable: null, readiness: quiet }), { key: null, text: "nada en cola" });
     assert.deepEqual(nextLine({ line: "Neon at 0030.", next_claimable: null }), { key: null, text: "Neon at 0030." });
-  });
-
-  test("the env line prefers prod and says what trails it", () => {
-    assert.equal(envLine([], NOW), "sin entornos registrados");
-    assert.equal(
-      envLine([{ env: "sandbox", commit: "ab45242be0", branch: "sandbox", deployed_at: null, flags: {}, behind: 0 }, { env: "prod", commit: "b4ef072dd4", branch: "main", deployed_at: "2026-10-09T21:37:13Z", flags: { db_ahead_of_code: "0029" }, behind: 1 }], NOW),
-      "prod b4ef072 · hace 1 d · 1 rama adelante · DB adelante del código",
-    );
   });
 
   test("the deploy line says when prod got code and what it lacks, without hashes", () => {

@@ -11,15 +11,20 @@ import { isRunSession, sessionsOf } from "../runner/run-session.js";
 import { agentOfActor, serviceAgent } from "../runner/events.js";
 import { readerOf } from "../store/port.js";
 import { notNull } from "../store/types.js";
-import { ST, SETTLED, isIn } from "./status.js";
+import { CLOSED, ST, SETTLED, isIn } from "./status.js";
+import { orderSteps } from "../mcp/order-steps.js";
 import { turnOf, type TurnInput, type TurnOrNobody } from "./turn.js";
 import { workableRule } from "./workable.js";
+import { parentsOf } from "./started.js";
+import { seatCapIn } from "../runner/admission.js";
+import { noProgressOf } from "./no-progress.js";
+import { NO_PROGRESS_TURNS } from "../runner/loop/model.js";
 
 const TALLER_WORK = new Set(["code", "bug", "debt", "ops"]);
 export const LIVE_RUN = ["starting", "running"] as const;
 
 // What the board already knows of each ticket (src/api/etapa.ts ProjectTicket), by key.
-export type BoardRow = { etapa: { etapa: string; qa: string | null; ci: string | null }; arranque: { summary: string } | null };
+export type BoardRow = { etapa: { etapa: string; qa: string | null; ci: string | null; lands_with?: string | null }; arranque: { summary: string } | null };
 
 export type ItemTurn = { key: string; id: string; title: string; status: string; statusChangedAt: Date | null; turn: TurnOrNobody; worker: Agent | null };
 
@@ -38,7 +43,12 @@ export async function projectTurns(db: Db, p: Pick<Project, "id" | "slug" | "run
   const runs = projectRuns.filter((x) => slugOf.has(x.agentId)).map((x) => ({ id: x.id, status: x.status, taskKey: x.taskKey, startedAt: x.startedAt, agentId: x.agentId, slug: slugOf.get(x.agentId)! }));
   // Agents busy anywhere (a teammate shared across projects runs one thing at a time), and the sessions live runs write as.
   const busyRows = await r.find("agentRuns", { status: [...LIVE_RUN] });
-  const busy = new Set(busyRows.map((x) => x.agentId));
+  // PLA-301: live runs per agent; the agent is busy only once they fill its seat (seatCapIn, the cap admission applies).
+  const liveOf = new Map<string, number>();
+  for (const x of busyRows) liveOf.set(x.agentId, (liveOf.get(x.agentId) ?? 0) + 1);
+  const full = (a: Agent) => (liveOf.get(a.id) ?? 0) >= seatCapIn({ maxParallel: a.maxParallel, projectId: a.projectId, role: roleOf(a) ?? "" }, p.settings);
+  // PLA-301: whether each Ready step's initiative started (the loop's own rule).
+  const parentFacts = await parentsOf(db, [...new Set(rows.filter((t) => t.status === ST.ready && t.parentId).map((t) => t.parentId!))]);
   const liveSessions = new Set(busyRows.flatMap((x) => sessionsOf(x.id)));
   const asked = new Set((await r.find("questions", { projectId: p.id, answeredAt: null, taskId: ids })).map((q) => q.taskId));
   // The open typed blockers, oldest first.
@@ -59,6 +69,13 @@ export async function projectTurns(db: Db, p: Pick<Project, "id" | "slug" | "run
       return !isIn(SETTLED, b.status) || (w.status === ST.backlog && b.status === ST.inReview) ? [{ task_id: l.taskId, title: b.title, phase: b.phase, key: b.key }] : [];
     })
     .sort((a, b) => (a.phase ?? Number.MAX_SAFE_INTEGER) - (b.phase ?? Number.MAX_SAFE_INTEGER) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  // PLA-I87-14: an owner's request in review with no PR of its own waits on the build step it was split into; the
+  // watchdog read it as stuck and asked the owner «Nadie mueve» while Taller rebuilt that step.
+  const orderStepBy = new Map<string, string>();
+  for (const t of rows.filter((x) => x.status === ST.inReview && x.origin === "owner" && !x.prUrl)) {
+    const steps = (await orderSteps(db, t)).filter((s) => !isIn(CLOSED, s.status));
+    if (steps[0]) orderStepBy.set(t.id, steps[0].title);
+  }
   const ownerIds = [...new Set(rows.map((t) => t.ownerAgent).filter((x): x is string => !!x))];
   const owners = new Map((ownerIds.length ? await r.find("agents", { id: ownerIds }) : []).map((a) => [a.id, a]));
   const taller = await serviceAgent(db, "taller", p);
@@ -127,6 +144,9 @@ export async function projectTurns(db: Db, p: Pick<Project, "id" | "slug" | "run
     }
   }
 
+  // PLA-I99-7: steps whose seat ended runs holding them without moving them, in a row since the step last changed.
+  const stalls = await noProgressOf(db, rows.filter((r) => r.status === ST.ready || r.status === ST.inProgress).map((r) => r.id));
+
   const live = new Map<string, (typeof runs)[number]>();
   const queued = new Map<string, (typeof runs)[number]>();
   for (const x of runs) {
@@ -150,6 +170,9 @@ export async function projectTurns(db: Db, p: Pick<Project, "id" | "slug" | "run
     const tb = typedBy.get(t.id);
     const run = live.get(t.key);
     const q = queued.get(t.key);
+    // In progress: the seat that held it. Ready (its hold lapsed since): only while that seat is still the one that works it.
+    const stall = stalls.get(t.id);
+    const stalled = !!stall && stall.turns >= NO_PROGRESS_TURNS && (t.status === ST.inProgress || worker?.id === stall.agentId);
     const input: TurnInput = {
       key: t.key,
       status: t.status,
@@ -164,14 +187,18 @@ export async function projectTurns(db: Db, p: Pick<Project, "id" | "slug" | "run
       personOwned: !!t.personOwned,
       workable: !!t.workable,
       waitsOnStep: waitBy.get(t.id) ?? null,
+      orderStep: orderStepBy.get(t.id) ?? null,
       typed: tb ? { type: String(tb.type), at: typeof tb.spec?.at === "string" ? tb.spec.at : null, text: typeof tb.spec?.text === "string" ? tb.spec.text : null } : null,
       etapa: b?.etapa.etapa ?? null,
+      landsWith: b?.etapa.lands_with ?? null,
       qa: b?.etapa.qa ?? null,
       ci: b?.etapa.ci ?? null,
       worker: worker?.slug ?? null,
-      workerBusy: !!worker && busy.has(worker.id),
+      workerBusy: !!worker && full(worker),
+      planNotStarted: t.status === ST.ready && !!t.parentId && parentFacts.get(t.parentId)?.started === false,
       deployFailed: failedOf.get(t.id) ?? null,
       handedBack: worker && handedBack.get(t.key)?.agent === worker.slug ? handedBack.get(t.key)! : null,
+      stalled: stalled ? { agent: stall.agent, text: stall.said } : null,
       release,
     };
     const turn = turnOf(input, now);

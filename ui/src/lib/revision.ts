@@ -47,6 +47,17 @@ export const REVISION_UI = defineWords({
     warnRed: (step: string) => `Ojo: la última revisión del proyecto falló en «${step}». Se puede construir, pero lo más probable es que se trabe.`,
     warnOld: (ago: string) => `Ojo: la última revisión del proyecto fue ${ago}. Revísalo en Máquinas antes de construir.`,
     warnNever: "Ojo: este proyecto nunca se ha revisado. Revísalo en Máquinas antes de construir.",
+    // The redesign: the check-up is a chip of the summary and its steps live in a drawer.
+    chipOk: (ago: string) => `Revisión: todo bien ${ago}`,
+    chipRed: (n: number, ago: string) => `Revisión: ${n === 1 ? "1 paso falló" : `${n} pasos fallaron`} ${ago}`,
+    chipNever: "Nunca se ha revisado",
+    chipUnavailable: "Revisión: no disponible en este sistema",
+    pillOld: (ago: string) => `Revisada ${ago}`,
+    sub: "Se prueba de cero en una copia limpia",
+    subRunning: "Tarda unos minutos",
+    stepDone: "bien",
+    stepNow: "revisando…",
+    stepNext: "no se hizo",
     ago: {
       now: "hace un momento",
       minutes: (n: number) => `hace ${n} min`,
@@ -81,6 +92,16 @@ export const REVISION_UI = defineWords({
     warnRed: (step: string) => `Careful: the project's last check-up failed at «${step}». You can build, but it will most likely get stuck.`,
     warnOld: (ago: string) => `Careful: the project's last check-up was ${ago}. Check it in Máquinas before building.`,
     warnNever: "Careful: this project has never been checked. Check it in Máquinas before building.",
+    chipOk: (ago: string) => `Check-up: all good ${ago}`,
+    chipRed: (n: number, ago: string) => `Check-up: ${n === 1 ? "1 step failed" : `${n} steps failed`} ${ago}`,
+    chipNever: "Never checked",
+    chipUnavailable: "Check-up: not available on this system",
+    pillOld: (ago: string) => `Checked ${ago}`,
+    sub: "Tried from scratch on a clean copy",
+    subRunning: "It takes a few minutes",
+    stepDone: "fine",
+    stepNow: "checking…",
+    stepNext: "not done",
     ago: {
       now: "a moment ago",
       minutes: (n: number) => `${n} min ago`,
@@ -147,3 +168,35 @@ export function buildWarning(r: RevisionRead | null | undefined, now: number, la
 
 /** The step to open first: the first failure, else the first warning, else none. */
 export const firstOpen = (p: RevisionPass | null): StepId | null => (p ? (p.steps.find((s) => s.estado === "fallo") ?? p.steps.find((s) => s.estado === "aviso"))?.id ?? null : null);
+
+export type Chip = { tone: Summary["tone"]; text: string; pill: string };
+
+/** The summary chip on top of Máquinas (the whole line) and the pill in its drawer (the short one). */
+export function chipOf(r: RevisionRead, now: number, language?: Language): Chip {
+  const t = w(language);
+  const sum = summaryOf(r, now, language);
+  if (!r.available) return { tone: sum.tone, text: t.chipUnavailable, pill: t.unavailable };
+  if (r.running) return { tone: sum.tone, text: sum.text, pill: sum.text };
+  const p = r.last;
+  if (!p) return { tone: sum.tone, text: t.chipNever, pill: t.chipNever };
+  const ago = agoText(p.finished_at, now, language);
+  const red = p.steps.filter((s) => s.estado === "fallo").length;
+  if (red) return { tone: sum.tone, text: t.chipRed(red, ago), pill: sum.text };
+  if (sum.tone === "warn") return { tone: sum.tone, text: sum.text, pill: t.pillOld(ago) };
+  return { tone: sum.tone, text: t.chipOk(ago), pill: sum.text };
+}
+
+export type StepLine = { id: StepId; name: string; tone: "ok" | "bad" | "warn" | "idle" | "live"; word: string; time: string; step: RevisionStep | null };
+
+/** The drawer's eight lines. While a pass runs, the steps before the running one are done, the running one is live
+ * and the rest are still to do (the pass reports no result per step until it ends). */
+export function stepLines(r: RevisionRead, language?: Language): StepLine[] {
+  const t = w(language);
+  const tone = (e: StepState): StepLine["tone"] => (e === "ok" ? "ok" : e === "fallo" ? "bad" : e === "aviso" ? "warn" : "idle");
+  if (r.running) {
+    const at = ORDER.indexOf(r.running.step);
+    return ORDER.map((id, i) => ({ id, name: stepName(id, language), tone: i < at ? "ok" : i === at ? "live" : "idle", word: i < at ? t.stepDone : i === at ? t.stepNow : t.stepNext, time: "", step: null }));
+  }
+  if (!r.last) return [];
+  return stepsOf(r.last).map((s) => ({ id: s.id, name: stepName(s.id, language), tone: tone(s.estado), word: stateWord(s.estado, language), time: s.estado === "omitido" ? "" : timeText(s.ms), step: s }));
+}

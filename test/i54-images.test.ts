@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, beforeEach, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-i54-images-"));
@@ -24,7 +24,7 @@ const { seedLegacyOrg: seedOrg } = await import("./fixtures/legacy-org.js");
 
 type Db = ReturnType<typeof makeDb>["db"];
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
 let closeDb: () => Promise<void>;
 const ctx = { actor: { agent: "test-agent", session_id: "s-i54-2" } };
@@ -63,7 +63,7 @@ const upload = (key: string, body: Buffer, type = "image/png", headers: Record<s
 const ready = (key: string) => writes.createTask(db, { project: "micasa", key, title: "Pedido con fotos", scope: "Scope", checks: ["Done"], status: "Ready" } as never, ctx);
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
   await seedOrg(db);
 });
@@ -71,7 +71,7 @@ before(async () => {
 after(async () => {
   await runner.waitForAllRuns();
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -102,7 +102,7 @@ test("I54-2 #1: the store writes one file per content, under pedidos/<project>, 
   const files = readdirSync(dir());
   assert.equal(files.length, 1, "one file for one content");
   assert.match(files[0]!, /^[0-9a-f]{64}\.png$/);
-  assert.equal(await store.count("taskImages"), 2);
+  assert.equal((await raw.query(`select count(*)::int as n from task_images`)).rows[0].n, 2);
 
   // Deleting one row keeps the file the other request still points at; the last one takes the file.
   assert.deepEqual(await images.deleteTaskImage(db, "micasa", "IMG-1", a.image.id), { file_removed: false });
@@ -147,23 +147,22 @@ test("I54-2 #1: upload takes PNG, JPEG and WebP (raw or multipart) and refuses o
   assert.equal(((await empty.json()) as Json).error, "IMAGEN_VACIA");
 
   assert.equal((await upload("IMG-2", png(5, 5, "six"))).status, 201);
-  const img2 = (await store.find("tasks", { key: "IMG-2" })).map((t) => t.id);
-  assert.equal(await store.count("taskImages", { taskId: img2 }), 6);
-  const seventh = await upload("IMG-2", png(5, 5, "seven"));
-  assert.equal(seventh.status, 409);
-  assert.deepEqual(await seventh.json(), { error: "DEMASIADAS_IMAGENES", message: "Un pedido admite hasta 6 imágenes." });
-  assert.equal((await upload("IMG-2", png(8, 8, "1"))).status, 200, "a picture already there is still answered at six");
+  assert.equal((await raw.query(`select count(*)::int as n from task_images t join tasks k on k.id = t.task_id where k.key = 'IMG-2'`)).rows[0].n, 6);
+  // PLA-I88-13: no count per request: a seventh and up to twenty arrive.
+  for (let i = 7; i <= 20; i++) assert.equal((await upload("IMG-2", png(5, 5, `pic-${i}`))).status, 201, `picture ${i}`);
+  assert.equal((await raw.query(`select count(*)::int as n from task_images t join tasks k on k.id = t.task_id where k.key = 'IMG-2'`)).rows[0].n, 20);
+  assert.equal((await upload("IMG-2", png(8, 8, "1"))).status, 200, "a picture already there is answered, not stored twice");
 
   const missing = await upload("NOPE-1", png(1, 1));
   assert.equal(missing.status, 404);
   assert.equal(((await missing.json()) as Json).message, "No encontré ese pedido.");
 });
 
-test("I54-2 #1: two uploads at once never make a seventh picture", async () => {
+test("I54-2 #1: uploads at once each store once; the same picture twice at once is one row (no count cap, PLA-I88-13)", async () => {
   await ready("IMG-RACE");
-  const all = await Promise.all(Array.from({ length: 9 }, (_, i) => upload("IMG-RACE", png(2, 2, `r${i}`))));
-  const codes = all.map((r) => r.status).sort();
-  assert.deepEqual(codes, [201, 201, 201, 201, 201, 201, 409, 409, 409]);
+  const all = await Promise.all([...Array.from({ length: 9 }, (_, i) => upload("IMG-RACE", png(2, 2, `r${i}`))), upload("IMG-RACE", png(2, 2, "r0"))]);
+  assert.ok(all.every((r) => r.status === 201 || r.status === 200), JSON.stringify(all.map((r) => r.status)));
+  assert.equal((await raw.query(`select count(*)::int as n from task_images t join tasks k on k.id = t.task_id where k.key = 'IMG-RACE'`)).rows[0].n, 9);
 });
 
 test("I54-2 #2: list, serve and delete work, and every route needs the session cookie", async () => {
@@ -288,21 +287,19 @@ beforeEach(async () => {
 
 test("I54-2 #4: a run on a task with pictures gets their paths in its prompt; a task without gets none", async () => {
   mkdirSync(repo, { recursive: true });
-  const micasa = await store.projectId("micasa");
-  await store.fix(async (uow) => {
-    await uow.update("agents", {}, { heartbeatMinutes: null, adapter: "none", adapterConfig: {} });
-    await uow.update("agents", { slug: "taller" }, { adapter: "claude_code", projectId: micasa });
-    await uow.update("projects", { slug: "micasa" }, { settings: { local: { repo_path: repo } } });
-    await uow.insert("docs", { projectId: micasa, title: "Prompt: Taller", markdown: "# Taller", actor: { agent: "t", session_id: "s" } });
-    await uow.update("projects", { slug: "micasa" }, { runsPaused: false });
-    await uow.update("runnerSettings", {}, { companyPaused: false, maxConcurrent: 2, cooldownMinutes: 0, planGuardPct: 70, guardOverride: false, reserveTokens: 1000 });
-    await uow.insert("planReadings", { at: uow.now, source: "stream", status: "allowed", fiveHourPct: 10, sevenDayPct: 19, fiveHourResetsAt: new Date(uow.now.getTime() + 3 * 3_600_000) });
-  });
+  const micasa = (await raw.query(`select id from projects where slug = 'micasa'`)).rows[0].id as string;
+  await raw.query(`update agents set heartbeat_minutes = null, adapter = 'none', adapter_config = '{}'::jsonb`);
+  await raw.query(`update agents set adapter = 'claude_code', project_id = $1 where slug = 'taller'`, [micasa]);
+  await raw.query(`update projects set settings = jsonb_build_object('local', jsonb_build_object('repo_path', $1::text)) where slug = 'micasa'`, [repo]);
+  await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, 'Prompt: Taller', '# Taller', '{"agent":"t","session_id":"s"}')`, [micasa]);
+  await raw.query(`update projects set runs_paused = false where slug = 'micasa'`);
+  await raw.query(`update runner_settings set company_paused = false, max_concurrent = 2, cooldown_minutes = 0, plan_guard_pct = 70, guard_override = false, reserve_tokens = 1000`);
+  await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, seven_day_pct, five_hour_resets_at) values (now(), 'stream', 'allowed', 10, 19, now() + interval '3 hours')`);
 
   await ready("RUN-PIC");
   const one = await images.addTaskImage(db, { slug: "micasa", key: "RUN-PIC", bytes: png(3, 3, "run1"), actor: ctx.actor });
   const two = await images.addTaskImage(db, { slug: "micasa", key: "RUN-PIC", bytes: jpeg(4, 4), actor: ctx.actor });
-  const files = (await store.find("taskImages", { id: [one.image.id, two.image.id] }, { orderBy: [{ column: "createdAt" }, { column: "id" }] })).map((r) => path.join(dir(), r.file));
+  const files = (await raw.query(`select file from task_images where id in ($1, $2) order by created_at, id`, [one.image.id, two.image.id])).rows.map((r) => path.join(dir(), r.file as string));
   assert.ok(files.every((f) => existsSync(f)));
 
   const f = fakes();

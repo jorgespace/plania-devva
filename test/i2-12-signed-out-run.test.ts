@@ -58,7 +58,7 @@ before(async () => {
     await uow.update("runnerSettings", { id: 1 }, { maxConcurrent: 10, cooldownMinutes: 0, maxStartsPerMinute: 100, companyPaused: false });
     await uow.insert("planReadings", { at: uow.now, source: "stream", status: "allowed", fiveHourPct: 10, fiveHourResetsAt: new Date(uow.now.getTime() + 3 * 3600_000) });
     const p = (await uow.get("projects", { id: micasa }))!;
-    await uow.update("projects", { id: micasa }, { runsPaused: false, settings: { ...(p.settings ?? {}), local: { repo_path: repo } } as typeof p.settings });
+    await uow.update("projects", { id: micasa }, { runsPaused: false, settings: { ...p.settings, local: { repo_path: repo } } as typeof p.settings });
     await uow.insert("docs", { projectId: micasa, title: "Prompt: Taller", markdown: "# Prompt: Taller", actor: { agent: "test", session_id: "s" } });
   });
 });

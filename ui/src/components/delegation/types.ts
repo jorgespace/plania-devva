@@ -1,10 +1,3 @@
-export type TaskComment = {
-  id: string;
-  author_agent: string;
-  body: string;
-  created_at: string;
-};
-
 export type RoutineStatus = "ok" | "fail" | "skipped";
 
 export type RoutineRun = {

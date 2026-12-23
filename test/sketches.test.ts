@@ -1,8 +1,10 @@
-// PLA-I3-13 «Tres borradores», on a throwaway store: a sketch round started by the owner's route, its three runs live at
+// PLA-I86-3 (fork PLA-I3-13) «Tres borradores», on a throwaway database: a sketch round started by the owner's route, its three runs live at
 // once while ordinary work stays at the project's limit (check 1), what a sketch run's environment, MCP config, rules
 // and arguments hold (check 2), keeping one and discarding the others, and «Qué va a pasar» instead of a sketch for
 // risky kinds and work with no screen (check 3), with the dry run on a copy and the twin seam. Every process is a fake
 // child, git and the dry run's shell are fakes: no real claude, git, psql or worktree.
+// PLA-I86-3 (00-macbook M2, M5): a sketch run is sealed as a worker, and on a small machine the sketches of a round
+// run one after another.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -10,8 +12,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, beforeEach, test } from "node:test";
-import type { NewRow } from "../src/store/types.js";
-import { TEST_BEARER, resetTestStore, useOwnerCode, useTestEnv, type TestStore } from "./helpers.js";
+import { and, eq, inArray, type SQL } from "drizzle-orm";
+import { TEST_BEARER, resetTestDb, useOwnerCode, useTestEnv, type TestDb, sqlDb } from "./helpers.js";
 
 useTestEnv();
 await useOwnerCode();
@@ -21,6 +23,7 @@ const { createSession, SESSION_COOKIE } = await import("../src/auth/session.js")
 const { seedLegacyOrg: seedOrg } = await import("./fixtures/legacy-org.js");
 const runner = await import("../src/runner/runner.js");
 const { insertRun } = await import("../src/runner/queue.js");
+const { setTestDbDeps } = await import("../src/runner/test-db.js");
 const { SKETCH_DENY_RULES, deniedBy } = await import("../src/runner/deny.js");
 const { SKETCH_MODEL, resolveMotor } = await import("../src/runner/motor.js");
 const { SKETCH_SLOTS } = await import("../src/runner/hold.js");
@@ -31,10 +34,52 @@ const { dataDryRun, parseCounts } = await import("../src/sketches/dry-run.js");
 const { testConnection, NO_TWINS } = await import("../src/sketches/twins.js");
 const { webCtx } = await import("../src/mcp/tx.js");
 const { FIXED_KINDS } = await import("../src/asking/levels.js");
+const schema = await import("../src/db/schema.js");
 
 type Json = Record<string, any>;
 type Db = ReturnType<typeof makeDb>["db"];
-let store: TestStore;
+type NewRow<_T extends string> = Record<string, any>;
+
+// A small stand-in for the fork's store: rows by table name and a match object (an array matches any of its values).
+const TABLES: Record<string, any> = {
+  tasks: schema.tasks,
+  agents: schema.agents,
+  agentRuns: schema.agentRuns,
+  projects: schema.projects,
+  sketchRounds: schema.sketchRounds,
+  sketches: schema.sketches,
+  pullRequests: schema.pullRequests,
+  docs: schema.docs,
+  goals: schema.goals,
+  runnerSettings: schema.runnerSettings,
+  planReadings: schema.planReadings,
+};
+const whereOf = (t: any, m: Json): SQL | undefined => {
+  const conds = Object.entries(m).map(([k, v]) => (Array.isArray(v) ? inArray(t[k], v) : eq(t[k], v)));
+  return conds.length ? and(...conds) : undefined;
+};
+function storeOf(db: Db) {
+  const find = async (name: string, m: Json): Promise<any[]> => sqlDb().select().from(TABLES[name]).where(whereOf(TABLES[name], m));
+  const get = async (name: string, m: Json): Promise<any> => (await find(name, m))[0] ?? null;
+  const uow = {
+    get,
+    now: new Date(),
+    insert: async (name: string, v: Json) => sqlDb().insert(TABLES[name]).values(v as never),
+    update: async (name: string, m: Json, v: Json) => sqlDb().update(TABLES[name]).set(v as never).where(whereOf(TABLES[name], m)),
+    delete: async (name: string, m: Json) => sqlDb().delete(TABLES[name]).where(whereOf(TABLES[name], m)),
+  };
+  return {
+    find,
+    get,
+    fix: async (fn: (u: typeof uow) => Promise<unknown>) => {
+      uow.now = new Date();
+      await fn(uow);
+    },
+    projectId: async (slug: string): Promise<string> => (await get("projects", { slug })).id,
+  };
+}
+let raw: TestDb;
+let store: ReturnType<typeof storeOf>;
 let db: Db;
 let closeDb: () => Promise<void>;
 let pid: string;
@@ -71,7 +116,7 @@ function fakes() {
     env: {
       HOME: scratch,
       PATH: "/usr/bin:/bin",
-      ANTHROPIC_API_KEY: "sk-ant-owner-plan-key",
+      // PLA-I86-3 (M2): a sketch is sealed, and a sealed run needs the subscription sign-in (no API key).
       PLANIA_RUNNER_TOKEN: "runner-token",
       PLANIA_PROMPTS_PROJECT: "micasa",
       PLANIA_LOOP: "off",
@@ -90,6 +135,9 @@ function fakes() {
     graceMs: 10,
     liveFlushMs: 0,
     footprints: false,
+    // A machine with room for every run (the reading itself is off in tests); the sequence test passes less.
+    machine: () => ({ freeMb: 100_000, freeDiskGb: 500 }) as { freeMb: number; freeDiskGb: number; runMb?: number },
+    serverRoot: path.join(scratch, "plania-checkout"),
     git: async (args: string[], cwd: string) => {
       gitCalls.push([...args, `@${cwd}`]);
       if (args[0] === "worktree" && args[1] === "add") mkdirSync(args.find((a) => a.startsWith(wtRoot))!, { recursive: true });
@@ -139,7 +187,7 @@ const http = async (method: string, url: string, body?: unknown, headers: Record
 async function idea(key: string, title: string, extra: Partial<NewRow<"tasks">> = {}): Promise<void> {
   await store.fix(async (uow) => {
     if (await uow.get("tasks", { projectId: pid, key })) return;
-    await uow.insert("tasks", { projectId: pid, kind: "idea", key, title, status: "Backlog", ownerWords: title, ...extra });
+    await uow.insert("tasks", { projectId: pid, kind: "idea", key, title, status: "Open", ownerWords: title, ...extra });
   });
 }
 async function ticket(key: string): Promise<void> {
@@ -149,8 +197,10 @@ const taller = async () => (await store.get("agents", { slug: "taller" }))!;
 const runsOf = async () => store.find("agentRuns", { projectId: pid });
 
 before(async () => {
-  store = await resetTestStore();
+  setTestDbDeps({ exec: async () => ({ code: 0, stdout: "", stderr: "" }), pgPath: async () => "/usr/bin" }); // PLA-363: no real Postgres
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
+  store = storeOf(db);
   await seedOrg(db);
   mkdirSync(repo, { recursive: true });
   // The app's env file, as Plania keeps it in the owner's checkout: a key and a test database.
@@ -186,7 +236,7 @@ after(async () => {
   await runner.waitForAllRuns();
   setSketchRouteDeps({});
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -251,8 +301,7 @@ test("check 1 + 2: three sketch runs are live at once while ordinary work stays 
   for (const s of sketchProcs) {
     // Its MCP config reaches no server at all: no Plania, no connection.
     assert.deepEqual(s.mcp, { mcpServers: {} });
-    // Its environment: Claude's own sign-in, and nothing of Plania's, the project's or the app's.
-    assert.equal(s.env.ANTHROPIC_API_KEY, "sk-ant-owner-plan-key");
+    // Its environment: nothing of Plania's, the project's or the app's.
     for (const k of ["PLANIA_RUNNER_TOKEN", "DATABASE_URL", "MCP_BEARER_TOKEN", "GITHUB_TOKEN", "APP_SECRET", "TEST_DATABASE_URL", "MCP_TOOL_TIMEOUT"]) assert.equal(s.env[k], undefined, k);
     const values = Object.values(s.env).join("\n");
     for (const secret of [APP_KEY, APP_TEST_DB, "app-secret-value-123456", "runner-token", "postgres://plania-secret"]) assert.equal(values.includes(secret), false, secret);
@@ -279,13 +328,21 @@ test("check 1 + 2: three sketch runs are live at once while ordinary work stays 
     ] as const) assert.notEqual(deniedBy(tool, cmd, deny), null, `${tool} ${cmd}`);
     assert.ok(deny.includes("Read(**/.env*)"));
     assert.ok(deny.some((r) => r.startsWith("Read(//") && r.endsWith("micasa/**)")), "its file tools stay off the owner's checkout");
+    // PLA-I86-3 (M2): sealed as a worker: Claude Code's sandbox on, no way around it, Plania's own checkout unreadable.
+    // Without El motor that wall is the Mac's own.
+    if (process.platform === "darwin") {
+      assert.equal(s.settings.sandbox?.enabled, true);
+      assert.equal(s.settings.sandbox.allowUnsandboxedCommands, false);
+      assert.ok(s.settings.sandbox.filesystem.denyRead.includes(path.join(scratch, "plania-checkout")), "Plania's checkout is walled off");
+    }
     // Its copy is a fresh checkout: no env file in it.
     assert.deepEqual(readdirSync(s.cwd).filter((f) => f.startsWith(".env")), []);
   }
   // The ordinary run, for contrast, gets its run token, the project's variable and the app's test database.
   assert.match(workProc.env.PLANIA_RUNNER_TOKEN ?? "", /^pla_/);
   assert.equal(workProc.env.APP_SECRET, "app-secret-value-123456");
-  assert.equal(workProc.env.TEST_DATABASE_URL, APP_TEST_DB);
+  // PLA-363: on the database of its own initiative.
+  assert.match(workProc.env.TEST_DATABASE_URL ?? "", /^postgres:\/\/localhost:5432\/micasa_test_[0-9a-f]{8}$/);
   assert.ok(workProc.mcp.mcpServers.plania);
 
   // The server's own check behind it: a sketch never starts with any of them.
@@ -310,7 +367,7 @@ test("check 1 + 2: three sketch runs are live at once while ordinary work stays 
   assert.equal((await store.find("pullRequests", {})).length, 0, "no PR");
 });
 
-test("keeping one sketch discards the others, and the planner is asked for behaviours with the pins; a live sketch is stopped when its round is discarded", async () => {
+test("keeping one sketch discards the others, and the planner is asked for the idea's plan with the pins; a live sketch is stopped when its round is discarded", async () => {
   const f = fakes();
   setSketchRouteDeps({ git: f.deps.git, env: f.deps.env, root: wtRoot, footprints: false });
   const round = (await store.find("sketchRounds", { taskKey: "MIC-IDEA1" }))[0]!;
@@ -340,7 +397,10 @@ test("keeping one sketch discards the others, and the planner is asked for behav
   assert.equal(plannerRun.taskKey, "MIC-IDEA1");
   assert.equal(plannerRun.role, "product-owner");
   assert.equal(plannerRun.lane, "work");
-  assert.match(plannerRun.reason ?? "", /propose_behaviour/);
+  // PLA-I93-5: the planner proposes the idea's plan (propose), no longer behaviours.
+  assert.match(plannerRun.reason ?? "", /propose this idea's plan with propose/);
+  assert.doesNotMatch(plannerRun.reason ?? "", /behaviour/);
+  assert.equal(plannerRun.summary, "queued: plan for MIC-IDEA1");
   assert.match(plannerRun.reason ?? "", /El corazón es muy chico/);
   assert.match(plannerRun.reason ?? "", /borrador\/mic-idea1-1/);
   // The idea's stage is not touched by this lane.
@@ -472,4 +532,62 @@ test("the twin seam: no service has a twin yet, and a directory step 11 sets is 
   const yes = await testConnection(project, "Stripe", dir);
   assert.deepEqual({ twin: yes.twin, ok: yes.ok }, { twin: true, ok: true });
   assert.deepEqual(tried, ["http://127.0.0.1:9/twin"]);
+});
+
+// ---- On the MacBook (00-macbook M5)
+
+test("on a machine short of memory the sketches of a round run one after another, and the next starts when one ends", async () => {
+  const f = fakes();
+  // Room for one run over the floor (1500 MB by default), not for two.
+  f.deps.machine = () => ({ freeMb: 1_800, freeDiskGb: 500, runMb: 400 });
+  setSketchRouteDeps({ git: f.deps.git, env: f.deps.env, root: wtRoot, footprints: false });
+  await store.fix((uow) => uow.update("agentRuns", { projectId: pid, status: ["queued"] }, { status: "skipped", endedAt: uow.now }));
+  await idea("MIC-IDEA3", "Una vista de calendario de visitas");
+  const started = await http("POST", "/api/projects/micasa/ideas/MIC-IDEA3/sketches", {});
+  assert.equal(started.json.lane, "sketch", JSON.stringify(started.json));
+  const ids = started.json.round.sketches.map((s: Json) => s.id) as string[];
+  assert.equal(ids.length, 3);
+
+  await runner.admit(db, new Date(), f.deps as never);
+  const rows = async () => (await store.find("sketches", { roundId: started.json.round.id })) as { id: string; status: string; runId: string | null }[];
+  const live = async () => (await rows()).filter((s) => s.status === "running");
+  assert.equal((await live()).length, 1, "one sketch at a time");
+  const waiting = (await store.find("agentRuns", { projectId: pid, lane: "sketch", status: "queued" })) as { heldCode: string | null; heldDetail: Json | null }[];
+  assert.equal(waiting.length, 2);
+  for (const w of waiting) {
+    assert.equal(w.heldCode, "machine");
+    assert.equal(w.heldDetail?.lane, "sketch");
+    assert.equal(w.heldDetail?.running, 1);
+  }
+  assert.equal(f.spawned.length, 1);
+
+  // The first ends; the next one starts on the next pass.
+  f.spawned[0]!.child.finish("Calendar sketch.");
+  await runner.waitForAllRuns();
+  await runner.admit(db, new Date(), f.deps as never);
+  assert.equal((await rows()).filter((s) => s.status === "done").length, 1);
+  assert.equal((await live()).length, 1);
+  assert.equal(f.spawned.length, 2);
+  f.spawned[1]!.child.finish("Calendar sketch two.");
+  await runner.waitForAllRuns();
+  await runner.admit(db, new Date(), f.deps as never);
+  f.spawned[2]!.child.finish("Calendar sketch three.");
+  await runner.waitForAllRuns();
+  assert.deepEqual((await rows()).map((s) => s.status).sort(), ["done", "done", "done"]);
+  await discardRound(db, "micasa", started.json.round.id, webCtx, { git: f.deps.git, env: f.deps.env, root: wtRoot, footprints: false });
+});
+
+// ---- The foreign keys
+
+test("deleting an idea removes its rounds, sketches and records", async () => {
+  const count = async (table: string, key: string) => Number((await raw.query(`select count(*)::int as n from ${table} where project_id = $1 and task_key = $2`, [pid, key])).rows[0].n);
+  assert.ok((await count("sketch_rounds", "MIC-IDEA1")) > 0);
+  assert.ok((await count("sketches", "MIC-IDEA1")) > 0);
+  assert.ok((await count("what_happens", "MIC-PAY")) > 0);
+  // A run row can name the lane; another lane is still refused.
+  await assert.rejects(raw.query(`update agent_runs set lane = 'other' where project_id = $1`, [pid]), /agent_runs_lane_check/);
+  await raw.query(`delete from tasks where project_id = $1 and key in ('MIC-IDEA1', 'MIC-PAY')`, [pid]);
+  assert.equal(await count("sketch_rounds", "MIC-IDEA1"), 0);
+  assert.equal(await count("sketches", "MIC-IDEA1"), 0);
+  assert.equal(await count("what_happens", "MIC-PAY"), 0);
 });

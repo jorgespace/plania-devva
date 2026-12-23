@@ -42,71 +42,83 @@ export function PrepararCodigo({ a }: { a: Ajustes }) {
   const nombreOk = !enGithub || NOMBRE_GITHUB.test(nombre.trim());
   const errorDe = (e: unknown) => (e instanceof ApiError && e.code === "STALE_VERSION" ? w.stale : porQue(e instanceof ApiError ? e.code : null));
 
+  // Despliegue redesign (DesPreparar): what is missing as a red pill, the form as a card with one white button, the
+  // steps' results as a second card.
+  const check = (
+    <Btn kind="quiet" small disabled={listo.isFetching} onClick={() => void listo.refetch()} data-control="revisar-codigo">
+      {listo.isFetching ? w.checking : w.checkAgain}
+    </Btn>
+  );
   return (
-    <div className="cor-ajustes-form" data-preparar-codigo={a.slug}>
-      {code && code.state !== "not_needed" && <p className={code.state === "ready" ? "cor-cap" : "cor-state amber"}>{listoLinea(code).texto}</p>}
+    <div className="ad-prep" data-preparar-codigo={a.slug}>
+      {code && code.state !== "not_needed" && (code.state === "ready" ? <p className="cam-hint">{listoLinea(code).texto}</p> : <div className="ad-notice bad" role="status"><span>{listoLinea(code).texto}</span></div>)}
       {que.preparar && (
         <form
-          className="cor-ajustes-form"
+          className="ad-card ad-prep-form"
           onSubmit={(e) => {
             e.preventDefault();
             if (nombreOk) preparar.mutate();
           }}
         >
-          <p className="cor-text">{w.intro}</p>
-          <label>
-            <span className="cor-text">{w.folder}</span>
-            <input className="cor-input cor-mono" value={carpeta} onChange={(e) => setCarpeta(e.target.value)} placeholder={w.folderPlaceholder} autoComplete="off" spellCheck={false} data-campo="preparar-carpeta" />
-          </label>
-          <Switch on={enGithub} label={w.onGithub} onChange={setEnGithub} data-campo="preparar-github" />
-          {enGithub && (
-            <span className="cor-hoja-two">
-              <label>
-                <span className="cor-text">{w.githubName}</span>
-                <input className="cor-input cor-mono" value={nombre} onChange={(e) => setNombre(e.target.value)} autoComplete="off" spellCheck={false} data-campo="preparar-nombre" />
-              </label>
-              <Switch on={privado} label={w.private} onChange={setPrivado} data-campo="preparar-privado" />
-            </span>
-          )}
-          {!nombreOk && <p className="cor-state amber">{w.badName}</p>}
+          <h3 className="cam-cap">{w.prepare}</h3>
+          <p className="ad-lead">{w.intro}</p>
+          <div className="ad-prep-fields">
+            <label className="cam-field">
+              <span className="cam-lab">{w.folder}</span>
+              <input className="cor-input" value={carpeta} onChange={(e) => setCarpeta(e.target.value)} placeholder={w.folderPlaceholder} autoComplete="off" spellCheck={false} data-campo="preparar-carpeta" />
+            </label>
+            <Switch on={enGithub} label={w.onGithub} onChange={setEnGithub} data-campo="preparar-github" />
+            {enGithub && (
+              <>
+                <label className="cam-field">
+                  <span className="cam-lab">{w.githubName}</span>
+                  <input className="cor-input cor-mono" value={nombre} onChange={(e) => setNombre(e.target.value)} autoComplete="off" spellCheck={false} aria-invalid={!nombreOk || undefined} data-campo="preparar-nombre" />
+                </label>
+                <Switch on={privado} label={w.private} onChange={setPrivado} data-campo="preparar-privado" />
+              </>
+            )}
+          </div>
+          {!nombreOk && <p className="warn-t" role="alert">{w.badName}</p>}
           {preparar.error && (
-            <p className="cor-state bad" role="alert">
+            <p className="bad-t" role="alert">
               {errorDe(preparar.error)}
             </p>
           )}
-          <div className="cor-acts">
-            <Btn kind="secondary" type="submit" disabled={!nombreOk || preparar.isPending} data-control="preparar-codigo">
+          <div className="cam-acts">
+            <Btn kind="primary" type="submit" disabled={!nombreOk || preparar.isPending} data-control="preparar-codigo">
               {preparar.isPending ? w.preparing : w.prepare}
             </Btn>
+            {check}
           </div>
         </form>
       )}
-      {hecho && (
-        <div role="status" data-preparacion={hecho.ok ? "ok" : "falta"}>
-          <ul className="cor-ajustes-notas">
-            {hecho.steps.map((s) => (
-              <li key={s.id} data-paso={s.id} data-estado={s.state}>
-                <span className="cor-text">{`${PASO[s.id]}: ${ESTADO[s.state]}`}</span>
-              </li>
-            ))}
-          </ul>
-          <p className={hecho.ok ? "cor-cap" : "cor-state amber"}>{resumen(hecho)}</p>
+      {(hecho || que.rama || rama.data || rama.error) && (
+        <div className="ad-card ad-prep-done">
+          {hecho && (
+            <div role="status" data-preparacion={hecho.ok ? "ok" : "falta"}>
+              <span className="cam-lab">{w.after}</span>
+              <ul className="ad-prep-steps">
+                {hecho.steps.map((s) => (
+                  <li key={s.id} data-paso={s.id} data-estado={s.state}>
+                    {`${PASO[s.id]}:`} <b className={s.state === "done" ? "ok-t" : s.state === "failed" ? "bad-t" : s.state === "pending" ? "warn-t" : undefined}>{ESTADO[s.state]}</b>
+                  </li>
+                ))}
+              </ul>
+              <p className={hecho.ok ? "ok-t" : "warn-t"}>{resumen(hecho)}</p>
+            </div>
+          )}
+          {que.rama && (
+            <div className="cam-acts">
+              <Btn kind="secondary" small disabled={rama.isPending} onClick={() => rama.mutate()} data-control="crear-rama">
+                {rama.isPending ? w.creatingBranch : w.createBranch}
+              </Btn>
+            </div>
+          )}
+          {rama.data && <p className={rama.data.state === "failed" ? "bad-t" : "ok-t"}>{ramaDicho(rama.data)}</p>}
+          {rama.error && <p className="bad-t">{errorDe(rama.error)}</p>}
         </div>
       )}
-      {que.rama && (
-        <div className="cor-acts">
-          <Btn kind="secondary" disabled={rama.isPending} onClick={() => rama.mutate()} data-control="crear-rama">
-            {rama.isPending ? w.creatingBranch : w.createBranch}
-          </Btn>
-        </div>
-      )}
-      {rama.data && <p className={rama.data.state === "failed" ? "cor-state bad" : "cor-cap"}>{ramaDicho(rama.data)}</p>}
-      {rama.error && <p className="cor-state bad">{errorDe(rama.error)}</p>}
-      <div className="cor-acts">
-        <Btn kind="quiet" small disabled={listo.isFetching} onClick={() => void listo.refetch()} data-control="revisar-codigo">
-          {listo.isFetching ? w.checking : w.checkAgain}
-        </Btn>
-      </div>
+      {!que.preparar && <div className="cam-acts">{check}</div>}
     </div>
   );
 }

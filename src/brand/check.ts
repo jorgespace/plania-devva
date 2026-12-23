@@ -260,11 +260,17 @@ export async function checkRepo(view: RepoView, opts: { hasOriginal: boolean; sl
   const iconRow = async (id: "a192" | "a512", px: number) => {
     const entry = man?.icons.find((i) => i.sizes.split(/\s+/).includes(`${px}x${px}`) && i.purpose.split(/\s+/).includes("any"));
     const def = `${pub}/icons/icon-${px}.png`;
-    if (!entry) return rows.push({ id, face: "and", state: "falta", path: def, checks: [no("in_manifest", { px })] });
+    if (!entry) {
+      rows.push({ id, face: "and", state: "falta", path: def, checks: [no("in_manifest", { px })] });
+      return;
+    }
     const p = fromPublic(entry.src);
     const b = await read(p);
     const png = b ? readPng(b) : null;
-    if (!png) return rows.push({ id, face: "and", state: "mal", path: p ?? def, checks: [ok("in_manifest", { px }), no("png_file")] });
+    if (!png) {
+      rows.push({ id, face: "and", state: "mal", path: p ?? def, checks: [ok("in_manifest", { px }), no("png_file")] });
+      return;
+    }
     const right = png.width === px && png.height === px;
     rows.push({ id, face: "and", state: right ? "ok" : "mal", path: p, size: `${png.width} × ${png.height}`, checks: [ok("in_manifest", { px }), right ? ok("size", { want: `${px} × ${px}` }) : no("size", { want: `${px} × ${px}`, got: `${png.width} × ${png.height}` })] });
   };

@@ -36,8 +36,3 @@ test("PLA-45: old thread messages read with today's words", async () => {
   assert.equal(pw("Acepté MIA-31: Elijo 1."), "Aprobé MIA-31: Elijo 1.");
   assert.equal(pw("PR #28 into sandbox."), "PR #28 into la copia de prueba.");
 });
-
-test("PLA-45: a PR chip in a thread says la copia de prueba", async () => {
-  const org = (await import(new URL("../ui/src/lib/org.ts", import.meta.url).href)) as Record<string, any>;
-  assert.equal(org.linkLabel({ kind: "pr", ref: "https://github.com/x/y/pull/28", title: "PR #28 a sandbox" }), "PR #28 a la copia de prueba");
-});

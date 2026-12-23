@@ -263,6 +263,8 @@ export async function taskFull(db: Q, t: Task, opts: ShapeOptions = {}) {
     ...(t.poChecklist?.length ? { po_checklist: t.poChecklist } : {}),
     // PLA-I52-1: the delivery's muestra (views, steps, one sentence), once finish stored one.
     ...(t.muestra ? { muestra: t.muestra } : {}),
+    // PLA-I109-2: the plan's mark, when it gave one.
+    ...(typeof t.seVe === "boolean" ? { se_ve: t.seVe } : {}),
     results: await taskResults(db, t),
     docs: await taskDocs(db, t.id),
     questions: await taskQuestions(db, t),

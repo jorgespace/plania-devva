@@ -54,6 +54,7 @@ test("PLA-111 F-33: a project's live-copy port is steady and in its range; the c
     assert.ok(p >= VIVO_BASE && p < VIVO_BASE + 100, `${slug} ${p}`);
   }
   const entrega = await readFile(new URL("../ui/src/components/corriente/entrega.tsx", import.meta.url), "utf8");
-  assert.match(entrega, /const tab = typeof window !== "undefined" \? window\.open\("about:blank", "_blank"\) : null;/);
-  assert.match(entrega, /tab\.location\.href = url;/);
+  // PLA-274: the tab still opens inside the click; a refused popup (null or a throw) is handled in lib/copia-vivo.
+  assert.match(entrega, /const tab = openBlank\(typeof window !== "undefined" \? window\.open\.bind\(window\) : undefined\);/);
+  assert.match(entrega, /sendTab\(tabRef\.current, got\.url \?/);
 });

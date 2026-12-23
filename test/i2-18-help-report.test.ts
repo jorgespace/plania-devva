@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, before, describe, test } from "node:test";
+import { before, describe, test } from "node:test";
 import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");

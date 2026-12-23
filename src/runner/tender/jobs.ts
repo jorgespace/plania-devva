@@ -1,4 +1,4 @@
-// PLA-I3-19 (Mantenimiento, docs/maintenance.md): the tender's three jobs. Each is a small piece of code that decides
+// PLA-I86-8 (fork PLA-I3-19, Mantenimiento, docs/maintenance.md): the tender's three jobs. Each is a small piece of code that decides
 // what the tender's run is asked to do, from what the plan, the code and the twin directory say; none is a free prompt.
 //   refresh twins       asks the twin directory (src/sketches/twins.ts) which twins the project has and refreshes each.
 //                       Twins are not built yet (step 11), so today the directory lists none: the job does nothing and
@@ -11,14 +11,17 @@
 //                       tickets in the last TIDY_DAYS days and no open debt ticket of its own. Each one becomes a request
 //                       to the run: propose one tidy-up as an ordinary ticket.
 // The tickets the run creates are ordinary: create_task, in Backlog, with no mark of their own. They reach Ready, the
-// hidden scenarios, the verifier, In review and landing by the same path as any change (test/maintenance.test.ts).
+// review, In review and landing by the same path as any change (test/maintenance.test.ts).
 // A finding whose ticket is already open (the same title) is not asked again.
+// Every read is bounded: the project's docs (each text has to be scanned), then only the keys and titles found; the
+// bug count is one read of the window's bug tickets, counted by area.
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Db } from "../../db/client.js";
-import type { Project, Task } from "../../db/schema.js";
+import type { Project } from "../../db/schema.js";
 import { ST } from "../../state/status.js";
 import { readerOf } from "../../store/port.js";
+import { gte } from "../../store/types.js";
 import { twinDirectory, type Twin, type TwinDirectory } from "../../sketches/twins.js";
 import { defineWords, say } from "../../words.js";
 import { startBranchOf } from "../start-branch.js";
@@ -31,7 +34,7 @@ export const TIDY_MIN_BUGS = 3;
 // How many Markdown files of the repo one pass reads, at most.
 export const DOC_FILES_MAX = 60;
 
-const CLOSED: readonly string[] = [ST.merged, ST.released, ST.done, ST.wontDo];
+const CLOSED: string[] = [ST.merged, ST.released, ST.done, ST.wontDo];
 
 export type TenderDeps = { git?: GitFn; env?: NodeJS.ProcessEnv; twins?: TwinDirectory };
 
@@ -99,20 +102,21 @@ export function missingPaths(docPath: string, markdown: string, files: ReadonlyS
 async function planDocFindings(db: Db, p: Project): Promise<Finding[]> {
   const r = readerOf(db);
   const docs = await r.find("docs", { projectId: p.id });
-  if (!docs.length) return [];
-  const tasks = await r.find("tasks", { projectId: p.id });
-  const aliases = await r.find("taskAliases", { projectId: p.id });
-  const byKey = new Map<string, Task>(tasks.map((t) => [t.key, t]));
-  const known = new Set<string>([...byKey.keys(), ...aliases.map((a) => a.alias)]);
+  // The runner's own prompt docs are Plania's, not the product's.
+  const named = docs.filter((d) => !d.title.startsWith("Prompt:")).map((d) => ({ d, keys: keysIn(d.markdown, p.keyPrefix) }));
+  const all = [...new Set(named.flatMap((x) => x.keys))];
+  if (!all.length) return [];
+  const found = await r.find("tasks", { projectId: p.id, key: all });
+  const aliases = await r.find("taskAliases", { projectId: p.id, alias: all });
+  const status = new Map(found.map((t) => [t.key, t.status]));
+  const known = new Set<string>([...status.keys(), ...aliases.map((a) => a.alias)]);
   const out: Finding[] = [];
-  for (const d of docs) {
-    // The runner's own prompt docs are Plania's, not the product's.
-    if (d.title.startsWith("Prompt:")) continue;
+  for (const { d, keys } of named) {
     const gone: string[] = [];
     const dropped: string[] = [];
-    for (const k of keysIn(d.markdown, p.keyPrefix)) {
+    for (const k of keys) {
       if (!known.has(k)) gone.push(k);
-      else if (byKey.get(k)?.status === ST.wontDo) dropped.push(k);
+      else if (status.get(k) === ST.wontDo) dropped.push(k);
     }
     if (!gone.length && !dropped.length) continue;
     const parts = [gone.length ? `it names cards that do not exist: ${gone.join(", ")}` : "", dropped.length ? `it names cards that were dropped (Won't do): ${dropped.join(", ")}` : ""].filter(Boolean);
@@ -161,16 +165,15 @@ async function repoDocFindings(p: Project, deps: TenderDeps, notes: string[]): P
 // ---- Propose tidy-ups
 
 export async function tidyFindings(db: Db, p: Project, now: Date): Promise<Finding[]> {
-  const since = now.getTime() - TIDY_DAYS * 86_400_000;
-  const tickets = await readerOf(db).find("tasks", { projectId: p.id, kind: "ticket" });
+  const since = new Date(now.getTime() - TIDY_DAYS * 86_400_000);
+  const r = readerOf(db);
   const bugs = new Map<string, number>();
-  for (const t of tickets) {
-    if (t.workType !== "bug" || t.createdAt.getTime() < since) continue;
-    for (const a of t.areas ?? []) bugs.set(a, (bugs.get(a) ?? 0) + 1);
-  }
-  const tended = new Set(tickets.filter((t) => t.workType === "debt" && !CLOSED.includes(t.status)).flatMap((t) => t.areas ?? []));
-  return [...bugs.entries()]
-    .filter(([a, n]) => n >= TIDY_MIN_BUGS && !tended.has(a))
+  for (const t of await r.find("tasks", { projectId: p.id, kind: "ticket", workType: "bug", createdAt: gte(since) })) for (const a of t.areas ?? []) bugs.set(a, (bugs.get(a) ?? 0) + 1);
+  const many = [...bugs].filter(([, n]) => n >= TIDY_MIN_BUGS);
+  if (!many.length) return [];
+  const open = new Set((await r.find("tasks", { projectId: p.id, kind: "ticket", workType: "debt" })).filter((t) => !CLOSED.includes(t.status)).flatMap((t) => t.areas ?? []));
+  return many
+    .filter(([a]) => !open.has(a))
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([a, n]) => ({ job: "tidy" as const, title: say(TENDER_WORDS).tidyTitle(a), detail: `The area ${a} had ${n} bug tickets in the last ${TIDY_DAYS} days and no open debt ticket. Propose one tidy-up there that changes no behaviour, with areas ["${a}"].` }));
 }
@@ -181,10 +184,17 @@ export async function tidyFindings(db: Db, p: Project, now: Date): Promise<Findi
 export async function tenderPlan(db: Db, p: Project, now: Date, deps: TenderDeps = {}): Promise<TenderPlan> {
   const notes: string[] = [];
   const twins = await refreshTwins(p, deps.twins);
-  const open = new Set((await readerOf(db).find("tasks", { projectId: p.id })).filter((t) => !CLOSED.includes(t.status)).map((t) => t.title));
+  const docsFound = [...(await planDocFindings(db, p)), ...(await repoDocFindings(p, deps, notes))];
+  const tidyFound = await tidyFindings(db, p, now);
+  const titles = [...new Set([...docsFound, ...tidyFound].map((f) => f.title))];
+  const open = new Set(
+    titles.length
+      ? (await readerOf(db).find("tasks", { projectId: p.id, title: titles })).filter((t) => !CLOSED.includes(t.status)).map((t) => t.title)
+      : [],
+  );
   const fresh = (xs: Finding[]) => xs.filter((f) => !open.has(f.title));
-  const docsAll = fresh([...(await planDocFindings(db, p)), ...(await repoDocFindings(p, deps, notes))]);
-  const tidyAll = fresh(await tidyFindings(db, p, now));
+  const docsAll = fresh(docsFound);
+  const tidyAll = fresh(tidyFound);
   return {
     twins,
     docs: docsAll.slice(0, TENDER_MAX_DOCS),

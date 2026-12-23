@@ -24,5 +24,5 @@ test("PLA-I82-34: Haiku and large steps get more turns; questions keep 40", () =
 
 test("PLA-I82-34: the runner asks the CLI for turnsFor's number", () => {
   const src = readFileSync(new URL("../src/runner/runner.ts", import.meta.url), "utf8");
-  assert.match(src, /maxTurns: turnsFor\(\{ base: settings\.maxTurns, consulta: !!consulta, model: motor\.model, large: role === "taller" && isLargeStep\(planStep\) \}\)/);
+  assert.match(src, /const maxTurns = turnsFor\(\{ base: settings\.maxTurns, consulta: !!consulta, model: motor\.model, large: role === "taller" && isLargeStep\(planStep\) \}\)/);
 });

@@ -12,6 +12,7 @@ export const AVANZADO_FIELDS = [
   "branch_pattern",
   "claim_from",
   "auto_done",
+  "light_photos",
   "team",
   "identity",
   "resources",
@@ -20,8 +21,6 @@ export const AVANZADO_FIELDS = [
   "qa",
   "velocidad",
   "sealed",
-  "world",
-  "night", // PLA-I3-14
   "crew",
 ] as const;
 export type AvanzadoField = (typeof AVANZADO_FIELDS)[number];
@@ -31,6 +30,7 @@ export const AVANZADO: Record<AvanzadoField, { key: SettingKey; editor: Avanzado
   branch_pattern: { key: "branch_pattern", editor: "text" },
   claim_from: { key: "claim_from", editor: "select", options: ["backlog", "ready"] },
   auto_done: { key: "auto_done", editor: "switch" },
+  light_photos: { key: "light_photos", editor: "switch" }, // PLA-I122
   team: { key: "team", editor: "number" },
   identity: { key: "identity", editor: "number" }, // PLA-I2-3: the place in lists
   resources: { key: "resources", editor: "json" },
@@ -39,13 +39,9 @@ export const AVANZADO: Record<AvanzadoField, { key: SettingKey; editor: Avanzado
   qa: { key: "qa", editor: "json" },
   // PLA-I73: {apilar, revision por_paso|por_modulo, carriles 1-4, esqueleto_temprano, verificar}.
   velocidad: { key: "velocidad", editor: "json" },
-  // PLA-I3-7: {runs off|verifiers|all, image, scenarios_volume, network}.
+  // PLA-I83-7: Trabajo encerrado, {runs: off | verifiers | all}.
   sealed: { key: "sealed", editor: "json" },
-  // PLA-I3-8: {on, real_data, people, seed, template}.
-  world: { key: "world", editor: "json" },
-  // PLA-I3-14: {share_pct, from_hour, to_hour, attempts, plan_tokens}.
-  night: { key: "night", editor: "json" },
-  // PLA-I3-12: the ten roles or the four functions.
+  // PLA-I3-12 (PLA-I86-1): the ten roles or the four functions.
   crew: { key: "crew", editor: "select", options: ["roles", "functions"] },
 };
 
@@ -80,10 +76,30 @@ export const avanzadoRead = (s: ProjectSettings): AvanzadoRead[] =>
   });
 
 // A page's key and flags (session, follow, full_page) are kept for the same path; a new page gets a key from its label.
-export type CaptureForm = { start_command: string; port: number; install_command: string | null; ready_path: string | null; pages: { path: string; label: string }[] };
+// PLA-290: migrate_command and seed_command are settings.capture.database's; a form without them keeps the database
+// as it is, an empty migrate command removes it.
+export type CaptureForm = {
+  start_command: string;
+  port: number;
+  install_command: string | null;
+  ready_path: string | null;
+  pages: { path: string; label: string }[];
+  migrate_command?: string | null;
+  seed_command?: string | null;
+};
 
 export const captureForm = (c: CaptureSettings | undefined): CaptureForm | null =>
-  c ? { start_command: c.start_command, port: c.port, install_command: c.install_command ?? null, ready_path: c.ready_path ?? null, pages: c.pages.map((p) => ({ path: p.path, label: p.label })) } : null;
+  c
+    ? {
+        start_command: c.start_command,
+        port: c.port,
+        install_command: c.install_command ?? null,
+        ready_path: c.ready_path ?? null,
+        pages: c.pages.map((p) => ({ path: p.path, label: p.label })),
+        migrate_command: c.database?.migrate_command ?? null,
+        seed_command: c.database?.seed_command ?? null,
+      }
+    : null;
 
 const pageKey = (label: string, path: string): string => {
   const base = (label || path)
@@ -107,9 +123,17 @@ export function captureFrom(form: CaptureForm, current: CaptureSettings | undefi
     used.add(key);
     return { ...(had ?? {}), key, path, label };
   });
-  const { install_command: _install, ready_path: _ready, ...kept } = current ?? ({} as Partial<CaptureSettings>);
+  const { install_command: _install, ready_path: _ready, database: had, ...kept } = current ?? ({} as Partial<CaptureSettings>);
+  let database = had;
+  if (form.migrate_command !== undefined) {
+    const migrate = form.migrate_command?.trim() ?? "";
+    const seed = form.seed_command?.trim() ?? "";
+    const { seed_command: _seed, ...rest } = had ?? { env_var: "DATABASE_URL", migrate_command: "" };
+    database = migrate ? { ...rest, migrate_command: migrate, ...(seed ? { seed_command: seed } : {}) } : undefined;
+  }
   return {
     ...kept,
+    ...(database ? { database } : {}),
     start_command: form.start_command.trim(),
     port: form.port,
     ...(form.install_command?.trim() ? { install_command: form.install_command.trim() } : {}),

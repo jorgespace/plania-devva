@@ -12,7 +12,8 @@ import { words } from "@/lib/i18n";
 import type { SkillScope } from "@/lib/oficio-skills";
 import type { ImportPreview, SkillMark } from "@/lib/oficio-trials";
 import { TRAER_WORDS } from "@/lib/traer-words";
-import { Btn, Label, useOnce } from "./parts";
+import { BackIcon } from "./organigrama";
+import { Btn, useOnce } from "./parts";
 
 type Whom = SkillScope | "nobody";
 const codeOf = (e: unknown) => (e instanceof ApiError ? e.code : e ? "NETWORK" : null);
@@ -80,53 +81,55 @@ export const TraerPage = ({ p, back, onBrought }: { p: OrgProject; back: string;
     ["nobody", w.scopeNobody],
   ];
   return (
-    <div className="trr" data-traer>
+    <div className="trr eqn nv-page" data-traer>
       <div className="sum-head">
         <Link to={back} className="cor-strip-back" data-control="volver-habilidades">
-          ‹ {w.back}
+          <BackIcon />
+          {w.back}
         </Link>
-        <h2 className="eq-title">{w.title}</h2>
-        <form
-          className="trr-link"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (mode === "link" && url.trim()) preview.mutate({ url: url.trim() });
-            if (mode === "catalog" && q.trim().length >= 2) setAsked(q.trim());
-          }}
-        >
-          <span className="eq-places trr-modes" role="group" aria-label={w.catalog}>
-            <button type="button" aria-pressed={mode === "link"} onClick={() => setMode("link")} data-control="traer-enlace">
-              {w.fromLink}
-            </button>
-            <button type="button" aria-pressed={mode === "catalog"} onClick={() => setMode("catalog")} data-control="traer-catalogo">
-              {w.fromCatalog}
-            </button>
-          </span>
-          {mode === "link" ? (
-            <input className="cor-input" aria-label={w.linkLabel} placeholder={w.linkPlaceholder} value={url} onChange={(e) => setUrl(e.target.value)} data-control="enlace-habilidad" />
-          ) : (
-            <input className="cor-input" type="search" aria-label={w.searchLabel} placeholder={w.searchPlaceholder} value={q} onChange={(e) => setQ(e.target.value)} data-control="buscar-catalogo" />
-          )}
-          <Btn kind="secondary" type="submit" disabled={preview.isPending || (mode === "link" ? !url.trim() : q.trim().length < 2)} data-control={mode === "link" ? "revisar" : "buscar"}>
-            {preview.isPending ? w.reviewing : mode === "link" ? w.review : hits.isFetching ? w.searching : w.search}
-          </Btn>
-        </form>
+        <h2 className="eq-h">{w.title}</h2>
       </div>
       {err && <p className="cor-state bad" role="status">{err === "SKILL_EXISTS" ? w.taken : w.failed(err)}</p>}
-      {!pv ? (
-        <div className="trr-empty">
+      <div className={`trr-body ${pv ? "has-review" : ""}`} data-review={pv?.slug}>
+        <div className="trr-left">
+          <form
+            className="trr-link"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (mode === "link" && url.trim()) preview.mutate({ url: url.trim() });
+              if (mode === "catalog" && q.trim().length >= 2) setAsked(q.trim());
+            }}
+          >
+            <span className="trr-modes" role="group" aria-label={w.catalog}>
+              <button type="button" aria-pressed={mode === "link"} onClick={() => setMode("link")} data-control="traer-enlace">
+                {w.fromLink}
+              </button>
+              <button type="button" aria-pressed={mode === "catalog"} onClick={() => setMode("catalog")} data-control="traer-catalogo">
+                {w.fromCatalog}
+              </button>
+            </span>
+            <span className="trr-field">
+              {mode === "link" ? (
+                <input className="cor-input trr-url" aria-label={w.linkLabel} placeholder={w.linkPlaceholder} value={url} onChange={(e) => setUrl(e.target.value)} data-control="enlace-habilidad" />
+              ) : (
+                <input className="cor-input" type="search" aria-label={w.searchLabel} placeholder={w.searchPlaceholder} value={q} onChange={(e) => setQ(e.target.value)} data-control="buscar-catalogo" />
+              )}
+              <Btn kind="secondary" type="submit" disabled={preview.isPending || (mode === "link" ? !url.trim() : q.trim().length < 2)} data-control={mode === "link" ? "revisar" : "buscar"}>
+                {preview.isPending ? w.reviewing : mode === "link" ? w.review : hits.isFetching ? w.searching : w.search}
+              </Btn>
+            </span>
+          </form>
           {mode === "catalog" && asked ? (
             hits.data?.skills.length ? (
-              <ul className="tda-grid" aria-label={w.fromCatalog}>
+              <ul className="trr-hits" aria-label={w.fromCatalog}>
                 {hits.data.skills.map((h) => (
                   <li key={h.id}>
-                    <button type="button" className="sum-card" onClick={() => preview.mutate({ pick: h })} data-hit={h.id}>
-                      <span className="sum-card-top">
-                        <b className="tda-name">{h.name}</b>
-                        <span className="org-tag">{h.publisher}</span>
+                    <button type="button" className={`trr-hit ${pv && pv.name === h.name ? "sel" : ""}`} onClick={() => preview.mutate({ pick: h })} data-hit={h.id}>
+                      <span className="trr-hit-who">
+                        <b>{h.name}</b>
+                        <span>{h.publisher ? `${h.publisher} · ${h.source}` : h.source}</span>
                       </span>
-                      <span className="sum-card-line">{h.source}</span>
-                      {h.installs != null && <span className="cor-cap">{w.installs(h.installs)}</span>}
+                      {h.installs != null && <span className="trr-hit-n">{w.installs(h.installs)}</span>}
                     </button>
                   </li>
                 ))}
@@ -134,75 +137,77 @@ export const TraerPage = ({ p, back, onBrought }: { p: OrgProject; back: string;
             ) : hits.isError ? (
               <p className="cor-state bad">{w.failed(codeOf(hits.error) ?? "NETWORK")}</p>
             ) : hits.data ? (
-              <p className="cor-text cor-muted">{w.noHits}</p>
+              <p className="eq-note">{w.noHits}</p>
             ) : null
-          ) : (
-            <p className="cor-text cor-muted">{w.pickHint}</p>
-          )}
-          {mode === "catalog" && <p className="cor-cap">{w.catalogNote}</p>}
+          ) : null}
+          {mode === "catalog" && <p className="eq-note">{w.catalogNote}</p>}
+          {!pv && <p className="eq-note">{w.pickHint}</p>}
         </div>
-      ) : (
-        <div className="trr-body" data-review={pv.slug}>
-          <section className="cor-card trr-col trr-text" aria-label={pv.name}>
-            <span className="sum-card-top">
-              <b className="eq-side-name">{pv.name}</b>
-              <span className="org-tag">{w.words(r?.words ?? 0)}</span>
-            </span>
-            <p className="cor-cap">{w.from(pv.publisher ?? "", pv.source_kind === "skills.sh" ? "skills.sh" : (pv.source_kind ?? "link"))}</p>
-            <p className="cor-text">{pv.description}</p>
-            <pre className="agt-pre trr-pre" tabIndex={0}>
-              {pv.files.map((f) => (
-                <span key={f.path}>
-                  {pv.files.length > 1 && <span className="trr-file">{`── ${f.path}\n`}</span>}
-                  <Marked text={f.content} file={f.path} marks={r?.marks ?? []} />
+        {pv && (
+          <>
+            <section className="trr-col trr-text" aria-label={pv.name}>
+              <span className="trr-text-top">
+                <b>{pv.name}</b>
+                <span>
+                  {w.from(pv.publisher ?? "", pv.source_kind === "skills.sh" ? "skills.sh" : (pv.source_kind ?? "link"))} · {w.words(r?.words ?? 0)}
                 </span>
-              ))}
-            </pre>
-            <p className="cor-cap">{w.fullText}</p>
-          </section>
-          <section className="cor-card trr-col" aria-label={w.checked}>
-            <Label as="h3">{w.checked}</Label>
-            <ul className="trr-checks">
-              <li className="ok">{w.textOnly}</li>
-              <li className={r?.dropped.length ? "warn" : "ok"}>{r?.dropped.length ? w.dropped(r.dropped.length, r.dropped.join(", ")) : w.noDropped}</li>
-              <li className="ok">{w.pinned((pv.commit ?? pv.source_hash).slice(0, 7))}</li>
-              <li className={secrets ? "warn" : "ok"}>{secrets ? w.secrets(secrets) : w.noSecrets}</li>
-              <li className={links ? "warn" : "ok"}>{links ? w.links(links) : w.noLinks}</li>
-              {budget && <li className={total > budget.budget ? "warn" : "ok"}>{(total > budget.budget ? w.tooBig : w.fits)(seat, total, budget.budget)}</li>}
-            </ul>
-            <p className="cor-card trr-note">{w.notGuarantee}</p>
-          </section>
-          <section className="cor-card trr-col" aria-label={w.forWhom}>
-            <Label as="h3">{w.forWhom}</Label>
-            <label className="agt-kv">
-              <span>{w.seat}</span>
-              <select className="cor-select" value={agent} onChange={(e) => setAgent(e.target.value)} data-control="traer-puesto">
-                {p.team.map((x) => (
-                  <option key={x.agent} value={x.agent}>
-                    {x.puesto ?? seatName(x.role)}
-                  </option>
+              </span>
+              {pv.description && <p className="eq-sub">{pv.description}</p>}
+              <p className="eq-sub">{w.fullText}</p>
+              <pre className="agt-pre trr-pre" tabIndex={0}>
+                {pv.files.map((f) => (
+                  <span key={f.path}>
+                    {pv.files.length > 1 && <span className="trr-file">{`── ${f.path}\n`}</span>}
+                    <Marked text={f.content} file={f.path} marks={r?.marks ?? []} />
+                  </span>
                 ))}
-              </select>
-            </label>
-            <div role="radiogroup" aria-label={w.forWhom} className="trr-whom">
-              {scopes.map(([k, label]) => (
-                <label key={k} className="trr-radio" data-inline-ok>
-                  <input type="radio" name="trr-whom" checked={whom === k} onChange={() => setWhom(k)} data-control={`para-${k}`} />
-                  <span>{label}</span>
+              </pre>
+            </section>
+            <section className="trr-col trr-box" aria-label={w.checked}>
+              <h3 className="tda-who-h">{w.checked}</h3>
+              <ul className="trr-checks">
+                <li className="ok">{w.textOnly}</li>
+                <li className={r?.dropped.length ? "warn" : "ok"}>{r?.dropped.length ? w.dropped(r.dropped.length, r.dropped.join(", ")) : w.noDropped}</li>
+                <li className="ok">{w.pinned((pv.commit ?? pv.source_hash).slice(0, 7))}</li>
+                <li className={secrets ? "warn" : "ok"}>{secrets ? w.secrets(secrets) : w.noSecrets}</li>
+                <li className={links ? "warn" : "ok"}>{links ? w.links(links) : w.noLinks}</li>
+                {budget && <li className={total > budget.budget ? "warn" : "ok"}>{(total > budget.budget ? w.tooBig : w.fits)(seat, total, budget.budget)}</li>}
+              </ul>
+              <p className="eq-note trr-note">{w.notGuarantee}</p>
+              <div className="trr-whom-box" aria-label={w.forWhom} role="group">
+                <label className="sum-fld">
+                  <span>{w.seat}</span>
+                  <select className="cor-select" value={agent} onChange={(e) => setAgent(e.target.value)} data-control="traer-puesto">
+                    {p.team.map((x) => (
+                      <option key={x.agent} value={x.agent}>
+                        {x.puesto ?? seatName(x.role)}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-              ))}
-            </div>
-            <p className="cor-cap">{w.savedNote}</p>
-            <Btn kind="primary" disabled={bring.isPending || pv.taken} onClick={() => onceBring(() => bring.mutateAsync(pv))} data-control="traerla">
-              {bring.isPending ? w.bringing : whom === "nobody" ? w.bringKeep : whom === "agent" ? w.bring(seat) : w.bringAll}
-            </Btn>
-            <Btn kind="quiet" onClick={() => preview.reset()} data-control="no-traerla">
-              {w.cancel}
-            </Btn>
-            {pv.taken && <p className="cor-state warn">{w.taken}</p>}
-          </section>
-        </div>
-      )}
+                <div role="radiogroup" aria-label={w.forWhom} className="trr-whom">
+                  {scopes.map(([k, label]) => (
+                    <label key={k} className="trr-radio" data-inline-ok>
+                      <input type="radio" name="trr-whom" checked={whom === k} onChange={() => setWhom(k)} data-control={`para-${k}`} />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <p className="eq-note">{w.savedNote}</p>
+              <div className="eq-row">
+                <Btn kind="primary" disabled={bring.isPending || pv.taken} onClick={() => onceBring(() => bring.mutateAsync(pv))} data-control="traerla">
+                  {bring.isPending ? w.bringing : whom === "nobody" ? w.bringKeep : whom === "agent" ? w.bring(seat) : w.bringAll}
+                </Btn>
+                <Btn kind="quiet" onClick={() => preview.reset()} data-control="no-traerla">
+                  {w.cancel}
+                </Btn>
+              </div>
+              {pv.taken && <p className="cor-state warn">{w.taken}</p>}
+            </section>
+          </>
+        )}
+      </div>
     </div>
   );
 };

@@ -1,0 +1,125 @@
+/* PLA-I119-3: the Diseño review (ui/src/components/corriente/ficha-diseno.tsx), in the night look of the idea's pages
+   (ficha-hoja.css tokens, with the old page's as fallback): rounds as tabs, then three columns, the strip of frames,
+   the frame he pins notes on and his notes with the button at their foot. Under 1100 px the notes go under the frame;
+   on a phone the strip becomes a row. */
+.dz { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.dz-cap { font-size: var(--fi-t-cap); color: var(--fh-cap, var(--fi-cap)); }
+.dz-dim { color: var(--fh-mute, var(--fi-soft)); }
+.dz-link { align-self: flex-start; min-height: 32px; padding: 0; border: 0; background: none; color: var(--fh-accent, #8fd0ff); font-size: var(--fi-t-note); text-align: left; cursor: pointer; }
+.dz-link:hover:not(:disabled) { color: var(--fh-accent-2, #bfe4ff); text-decoration: underline; }
+.dz-link:disabled { opacity: 0.55; cursor: default; }
+.dz-link:focus-visible { outline: 2px solid var(--fh-accent, #8fd0ff); outline-offset: 3px; border-radius: var(--fi-r-xs); }
+.dz-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: rgba(143, 208, 255, 0.12); color: var(--fh-accent, #8fd0ff); font-size: var(--fi-t-cap); font-weight: 500; white-space: nowrap; }
+.dz-tag.on { background: var(--fh-accent, #8fd0ff); color: #0b1222; }
+
+/* The approach in one line, and «Detalles». */
+.dz-approach { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.dz-approach-t { flex: 1 1 320px; margin: 0; min-width: 0; font-size: var(--fi-t-read); line-height: 1.55; color: var(--fh-read, var(--fi-read)); }
+.dz-hint { margin: 0; min-height: 1em; font-size: var(--fi-t-note); color: var(--fh-mute, var(--fi-soft)); }
+
+/* Rounds. */
+.dz-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.dz-tab { display: inline-flex; align-items: baseline; gap: 8px; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--fh-line, var(--cor-line)); background: rgba(255, 255, 255, 0.03); color: var(--fh-soft, var(--fi-soft)); font-size: var(--fi-t-ui); cursor: pointer; }
+.dz-tab small { font-size: var(--fi-t-cap); color: var(--fh-cap, var(--fi-cap)); }
+.dz-tab[aria-selected="true"] { background: rgba(143, 208, 255, 0.12); border-color: rgba(143, 208, 255, 0.45); color: var(--fh-ink, #fff); }
+.dz-tab:focus-visible { outline: 2px solid var(--fh-accent, #8fd0ff); outline-offset: 2px; }
+
+/* Three columns. */
+.dz-cols { display: grid; grid-template-columns: 188px minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+.dz-strip, .dz-center, .dz-panel { min-width: 0; border-radius: var(--fi-r); border: 1px solid var(--fh-line, var(--cor-line)); background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.025)); }
+.dz-strip { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+.dz-strip > .dz-cap { margin: 0; }
+.dz-sec { display: flex; flex-direction: column; gap: 6px; }
+.dz-sec-h { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 4px 0 0; font-size: var(--fi-t-note); color: var(--fh-ink, #fff); }
+.dz-thumb { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 6px; border-radius: var(--fi-r-s); border: 1px solid transparent; background: rgba(255, 255, 255, 0.03); color: var(--fh-soft, var(--fi-soft)); font-size: var(--fi-t-cap); line-height: 1.35; text-align: left; cursor: pointer; }
+.dz-thumb:hover { background: rgba(255, 255, 255, 0.07); }
+.dz-thumb[aria-pressed="true"] { border-color: rgba(143, 208, 255, 0.6); background: rgba(143, 208, 255, 0.08); color: var(--fh-ink, #fff); }
+.dz-thumb:focus-visible { outline: 2px solid var(--fh-accent, #8fd0ff); outline-offset: 2px; }
+.dz-thumb-img { display: grid; place-items: center; height: 72px; border-radius: var(--fi-r-xs); overflow: hidden; background: rgba(0, 0, 0, 0.25); }
+.dz-thumb-img img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.dz-thumb-name { overflow-wrap: anywhere; }
+.dz-thumb-n { position: absolute; top: 10px; right: 10px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--fh-accent, #8fd0ff); color: #0b1222; font-size: var(--fi-t-cap); font-weight: 600; display: grid; place-items: center; }
+
+/* The frame. */
+.dz-center { display: flex; flex-direction: column; gap: 10px; padding: 12px; }
+.dz-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 32px; }
+.dz-bar-t { font-size: var(--fi-t-ui); font-weight: 600; color: var(--fh-ink, #fff); overflow-wrap: anywhere; }
+.dz-more { color: var(--fh-accent, #8fd0ff); }
+.dz-bar-acts { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.dz-stage-box { display: grid; place-items: center; min-height: 240px; padding: 12px; border-radius: var(--fi-r-s); background: rgba(0, 0, 0, 0.28); }
+/* A frame is fitted whole; a phone frame (much taller than wide) keeps a readable width and the page grows with it,
+   as PLA-114 asked of the old preview (no inner scroll box: I106-6). Pins are percentages of the frame itself. */
+.dz-stage-frame { position: relative; width: min(100%, calc(560px * var(--dz-ar, 1.6))); max-width: 100%; min-width: min(100%, 300px); border-radius: var(--fi-r-xs); overflow: hidden; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35); }
+.dz-stage-frame img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; }
+.dz-stage-frame[data-pin="on"] { cursor: crosshair; }
+.dz-stage-frame[data-pin="on"]:focus-visible { outline: 2px solid var(--fh-accent, #8fd0ff); outline-offset: 3px; }
+.dz-pin { background: var(--fh-accent, #8fd0ff); color: #0b1222; }
+.dz-why { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: var(--fi-t-note); line-height: 1.5; color: var(--fh-soft, var(--fi-soft)); }
+.dz-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dz-compare figure { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+
+/* His notes. */
+.dz-panel { display: flex; flex-direction: column; gap: 14px; padding: 14px; }
+.dz-panel section { display: flex; flex-direction: column; gap: 8px; }
+.dz-panel-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0; font-size: var(--fi-t-ui); color: var(--fh-ink, #fff); }
+.dz-line { margin: 0; font-size: var(--fi-t-note); line-height: 1.5; color: var(--fh-read, var(--fi-read)); }
+.dz-notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.dz-note { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+.dz-note-n { width: 22px; height: 22px; border-radius: 50%; background: var(--fh-accent, #8fd0ff); color: #0b1222; display: grid; place-items: center; font-size: var(--fi-t-cap); font-weight: 600; }
+.dz-note-b { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dz-note-t { margin: 0; font-size: var(--fi-t-note); line-height: 1.5; color: var(--fh-read, var(--fi-read)); overflow-wrap: anywhere; }
+.dz-note-in { width: 100%; min-height: 44px; padding: 8px 10px; border-radius: var(--fi-r-s); border: 1px solid var(--fh-line, var(--cor-line)); background: rgba(255, 255, 255, 0.05); color: var(--fh-ink, #fff); font: inherit; font-size: var(--fi-t-note); line-height: 1.45; resize: vertical; box-sizing: border-box; }
+.dz-note-in:focus { outline: 2px solid rgba(143, 208, 255, 0.6); outline-offset: 0; }
+.dz-note-where { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--fh-cap, var(--fi-cap)); font-size: var(--fi-t-cap); text-align: left; cursor: pointer; }
+.dz-note-where:hover { color: var(--fh-accent, #8fd0ff); }
+.dz-from { color: var(--fh-amber, #ffc46b); }
+.dz-whole { display: flex; flex-direction: column; gap: 6px; }
+.dz-empty { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-radius: var(--fi-r-s); border: 1px dashed var(--fh-line, var(--cor-line)); font-size: var(--fi-t-note); line-height: 1.5; color: var(--fh-mute, var(--fi-soft)); }
+.dz-empty b { color: var(--fh-ink, #fff); font-weight: 600; }
+.dz-done { display: inline-block; margin-right: 4px; font-size: var(--fi-t-cap); font-weight: 600; color: var(--fh-amber, #ffc46b); }
+.dz-done.on { color: #8ee6b4; }
+.dz-answer { margin: 0; font-size: var(--fi-t-note); line-height: 1.5; color: var(--fh-soft, var(--fi-soft)); }
+.dz-answers { padding-bottom: 12px; border-bottom: 1px solid var(--fh-line-2, var(--cor-line)); }
+.dz-sent { display: flex; flex-direction: column; gap: 10px; }
+.dz-facts { margin: 0; display: flex; flex-direction: column; gap: 6px; font-size: var(--fi-t-note); line-height: 1.5; }
+.dz-facts dd { margin: 0; }
+
+/* His choice among Artist's options. */
+.dz-opts { display: flex; flex-direction: column; gap: 6px; }
+.dz-opt { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px; border-radius: var(--fi-r-s); border: 1px solid var(--fh-line, var(--cor-line)); background: rgba(255, 255, 255, 0.03); color: var(--fh-read, var(--fi-read)); text-align: left; cursor: pointer; }
+.dz-opt:hover { background: rgba(255, 255, 255, 0.07); }
+.dz-opt[aria-checked="true"] { border-color: rgba(143, 208, 255, 0.6); background: rgba(143, 208, 255, 0.08); }
+.dz-opt:focus-visible { outline: 2px solid var(--fh-accent, #8fd0ff); outline-offset: 2px; }
+.dz-opt-g { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--fh-line, var(--cor-line)); font-size: var(--fi-t-note); color: var(--fh-ink, #fff); }
+.dz-opt[aria-checked="true"] .dz-opt-g { background: var(--fh-accent, #8fd0ff); border-color: transparent; color: #0b1222; }
+.dz-opt-b { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dz-opt-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--fi-t-ui); font-weight: 600; color: var(--fh-ink, #fff); }
+.dz-opt-line { font-size: var(--fi-t-note); line-height: 1.45; color: var(--fh-soft, var(--fi-soft)); }
+
+/* The button at the foot of his notes. */
+.dz-foot { display: flex; flex-direction: column; gap: 6px; padding-top: 12px; border-top: 1px solid var(--fh-line-2, var(--cor-line)); }
+.dz-foot .cor-btn.primary { width: 100%; min-height: 44px; justify-content: center; }
+.dz-foot-line { margin: 0; font-size: var(--fi-t-cap); line-height: 1.45; color: var(--fh-mute, var(--fi-soft)); }
+
+@media (max-width: 1280px) {
+  .dz-cols { grid-template-columns: 160px minmax(0, 1fr) 280px; }
+}
+/* Narrow: the notes go under the frame, like a sheet. */
+@media (max-width: 1100px) {
+  .dz-cols { grid-template-columns: 150px minmax(0, 1fr); }
+  .dz-panel { grid-column: 1 / -1; }
+}
+/* Phone: the strip is a row of frames over the frame; the notes follow. */
+@media (max-width: 720px) {
+  .dz-cols { grid-template-columns: minmax(0, 1fr); }
+  .dz-strip { flex-direction: row; flex-wrap: wrap; }
+  .dz-strip > .dz-cap { display: none; }
+  .dz-sec { flex-direction: row; flex-wrap: wrap; align-items: stretch; }
+  .dz-sec-h { writing-mode: vertical-rl; transform: rotate(180deg); margin: 0; justify-content: center; }
+  .dz-sec-h .dz-tag { display: none; }
+  .dz-thumb { width: 96px; flex: none; }
+  .dz-stage-box { min-height: 0; padding: 8px; }
+  .dz-compare { grid-template-columns: 1fr; }
+  .dz-bar-acts { margin-left: 0; }
+  .dz-foot { position: sticky; bottom: 0; padding-bottom: 8px; background: linear-gradient(180deg, rgba(11, 18, 34, 0), rgba(11, 18, 34, 0.96) 30%); }
+}

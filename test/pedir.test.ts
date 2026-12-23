@@ -10,7 +10,7 @@ const { app } = await import("../src/app.js");
 const { createSession, SESSION_COOKIE } = await import("../src/auth/session.js");
 const { makeDb } = await import("../src/db/client.js");
 const { createMcpServer } = await import("../src/mcp/register.js");
-const { instructions, PROTOCOL_VERSION } = await import("../src/mcp/protocol.js");
+const { protocolText: instructions, PROTOCOL_VERSION } = await import("../src/mcp/protocol.js");
 
 type Json = Record<string, any>;
 const A = { agent: "test-agent", session_id: "s1", machine: "ci" };
@@ -136,7 +136,7 @@ describe("agents read requests first", () => {
     const res = await req("GET", "/api/projects/zigzag");
     const body = (await res.json()) as Json;
     assert.deepEqual(body.resume.requests.map((r: Json) => r.key), ["ZIG-02"]);
-    assert.equal(PROTOCOL_VERSION, "2.29");
+    assert.equal(PROTOCOL_VERSION, "2.40");
     assert.match(instructions(false), /requests \(in start, get_context, get_resume and get_next\) are the owner's asks from the screen: read them first/);
   });
 });

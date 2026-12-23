@@ -181,7 +181,13 @@ export function briefProjects(all: Pick<Project, "id" | "slug" | "title" | "keyP
   });
 }
 
+/**
+ * The projects a brief run covers. PLA-379: a project whose runs are paused is left out while it is paused, whatever its
+ * switch in the settings says. The settings sheet reads briefProjects(), so that switch keeps showing the owner's choice,
+ * and letters and colors do not move when a project is paused.
+ */
 export async function loadBriefProjects(db: Q, s?: BriefSettings): Promise<BriefProject[]> {
   const all = await readerOf(db).find("projects", {}, { orderBy: [{ column: "slug" }] });
-  return briefProjects(all, s ?? (await loadBriefSettings(db)));
+  const paused = new Set(all.filter((p) => p.runsPaused).map((p) => p.slug));
+  return briefProjects(all, s ?? (await loadBriefSettings(db))).map((p) => (paused.has(p.slug) ? { ...p, include: false, include_ideas: false } : p));
 }

@@ -6,6 +6,8 @@ import { defineWords, say } from "../words.js";
 const NAMES: Record<string, string> = { github: "GitHub", vercel: "Vercel", netlify: "Netlify", render: "Render", railway: "Railway", fly: "Fly.io", cloudflare: "Cloudflare", neon: "Neon", supabase: "Supabase", planetscale: "PlanetScale" };
 /** PLA-I70-34: a service by its name, never its lowercase id. */
 const nameOf = (id: string): string => NAMES[id] ?? id;
+/** PLA-I92-11: the same name for the brief's key warnings. */
+export const caminoServiceName = nameOf;
 const tidy = (p: string): string => p.replace(/^(\/Users\/[^/]+|\/home\/[^/]+)(?=\/|$)/, "~");
 
 export const CAMINO_SERVER_WORDS = defineWords({
@@ -15,7 +17,10 @@ export const CAMINO_SERVER_WORDS = defineWords({
     keySaved: (provider: string, l4: string) => `Llave de ${nameOf(provider)} guardada y probada (…${l4})`,
     keyRemoved: (provider: string) => `Llave de ${nameOf(provider)} quitada`,
     undoKey: "Quitar la llave en Conexiones y llaves",
-    undoConfig: "Volver a cambiarlo en Despliegue",
+    // PLA-I89-5
+    agentMeanings: (n: number, path: string) => `Un agente explicó ${n} ${n === 1 ? "paso" : "pasos"} de ${path}`,
+    undoMeanings: "Cambiarlos en Pruebas, en la fila del flujo",
+    undoConfig: "Volver a cambiarlo en Camino",
     undoRoles: "Elegir los papeles anteriores en Repositorio y ramas",
     undoRepo: (prev: string | null) => (prev ? `Volver a elegir ${prev} en Repositorio y ramas` : "Marcar «Todavía no hay código» en Repositorio y ramas"),
     undoNoCode: "Quitar «Todavía no hay código» en Repositorio y ramas y elegir su repositorio",
@@ -31,6 +36,7 @@ export const CAMINO_SERVER_WORDS = defineWords({
     undoRuleOff: (b: string) => `Volver a proteger ${b} en Repositorio y ramas`,
     undoMerge: "Cambiar cómo se fusionan las propuestas en Repositorio y ramas",
     undoBranch: (b: string) => `Restaurar ${b} desde su propuesta fusionada en GitHub (botón Restore branch)`,
+    undoCreateBranch: (b: string) => `Borrar la rama ${b} en Repositorio y ramas`,
     undoRuleset: (n: string) => `Crear de nuevo la regla «${n}» en GitHub`,
     // PLA-I78-5: GitHub's own security settings, switched by the owner.
     securityBack: (src: number[], from: string, into: string, pr: number) => `${src.length === 1 ? "El arreglo de seguridad" : "Los arreglos de seguridad"} ${src.map((n) => `#${n}`).join(", ")} de ${from} ${src.length === 1 ? "vuelve" : "vuelven"} a ${into}: propuesta #${pr}`,
@@ -59,7 +65,9 @@ export const CAMINO_SERVER_WORDS = defineWords({
     keySaved: (provider: string, l4: string) => `${nameOf(provider)} key saved and tested (…${l4})`,
     keyRemoved: (provider: string) => `${nameOf(provider)} key removed`,
     undoKey: "Remove the key in Connections and keys",
-    undoConfig: "Change it again in Despliegue",
+    agentMeanings: (n: number, path: string) => `An agent explained ${n} ${n === 1 ? "step" : "steps"} of ${path}`,
+    undoMeanings: "Change them in Tests, on the workflow's row",
+    undoConfig: "Change it again in Camino",
     undoRoles: "Pick the previous roles in Repository and branches",
     undoRepo: (prev: string | null) => (prev ? `Pick ${prev} again in Repository and branches` : "Turn on «There is no code yet» in Repository and branches"),
     undoNoCode: "Turn off «There is no code yet» in Repository and branches and pick its repository",
@@ -74,6 +82,7 @@ export const CAMINO_SERVER_WORDS = defineWords({
     undoRuleOff: (b: string) => `Protect ${b} again in Repository and branches`,
     undoMerge: "Change how PRs merge in Repository and branches",
     undoBranch: (b: string) => `Restore ${b} from its merged PR on GitHub (Restore branch button)`,
+    undoCreateBranch: (b: string) => `Delete the branch ${b} in Repository and branches`,
     undoRuleset: (n: string) => `Create the rule «${n}» again on GitHub`,
     securityBack: (src: number[], from: string, into: string, pr: number) => `Security ${src.length === 1 ? "fix" : "fixes"} ${src.map((n) => `#${n}`).join(", ")} from ${from} ${src.length === 1 ? "goes" : "go"} back to ${into}: PR #${pr}`,
     securityBackHad: (src: number[], into: string) => `${into} already had security ${src.length === 1 ? "fix" : "fixes"} ${src.map((n) => `#${n}`).join(", ")}`,

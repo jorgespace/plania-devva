@@ -51,6 +51,7 @@ export const MANDO_WORDS = defineWords({
       postponeHeld: "Ya está en pausa.",
       blockFrom: "Solo se bloquea antes de entregarla.",
       landedChecks: (keys: string) => `${keys} ya está en main con comprobaciones abiertas: ciérralas o descártalo desde su paso.`,
+      promoted: (key: string) => `Esta idea ya pasó a ser ${key}: ciérrala desde ahí.`,
       noPriority: "Solo los pasos tienen prioridad.",
       notForKind: "No aplica a este tipo.",
     },
@@ -83,9 +84,14 @@ export const MANDO_WORDS = defineWords({
     send: "Enviar",
     reading: "Leyendo…",
     readFailed: "No se pudo leer. Cierra y vuelve a abrir.",
+    // PLA-I106-6: the menu's own read, with «Reintentar» beside it.
+    readFailedHere: "No se pudo leer.",
+    retry: "Reintentar",
     // Toasts.
     discarded: (key: string, steps: number) => (steps ? `${key} descartada, con ${steps} ${steps === 1 ? "paso" : "pasos"}.` : `${key} descartada.`),
     reopened: (key: string) => `${key} reabierta.`,
+    // PLA-I118-4: notices name the item by its title.
+    named: (title: string) => `«${title}»`,
     moved: (key: string, to: string) => `${key} → ${to}`,
     priorityTo: (key: string, p: string) => `${key} → ${p}`,
     copied: "Enlace copiado.",
@@ -106,6 +112,8 @@ export const MANDO_WORDS = defineWords({
     clearAria: "Quitar la selección",
     bulkDiscardTitle: (n: number) => `Descartar ${n}`,
     bulkKind: { ticket: "paso", initiative: "iniciativa", idea: "idea" } as Record<string, string>,
+    /** The discard panel's summary line: «2 iniciativas · 1 idea». */
+    bulkKinds: { ticket: ["paso", "pasos"], initiative: ["iniciativa", "iniciativas"], idea: ["idea", "ideas"] } as Record<string, [string, string]>,
     bulkLine: "Las iniciativas se descartan con sus pasos abiertos; lo hecho se queda.",
     bulkWhyLabel: (n: number) => (n === 1 ? "Por qué (una línea)" : `Por qué (una línea, para los ${n})`),
     bulkDone: {
@@ -154,6 +162,8 @@ export const MANDO_WORDS = defineWords({
       BLOCKER_NOT_FOUND: "No se encontró eso, o es el mismo paso.",
       PARENT_MUST_BE_INITIATIVE: "Solo se mueve a una iniciativa.",
       INVALID_BODY: "Revisa lo que escribiste.",
+      // PLA-288: Descartar on an idea goes through the request route; a 404 there had no words and showed «No se pudo».
+      PEDIDO_NOT_FOUND: "No se encontró esa idea. Vuelve a cargar la lista.",
     } as Record<string, string>,
   },
   en: {
@@ -204,6 +214,7 @@ export const MANDO_WORDS = defineWords({
       postponeHeld: "It is already on hold.",
       blockFrom: "It can only be blocked before it is delivered.",
       landedChecks: (keys: string) => `${keys} is already on main with open checks: close them or discard it from its step.`,
+      promoted: (key: string) => `This idea already became ${key}: close it from there.`,
       noPriority: "Only steps have a priority.",
       notForKind: "It does not apply to this kind.",
     },
@@ -236,8 +247,11 @@ export const MANDO_WORDS = defineWords({
     send: "Send",
     reading: "Reading…",
     readFailed: "Could not read it. Close and open again.",
+    readFailedHere: "Could not read it.",
+    retry: "Retry",
     discarded: (key: string, steps: number) => (steps ? `${key} discarded, with ${steps} ${steps === 1 ? "step" : "steps"}.` : `${key} discarded.`),
     reopened: (key: string) => `${key} reopened.`,
+    named: (title: string) => `“${title}”`,
     moved: (key: string, to: string) => `${key} → ${to}`,
     priorityTo: (key: string, p: string) => `${key} → ${p}`,
     copied: "Link copied.",
@@ -257,6 +271,7 @@ export const MANDO_WORDS = defineWords({
     clearAria: "Clear the selection",
     bulkDiscardTitle: (n: number) => `Discard ${n}`,
     bulkKind: { ticket: "step", initiative: "initiative", idea: "idea" } as Record<string, string>,
+    bulkKinds: { ticket: ["step", "steps"], initiative: ["initiative", "initiatives"], idea: ["idea", "ideas"] } as Record<string, [string, string]>,
     bulkLine: "Initiatives are discarded with their open steps; done work stays.",
     bulkWhyLabel: (n: number) => (n === 1 ? "Why (one line)" : `Why (one line, for all ${n})`),
     bulkDone: {
@@ -304,6 +319,7 @@ export const MANDO_WORDS = defineWords({
       BLOCKER_NOT_FOUND: "Not found, or it is the same step.",
       PARENT_MUST_BE_INITIATIVE: "A step only moves to an initiative.",
       INVALID_BODY: "Check what you wrote.",
+      PEDIDO_NOT_FOUND: "That idea was not found. Reload the list.",
     } as Record<string, string>,
   },
 });

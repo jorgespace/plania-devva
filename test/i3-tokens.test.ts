@@ -1,5 +1,6 @@
 // PLA-I3-1: the tokens of each step and each initiative, from the runner's measured agent_runs.
-//   1. per-ticket and per-initiative sums over two initiatives, input + output as the figure, the cache apart
+//   1. per-ticket and per-initiative sums over two initiatives, every kind of token as the figure (PLA-I96-1), the
+//      cache's share beside it
 //   2. a run keyed general or consulta:<id> is in no ticket's sum, even one that names a ticket
 //   3. an initiative promoted from an idea includes the idea's runs (and its own key's runs)
 import assert from "node:assert/strict";
@@ -76,16 +77,16 @@ const board = async () => {
   return { e, init: (k: string) => tableroOf(e).initiatives.find((i) => i.key === k)! };
 };
 
-test("PLA-I3-1 #1: per-ticket and per-initiative sums, input + output as the figure, cache apart", async () => {
+test("PLA-I3-1 #1: per-ticket and per-initiative sums, every kind as the figure, the cache's share beside it", async () => {
   const { e, init } = await board();
-  assert.deepEqual(e.byTicket.get("MIC-I1-1")!.tokens, { used: 165, cache_read: 1300, cache_write: 200, runs: 2 });
-  assert.deepEqual(e.byTicket.get("MIC-I1-2")!.tokens, { used: 10, cache_read: 0, cache_write: 40, runs: 1 });
-  assert.deepEqual(e.byTicket.get("MIC-I2-1")!.tokens, { used: 3, cache_read: 3, cache_write: 4, runs: 1 });
+  assert.deepEqual(e.byTicket.get("MIC-I1-1")!.tokens, { used: 1665, cache_read: 1300, cache_write: 200, runs: 2 });
+  assert.deepEqual(e.byTicket.get("MIC-I1-2")!.tokens, { used: 50, cache_read: 0, cache_write: 40, runs: 1 });
+  assert.deepEqual(e.byTicket.get("MIC-I2-1")!.tokens, { used: 10, cache_read: 3, cache_write: 4, runs: 1 });
   assert.deepEqual(e.byTicket.get("MIC-I2-2")!.tokens, { used: 0, cache_read: 0, cache_write: 0, runs: 0 });
-  assert.deepEqual(init("MIC-I1").tokens, { used: 175, cache_read: 1300, cache_write: 240, runs: 3 });
-  assert.deepEqual(init("MIC-I2").tokens, { used: 3, cache_read: 3, cache_write: 4, runs: 1 });
+  assert.deepEqual(init("MIC-I1").tokens, { used: 1715, cache_read: 1300, cache_write: 240, runs: 3 });
+  assert.deepEqual(init("MIC-I2").tokens, { used: 10, cache_read: 3, cache_write: 4, runs: 1 });
   // The same objects ride in the board the /api/company read serves (tableroOf).
-  assert.deepEqual(init("MIC-I1").tickets.map((t) => t.tokens.used), [165, 10]);
+  assert.deepEqual(init("MIC-I1").tickets.map((t) => t.tokens.used), [1665, 50]);
 });
 
 test("PLA-I3-1 #2: a run keyed general or consulta:<id> is in no ticket's sum", async () => {
@@ -97,8 +98,8 @@ test("PLA-I3-1 #2: a run keyed general or consulta:<id> is in no ticket's sum", 
   const afterRuns = await projectTokens(db, projectId);
   assert.deepEqual([...afterRuns.entries()].sort(), [...before.entries()].sort());
   const { e, init } = await board();
-  assert.equal(e.byTicket.get("MIC-I1-1")!.tokens.used, 165);
-  assert.equal(init("MIC-I1").tokens.used, 175);
+  assert.equal(e.byTicket.get("MIC-I1-1")!.tokens.used, 1665);
+  assert.equal(init("MIC-I1").tokens.used, 1715);
 });
 
 test("PLA-I3-1 #3: an initiative promoted from an idea includes the idea's runs and its own key's", async () => {
@@ -106,9 +107,9 @@ test("PLA-I3-1 #3: an initiative promoted from an idea includes the idea's runs 
   await run(idea, [20, 30, 500, 60]); // the PO's research and design on the idea
   await run("MIC-I2", [4, 6, 0, 0]); // a run on the initiative's own key
   const { init } = await board();
-  assert.deepEqual(init("MIC-I2").tokens, { used: 63, cache_read: 503, cache_write: 64, runs: 3 });
+  assert.deepEqual(init("MIC-I2").tokens, { used: 630, cache_read: 503, cache_write: 64, runs: 3 });
   // The other initiative is untouched.
-  assert.deepEqual(init("MIC-I1").tokens, { used: 175, cache_read: 1300, cache_write: 240, runs: 3 });
+  assert.deepEqual(init("MIC-I1").tokens, { used: 1715, cache_read: 1300, cache_write: 240, runs: 3 });
 });
 
 test("PLA-I3-1: a run keyed by a former key (alias) counts toward the ticket", async () => {
@@ -116,5 +117,5 @@ test("PLA-I3-1: a run keyed by a former key (alias) counts toward the ticket", a
   await store.fix((uow) => uow.insert("taskAliases", { projectId, alias: "MIC-OLD-9", taskId: t }));
   await run("MIC-OLD-9", [5, 5, 1, 1]);
   const { e } = await board();
-  assert.deepEqual(e.byTicket.get("MIC-I2-2")!.tokens, { used: 10, cache_read: 1, cache_write: 1, runs: 1 });
+  assert.deepEqual(e.byTicket.get("MIC-I2-2")!.tokens, { used: 12, cache_read: 1, cache_write: 1, runs: 1 });
 });

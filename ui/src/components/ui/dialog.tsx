@@ -6,6 +6,8 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
+import { words } from "@/lib/i18n"
+import { SHELL } from "@/lib/shell-words"
 
 function Dialog({
   ...props
@@ -76,7 +78,7 @@ function DialogContent({
             >
               <XIcon
               />
-              <span className="sr-only">Close</span>
+              <span className="sr-only">{words(SHELL).close}</span>
             </Button>
           </DialogPrimitive.Close>
         )}

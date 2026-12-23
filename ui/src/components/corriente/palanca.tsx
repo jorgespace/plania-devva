@@ -30,6 +30,8 @@ export function busyKey(slug: string, a: PalancaT): string | null {
       return `pedido-${a.key}:construir`;
     case "despertar":
       return `pedido-${a.key}:despertar`;
+    case "empezar":
+      return `empezar-${a.key}`;
     case "cerrar":
       return `cerrar-${a.key}`;
     case "reenviar":
@@ -107,6 +109,8 @@ export const Palanca = ({ p, c, primary, acts, decisions, links, onFijar }: { p:
         return link(w.answer, links.idea(a.key), "responder");
       case "construir":
         return btn(w.build, () => acts.pedido(p.slug, a.key, "construir"), "construyelo");
+      case "empezar":
+        return btn(w.start, () => acts.empezar(p.slug, a.key), "empezar-iniciativa");
       case "despertar":
         return btn(w.wake, () => acts.despertar(p.slug, a.key), "despertar", w.waking);
       case "cerrar":

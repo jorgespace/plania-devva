@@ -1,0 +1,112 @@
+/* PLA-I106-5: a loose step in the ficha's frame (components/corriente/paso-ficha.tsx, ficha-suelto.tsx). The frame,
+   the rail's pieces and the step page's cards are the initiative's (ficha-iniciativa.css, ficha-paso.css); this file
+   holds only what a loose step adds (.fu-). Class-only selectors, sizes from the frame's tokens. */
+
+/* ---- the rail: the step's own road, read and not clicked */
+.fi .fu-road { list-style: none; margin: 0; padding: 0; }
+.fi .fu-ri { cursor: default; }
+.fi .fu-ri:hover { background: none; }
+.fi .fu-ri.on:hover { background: var(--fi-on); }
+/* where it stands with nobody on it, and where it is stuck */
+.fi .fu-ic.here { box-shadow: inset 0 0 0 2px var(--fi-soft); }
+.fi .fu-ic.here::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--fi-soft); }
+.fi .fu-ic.bad { box-shadow: inset 0 0 0 2px var(--cor-red); }
+.fi .fu-ic.bad::after { content: ""; width: 6px; height: 2px; border-radius: 1px; background: var(--cor-red); }
+
+/* ---- the page */
+.fi .fu-sub { margin: 6px 0 0; max-width: var(--fi-measure); font-size: var(--fi-t-ui); line-height: 1.5; color: var(--cor-muted); overflow-wrap: anywhere; }
+/* one line that says something is missing or stuck */
+.fi .fu-line { flex: none; margin: 0; padding: var(--fi-card-pad); border: 1px solid var(--cor-line); border-radius: var(--fi-r); background: var(--cor-surface); font-size: var(--fi-t-read); line-height: 1.5; color: var(--fi-read); overflow-wrap: anywhere; }
+.fi .fu-line.bad { border-color: rgba(255, 122, 122, 0.4); }
+/* «Dile algo», «Reabrir» and «Pensarlo mejor» open as part of the page */
+.fi .fu-panel { flex: none; }
+.fi .fu-panel .cor-trabajo { border: 0; padding: 0; }
+.fi .fu-panel .cor-say { display: flex; flex-direction: column; gap: 8px; }
+.fi .fu-panel .cor-btn, .fi .fu-panel .cor-input { min-height: var(--fi-h-lg); border-radius: var(--fi-r-s); font-size: var(--fi-t-ui); }
+.fi .fu-panel .cor-btn.secondary { border: 1px solid var(--cor-line-strong); padding: 0 16px; }
+.fi .fu-panel .cor-btn.primary { background: var(--cor-text); color: var(--cor-bg); padding: 0 16px; }
+.fi .fu-panel .cor-textarea { border-radius: var(--fi-r-s); font-size: var(--fi-t-read); }
+.fi .fu-panel .cor-cap { font-family: var(--cor-sans); font-size: var(--fi-t-note); line-height: 1.45; letter-spacing: 0; text-transform: none; }
+.fi .fu-panel .cor-pensar-last .cor-ellipsis { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.fi .fu-panel .cor-pensar-field, .fi .fu-panel .cor-pensar-sides { font-size: var(--fi-t-ui); }
+.fi .fu-tab .fu-panel { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--cor-line); }
+
+/* with no photos: what it asks on the left, «Listo cuando» and «Para probarlo» beside it, the rest across */
+.fs.fu.nofotos .fu-pide { grid-row: span 2; }
+.fs.fu.nofotos .fu-ev { grid-column: 1 / -1; }
+.fi .fu-md { max-width: var(--fi-measure); font-size: var(--fi-t-read); line-height: 1.55; color: var(--fi-read); overflow-wrap: anywhere; }
+.fi .fu-md h1, .fi .fu-md h2, .fi .fu-md h3, .fi .fu-md h4 { margin: 14px 0 6px; font-size: var(--fi-t-read); font-weight: 600; letter-spacing: 0; color: var(--cor-text); }
+.fi .fu-md h1 { font-size: var(--fi-t-lead); }
+.fi .fu-md > :first-child { margin-top: 0; }
+.fi .fu-md > :last-child { margin-bottom: 0; }
+.fi .fu-md code { font-size: var(--fi-t-note); overflow-wrap: anywhere; }
+.fi .fu-md pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fi .fu-md table { font-size: var(--fi-t-ui); }
+
+/* a check's extras: who waived it, and the owner's «eximir» with its reason */
+.fu .fs-check { flex-wrap: wrap; }
+.fi .fu-quiet { color: var(--cor-muted); }
+.fi .fu-eximir { flex: none; margin: -5px 0 -5px auto; min-height: var(--fi-h); padding: 0 10px; border-radius: var(--fi-r-s); border: 1px solid var(--cor-line); font-size: var(--fi-t-note); color: var(--fi-soft); white-space: nowrap; transition: background 0.12s; }
+.fi .fu-eximir:hover { background: var(--fi-hover); color: var(--cor-text); }
+.fi .fu-eximir-form { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-left: 26px; }
+.fi .fu-eximir-form .cor-input { flex: 1 1 200px; min-width: 0; min-height: var(--fi-h); padding: 0 10px; border-radius: var(--fi-r-s); font-size: var(--fi-t-ui); }
+
+/* ---- Evidencia */
+.fi .fu-pr { margin: 0 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: var(--fi-t-ui); }
+.fi .fu-pill { flex: none; justify-self: start; display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; font-size: var(--fi-t-cap); font-weight: 600; white-space: nowrap; background: rgba(255, 255, 255, 0.06); color: var(--cor-body); }
+.fi .fu-pill.ok { color: var(--cor-green); background: rgba(110, 231, 160, 0.13); }
+.fi .fu-pill.warn { color: var(--cor-amber); background: rgba(255, 180, 84, 0.13); }
+.fi .fu-pill.bad { color: var(--cor-red); background: rgba(255, 122, 122, 0.13); }
+.fi .fu-pill.live { color: var(--cor-violet-3); background: rgba(139, 92, 246, 0.18); }
+.fi .fu-ev-rows { list-style: none; margin: 0; padding: 0; }
+.fi .fu-ev-row { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 10px 0; border-top: 1px solid var(--cor-line); }
+.fi .fu-ev-row:first-child { border-top: 0; padding-top: 2px; }
+.fi .fu-ev-row:last-child { padding-bottom: 0; }
+.fi .fu-ev-t { max-width: 96ch; font-size: var(--fi-t-read); line-height: 1.55; color: var(--fi-read); overflow-wrap: anywhere; }
+.fi .fu-ev-stale { color: var(--cor-muted); }
+/* PLA-I107-4: a result of a branch the step no longer uses: faded, with why under its text. */
+.fi .fu-ev-old .fu-pill, .fi .fu-ev-old .fu-ev-t > :not(.fu-ev-why), .fi .fu-ev-old .fu-ev-at { opacity: .62; }
+.fi .fu-ev-why { display: block; margin-top: 2px; color: var(--cor-muted); font-size: var(--fi-t-note); }
+.fi .fu-ev-at { padding-top: 4px; white-space: nowrap; }
+
+/* ---- PLA-I107: the stuck step's card; its questions in words open inside it */
+.fi .fu-palabras { align-self: flex-start; min-height: var(--fi-h); margin-top: 4px; padding: 0; color: var(--fi-soft); font-size: var(--fi-t-note); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--cor-line); }
+.fi .fu-palabras:hover { color: var(--cor-text); text-decoration-color: currentColor; }
+.fi .fu-palabras-q { margin-top: 12px; }
+@media (max-width: 639px) {
+  /* The hint takes its own row on a phone; it keeps two lines' room so a tap never moves the button under the finger
+     (a touch sets the hint first, and a row that grew or shrank moved the next button before the tap landed). */
+  .fi [data-salidas] .cor-pend-hint { min-height: calc(2 * 1.4em); }
+  /* Two buttons share a row, the quiet one takes the next, all lined up. */
+  .fi [data-salidas] .cor-acts > .cor-btn { flex: 1 1 calc(50% - 4px); }
+}
+/* «Listo cuando»: one line under the list when one result closed every check */
+.fi .fu-cerro-all { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--cor-line); color: var(--cor-muted); font-size: var(--fi-t-note); line-height: 1.45; }
+
+/* ---- En el tablero */
+.fi .fu-rows { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px 24px; }
+.fi .fu-row { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.fi .fu-dt { font-family: var(--cor-mono); font-size: var(--fi-t-cap); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fi-cap); }
+.fi .fu-dd { margin: 0; font-size: var(--fi-t-read); line-height: 1.45; color: var(--fi-read); overflow-wrap: anywhere; }
+.fi .fu-levers { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--cor-line); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fi .fu-levers:not(:has(> *)) { display: none; }
+.fi .fu-levers .cor-acts { display: contents; }
+.fi .fu-levers .cor-btn { min-height: var(--fi-h); padding: 0 12px; border-radius: var(--fi-r-s); border: 1px solid rgba(255, 255, 255, 0.14); font-size: var(--fi-t-note); font-weight: 500; color: var(--cor-text); }
+.fi .fu-levers .cor-btn.primary { min-height: var(--fi-h-lg); padding: 0 16px; border-color: transparent; background: var(--cor-amber); color: #1c1205; font-size: var(--fi-t-ui); font-weight: 600; }
+.fi .fu-levers a.fi-btn { text-decoration: none; }
+.fi .fu-why { flex: 1 1 240px; min-width: 0; font-size: var(--fi-t-note); line-height: 1.45; color: var(--cor-muted); }
+
+/* ---- Historial: the day and the time fit in the first column */
+.fi .fu-h-time { width: 96px; }
+
+/* the head's arrows are links here (the rows before and after it in the list) */
+.fi.fu-ficha a.fi-btn { text-decoration: none; }
+
+@media (max-width: 639px) {
+  .fs.fu.nofotos .fu-pide { grid-row: auto; }
+  .fi .fu-ev-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+  .fi .fu-ev-t { grid-column: 1 / -1; grid-row: 2; }
+  .fi .fu-eximir, .fi .fu-eximir-form .cor-input, .fi .fu-levers .cor-btn, .fi.fu-ficha .fi-btn { min-height: 44px; }
+  .fi .fu-eximir-form { padding-left: 0; }
+  .fi .fu-rail .fu-ri { min-height: 0; }
+}

@@ -26,7 +26,7 @@ const wordEmbedder: Embedder = {
   identity: { embedder: "test-words", revision: "1", runtime: "node" },
   async embed(texts) {
     return texts.map((text) => {
-      const v = new Array<number>(96).fill(0.0001);
+      const v = Array.from({ length: 96 }, () => 0.0001);
       for (const word of text.toLowerCase().match(/[a-záéíóúñü]{3,}/g) ?? []) {
         let h = 0;
         for (const ch of word) h = (h * 31 + ch.charCodeAt(0)) % 96;
@@ -96,7 +96,7 @@ describe("search", () => {
     assert.deepEqual([hits[0].rank, hits[0].kind, hits[0].title], [1, "task", "Migrate the database to devva"]);
     assert.ok(hits.every((h) => h.key !== "MIC-01"), "another project's ticket never appears");
     const scores = hits.map((h) => h.score as number);
-    assert.ok(scores.every((s) => typeof s === "number" && s <= 1 && s >= -1), `every hit has a cosine score: ${scores}`);
+    assert.ok(scores.every((s) => typeof s === "number" && s <= 1 && s >= -1), `every hit has a cosine score: ${scores.join(", ")}`);
     assert.deepEqual(scores, [...scores].sort((a, b) => b - a), "the nearest hit has the highest score");
     assert.equal((await found("micasa", "database migration"))[0].key, "MIC-01");
 
@@ -118,9 +118,9 @@ describe("search", () => {
     await ok("retire_decision", { project: "zigzag", decision_id: decisions[0].decision_id, reason: "no longer true", actor: A });
     assert.deepEqual(await found("zigzag", "phones first screen", { kinds: ["decision"] }), []);
 
-    const { deleteProject } = await import("../src/mcp/project.js");
+    const { deleteCascading } = await import("../src/runner/delete-project.js");
     const micasa = await store.projectId("micasa");
-    await storeOf(makeDb().db).write(micasa, {}, (uow) => deleteProject(uow, micasa));
+    await storeOf(makeDb().db).write(micasa, {}, (uow) => deleteCascading(uow, { projects: [micasa] }));
     await index.settled();
     assert.equal((await index.search(micasa, "database migration")).length, 0);
     assert.deepEqual(index.errors, []);

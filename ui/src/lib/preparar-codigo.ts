@@ -54,6 +54,8 @@ export const PREPARAR_CODIGO_WORDS = defineWords({
     createBranch: "Crear la rama de trabajo",
     checking: "Revisando…",
     checkAgain: "Revisar de nuevo",
+    /** Despliegue redesign: the label over the steps' results. */
+    after: "Después de preparar",
   },
   en: {
     steps: {
@@ -99,6 +101,7 @@ export const PREPARAR_CODIGO_WORDS = defineWords({
     createBranch: "Create the working branch",
     checking: "Checking…",
     checkAgain: "Check again",
+    after: "After preparing",
   },
 });
 

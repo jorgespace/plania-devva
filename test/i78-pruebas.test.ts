@@ -214,7 +214,7 @@ describe("PLA-I78-4/6: Resumen asks for alerts, the permission, and shows open o
   test("alerts off on a public repo is one «por mejorar» item; unknown shows the permission item instead", async () => {
     const off = CAM.findings(readOf(await zig()), NOW, "es");
     const a = off.find((f) => f.id === "alerts-off");
-    assert.ok(a && a.sev === "warn" && a.fix?.go === "ci" && a.fix.focus === "ci-deps");
+    assert.ok(a && a.sev === "warn" && a.fix?.go === "ci" && a.fix.focus === "ci-deps.alerts");
     assert.ok(!off.some((f) => f.id === "sec-unread"));
     const unknown = CAM.findings(readOf(await zig({ scopes: "read:org" })), NOW, "es");
     assert.ok(unknown.some((f) => f.id === "sec-unread" && f.sec === "conn"));
@@ -344,5 +344,37 @@ describe("PLA-I78-12: runs that tell the truth", () => {
     const w = PW("es").corridas;
     assert.match(w.summary(3, 2, 1, 0, 9, 30), /3 corridas en 30 días: 2 bien, 1 falló · 9 min/);
     assert.match(w.summary(1, 0, 2, 1, 1, 30), /1 corrida .* 2 fallaron, 1 inestable/);
+  });
+});
+
+describe("PLA-I91-4: Pruebas as four numbers and one row per workflow", () => {
+  test("the four numbers: workflows, required for the published branch, the last run, warnings that count", async () => {
+    const g = await zig();
+    const r = readOf(g, { config: { required_checks: { main: ["verify"], sandbox: ["verify", "lint"] } } });
+    const n = FL.ciNumbers(r, NOW)!;
+    assert.deepEqual([n.flows, n.branch, n.required], [3, "main", 1]);
+    assert.deepEqual(n.last, { ok: false, at: "2026-11-20T00:05:00Z" });
+    assert.equal(n.warnings, FL.openWarnings(r, NOW).length);
+    assert.equal(FL.ciNumbers(readOf({ ok: false }), NOW), null);
+  });
+
+  test("a row's bars: the last 20 runs oldest first, from its health, else from the runs read", async () => {
+    const g = await zig();
+    const recent = Array.from({ length: 25 }, (_, i) => ({ conclusion: i === 0 ? "failure" : i === 1 ? null : "success", at: "2026-11-01T00:00:00Z" }));
+    g.wf_health["1"] = { ...g.wf_health["1"], recent };
+    const bars = FL.barsOf(readOf(g), ".github/workflows/ci.yml");
+    assert.equal(bars.length, 20);
+    assert.deepEqual(bars.slice(-3), ["ok", "other", "bad"], "newest last");
+    delete g.wf_health["1"];
+    assert.deepEqual(FL.barsOf(readOf(g), ".github/workflows/ci.yml"), ["bad"], "falls back to the runs read");
+    assert.deepEqual(FL.barsOf(readOf(g), ".github/workflows/nope.yml"), []);
+  });
+
+  test("when it runs, in plain words; no «N de M pasaron» left", () => {
+    const wf = CI.readWorkflow(".github/workflows/ci.yml", "name: CI\non:\n  pull_request:\n  workflow_dispatch:\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n");
+    assert.equal(FL.whenOf(wf, "es"), "En cada propuesta a cualquier rama o cuando alguien lo pide a mano");
+    assert.equal(FL.whenOf(wf, "en"), "On every PR into any branch or when someone runs it by hand");
+    assert.equal((PW("es").ficha.health as Record<string, unknown>).counts, undefined);
+    assert.equal(PW("es").ficha.write, "Explicar");
   });
 });

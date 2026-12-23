@@ -50,7 +50,7 @@ before the next change. Two changes at once tell you nothing about either.
 Ways to cut the search in half:
 
 - A regression: `git bisect run <the command>`, between a commit where it worked and the current one.
-  Never check out main; use a commit hash or `origin/sandbox` as the good end.
+  Never check out main; use a commit hash or `origin/<start branch>` (the base your run prompt names) as the good end.
 - Print the value at the boundary between two parts, and see which side is wrong.
 - Halve the input.
 

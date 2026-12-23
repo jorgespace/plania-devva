@@ -11,8 +11,9 @@
 //                   first) and the ship call's progress, result and refusal words (POST …/release/ship).
 //   Meta            the goal and its date (the goal routes /ceo's dialog uses).
 // Esc and Cancelar close; focus starts inside and returns where it was.
-import { migrationLine, prodFixLink, prodWaits, publicarWords } from "@/lib/publicar";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { publishWait } from "@/lib/publicar-espera";
+import { deployAfterLine, deploySentence, elapsedClock, migrationLine, noDeploy, prodFixLink, prodWaits, productionHas, publicarWords, publishRows } from "@/lib/publicar";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { refreshAfter } from "@/lib/refresco";
 import Markdown from "react-markdown";
@@ -31,8 +32,11 @@ import { HOJAS_WORDS } from "@/lib/hojas-words";
 import { explainSql, migracionWords } from "@/lib/migracion-words";
 import { pausaDe, pausasWords } from "@/lib/pausas";
 import { githubAvisoWords } from "@/lib/github-aviso";
-import { CopyCommand } from "@/components/copy-command";
-import { Btn, Key, Label, You } from "./parts";
+import { SHELL } from "@/lib/shell-words";
+import { Btn, Key, Label } from "./parts";
+import { publicarHojaWords } from "@/lib/publicar-hoja";
+import { PublicarCamino, PublicarCuerpo, PublicarSalio } from "./publicar-hoja";
+import { Aviso, CopyRow, Filas, HIcon, Ok, Tick } from "./hojas-parts";
 
 // NEWPROJ-6: the readiness list's way to the project's Ajustes door (opening it closes the sheet).
 const AjustesLink = ({ slug }: { slug: string }) => (
@@ -47,12 +51,18 @@ export type HojaKind = "nuevo" | "pausar" | "reanudar" | "publicar" | "meta" | "
 // NEWPROJ-8: closeOnBack false keeps the sheet open on a mouse-down on the dimmed background (Esc still closes).
 // PLA-I3-7: bottom draws it from the foot of a phone, above the app's tab bar (an initiative's steps, tramos.tsx); its
 // label may carry a key.
-export const Hoja = ({ label, title, onClose, children, wide, bottom, closeOnBack = true }: { label: ReactNode; title: string; onClose: () => void; children: ReactNode; wide?: boolean; bottom?: boolean; closeOnBack?: boolean }) => {
+// Night look (canvas boards Hoja*, MovilHoja; hojas-night.css): the floating glass sheet, a small label on top (tone:
+// amber for pausing and resuming, red for deleting), the close cross, one white button; from the foot on a phone. mid is
+// 560 px (Agregar un proyecto), wide 680; top is how far down the sheet starts on a desktop.
+// xl is Publicar's big sheet (1200 px, publicar-hoja.tsx).
+export const Hoja = ({ label, title, onClose, children, wide, mid, xl, bottom, tone, top, closeOnBack = true }: { label: ReactNode; title: string; onClose: () => void; children: ReactNode; wide?: boolean; mid?: boolean; xl?: boolean; bottom?: boolean; tone?: "amber" | "red"; top?: number; closeOnBack?: boolean }) => {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     box.current?.querySelector<HTMLElement>("input, textarea, button:not([data-x])")?.focus();
     const onKey = (e: KeyboardEvent) => {
+      // A photo opened large over the sheet (Publicar) takes Esc and Tab first: Esc closes the photo, not the sheet.
+      if (document.querySelector("[data-lightbox]")) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         onClose();
@@ -72,28 +82,27 @@ export const Hoja = ({ label, title, onClose, children, wide, bottom, closeOnBac
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
-    <div className="cor-hoja-back" onMouseDown={fondoMouseDown(closeOnBack, onClose)}>
-      <div ref={box} className={`cor-hoja ${wide ? "wide" : bottom ? "abajo" : ""}`} role="dialog" aria-modal="true" aria-labelledby="hoja-t">
-        <Label>{label}</Label>
-        <h2 id="hoja-t" className="cor-h2">
-          {title}
-        </h2>
+    <div className="cor-hoja-back" onMouseDown={fondoMouseDown(closeOnBack, onClose)} style={top !== undefined ? ({ "--hn-top": `${top}px` } as CSSProperties) : undefined}>
+      <div ref={box} className={`cor-hoja hn ${xl ? "xl" : wide ? "wide" : mid ? "mid" : bottom ? "abajo" : ""}`} role="dialog" aria-modal="true" aria-labelledby="hoja-t">
+        <span className="hn-grab" aria-hidden />
+        <div className="hn-head">
+          <div className="hn-titles">
+            <Label className={`hn-label${tone ? ` ${tone}` : ""}`}>{label}</Label>
+            <h2 id="hoja-t" className="cor-h2 hn-title">
+              {title}
+            </h2>
+          </div>
+          <button type="button" className="hn-x" data-x aria-label={words(HOJAS_WORDS).close} onClick={onClose}>
+            <HIcon name="x" />
+          </button>
+        </div>
         {children}
       </div>
     </div>
   );
 };
 
-const Rows = ({ rows }: { rows: [string, ReactNode][] }) => (
-  <dl className="cor-hoja-rows">
-    {rows.map(([k, v]) => (
-      <div key={k}>
-        <dt>{k}</dt>
-        <dd>{v}</dd>
-      </div>
-    ))}
-  </dl>
-);
+const Rows = Filas;
 
 export const NuevoProyecto = ({ onClose, onOpen }: { onClose: () => void; onOpen: (slug: string) => void }) => {
   const w = words(HOJAS_WORDS);
@@ -107,24 +116,37 @@ export const NuevoProyecto = ({ onClose, onOpen }: { onClose: () => void; onOpen
     const aviso = listo.data ? listoAviso(listo.data) : null;
     const resumen = (
       <>
-        <Rows rows={[[w.key, <Key key="k">{make.data.key_prefix}</Key>], [w.po, make.data.po], [w.paused, w.pausedRow]]} />
-        {goal.trim() ? <p className="cor-text">{w.quoted(goal.trim())}</p> : null}
+        <div className="hn-inset hn-mini">
+          <div>
+            <span className="hn-cap">{w.key}</span>
+            <Key>{make.data.key_prefix}</Key>
+          </div>
+          <div>
+            <span className="hn-cap">{w.po}</span>
+            <span>{make.data.po}</span>
+          </div>
+          <div>
+            <span className="hn-cap">{w.paused}</span>
+            <span>{w.pausedRow}</span>
+          </div>
+        </div>
+        {goal.trim() ? <p className="hn-txt">{w.quoted(goal.trim())}</p> : null}
         {aviso && (
-          <p className="cor-listo-aviso" role="status" data-listo-aviso>
+          <Aviso tone="amber" data-listo-aviso="">
             {aviso}
-          </p>
+          </Aviso>
         )}
       </>
     );
     return (
-      <Hoja label={w.newProject} title={creadoTitulo(name.trim(), listo.data ?? null)} onClose={onClose}>
+      <Hoja label={w.newProject} title={creadoTitulo(name.trim(), listo.data ?? null)} onClose={onClose} mid>
         {/* The added project in three sections (Resumen, Falta, Listo), so the sheet stays short. */}
         {listo.data ? (
           <ListoSecciones r={listo.data} resumen={resumen} ajustes={<AjustesLink slug={make.data.slug} />} />
         ) : (
           <>
             {resumen}
-            {listo.isError ? <p className="cor-cap">{w.readinessFailed}</p> : <div className="cor-skel" style={{ height: 80 }} aria-busy="true" />}
+            {listo.isError ? <p className="hn-note">{w.readinessFailed}</p> : <div className="cor-skel hn-skel" style={{ height: 80 }} aria-busy="true" />}
           </>
         )}
         <div className="cor-acts">
@@ -138,8 +160,9 @@ export const NuevoProyecto = ({ onClose, onOpen }: { onClose: () => void; onOpen
       </Hoja>
     );
   }
+  const gw = githubAvisoWords();
   return (
-    <Hoja label={w.newProject} title={w.whatBuild} onClose={onClose} closeOnBack={nuevoProyectoSinTexto([name, goal, carpeta, repo, ssh])}>
+    <Hoja label={w.newProject} title={w.whatBuild} onClose={onClose} mid top={60} closeOnBack={nuevoProyectoSinTexto([name, goal, carpeta, repo, ssh])}>
       <form
         className="cor-hoja-form cor-hoja-nuevo"
         onSubmit={(e) => {
@@ -148,81 +171,101 @@ export const NuevoProyecto = ({ onClose, onOpen }: { onClose: () => void; onOpen
         }}
       >
         <fieldset className="cor-hoja-codigo" data-codigo={codigo ?? "none"}>
-          <legend className="cor-text">{w.whereCode}</legend>
-          <div className="cor-opts" role="radiogroup" aria-label={w.whereCodeLabel}>
+          <legend className="hn-cap">{w.whereCode}</legend>
+          <div className="hn-where" role="radiogroup" aria-label={w.whereCodeLabel}>
             {codigoOpciones().map((o) => (
-              <button key={o.key} type="button" role="radio" aria-checked={codigo === o.key} className="cor-opt" onClick={() => elegir(o.key)} data-codigo-opcion={o.key}>
+              <button key={o.key} type="button" role="radio" aria-checked={codigo === o.key} onClick={() => elegir(o.key)} data-codigo-opcion={o.key}>
                 {o.label}
               </button>
             ))}
           </div>
-          {codigo && <p className="cor-text">{codigoOpciones().find((o) => o.key === codigo)!.hint}</p>}
-          {codigo === "carpeta" && (
-            <label className="cor-hoja-one">
-              <span className="cor-text">{w.folder}</span>
-              <span className="cor-hoja-carpeta">
-                <input
-                  className="cor-input cor-mono"
-                  value={carpeta}
-                  onChange={(e) => {
-                    setCarpeta(e.target.value);
-                    follow("carpeta", e.target.value);
-                  }}
-                  placeholder={w.folderPlaceholder}
-                  autoComplete="off"
-                  spellCheck={false}
-                  required
-                  data-campo="carpeta"
-                />
-                <Btn disabled={ventana.isPending} onClick={() => ventana.mutate()} data-control="elegir-carpeta">
-                  {ventana.isPending ? ag.eligiendo : ag.elegir}
-                </Btn>
-              </span>
-              {sinVentana && <span className="cor-cap">{ag.sinVentana}</span>}
-            </label>
-          )}
-          {codigo === "github" && (
-            <label className="cor-hoja-one">
-              <span className="cor-text">{w.githubRepo}</span>
-              <input
-                className="cor-input cor-mono"
-                value={repo}
-                onChange={(e) => {
-                  setRepo(e.target.value);
-                  follow("github", e.target.value);
-                }}
-                placeholder={ag.nubePlaceholder}
-                autoComplete="off"
-                spellCheck={false}
-                required
-                data-campo="repo"
-              />
-              {repo.trim() && !code && <span className="cor-cap">{ag.repoMal}</span>}
-            </label>
-          )}
-          {codigo === "ssh" && (
-            <label className="cor-hoja-one">
-              <span className="cor-text">{ag.sshLabel}</span>
-              <input
-                className="cor-input cor-mono"
-                value={ssh}
-                onChange={(e) => {
-                  setSsh(e.target.value);
-                  follow("ssh", e.target.value);
-                }}
-                placeholder={ag.sshPlaceholder}
-                autoComplete="off"
-                spellCheck={false}
-                required
-                data-campo="ssh"
-              />
-              {ssh.trim() && !code && <span className="cor-cap">{ag.sshMal}</span>}
-            </label>
-          )}
+          {codigo && <p className="hn-note">{codigoOpciones().find((o) => o.key === codigo)!.hint}</p>}
         </fieldset>
-        <span className="cor-hoja-two">
-          <label>
-            <span className="cor-text">{w.name}</span>
+        {codigo === "carpeta" && (
+          <div className="hn-field">
+            <label className="hn-fl" htmlFor="hn-carpeta">
+              {w.folder}
+            </label>
+            <span className="cor-hoja-carpeta">
+              <input
+                id="hn-carpeta"
+                className="cor-input cor-mono"
+                value={carpeta}
+                onChange={(e) => {
+                  setCarpeta(e.target.value);
+                  follow("carpeta", e.target.value);
+                }}
+                placeholder={w.folderPlaceholder}
+                autoComplete="off"
+                spellCheck={false}
+                required
+                data-campo="carpeta"
+              />
+              <Btn disabled={ventana.isPending} onClick={() => ventana.mutate()} data-control="elegir-carpeta">
+                {ventana.isPending ? ag.eligiendo : ag.elegir}
+              </Btn>
+            </span>
+            {sinVentana && <span className="hn-note">{ag.sinVentana}</span>}
+          </div>
+        )}
+        {codigo === "github" && (
+          <label className="hn-field">
+            <span className="hn-fl">{w.githubRepo}</span>
+            <input
+              className="cor-input cor-mono"
+              value={repo}
+              onChange={(e) => {
+                setRepo(e.target.value);
+                follow("github", e.target.value);
+              }}
+              placeholder={ag.nubePlaceholder}
+              autoComplete="off"
+              spellCheck={false}
+              required
+              aria-invalid={repo.trim() && !code ? true : undefined}
+              data-campo="repo"
+            />
+            {repo.trim() && !code && <span className="hn-note bad">{ag.repoMal}</span>}
+          </label>
+        )}
+        {codigo === "ssh" && (
+          <label className="hn-field">
+            <span className="hn-fl">{ag.sshLabel}</span>
+            <input
+              className="cor-input cor-mono"
+              value={ssh}
+              onChange={(e) => {
+                setSsh(e.target.value);
+                follow("ssh", e.target.value);
+              }}
+              placeholder={ag.sshPlaceholder}
+              autoComplete="off"
+              spellCheck={false}
+              required
+              aria-invalid={ssh.trim() && !code ? true : undefined}
+              data-campo="ssh"
+            />
+            {ssh.trim() && !code && <span className="hn-note bad">{ag.sshMal}</span>}
+          </label>
+        )}
+        {usaGithub && github.isPending && (
+          <p className="hn-live" aria-busy="true">
+            <span className="hn-dot violet" aria-hidden />
+            {gw.revisando}
+          </p>
+        )}
+        {aviso && (
+          <div className="hn-stack" data-github-aviso>
+            <Aviso tone="amber">
+              <b>{gw.titulo}</b> {aviso.por}. {aviso.arregla}
+            </Aviso>
+            {aviso.comando && <CopyRow command={aviso.comando} copy={w.copy} copied={w.copied} failed={words(SHELL).copyFailed} />}
+            <p className="hn-note">{gw.puedes}</p>
+          </div>
+        )}
+        <span className="cor-hoja-two hn-two">
+          <label className="hn-field">
+            <span className="hn-fl">{w.name}</span>
             <input
               className="cor-input"
               value={name}
@@ -236,28 +279,35 @@ export const NuevoProyecto = ({ onClose, onOpen }: { onClose: () => void; onOpen
               data-campo="nombre"
             />
           </label>
-          <label style={{ flex: 2 }}>
-            <span className="cor-text">{pideMeta || !codigo ? w.goal : ag.metaOpcional}</span>
+          <label className="hn-field">
+            <span className="hn-fl">{pideMeta || !codigo ? w.goal : ag.metaOpcional}</span>
             <input className="cor-input" value={goal} maxLength={META_MAX} onChange={(e) => setGoal(e.target.value)} placeholder={w.goalPlaceholder} required={pideMeta} data-campo="meta" />
           </label>
         </span>
-        {usaGithub && github.isPending && <p className="cor-cap" aria-busy="true">{githubAvisoWords().revisando}</p>}
-        {aviso && (
-          <div className="cor-listo-aviso" role="status" data-github-aviso>
-            <p className="cor-text">
-              <b>{githubAvisoWords().titulo}</b> {aviso.por}.
+        <div className="hn-inset hn-mini">
+          {(
+            [
+              [w.key, w.keyRow],
+              [w.po, w.poRow],
+              [w.paused, w.pausedRow],
+            ] as const
+          ).map(([k, v]) => (
+            <div key={k}>
+              <span className="hn-cap">{k}</span>
+              <span>{v}</span>
+            </div>
+          ))}
+        </div>
+        {make.isError &&
+          (sinRama ? (
+            <Aviso tone="amber" alert className="cor-hoja-refusal" data-refusal={err?.code ?? "red"}>
+              {err ? agregarError(err.code, err.detail) : agregarError(null)}
+            </Aviso>
+          ) : (
+            <p className="hn-note bad cor-hoja-refusal" role="alert" data-refusal={err?.code ?? "red"}>
+              {err ? agregarError(err.code, err.detail) : agregarError(null)}
             </p>
-            <p className="cor-text">{aviso.arregla}</p>
-            {aviso.comando && <CopyCommand command={aviso.comando} />}
-            <p className="cor-cap">{githubAvisoWords().puedes}</p>
-          </div>
-        )}
-        <Rows rows={[[w.key, w.keyRow], [w.po, w.poRow], [w.paused, w.pausedRow]]} />
-        {make.isError && (
-          <p className={sinRama ? "cor-text cor-hoja-refusal" : "cor-state bad cor-hoja-refusal"} role="alert" data-refusal={err?.code ?? "red"}>
-            {err ? agregarError(err.code, err.detail) : agregarError(null)}
-          </p>
-        )}
+          ))}
         <div className="cor-acts">
           {sinRama ? (
             <Btn kind="primary" type="submit" disabled={make.isPending || !name.trim() || !code} data-control="crear-rama-y-agregar">
@@ -282,7 +332,7 @@ export const Pausar = ({ p, onClose, onDone }: { p: OrgProject; onClose: () => v
   const live = p.team.filter((m) => m.state === "running");
   const pause = useMutation({ mutationFn: () => api.setProjectPaused(p.slug, true), onSuccess: () => (toast(w.pausedToast(p.title)), onDone()), onError: () => toast.error(w.pauseFailed) });
   return (
-    <Hoja label={w.pause} title={w.pauseQ(p.title)} onClose={onClose}>
+    <Hoja label={w.pause} title={w.pauseQ(p.title)} onClose={onClose} tone="amber">
       <Rows
         rows={[
           [w.closes, live.length ? w.closesLive(live.map((m) => seatName(m.role)).join(", "), live.length) : w.nothingRunning],
@@ -290,9 +340,10 @@ export const Pausar = ({ p, onClose, onDone }: { p: OrgProject; onClose: () => v
           [w.stays, w.staysRow],
         ]}
       />
-      <p className="cor-cap">{w.undo}</p>
+      <p className="hn-note">{w.undo}</p>
       <div className="cor-acts">
         <Btn kind="primary" disabled={pause.isPending} onClick={() => pause.mutate()} data-control="pausar-si">
+          <HIcon name="pause" size={15} />
           {pause.isPending ? w.pausing : w.pauseIt(p.title)}
         </Btn>
         <Btn kind="quiet" onClick={onClose}>
@@ -318,29 +369,37 @@ export const Reanudar = ({ p, companyPaused, onClose, onDone, plomeriaTo }: { p:
   // NEWPROJ-4: whether there is anything to take back up, and what will make the first run fail. Resuming stays allowed.
   const listo = useQuery({ queryKey: ["readiness", p?.slug], queryFn: () => api.readiness(p!.slug), enabled: !!p });
   const falla = reanudarFalla(listo.data ?? null);
+  const [lacks, setLacks] = useState(false);
+  const lacksBtn = listo.data && listo.data.blocking > 0 && (
+    <button type="button" className="hn-link" aria-expanded={lacks} onClick={() => setLacks((x) => !x)} data-control="ver-que-falta">
+      {w.whatLacks}
+    </button>
+  );
   return (
-    <Hoja label={w.resumeLabel} title={p ? w.isPaused(p.title) : w.companyStopped} onClose={onClose}>
+    <Hoja label={w.resumeLabel} title={p ? w.isPaused(p.title) : w.companyStopped} onClose={onClose} tone="amber" top={60}>
       <Rows
         rows={[
           [w.onResume, reanudarAlReanudar(listo.data ?? null)],
           [w.ifAll, w.ifAllRow],
         ]}
       />
-      {falla && (
-        <p className="cor-listo-aviso" role="status" data-reanudar-falla>
+      {falla ? (
+        <Aviso tone="red" action={lacksBtn} data-reanudar-falla="">
           {falla}
-        </p>
+        </Aviso>
+      ) : (
+        lacksBtn
       )}
-      {listo.data && listo.data.blocking > 0 && (
-        <details className="cor-listo-mas" data-reanudar-lista>
-          <summary className="cor-cap">{w.whatLacks}</summary>
+      {lacks && listo.data && listo.data.blocking > 0 && (
+        <div className="hn-inset hn-lista" data-reanudar-lista>
           <ListoLista r={listo.data} look="cor" ajustes={p && <AjustesLink slug={p.slug} />} />
-        </details>
+        </div>
       )}
-      {companyPaused && <p className="cor-state amber">{both ? pausasWords().ambasNota : w.companyStoppedNote}</p>}
+      {companyPaused && <Aviso tone="amber">{both ? pausasWords().ambasNota : w.companyStoppedNote}</Aviso>}
       <div className="cor-acts">
         {p && (
           <Btn kind="primary" disabled={go.isPending} onClick={() => go.mutate()} data-control="reanudar-si">
+            <HIcon name="play" size={15} />
             {go.isPending ? w.resuming : both ? pausasWords().ambasBoton(p.title) : w.resumeIt(p.title)}
           </Btn>
         )}
@@ -386,10 +445,10 @@ const MigrationHold = ({ p, code, detail, accepted, onAccepted }: { p: OrgProjec
   const [failed, setFailed] = useState<string | null>(null);
   if (code === "CAMINO_SQL_REVIEW")
     return (
-      <div className="cor-card you cor-migra" role="alert" data-publish-hold={code}>
-        <p className="cor-migra-head">
-          <You small flat />
-          {mw.review}
+      <div className="hn-inset hn-hold amber" role="alert" data-publish-hold={code}>
+        <p className="hn-hold-head">
+          <HIcon name="warn" size={18} />
+          <span className="hn-txt">{mw.review}</span>
         </p>
         <details className="cor-migra-tech">
           <summary>{mw.technical}</summary>
@@ -413,12 +472,12 @@ const MigrationHold = ({ p, code, detail, accepted, onAccepted }: { p: OrgProjec
       .finally(() => setBusy(null));
   };
   return (
-    <div className="cor-card you cor-migra" role="alert" data-publish-hold={code}>
-      <p className="cor-migra-head">
-        <You small flat />
-        {mw.title}
+    <div className="hn-inset hn-hold red" role="alert" data-publish-hold={code}>
+      <p className="hn-hold-head">
+        <HIcon name="warn" size={18} />
+        <span className="hn-h3">{mw.title}</span>
       </p>
-      <p className="cor-text">{mw.lead(p.title)}</p>
+      <p className="hn-txt">{mw.lead(p.title)}</p>
       {files.map((f) => (
         <div key={f.path} className="cor-migra-file-block" data-migracion={f.path}>
           <ul className="cor-migra-list">
@@ -443,21 +502,24 @@ const MigrationHold = ({ p, code, detail, accepted, onAccepted }: { p: OrgProjec
           </details>
           {f.sha256 && (
             <div className="cor-migra-acts">
-              <Btn kind="secondary" disabled={accepted.has(f.path) || busy === f.path} onClick={() => accept(f)} data-control={`aprobar-${f.path}`}>
+              <Btn kind="danger" disabled={accepted.has(f.path) || busy === f.path} onClick={() => accept(f)} data-control={`aprobar-${f.path}`}>
                 {accepted.has(f.path) ? mw.accepted : busy === f.path ? "…" : mw.accept}
               </Btn>
+              {!accepted.has(f.path) && files.length === 1 && <span className="hn-note">{mw.thenPublish}</span>}
               {failed === f.path && <span className="cor-migra-fail">{mw.acceptFailed}</span>}
             </div>
           )}
         </div>
       ))}
       <p className="cor-migra-note">{backup}</p>
-      {files.some((f) => !accepted.has(f.path)) && <p className="cor-migra-note">{mw.thenPublish}</p>}
+      {files.length > 1 && files.some((f) => !accepted.has(f.path)) && <p className="cor-migra-note">{mw.thenPublish}</p>}
     </div>
   );
 };
 
-export const Publicar = ({ p, release, first, firstTo, onClose }: { p: OrgProject; release: Decision | null; first: Decision | null; firstTo: string | null; onClose: () => void }) => {
+// entrando (PLA-I108 browser pass): «Aprobar y publicar» on the owner's final card opens this sheet at once, while his
+// approval is still landing the initiative: until it has, the sheet says so instead of «Ya no hay nada por publicar».
+export const Publicar = ({ p, release, first, firstTo, entrando = false, aprobadoAt = null, onClose }: { p: OrgProject; release: Decision | null; first: Decision | null; firstTo: string | null; entrando?: boolean; aprobadoAt?: number | null; onClose: () => void }) => {
   const w = words(HOJAS_WORDS);
   const client = useQueryClient();
   const [kept] = useState(release);
@@ -465,6 +527,7 @@ export const Publicar = ({ p, release, first, firstTo, onClose }: { p: OrgProjec
   const [since, setSince] = useState<number | null>(null);
   const [t, setT] = useState(Date.now());
   const [alertsSeen, setAlertsSeen] = useState(false);
+  const [unreviewedSeen, setUnreviewedSeen] = useState(false);
   useEffect(() => {
     if (since === null) return;
     const id = window.setInterval(() => setT(Date.now()), 1000);
@@ -472,143 +535,269 @@ export const Publicar = ({ p, release, first, firstTo, onClose }: { p: OrgProjec
   }, [since]);
   const ship = useMutation({
     mutationFn: (opts: { skip_backup?: boolean } = {}) => api.shipRelease(p.slug, opts),
-    onMutate: () => setSince(Date.now()),
+    // PLA-I92-8: the clock starts from now; t was the sheet's last tick, before the click (it read «-1:-24»).
+    onMutate: () => {
+      const now = Date.now();
+      setSince(now);
+      setT(now);
+    },
     onSuccess: () => toast.success(w.publishedToast(p.title)),
     // PLA-I82-20 (guided test 4): right after publishing the screen still said «17 cambios listos para publicar».
     onSettled: () => void refreshAfter(client, "publicar", p.slug),
   });
   const r = (release ?? kept)?.release ?? null;
-  // PLA-160 (F-35): an empty sheet asks GitHub once more (the server throttles it), then reads the plan again.
-  const recheck = useQuery({
-    queryKey: ["release-recheck", p.slug],
-    queryFn: async () => {
-      const out = await api.releaseRecheck(p.slug);
-      await client.invalidateQueries({ queryKey: ["company"] });
-      return out;
-    },
-    enabled: !r,
+  // PLA-I92-8: after publishing on a project a host deploys, the sheet watches production reach the merge commit
+  // (Despliegue's environment record, written by the deploy pollers) and says when it has.
+  // PLA-330: by Despliegue's host alone; release_on «branch» does not stop a host from deploying.
+  const host = r?.deploy_host ?? null;
+  const mergeSha = ship.isSuccess ? ship.data.merge_sha : null;
+  const prodRead = useQuery({
+    queryKey: ["publicar-deploy", p.slug, mergeSha],
+    queryFn: () => api.camino(p.slug),
+    enabled: !!host && !!mergeSha,
+    refetchInterval: (q) => (productionHas(mergeSha, q.state.data?.plania?.envs, r?.env ?? "prod") ? false : 5000),
     retry: false,
-    staleTime: 0,
-    gcTime: 0,
   });
-  if (!r)
+  const live = !!mergeSha && productionHas(mergeSha, prodRead.data?.plania?.envs, r?.env ?? "prod");
+  useEffect(() => {
+    if (!host || !mergeSha || live) return;
+    const id = window.setInterval(() => setT(Date.now()), 5000);
+    return () => window.clearInterval(id);
+  }, [host, mergeSha, live]);
+  // PLA-160 (F-35): an empty sheet asks GitHub once more (the server throttles it), then reads the plan again.
+  // PLA-347: and after the owner's approval it keeps asking until the merged steps show, or says why they do not
+  // (lib/publicar-espera.ts decides; this only keeps the clock and makes the calls).
+  const [opened] = useState(() => Date.now());
+  const [again, setAgain] = useState<number | null>(null);
+  const [ask, setAsk] = useState<{ lastAskAt: number | null; asking: boolean; behind: boolean; cleanReads: number }>({ lastAskAt: null, asking: false, behind: false, cleanReads: 0 });
+  const [tick, setTick] = useState(() => Date.now());
+  // An approval older than this sheet is not the one it waits for.
+  const approvedAt = aprobadoAt !== null && aprobadoAt >= opened ? aprobadoAt : null;
+  const wait = publishWait({ hasPlan: !!r, approving: entrando, approvedAt, behind: ask.behind, since: again ?? opened, lastAskAt: ask.lastAskAt, cleanReads: ask.cleanReads, asking: ask.asking, now: tick });
+  const { askInMs, afterApproval } = wait;
+  const slug = p.slug;
+  useEffect(() => {
+    if (askInMs === null) return;
+    const id = window.setTimeout(() => {
+      const at = Date.now();
+      setAsk((a) => ({ ...a, lastAskAt: at, asking: true }));
+      api
+        .releaseRecheck(slug, afterApproval)
+        .then(async (out) => {
+          await client.invalidateQueries({ queryKey: ["company"] });
+          return out;
+        })
+        .then(
+          (out) => setAsk((a) => ({ lastAskAt: at, asking: false, behind: !!out.behind, cleanReads: afterApproval && out.checked && !out.behind ? a.cleanReads + 1 : a.cleanReads })),
+          () => setAsk((a) => ({ ...a, asking: false })),
+        )
+        .finally(() => setTick(Date.now()));
+    }, askInMs);
+    return () => window.clearTimeout(id);
+  }, [askInMs, afterApproval, slug, client, ask.lastAskAt]);
+  // The limit passes with no ask pending: the clock still has to move for the sheet to say so.
+  const waiting = wait.state === "checking";
+  useEffect(() => {
+    if (!waiting) return;
+    const id = window.setInterval(() => setTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [waiting]);
+  if (!r) {
+    const said = wait.state === "approving" ? w.approvingFirst : wait.state === "late" ? w.lateMerged : wait.state === "empty" ? w.nothingToPublish(p.title) : approvedAt !== null ? w.waitingMerged : ask.behind ? w.waitingBehind : w.recheckingPublish;
+    // Board HojaPublicarNada: what is still arriving carries the violet light; «Revisar otra vez» sits in its box.
+    const moving = wait.state !== "late" && wait.state !== "empty";
     return (
-      <Hoja label={w.publish} title={w.publishIt(p.title)} onClose={onClose}>
-        <p className="cor-text" data-publish-empty={recheck.isFetching ? "checking" : "empty"}>
-          {recheck.isFetching ? w.recheckingPublish : w.nothingToPublish(p.title)}
-        </p>
+      <Hoja label={w.publish} title={w.publishIt(p.title)} onClose={onClose} wide top={40}>
+        <div className="hn-inset hn-said" role="status" data-publish-empty={wait.state}>
+          {moving && <span className="hn-dot violet big" aria-hidden />}
+          <p className="hn-txt">{said}</p>
+          {wait.state === "late" && (
+            <Btn
+              small
+              onClick={() => {
+                const now = Date.now();
+                setAgain(now);
+                setTick(now);
+                setAsk((a) => ({ ...a, lastAskAt: null }));
+              }}
+              data-control="publicar-revisar"
+            >
+              <HIcon name="refresh" size={15} />
+              {w.lookAgain}
+            </Btn>
+          )}
+        </div>
         <div className="cor-acts">
-          <Btn kind="secondary" onClick={onClose}>
+          <Btn kind="primary" onClick={onClose}>
             {w.close}
           </Btn>
         </div>
       </Hoja>
     );
-  const n = r.tickets.length;
+  }
+  // PLA-272: every change that ships counts and shows, the ones no ticket here says included (marked, and confirmed).
+  // PLA-I116-2: an initiative's steps are one row, by its title.
+  const rows = publishRows(r, 4, p.tablero?.initiatives ?? []);
+  const n = rows.n;
   const blocked = r.open_checks > 0 || r.before > 0;
   // PLA-I68-1: migrations with nobody named for production: the sheet offers the setting instead of Publicar.
   const waits = prodWaits(r);
   const pw = publicarWords();
   const prodFix = prodFixLink(r);
   const done = ship.isSuccess ? ship.data : null;
+  // Night look: the owner never reads a branch name; the published copy is «la versión principal».
+  const deploy = deploySentence({ ...r, into: w.mainVersion });
+  const after = host && done && since !== null ? deployAfterLine(host, live, t - since) : null;
   // PLA-195: a held migration keeps Publicar waiting until every file is accepted; a broken one until it is fixed.
   const holdErr = ship.isError && ship.error instanceof ApiError ? ship.error : null;
   const held = !!holdErr && (holdErr.code === "CAMINO_SQL_REVIEW" || (holdErr.code === "CAMINO_NEEDS_APPROVAL" && holdFiles(holdErr.detail).some((f) => !accepted.has(f.path))));
   return (
-    <Hoja label={w.publish} title={w.publishIt(p.title)} onClose={onClose} wide>
-      <div className="cor-card cor-hoja-what">
-        <Label>{w.whatUsersSee(p.title)}</Label>
-        <p className="cor-text">{w.changesGo(n, r.from, r.into, r.ahead ?? null)}</p>
-        {r.by_branch && (
-          <p className="cor-text" data-publish-by-branch>
-            {pw.branch(r.into)}
-          </p>
-        )}
-      </div>
-      <ul className="cor-hoja-list" data-publish-list={n}>
-        {r.tickets.slice(0, 4).map((x) => (
-          // PLA-158 (F-30): the owner reads what changes, not ticket keys (rule 9): the title only.
-          <li key={x.key} className="cor-row">
-            <span className="cor-ellipsis" title={x.title}>
-              {x.title}
+    <Hoja label={w.publish} title={w.publishIt(p.title)} onClose={onClose} xl top={32}>
+      {done ? (
+        <>
+          <PublicarCamino r={r} phase={!after || after.state === "live" ? "live" : "deploying"} />
+          <div className="hn-inset hn-done" role="status" data-publish-done>
+            <Ok>
+              {w.published(n, done.merge_sha.slice(0, 7))}
+              {done.migrate === "auto" ? w.migrateAuto : ""}
+              {done.prod_migrations && !noDeploy({ ...r, by_branch: done.by_branch }) ? ` ${pw.prod[done.prod_migrations]}` : ""}
+              {done.backup ? ` ${w.backupDone(done.backup.path.replace(/^\/Users\/[^/]+/, "~"), done.backup.bytes > 1e6 ? `${(done.backup.bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(done.backup.bytes / 1e3))} KB`)}` : ""}
+            </Ok>
+            {after ? (
+              <p className="hn-live" data-publish-deploy={after.state}>
+                <span className={`hn-dot ${after.state === "live" ? "green" : "violet"}`} aria-hidden />
+                <span>{after.text}</span>
+                <a className="hn-link" href={done.pr.url} target="_blank" rel="noreferrer">
+                  {w.seeGithub}
+                </a>
+              </p>
+            ) : (
+              <p className="hn-live">
+                <a className="hn-link" href={done.pr.url} target="_blank" rel="noreferrer">
+                  {w.seeGithub}
+                </a>
+              </p>
+            )}
+          </div>
+          <PublicarSalio p={p} r={r} />
+        </>
+      ) : (
+        // Publicar as one big sheet (canvas «Publicar · la herramienta nueva»): the path, every step with its photo, the
+        // changes from outside Plania and what is in order (publicar-hoja.tsx). The notes below stay this sheet's own.
+        <PublicarCuerpo
+          p={p}
+          r={r}
+          n={n}
+          phase={ship.isPending ? "publishing" : "before"}
+          onClose={onClose}
+          notes={
+            <>
+              {rows.unreviewed > 0 && (
+                <p className="hn-txt" data-publish-unreviewed={rows.unreviewed}>
+                  {w.unreviewedLead(rows.unreviewed, n)}
+                </p>
+              )}
+              {/* PLA-I92-8: the deploy sentence from the server's one rule (Despliegue's): a host deploys it, or nothing does. */}
+              {deploy && (
+                <p className="hn-note" data-publish-by-branch={deploy.kind === "branch" ? "" : undefined} data-publish-host={deploy.kind === "host" ? host!.provider : undefined} data-publish-unwatched={deploy.kind === "unwatched" ? r.deploy_host_unread!.provider : undefined}>
+                  {deploy.text}
+                </p>
+              )}
+              {!!r.migrations?.length && !waits && (
+                <p className="hn-note" data-publish-migrations={r.migrate ?? ""} data-publish-prod={r.prod_migrations ?? "unset"}>
+                  {migrationLine(r.migrations, r.migrate ?? null, p.title, undefined, r.prod_migrations ?? null, noDeploy(r))}
+                </p>
+              )}
+            </>
+          }
+        />
+      )}
+      {rows.unreviewed > 0 && !done && (
+        <Tick checked={unreviewedSeen} onChange={(e) => setUnreviewedSeen(e.target.checked)} data-control="publicar-sin-revisar-visto">
+          {w.unreviewedOk(rows.unreviewed)}
+        </Tick>
+      )}
+      {/* Board HojaPublicarSinDestino: what Publicar waits for, in one amber notice under what goes out. */}
+      {waits && !done && (
+        <Aviso tone="amber">
+          {!!r.migrations?.length && (
+            <span data-publish-migrations={r.migrate ?? ""} data-publish-prod={r.prod_migrations ?? "unset"}>
+              {migrationLine(r.migrations, r.migrate ?? null, p.title, undefined, r.prod_migrations ?? null, noDeploy(r))}
             </span>
-          </li>
-        ))}
-        {n > 4 && <li className="cor-cap">{w.andMore(n - 4)}</li>}
-      </ul>
-      {!!r.migrations?.length && (
-        <p className="cor-text" data-publish-migrations={r.migrate ?? ""} data-publish-prod={r.prod_migrations ?? "unset"}>
-          {migrationLine(r.migrations, r.migrate ?? null, p.title, undefined, r.prod_migrations ?? null, !!r.by_branch)}
-        </p>
-      )}
-      {waits && prodFix.why && (
-        <p className="cor-text" data-publish-prod-fix={prodFix.focus ?? ""}>
-          {prodFix.why}
-        </p>
-      )}
-      {!!r.reel?.length && (
-        <div className="cor-reel" data-publish-reel={r.reel.length}>
-          {r.reel.slice(0, 3).map((x) => (
-            <figure key={x.key}>
-              <img src={x.image_url} alt={`${x.title}: ${x.label}`} loading="lazy" />
-              <figcaption className="cor-cap">{`${x.kind === "nueva" ? w.reelNew : w.reelChanged} · ${x.label}`}</figcaption>
-            </figure>
-          ))}
-        </div>
+          )}
+          {prodFix.why && (
+            <span data-publish-prod-fix={prodFix.focus ?? ""}>
+              {" "}
+              {prodFix.why}
+            </span>
+          )}
+        </Aviso>
       )}
       {r.alerts && !done && (
-        <div className="cor-hoja-block" data-publish-alerts={r.alerts.critical + r.alerts.high}>
-          <p className="cor-text">
-            {w.alertsWarn(r.alerts.critical, r.alerts.high)}{" "}
-            <a className="cor-inline" href={r.alerts.url} target="_blank" rel="noreferrer">
-              {w.alertsSee}
-            </a>
-          </p>
-          <label className="cor-text">
-            <input type="checkbox" checked={alertsSeen} onChange={(e) => setAlertsSeen(e.target.checked)} data-control="publicar-alertas-visto" /> {w.alertsOk}
-          </label>
+        <div className="hn-stack" data-publish-alerts={r.alerts.critical + r.alerts.high}>
+          <Aviso
+            tone="red"
+            action={
+              <a className="hn-link" href={r.alerts.url} target="_blank" rel="noreferrer">
+                {w.alertsSee}
+              </a>
+            }
+          >
+            {w.alertsWarn(r.alerts.critical, r.alerts.high)}
+          </Aviso>
+          <Tick checked={alertsSeen} onChange={(e) => setAlertsSeen(e.target.checked)} data-control="publicar-alertas-visto">
+            {w.alertsOk}
+          </Tick>
         </div>
       )}
       {blocked && !done && (
-        <p className="cor-hoja-block" data-publish-blocked>
-          <You small flat />
+        <Aviso
+          tone="amber"
+          data-publish-blocked=""
+          action={
+            firstTo && (
+              <Link className="cor-btn amber small" to={firstTo}>
+                {w.doItFirst}
+              </Link>
+            )
+          }
+        >
           {r.open_checks > 0 ? w.openPoints(r.open_checks) : first ? w.yourStepFirst(first.kind === "deliverable" || first.kind === "pr" ? w.acceptRef(first.ref ?? null) : first.title) : w.yourSteps(r.before)}
-          {firstTo && (
-            <Link className="cor-inline" to={firstTo}>
-              {w.doItFirst}
-            </Link>
-          )}
-        </p>
+        </Aviso>
       )}
       {ship.isPending && since !== null && (
-        <p className="cor-text" role="status" data-publish-working>
-          {w.publishingGithub} <span className="cor-mono">{`${Math.floor((t - since) / 60000)}:${String(Math.floor(((t - since) / 1000) % 60)).padStart(2, "0")}`}</span> {w.proposalOpens(r.from, r.into)}
-        </p>
-      )}
-      {done && (
-        <p className="cor-state ok" role="status" data-publish-done>
-          {w.published(n, done.merge_sha.slice(0, 7))}
-          {done.migrate === "auto" ? w.migrateAuto : ""}
-          {done.prod_migrations && !done.by_branch ? ` ${pw.prod[done.prod_migrations]}` : ""}
-          {done.backup ? ` ${w.backupDone(done.backup.path.replace(/^\/Users\/[^/]+/, "~"), done.backup.bytes > 1e6 ? `${(done.backup.bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(done.backup.bytes / 1e3))} KB`)}` : ""}{" "}
-          <a className="cor-inline" href={done.pr.url} target="_blank" rel="noreferrer">
-            {w.seeGithub}
-          </a>
+        <p className="hn-inset hn-working" role="status" data-publish-working>
+          <span className="hn-dot violet big" aria-hidden />
+          <span>
+            {w.publishingGithub} {w.proposalOpens(r.from, r.into)}
+          </span>
+          <span className="hn-mono">{elapsedClock(t - since)}</span>
         </p>
       )}
       {ship.isError && ship.error instanceof ApiError && (ship.error.code === "CAMINO_NEEDS_APPROVAL" || ship.error.code === "CAMINO_SQL_REVIEW") ? (
         <MigrationHold p={p} code={ship.error.code} detail={ship.error.detail} accepted={accepted} onAccepted={(path) => setAccepted((x) => new Set(x).add(path))} />
       ) : ship.isError && ship.error instanceof ApiError && ship.error.code === "RELEASE_BACKUP_FAILED" ? (
         // PLA-I79-9: the copy failed; nothing merged. The owner decides whether to go on without it.
-        <div className="cor-state bad" role="alert" data-publish-backup="failed">
-          <p>{w.backupFailed(w.backupWhy[String(ship.error.detail.reason)] ?? String(ship.error.detail.reason), ship.error.detail.output ? String(ship.error.detail.output) : null)}</p>
-          <p className="cor-cap">{w.backupSkipNote}</p>
-          <Btn kind="secondary" small onClick={() => ship.mutate({ skip_backup: true })} data-control="publicar-sin-copia">
-            {w.backupSkip}
-          </Btn>
+        <div className="hn-stack" data-publish-backup="failed">
+          <Aviso
+            tone="red"
+            alert
+            action={
+              <Btn kind="danger" small onClick={() => ship.mutate({ skip_backup: true })} data-control="publicar-sin-copia">
+                {w.backupSkip}
+              </Btn>
+            }
+          >
+            {w.backupFailed(w.backupWhy[String(ship.error.detail.reason)] ?? String(ship.error.detail.reason), ship.error.detail.output ? String(ship.error.detail.output) : null)}
+          </Aviso>
+          <p className="hn-note">{w.backupSkipNote}</p>
         </div>
       ) : (
-        ship.isError && <p className="cor-state bad" role="alert" data-publish-error>{ship.error instanceof ApiError ? publishError(ship.error.code, ship.error.detail) : w.notNow}</p>
+        ship.isError && (
+          <Aviso tone="red" alert data-publish-error="">
+            {ship.error instanceof ApiError ? publishError(ship.error.code, ship.error.detail) : w.notNow}
+          </Aviso>
+        )
       )}
       <div className="cor-acts">
         {done ? (
@@ -621,15 +810,18 @@ export const Publicar = ({ p, release, first, firstTo, onClose }: { p: OrgProjec
               // PLA-158 (F-25): to Camino's production environment, on the field that is missing.
               <Link className="cor-btn primary" to={prodFix.env ? `${linkTo({ slug: p.slug, tab: "camino", ver: { kind: "camino", sec: `env:${prodFix.env}` } })}#${prodFix.focus}` : `${linkTo({ slug: p.slug, tab: "camino" })}`} onClick={onClose} data-control="publicar-ajustes">
                 {prodFix.label}
+                <HIcon name="next" size={14} />
               </Link>
             ) : (
-              <Btn kind="primary" disabled={ship.isPending || blocked || held || (!!r.alerts && !alertsSeen)} onClick={() => ship.mutate({})} data-control="publicar-si">
-                {ship.isPending ? w.publishing : w.publishChanges}
+              <Btn kind="primary" disabled={ship.isPending || blocked || held || (!!r.alerts && !alertsSeen) || (rows.unreviewed > 0 && !unreviewedSeen)} onClick={() => ship.mutate({})} data-control="publicar-si">
+                {!ship.isPending && <HIcon name="rocket" size={15} />}
+                {ship.isPending ? w.publishing : n ? publicarHojaWords().publishN(n) : w.publishChanges}
               </Btn>
             )}
             <Btn kind="quiet" disabled={ship.isPending} onClick={onClose}>
               {w.close}
             </Btn>
+            {!waits && <span className="hn-pub-howlong">{publicarHojaWords().howLong}</span>}
           </>
         )}
       </div>
@@ -662,17 +854,20 @@ export const Meta = ({ p, onClose }: { p: OrgProject; onClose: () => void }) => 
           if (title.trim()) save.mutate({ title: title.trim(), why: p.rumbo?.why ?? "", status: "active", target_on: date.trim() ? date.trim() : null });
         }}
       >
-        <span className="cor-hoja-two">
-          <label style={{ flex: 3 }}>
-            <span className="cor-text">{w.goal}</span>
+        <span className="cor-hoja-two hn-two meta">
+          <label className="hn-field">
+            <span className="hn-fl">{w.goal}</span>
             <input className="cor-input" value={title} maxLength={240} onChange={(e) => setTitle(e.target.value)} required data-control="meta-titulo" />
+            <span className="hn-note" aria-live="polite">
+              {w.goalCount(title.length, 240)}
+            </span>
           </label>
-          <label>
-            <span className="cor-text">{w.date}</span>
+          <label className="hn-field">
+            <span className="hn-fl">{w.date}</span>
             <input type="date" className="cor-input" value={date} onChange={(e) => setDate(e.target.value)} data-control="meta-fecha" />
           </label>
         </span>
-        <p className="cor-cap">{w.goalHint}</p>
+        <p className="hn-note">{w.goalHint}</p>
         <div className="cor-acts">
           <Btn kind="primary" type="submit" disabled={save.isPending || !title.trim()} data-control="guardar-meta">
             {save.isPending ? w.saving : w.saveGoal}
@@ -693,16 +888,21 @@ export const DocHoja = ({ id, onClose }: { id: string; onClose: () => void }) =>
   return (
     <Hoja label={q.data ? `Doc · v${q.data.version}` : "Doc"} title={q.data?.title ?? "Doc"} onClose={onClose} wide>
       {q.isError ? (
-        <p className="cor-state bad">{w.docFailed}</p>
+        <div className="hn-state" role="alert">
+          <span className="hn-state-i red">
+            <HIcon name="warn" size={24} />
+          </span>
+          <h3>{w.docFailed}</h3>
+        </div>
       ) : q.data ? (
-        <div className="cor-md cor-hoja-doc" tabIndex={0} role="region" aria-label={q.data.title}>
+        <div className="cor-md cor-hoja-doc hn-inset hn-doc" tabIndex={0} role="region" aria-label={q.data.title}>
           <Markdown remarkPlugins={[remarkGfm]}>{q.data.markdown}</Markdown>
         </div>
       ) : (
-        <div className="cor-skel" style={{ height: 200 }} aria-busy="true" />
+        <div className="cor-skel hn-skel" style={{ height: 200 }} aria-busy="true" />
       )}
       <div className="cor-acts">
-        <Btn kind="secondary" onClick={onClose}>
+        <Btn kind="primary" onClick={onClose}>
           {w.close}
         </Btn>
       </div>

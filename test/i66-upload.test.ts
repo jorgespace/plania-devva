@@ -6,8 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import type { NewRow } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv } from "./helpers.js";
 
 useTestEnv();
 const STORE = mkdtempSync(path.join(tmpdir(), "plania-i66u-"));
@@ -17,15 +16,6 @@ const up = await import("../src/brand/upload.js");
 const logos = await import("../src/brand/logos.js");
 const marca = await import("../src/brand/marca.js");
 const { makeDb } = await import("../src/db/client.js");
-const { deleteProject } = await import("../src/mcp/project.js");
-// A fresh «tienda» project and no logo anywhere. The store has no cascade: deleteProject takes every row under the old one.
-const freshTienda = (store: TestStore, extra: Partial<NewRow<"projects">> = {}) =>
-  store.fix(async (uow) => {
-    const old = await uow.get("projects", { slug: "tienda" });
-    if (old) await deleteProject(uow, old.id);
-    await uow.delete("projectLogos", {});
-    return uow.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND", ...extra });
-  });
 const ui = await import("../ui/src/lib/marca.js");
 
 const svgMark = (stroke = 14, extra = "") =>
@@ -138,7 +128,7 @@ function fakeGit(repo: Repo): import("../src/brand/logos.js").Git {
 const tile = (color: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="${color}"/><path d="M30 70V30h40" stroke="#fff" stroke-width="12" fill="none"/></svg>`;
 
 describe("choosing the original", () => {
-  let store: TestStore;
+  let raw: Awaited<ReturnType<typeof resetTestDb>>;
   let db: ReturnType<typeof makeDb>["db"];
   let project: import("../src/db/schema.js").Project;
   const C1 = "1".repeat(40);
@@ -147,15 +137,18 @@ describe("choosing the original", () => {
   const owner = { agent: "screen", session_id: "web" };
 
   before(async () => {
-    store = await resetTestStore();
+    raw = await resetTestDb();
     db = makeDb().db;
   });
   after(async () => {
-    await store.end();
+    await raw.end();
     rmSync(STORE, { recursive: true, force: true });
   });
   beforeEach(async () => {
-    project = await freshTienda(store);
+    await raw.query("delete from project_logos");
+    await raw.query("delete from projects where slug = 'tienda'");
+    await raw.query("insert into projects (slug, title, key_prefix) values ('tienda', 'Tienda', 'TND')");
+    project = (await raw.query("select * from projects where slug = 'tienda'")).rows[0];
     project.settings ??= {};
     marca.forgetMarca();
     logos.forgetLogoLooks();

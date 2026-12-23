@@ -1,4 +1,4 @@
-// La máquina's warning on Inicio (components/home/parts.tsx, LaMac): the count per kind and the first finding's line.
+// La máquina's warning on Inicio (components/home/parts.tsx): the chips per kind and the total on «Ver la máquina».
 // Pure and type-only imports, so the node tests load it (test/avisos-maquina.test.ts).
 import type { MachineFinding, MachineTotals } from "./types.js";
 

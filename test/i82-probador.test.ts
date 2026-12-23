@@ -70,7 +70,7 @@ before(async () => {
   const capture = { start_command: "npm run dev", port: 3997, ready_path: "/", pages: [{ key: "inicio", path: "/", label: "Inicio" }] };
   await raw.fix(async (u) => {
     const z = (await u.get("projects", { slug: "zigzag" }))!;
-    await u.update("projects", { slug: "zigzag" }, { settings: { ...((z.settings as object) ?? {}), capture } });
+    await u.update("projects", { slug: "zigzag" }, { settings: { ...(z.settings as object), capture } });
   });
 });
 after(async () => {
@@ -83,7 +83,7 @@ describe("PLA-I82-2: a retake on a slow copy", () => {
     const fetch = (async (url: string, init: Json) => (fetched.push([url, init]), new Response("ok", { status: 200 }))) as unknown as typeof globalThis.fetch;
     const seen = newSeen();
     const views = [{ key: "lista", label: "Lista", path: "/panel" }];
-    const sum = await runCapture(db, { project: "zigzag", checkout: TMP, base_url: BASE, views, side: "despues", actor, viewports: ["desktop"], nav_ms: 90_000, warm: true }, { exec, fetch, launch: fakeBrowser(seen) });
+    const sum = await runCapture(db, { project: "zigzag", checkout: TMP, base_url: BASE, views, side: "mira", actor, viewports: ["desktop"], nav_ms: 90_000, warm: true }, { exec, fetch, launch: fakeBrowser(seen) });
     assert.equal(sum.ok, 1);
     assert.deepEqual(fetched.map(([u]) => u), [`${BASE}/`, `${BASE}/panel`], "the ready check, then the warm-up of the view");
     assert.deepEqual(seen.gotos, [[`${BASE}/panel`, 90_000]]);
@@ -93,7 +93,7 @@ describe("PLA-I82-2: a retake on a slow copy", () => {
     const fetched: string[] = [];
     const fetch = (async (url: string) => (fetched.push(url), new Response("ok", { status: 200 }))) as unknown as typeof globalThis.fetch;
     const seen = newSeen();
-    await runCapture(db, { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "lista", label: "Lista", path: "/panel" }], side: "despues", actor, viewports: ["desktop"] }, { exec, fetch, launch: fakeBrowser(seen) });
+    await runCapture(db, { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "lista", label: "Lista", path: "/panel" }], side: "mira", actor, viewports: ["desktop"] }, { exec, fetch, launch: fakeBrowser(seen) });
     assert.deepEqual(fetched, [`${BASE}/`]);
     assert.deepEqual(seen.gotos, [[`${BASE}/panel`, undefined]]);
   });
@@ -119,13 +119,13 @@ describe("PLA-I82-3: a view with follow lands anywhere under its path", () => {
     const fetch = (async () => new Response("ok", { status: 200 })) as unknown as typeof globalThis.fetch;
     const withFollow = await runCapture(
       db,
-      { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "ficha", label: "Ficha", path: "/panel/novias/", follow: "table a", url: "/panel/novias/" }], side: "despues", actor, viewports: ["desktop"] },
+      { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "ficha", label: "Ficha", path: "/panel/novias/", follow: "table a", url: "/panel/novias/" }], side: "mira", actor, viewports: ["desktop"] },
       { exec, fetch, launch: fakeBrowser(newSeen()) },
     );
     assert.equal(withFollow.ok, 1, JSON.stringify(withFollow.stills));
     const noFollow = await runCapture(
       db,
-      { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "lista", label: "Lista", path: "/panel/novias/" }], side: "despues", actor, viewports: ["desktop"] },
+      { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "lista", label: "Lista", path: "/panel/novias/" }], side: "mira", actor, viewports: ["desktop"] },
       { exec, fetch, launch: fakeBrowser(newSeen(), { land: () => `${BASE}/panel/novias/n1` }) },
     );
     assert.equal(noFollow.ok, 0);
@@ -135,22 +135,14 @@ describe("PLA-I82-3: a view with follow lands anywhere under its path", () => {
 
 describe("PLA-I82-4: whole-page photos and a part to scroll to", () => {
   const fetch = (async () => new Response("ok", { status: 200 })) as unknown as typeof globalThis.fetch;
-  test("a muestra view is photographed whole and carries its scroll; a scroll selector is checked like the others", async () => {
-    const { viewsOf } = await import("../src/captures/probador.js");
-    const { muestraSchema, muestraSelectorIssue } = await import("../src/captures/muestra.js");
-    const m = muestraSchema.parse({ frase: "f", vistas: [{ key: "ficha", label: "Ficha", path: "/panel", scroll: "#pagos" }], pasos: ["a", "b", "c"] });
-    assert.deepEqual(viewsOf(m), [{ key: "ficha", label: "Ficha", path: "/panel", full_page: true, scroll: "#pagos" }]);
-    const bad = muestraSchema.parse({ frase: "f", vistas: [{ key: "ficha", label: "Ficha", path: "/panel", scroll: 'div:has-text("Pagos")' }], pasos: ["a", "b", "c"] });
-    assert.equal(muestraSelectorIssue(bad)?.field, "muestra.vistas.0.scroll");
-  });
 
   test("the photo is the whole page, after scrolling to the named part; a missing part is the reason", async () => {
     const seen = newSeen();
-    const ok = await runCapture(db, { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "ficha", label: "Ficha", path: "/panel", full_page: true, scroll: "section.pagos" }], side: "despues", actor, viewports: ["desktop"] }, { exec, fetch, launch: fakeBrowser(seen) });
+    const ok = await runCapture(db, { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "ficha", label: "Ficha", path: "/panel", full_page: true, scroll: "section.pagos" }], side: "mira", actor, viewports: ["desktop"] }, { exec, fetch, launch: fakeBrowser(seen) });
     assert.equal(ok.ok, 1);
     assert.deepEqual(seen.shots, [true]);
     assert.ok(seen.scripts.some((s) => s.includes("__planiaScroll") && s.includes("section.pagos")));
-    const missing = await runCapture(db, { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "ficha", label: "Ficha", path: "/panel", scroll: "#no-existe" }], side: "despues", actor, viewports: ["desktop"] }, { exec, fetch, launch: fakeBrowser(newSeen()) });
+    const missing = await runCapture(db, { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "ficha", label: "Ficha", path: "/panel", scroll: "#no-existe" }], side: "mira", actor, viewports: ["desktop"] }, { exec, fetch, launch: fakeBrowser(newSeen()) });
     assert.equal(missing.ok, 0);
     assert.match(missing.stills[0]!.error!, /no está #no-existe/);
   });
@@ -161,7 +153,7 @@ describe("PLA-I82-4: whole-page photos and a part to scroll to", () => {
     assert.deepEqual(splitAnchor("/#/panel"), ["/#/panel", null]);
     assert.deepEqual(splitAnchor("/panel"), ["/panel", null]);
     const seen = newSeen();
-    const sum = await runCapture(db, { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "ficha", label: "Ficha", path: "/panel#pagos" }], side: "despues", actor, viewports: ["desktop"] }, { exec, fetch, launch: fakeBrowser(seen) });
+    const sum = await runCapture(db, { project: "zigzag", checkout: TMP, base_url: BASE, views: [{ key: "ficha", label: "Ficha", path: "/panel#pagos" }], side: "mira", actor, viewports: ["desktop"] }, { exec, fetch, launch: fakeBrowser(seen) });
     assert.equal(sum.ok, 1, JSON.stringify(sum.stills));
     assert.deepEqual(seen.gotos.map(([u]) => u), [`${BASE}/panel`]);
     assert.ok(seen.scripts.some((s) => s.includes("__planiaScroll") && s.includes('"#pagos"')));

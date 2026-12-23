@@ -166,6 +166,7 @@ export const RefPanel = ({
   upload,
   onOpen,
   onClose,
+  open = null,
 }: {
   slug: string;
   agent: string;
@@ -174,6 +175,8 @@ export const RefPanel = ({
   upload: RefUpload;
   onOpen: (id: string) => void;
   onClose: () => void;
+  /** The reference open beside the list (board FichaReferencias), marked in it. */
+  open?: string | null;
 }) => {
   const w = words(REFERENCE_UI_WORDS);
   const client = useQueryClient();
@@ -257,9 +260,12 @@ export const RefPanel = ({
         {refs.length === 0 && <li className="cor-muted cor-cap">{w.none}</li>}
         {refs.map((r) => (
           <li key={r.id}>
-            <button type="button" className="ofi-ref-row" onClick={() => onOpen(r.id)} data-ref-item={r.id}>
+            <button type="button" className={`ofi-ref-row${open === r.id ? " sel" : ""}`} aria-pressed={open === r.id} onClick={() => onOpen(r.id)} data-ref-item={r.id} data-stance={r.stance}>
               <Thumb r={r} />
               <span className="ofi-row-name">{r.title}</span>
+              {/* Night look (board FichaReferencias): where it lives and what it is for, under its title. */}
+              {r.kind === "link" && (r.host ?? r.url) && <span className="ofi-ref-host">{r.host ?? r.url}</span>}
+              <span className={`ofi-ref-stance ${r.stance}`}>{r.stance === "avoid" ? w.avoid : w.follow}</span>
               <span className={`cor-cap${r.fetch_status === "failed" ? " ofi-ref-bad" : ""}`}>{r.state === "off" ? w.off : r.fetch_status === "failed" ? w.failed : w.openedIn(r.uses.deliveries_opened, r.uses.deliveries_carried)}</span>
             </button>
           </li>

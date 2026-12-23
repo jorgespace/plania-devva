@@ -1,0 +1,209 @@
+/* PLA-I94-5 (PLA-IDEA44, canvas pass 2): a step's page (.fs-), Historial and Docs (.fh-) in the initiative ficha.
+   Class-only selectors.
+   PLA-I106-2: nothing scrolls in its own box and nothing is cut: the page grows and scrolls as one. */
+
+/* ---- the step page */
+.fs { flex: 1 0 auto; display: flex; align-items: flex-start; gap: var(--fi-card-gap); }
+.fs-left { width: 42%; flex: none; min-width: 0; display: flex; flex-direction: column; gap: var(--fi-card-gap); }
+/* PLA-I106-2: a step with no photos: «Listo cuando» and «Para probarlo» side by side across the page, time and spend
+   under them, and the «Sin fotos» line last. */
+.fs.nofotos { flex-direction: column; align-items: stretch; }
+.fs.nofotos .fs-left { width: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+.fs.nofotos .fs-duo { grid-column: 1 / -1; }
+/* PLA-I106-2: time and spend side by side; one under the other when the column is narrow. */
+.fs-duo { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--fi-card-gap); }
+.fs-duo .fs-card { min-width: 0; }
+.fs-duo .gs-card { gap: 10px; }
+.fs-duo .gs-runs { max-height: none; overflow: visible; }
+.fs-duo .gs-who { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.fs-card { border: 1px solid var(--cor-line); border-radius: var(--fi-r); background: var(--cor-surface); padding: var(--fi-card-pad); }
+/* a caption and, beside it in plain type, its figure («0 de 3 comprobados», «21 min»); the figure wraps whole */
+.fs-h { margin: 0 0 10px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.fs-count { font-family: var(--cor-sans); font-size: var(--fi-t-note); letter-spacing: 0; text-transform: none; color: var(--fi-soft); white-space: nowrap; }
+/* PLA-I106-1: «Listo cuando» and «Para probarlo» are as tall as their text; the page scrolls, never the card. */
+.fs-listo, .fs-probar { flex: none; }
+.fs-text { margin: 0; max-width: var(--fi-measure); font-size: var(--fi-t-read); line-height: 1.55; color: var(--fi-read); overflow-wrap: anywhere; }
+.fs-muted { margin: 0; font-size: var(--fi-t-ui); line-height: 1.5; color: var(--cor-muted); }
+.fs-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.fs-check { display: flex; align-items: flex-start; gap: 10px; font-size: var(--fi-t-read); line-height: 1.5; color: var(--fi-read); }
+.fs-check-t { flex: 1; min-width: 0; max-width: var(--fi-measure); overflow-wrap: anywhere; }
+.fs-tick { flex: none; width: 16px; height: 16px; margin-top: 2.5px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #44444f; }
+.fs-check.done .fs-tick { background: var(--cor-green); box-shadow: none; }
+/* PLA-I101-5: a waived check is not done: a dashed amber ring and its reason under the text. */
+.fs-check.waived { flex-wrap: wrap; }
+.fs-check.waived .fs-tick { box-shadow: inset 0 0 0 1.5px var(--cor-amber); border: 1px dashed transparent; }
+.fs-waived { flex-basis: 100%; padding-left: 26px; font-size: var(--fi-t-note); line-height: 1.45; color: var(--cor-amber); }
+/* PLA-I106-2: «Para probarlo» as numbered steps. */
+.fs-steps { list-style: none; margin: 0; padding: 0; counter-reset: fs-step; display: flex; flex-direction: column; gap: 8px; }
+.fs-step { counter-increment: fs-step; display: flex; align-items: flex-start; gap: 10px; font-size: var(--fi-t-read); line-height: 1.5; color: var(--fi-read); }
+.fs-step::before { content: counter(fs-step); flex: none; width: 20px; height: 20px; margin-top: 0.5px; border-radius: var(--fi-r-xs); background: #1b1b24; color: var(--fi-soft); font-size: var(--fi-t-cap); font-weight: 600; font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; justify-content: center; }
+.fs-step-t { flex: 1; min-width: 0; max-width: var(--fi-measure); overflow-wrap: anywhere; }
+.fs-time { flex: none; display: flex; flex-direction: column; gap: 10px; }
+.fs-time .fs-h { margin: 0; }
+.fs-bar { display: flex; height: 8px; border-radius: var(--fi-r-xs); overflow: hidden; background: rgba(255, 255, 255, 0.06); }
+.fs-seg { height: 100%; }
+.fs-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.fs-leg { display: flex; align-items: center; gap: 6px; font-size: var(--fi-t-note); line-height: 1.45; color: var(--cor-body); font-variant-numeric: tabular-nums; }
+.fs-sw { flex: none; width: 8px; height: 8px; border-radius: 2px; }
+.fs-seg.construye, .fs-sw.construye { background: #2dd4bf; }
+.fs-seg.rehace, .fs-sw.rehace { background: var(--cor-violet-2); }
+.fs-seg.fotos, .fs-sw.fotos { background: #4a4a58; }
+.fs-seg.verifica, .fs-sw.verifica { background: #3a3a48; }
+.fs-seg.dueno, .fs-sw.dueno { background: var(--cor-amber); }
+.fs-seg.detenido, .fs-sw.detenido { background: #6b6b78; }
+.fs-seg.turno, .fs-sw.turno { background: var(--cor-violet); }
+
+/* the photos */
+/* PLA-I106-2: beside the text, the photos stay in view while the text scrolls (--fs-top: the page head's height,
+   measured). The list, the title and the address wrap; the picture's box keeps a screenshot's shape and never grows
+   past what fits under the head. */
+.fs-fotos { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; position: sticky; top: var(--fs-top, 76px); }
+.fs-fh { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-height: var(--fi-h); }
+.fs-ft { flex: 1 1 12ch; min-width: 0; margin: 0; font-size: var(--fi-t-lead); line-height: 1.3; font-weight: 600; color: var(--cor-text); overflow-wrap: anywhere; }
+.fs-list { width: 150px; flex: none; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.fs-li { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-height: var(--fi-h); padding: 7px 8px; border-radius: var(--fi-r-xs); font-size: var(--fi-t-ui); line-height: 18px; color: var(--cor-body); transition: background 0.12s; }
+.fs-li:hover { background: #121218; }
+.fs-li.on { background: #1b1b24; color: var(--cor-text); }
+.fs-n { flex: none; width: 14px; font-weight: 400; color: var(--cor-muted); font-variant-numeric: tabular-nums; }
+.fs-none { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.fs-why { margin: 0; font-size: var(--fi-t-ui); line-height: 1.5; color: var(--cor-body); overflow-wrap: anywhere; }
+.fs-how { margin: 0; font-size: var(--fi-t-ui); line-height: 1.5; color: var(--cor-muted); overflow-wrap: anywhere; }
+/* PLA-I106-2: no photos is one line across the page: «Sin fotos», why and how it was verified beside it, and the
+   step's actions on the same row (they wrap under the text when the page is narrow). */
+.fs-fotos.strip { position: static; flex: none; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.fs-fotos.strip .fs-fh { min-height: 0; }
+.fs-fotos.strip .fs-ft { flex: none; font-size: var(--fi-t-ui); white-space: nowrap; }
+.fs-fotos.strip .fs-none { flex: 1 1 320px; min-width: 0; padding-left: 16px; border-left: 1px solid var(--cor-line); }
+.fs-fotos.strip .fs-none .fs-b { margin-top: 8px; }
+.fs-fotos.strip .fs-acts { flex: 0 1 auto; max-width: 100%; margin-left: auto; }
+.fs-fotos.strip .fs-gap { display: none; }
+.fs-fotos.strip .fs-form, .fs-fotos.strip .fs-note { flex: 1 1 100%; }
+/* a step this initiative no longer has */
+.fs-gone { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+
+/* the owner's turn */
+.fs-acts { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fs-gap { flex: 1; }
+.fs-b { height: var(--fi-h-lg); padding: 0 16px; border-radius: var(--fi-r-s); border: 1px solid rgba(255, 255, 255, 0.14); display: inline-flex; align-items: center; gap: 7px; font-size: var(--fi-t-ui); font-weight: 500; color: var(--cor-text); white-space: nowrap; transition: background 0.12s; }
+.fs-b:hover:not(:disabled) { background: #17171f; }
+.fs-b:disabled { opacity: 0.5; cursor: default; }
+.fs-b.amber { background: var(--cor-amber); border-color: transparent; color: #1c1205; font-weight: 600; }
+.fs-b.amber:hover:not(:disabled) { background: #ffc477; }
+.fs-b.quiet { border-color: transparent; color: var(--cor-muted); }
+.fs-link { flex: none; display: inline-flex; align-items: center; min-height: var(--fi-h); padding: 0 4px; font-size: var(--fi-t-ui); color: var(--cor-violet-3); text-decoration: none; white-space: nowrap; }
+.fs-link:hover:not(:disabled) { text-decoration: underline; }
+.fs-link:disabled { color: var(--cor-muted); cursor: default; }
+.fs-form { flex: none; padding-top: 12px; border-top: 1px solid var(--cor-line); }
+.fs-form .cor-ajuste { margin-top: 0; padding-top: 0; border-top: 0; }
+.fs-form .cor-ajuste-row { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; }
+.fs-form .cor-ajuste-text { flex: 1; min-width: 0; }
+/* The frame resets every button inside .fi (.fi :where(button)); the delivery card's Ajuste keeps its look here. */
+.fs-form .cor-btn, .fs-form .cor-opt { display: inline-flex; align-items: center; justify-content: center; min-height: var(--fi-h-lg); padding: 0 14px; border-radius: var(--fi-r-s); border: 1px solid var(--cor-line-strong); font-size: var(--fi-t-ui); font-weight: 500; white-space: nowrap; color: var(--cor-body); }
+.fs-form .cor-btn.secondary { color: var(--cor-text); }
+.fs-form .cor-btn.quiet { border-color: transparent; }
+.fs-form .cor-opt[aria-checked="true"] { border-color: rgba(167, 139, 250, 0.6); background: rgba(139, 92, 246, 0.14); color: var(--cor-violet-4); }
+.fs-ask { display: flex; align-items: center; gap: 8px; }
+.fs-ask-in { flex: 1; min-width: 0; }
+.fs-note { flex: none; margin: 0; font-size: var(--fi-t-ui); line-height: 1.45; }
+/* PLA-I106-6: why Aceptar is off, written above the row of actions. */
+.fs-hold { flex: 1 1 100%; margin: 0; max-width: var(--fi-measure); font-size: var(--fi-t-note); line-height: 1.45; color: var(--cor-amber); overflow-wrap: anywhere; }
+.fs-note.bad { color: var(--cor-red); }
+.fs-note.ok, .fs-ok { color: var(--cor-green); }
+.fs-ok { margin: 0; font-size: var(--fi-t-ui); line-height: 1.5; }
+
+/* ---- Historial */
+/* PLA-I106-3: a row wraps (no ellipsis) and the list is as tall as its rows: the page scrolls, not the card. The
+   switch and the chips are 32px targets (a chip draws its 24px pill inside). */
+.fh-bar { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.fh-seg { flex: none; display: inline-flex; border-radius: var(--fi-r-s); background: #101016; border: 1px solid var(--cor-line); }
+.fh-sb { height: var(--fi-h); padding: 0 12px; border-radius: var(--fi-r-s); font-size: var(--fi-t-ui); color: var(--cor-muted); transition: background 0.12s, color 0.12s; }
+.fh-sb:hover { color: var(--cor-text); }
+.fh-sb.on { background: #23232d; box-shadow: inset 0 0 0 2px #101016; color: var(--cor-text); }
+.fh-hidden { font-size: var(--fi-t-note); color: var(--cor-muted); }
+.fh-card { border: 1px solid var(--cor-line); border-radius: var(--fi-r); background: var(--cor-surface); padding: 8px; }
+.fh-list { flex: none; }
+.fh-rows { list-style: none; margin: 0; padding: 0; }
+.fh-row { display: flex; align-items: flex-start; gap: 12px; min-height: 40px; padding: 4px 10px; border-radius: var(--fi-r-xs); }
+.fh-time { flex: none; width: 78px; padding-top: 8px; font-family: var(--cor-mono); font-size: var(--fi-t-cap); line-height: 16px; color: #7d7d8a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fh-av { flex: none; width: 22px; height: 22px; margin-top: 5px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fi-t-cap); font-weight: 600; background: #24242e; color: var(--cor-body); }
+.fh-av.owner { background: rgba(255, 180, 84, 0.16); color: var(--cor-amber); }
+.fh-av.product-owner { background: #2a1f4d; color: var(--cor-violet-3); }
+.fh-av.research { background: #1f2350; color: #a5b4fc; }
+.fh-av.artist { background: #3a1f4d; color: #e9b5fd; }
+.fh-av.taller { background: #123a36; color: #99f6e4; }
+.fh-av.qa { background: #2b2a14; color: #fde68a; }
+.fh-who { flex: none; width: 76px; padding-top: 7px; font-size: var(--fi-t-note); line-height: 18px; color: var(--cor-muted); overflow-wrap: anywhere; }
+.fh-what { flex: 1; min-width: 0; padding-top: 6px; padding-bottom: 6px; font-size: var(--fi-t-read); line-height: 1.45; color: var(--cor-text); overflow-wrap: anywhere; }
+.fh-row.machine .fh-what { color: var(--cor-muted); }
+.fh-chip { flex: none; min-height: var(--fi-h); display: inline-flex; align-items: center; }
+.fh-chip-in { height: 24px; padding: 0 10px; border-radius: 999px; display: inline-flex; align-items: center; font-size: var(--fi-t-note); font-weight: 500; background: rgba(255, 255, 255, 0.06); color: var(--cor-body); white-space: nowrap; transition: background 0.12s; }
+.fh-chip:hover:not(.off) .fh-chip-in { background: rgba(255, 255, 255, 0.12); color: var(--cor-text); }
+.fh-chip.off .fh-chip-in { color: var(--cor-muted); }
+.fh-empty { margin: 8px 10px; font-size: var(--fi-t-ui); color: var(--cor-muted); }
+
+/* ---- Docs */
+/* PLA-I106-2: a row wraps instead of cutting its name or its line; the name is the stage's own («Investigación»). */
+.fh-docs { flex: none; list-style: none; margin: 0; padding: 6px; }
+.fh-di { display: block; }
+.fh-doc { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 12px; border-radius: var(--fi-r-s); color: var(--cor-text); text-decoration: none; transition: background 0.12s; }
+.fh-doc:hover { background: #121218; }
+.fh-doc-ic { flex: none; color: var(--cor-muted); }
+.fh-doc-t { flex: none; width: 150px; font-size: var(--fi-t-read); font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+.fh-doc-m { flex: 1; min-width: 0; font-size: var(--fi-t-ui); line-height: 1.45; color: var(--cor-muted); overflow-wrap: anywhere; }
+.fh-read { flex: none; display: inline-flex; align-items: center; min-height: var(--fi-h); font-size: var(--fi-t-ui); color: var(--cor-violet-3); white-space: nowrap; }
+.fh-doc:hover .fh-read { text-decoration: underline; text-underline-offset: 3px; }
+
+/* PLA-323: a step page on a phone. The cards and the photos stack in one column at full width; the photo list sits
+   above the picture as a row; the page grows and scrolls with the screen. Above 640px nothing changes. */
+@media (max-width: 639px) {
+  .fs { flex: none; flex-direction: column; }
+  .fs-left { width: auto; }
+  .fs.nofotos .fs-left { grid-template-columns: minmax(0, 1fr); }
+  .fs-fotos { flex: none; align-self: stretch; position: static; }
+  .fs-list { width: auto; flex-direction: row; flex-wrap: wrap; }
+  .fs-li { min-height: 44px; }
+  .fs-b { height: 44px; }
+  .fs-link { min-height: 44px; }
+  .fs-fotos.strip .fs-none { flex-basis: 100%; padding-left: 0; border-left: 0; }
+  .fs-fotos.strip .fs-acts { margin-left: 0; }
+  .fh-doc { flex-wrap: wrap; row-gap: 2px; }
+  .fh-doc-t { flex: 1 1 calc(100% - 40px); width: auto; }
+  .fh-doc-m { flex: 1 1 60%; padding-left: 26px; }
+}
+
+/* ---- PLA-I106-2: an agent's question inside the ficha's frame (the card is components/corriente/pendiente.tsx; its
+   base look, for every other screen, stays in corriente.css). The whole question at reading size, whole options,
+   the frame's two control heights, and what answering sets off beside the actions. */
+.fi .cor-aqui { flex: none; margin: 0; max-height: none; overflow: visible; gap: var(--fi-card-gap); }
+.fi .cor-aqui .cor-pend.big { padding: 18px 20px 16px; gap: 10px; border-radius: var(--fi-r); }
+.fi .cor-aqui .cor-pend-main { gap: 16px; }
+.fi .cor-aqui .cor-pend-text { gap: 12px; }
+.fi .cor-aqui .cor-pend.big .cor-pend-title { max-width: 82ch; font-size: var(--fi-t-lead); line-height: 1.5; font-weight: 500; letter-spacing: -0.005em; color: var(--cor-text); overflow-wrap: anywhere; }
+.fi .cor-aqui .cor-text { max-width: 82ch; font-size: var(--fi-t-read); line-height: 1.55; color: var(--fi-read-2); overflow-wrap: anywhere; }
+.fi .cor-aqui .cor-cap { font-family: var(--cor-sans); font-size: var(--fi-t-note); line-height: 1.45; letter-spacing: 0; text-transform: none; }
+.fi .cor-aqui .cor-opts { gap: 8px; }
+.fi .cor-aqui .cor-opt { min-height: var(--fi-h-lg); height: auto; padding: 8px 14px; border-radius: var(--fi-r-s); justify-content: flex-start; font-size: var(--fi-t-ui); line-height: 1.4; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.fi .cor-aqui .cor-opts .cor-opt small { font-size: var(--fi-t-cap) !important; white-space: nowrap; }
+.fi .cor-aqui .cor-acts { margin-top: 2px; gap: 8px; }
+.fi .cor-aqui .cor-btn { min-height: var(--fi-h-lg); border-radius: var(--fi-r-s); font-size: var(--fi-t-ui); }
+.fi .cor-aqui .cor-input { min-height: var(--fi-h-lg); border-radius: var(--fi-r-s); font-size: var(--fi-t-read); }
+.fi .cor-aqui .cor-hold { min-height: var(--fi-h); height: auto; padding: 6px 10px; line-height: 1.4; }
+.fi .cor-pend-hint { margin-left: auto; padding-left: 8px; font-size: var(--fi-t-note); line-height: 1.4; color: var(--cor-muted); }
+/* a named link inside running text: the padding makes its target 32px tall without moving the line */
+.fi .fi-link { padding: 8px 0; color: var(--cor-violet-3); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.fi .fi-link:hover { color: var(--cor-violet-4); }
+@media (max-width: 639px) {
+  .fi .cor-aqui .cor-opt, .fi .cor-aqui .cor-btn, .fi .cor-aqui .cor-input { min-height: 44px; }
+  .fi .cor-pend-hint { flex-basis: 100%; margin-left: 0; padding-left: 0; }
+}
+/* PLA-I111-5: «Lo que alcanza»: named tiles with their words, never a strip of dots. */
+.fi .fs-alcance-line { margin: 0 0 10px; }
+.fi .fs-alcance-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.fi .fs-alcance-tile { min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; border-radius: var(--fi-r-xs); border: 1px solid var(--cor-line); background: #15151c; }
+.fi .fs-alcance-name { font-size: var(--fi-t-ui); color: var(--fi-read); overflow-wrap: anywhere; }
+.fi .fs-alcance-words { font-size: var(--fi-t-note); color: var(--cor-muted); }
+.fi .fs-alcance-tile.cambia { border-color: color-mix(in srgb, #8b6ef5 60%, transparent); background: color-mix(in srgb, #8b6ef5 10%, #15151c); }
+.fi .fs-alcance-tile.cambia .fs-alcance-words { color: #c9b8ff; }
+.fi .fs-alcance-tile.puede { border-color: color-mix(in srgb, var(--cor-amber) 45%, transparent); }
+.fi .fs-alcance-tile.puede .fs-alcance-words { color: var(--cor-amber); }
+.fi .fs-alcance-tile.sin_tocar { opacity: .72; }

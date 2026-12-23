@@ -3,6 +3,7 @@
 // and the door's count show. Tested without a browser.
 import { defineWords, words } from "./i18n.js";
 import type { LogoRef } from "./logos.js";
+import { marcaNightWords, type MarcaNightWords } from "./marca-words.js";
 
 export type Face = "nav" | "ios" | "and" | "pwa" | "share" | "cia" | "more";
 // PLA-128: viejo, a sound file in the repo made from an older logo.
@@ -53,7 +54,6 @@ export type MarksRequest = { id: string; slug: string; status: "drawing" | "read
 export const markUrl = (slug: string, id: string, file: string): string => `/api/company/projects/${encodeURIComponent(slug)}/logo/marks/${id}/${file}`;
 export const passesAll = (t: PixelTests): boolean => t.small.ok && t.circle.ok && t.contrast.ok;
 /** Up to six slots around the ring (x, y as a share of the radius), clockwise from the top. */
-export const RING: [number, number][] = [[0, -1], [0.87, -0.5], [0.87, 0.5], [0, 1], [-0.87, 0.5], [-0.87, -0.5]];
 export const zipUrl = (slug: string, mode: "faltan" | "todo" = "todo", surface?: Surface | null): string => `/api/company/projects/${encodeURIComponent(slug)}/marca/zip?mode=${mode}${surface ? `&surface=${surface}` : ""}`;
 // PLA-122: a surface's own icon. The browser card is nav, iPhone ios, Android and.
 export type Surface = "iphone" | "android" | "navegador";
@@ -218,6 +218,7 @@ export const MARCA_WORDS = defineWords({
     colors: "del logo",
     shapes: { circle: "Círculo", squircle: "Squircle", drop: "Gota" },
     install: "¿Instalar la app?",
+    installGo: "Instalar",
     cancel: "Cancelar",
     lane: (has: boolean): string => (has ? "en carriles, tira y brief" : "hoy: una letra"),
     optional: "opcional",
@@ -407,7 +408,7 @@ export const MARCA_WORDS = defineWords({
     trip: {
       stations: ["Plania armó", "Taller abre el PR", "QA revisa", "Tú aceptas", "En la rama de inicio", "Plania lo vio"],
       open: "Pedido en camino",
-      waiting: ["Plania armó los archivos; Taller todavía no empieza.", "Taller pone los archivos en una rama; no los redibuja.", "QA revisa el PR de Taller.", "Te toca: mira el antes y después y acepta. El repo no cambia hasta entonces.", "Ya está en la rama de inicio: Plania lo lee en menos de un minuto.", "Listo: Plania lo vio en el repo."],
+      waiting: ["Plania armó los archivos; Taller todavía no empieza.", "Taller pone los archivos en una rama; no los redibuja. El repo no cambia hasta que aceptes.", "QA revisa el PR de Taller.", "Te toca: mira el antes y después y acepta. El repo no cambia hasta entonces.", "Ya está en la rama de inicio: Plania lo lee en menos de un minuto.", "Listo: Plania lo vio en el repo."],
       send: (n: number) => (n === 1 ? "Llevar 1 al repo" : `Llevar ${n} al repo`),
       onWay: "En camino",
       pr: "Ver el PR",
@@ -612,6 +613,7 @@ export const MARCA_WORDS = defineWords({
     colors: "from the logo",
     shapes: { circle: "Circle", squircle: "Squircle", drop: "Teardrop" },
     install: "Install the app?",
+    installGo: "Install",
     cancel: "Cancel",
     lane: (has: boolean) => (has ? "in lanes, strip and brief" : "today: a letter"),
     optional: "optional",
@@ -797,7 +799,7 @@ export const MARCA_WORDS = defineWords({
     trip: {
       stations: ["Plania built", "Taller opens the PR", "QA checks", "You accept", "On the start branch", "Plania saw it"],
       open: "Request on its way",
-      waiting: ["Plania built the files; Taller has not started yet.", "Taller puts the files on a branch; it does not redraw them.", "QA checks Taller's PR.", "Your turn: look at the before and after and accept. The repo does not change until then.", "It is on the start branch: Plania reads it within a minute.", "Done: Plania saw it in the repo."],
+      waiting: ["Plania built the files; Taller has not started yet.", "Taller puts the files on a branch; it does not redraw them. The repo does not change until you accept.", "QA checks Taller's PR.", "Your turn: look at the before and after and accept. The repo does not change until then.", "It is on the start branch: Plania reads it within a minute.", "Done: Plania saw it in the repo."],
       send: (n: number) => (n === 1 ? "Bring 1 to the repo" : `Bring ${n} to the repo`),
       onWay: "On its way",
       pr: "See the PR",
@@ -935,7 +937,8 @@ export function faceState(rows: MarcaRow[], face: Face): { worst: RowState; ok: 
   return { worst, ok: fs.filter((r) => r.state === "ok").length, n: fs.length };
 }
 
-/** The door's count: what is missing or wrong, or complete. */
+/** The door's count before the redesign: what is missing or wrong, or complete (kept for its tests; the bar now
+ * says marcaDoorSay). @public */
 export function doorCount(rows: MarcaRow[], w: MarcaWords = marcaWords()): string {
   const c = counts(rows);
   // PLA-128: only files from the old logo: they are there, they need changing, not «faltan».
@@ -1030,3 +1033,75 @@ export function shoreState(r: MarcaRead, face: Face): { st: "aldia" | "camino" |
   if (worst === "camino") return { st: "camino", why: "camino" };
   return { st: "llevar", why: worst };
 }
+
+// ---- Marca redesign (canvas «Todo, Mapa y Marca redesign»): the lines the new screen shows, from the read.
+// Words: lib/marca-words.ts.
+export type FaceTone = "green" | "amber" | "violet" | "red" | "gray";
+/** A face's line on its tile: how its files stand in the repo, in a few words, and the dot's tone. */
+export function faceSay(r: Pick<MarcaRead, "rows" | "repo" | "logo" | "pedido" | "trip" | "surfaces">, face: Face, w: MarcaNightWords = marcaNightWords(), mw: MarcaWords = marcaWords()): { tone: FaceTone; text: string } {
+  if (face === "cia") return r.logo ? { tone: "green", text: mw.lane(true) } : { tone: "gray", text: mw.lane(false) };
+  if (!r.logo) return { tone: "gray", text: w.say.waits };
+  if (r.repo !== "ok") return { tone: "gray", text: w.say.none };
+  const s = SURFACE_OF[face];
+  if (s && r.surfaces?.[s]?.knot) return { tone: "amber", text: w.say.knot };
+  const rows = r.rows.filter((x) => x.face === face);
+  if (rows.some((x) => onItsWay(r, x))) return { tone: "violet", text: w.say.onWay };
+  if (rows.some((x) => x.checks.some((c) => c.k === "old_color" && !c.ok))) return { tone: "amber", text: w.say.oldColor };
+  const need = rows.filter((x) => !(x.optional && x.state === "falta"));
+  const ok = need.filter((x) => x.state === "ok").length;
+  const wrong = need.filter((x) => x.state === "mal").length;
+  const old = need.filter((x) => x.state === "viejo").length;
+  const missing = need.filter((x) => x.state === "falta").length;
+  const opt = rows.length - need.length;
+  if (wrong) return { tone: "red", text: [w.say.wrong(wrong), old ? w.say.old(old) : "", missing ? w.say.missing(missing) : ""].filter(Boolean).join(" · ") };
+  if (old || missing) return { tone: "amber", text: [old ? w.say.old(old) : "", missing ? w.say.missing(missing) : ""].filter(Boolean).join(" · ") };
+  return { tone: "green", text: [w.say.ofRepo(ok, need.length), opt ? w.say.optional(opt) : ""].filter(Boolean).join(" · ") };
+}
+
+/** Where the logo's files stand as a whole: some to bring (how many), a request on its way, or all in the repo.
+ * Nothing while there is no logo or no repo to compare with. */
+export function logoState(r: Pick<MarcaRead, "rows" | "repo" | "logo" | "pedido" | "trip" | "surfaces"> | null | undefined): { k: "todo"; n: number } | { k: "way" } | { k: "done" } | null {
+  if (!r || !r.logo || r.repo !== "ok") return null;
+  if (r.pedido) return { k: "way" };
+  const n = pending(r).files;
+  return n ? { k: "todo", n } : { k: "done" };
+}
+/** The count on Marca's door in the project bar: «4 POR LLEVAR», «EN CAMINO» or «COMPLETA». */
+export function marcaDoorSay(r: Parameters<typeof logoState>[0], w: MarcaNightWords = marcaNightWords()): string | null {
+  const st = logoState(r);
+  if (!st) return null;
+  return st.k === "todo" ? w.door.todo(st.n) : st.k === "way" ? w.door.way : w.door.done;
+}
+/** The count on the Logo pill: as the door, but «AL DÍA» when everything is in the repo. */
+export function logoTabSay(r: Parameters<typeof logoState>[0], w: MarcaNightWords = marcaNightWords()): string | null {
+  const st = logoState(r);
+  if (!st) return null;
+  return st.k === "done" ? w.tab.done : marcaDoorSay(r, w);
+}
+/** The count on the Estilo pill: the parts that differ from the repo, a request on its way, or «AL DÍA». */
+export function estiloTabSay(changes: number | null, onWay: boolean, w: MarcaNightWords = marcaNightWords()): string | null {
+  if (changes === null) return null;
+  return onWay ? w.door.way : changes ? w.tab.changes(changes) : w.tab.done;
+}
+/** «hace 35 min»: how long ago, in the screen's words. */
+export function agoSay(iso: string, now: number = Date.now(), w: MarcaNightWords = marcaNightWords()): string {
+  const min = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (!Number.isFinite(min) || min < 1) return w.ago.now;
+  if (min < 60) return w.ago.min(min);
+  const h = Math.floor(min / 60);
+  return h < 24 ? w.ago.hours(h) : w.ago.days(Math.floor(h / 24));
+}
+/** The picture a face's tile shows: the repo's file when the repo has one (so an old logo shows as old), else what
+ * Plania would make. Null for a face with no picture of its own. */
+export function facePicture(r: Pick<MarcaRead, "rows" | "slug" | "commit" | "logo">, face: Face, stamp: string): { src: string; from: "repo" | "plania" } | null {
+  if (face === "cia" || face === "more" || !r.logo) return null;
+  const files = FACE_FILES[face];
+  for (const id of files.rows) {
+    const x = r.rows.find((y) => y.id === id);
+    if (x?.path && x.state !== "falta" && /\.(png|svg|ico|jpe?g)$/.test(x.path)) return { src: fileUrl(r.slug, x.path, r.commit), from: "repo" };
+  }
+  return { src: madeUrl(r.slug, files.made, stamp), from: "plania" };
+}
+/** The stamp that busts a made image: the logo version, and every surface's recipe or picture. */
+export const stampOf = (r: Pick<MarcaRead, "logo" | "surfaces">): string =>
+  `${r.logo?.v ?? 0}-${Object.entries(r.surfaces ?? {}).map(([s, v]) => `${s}:${(v as { at?: string }).at ?? ""}:${v?.bg ?? ""}:${v?.scale ?? ""}`).join(",")}-${r.logo?.theme ?? ""}`;

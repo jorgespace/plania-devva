@@ -1,4 +1,4 @@
-import { EFFORT_HINT, MODEL_HINT, cleanEffort, cleanModel } from "../runner/motor.js";
+import { EFFORT_HINT, MODEL_HINT, cleanEffort, cleanModel, resolveMotor } from "../runner/motor.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -88,7 +88,19 @@ export type AgentView = AgentRef & {
   // PLA-I59-1: this seat's own motor (null fields inherit the company default) and its Preguntar motor.
   motor: { model: string | null; effort: string | null };
   consulta_motor: { model: string | null; effort: string | null };
+  // PLA-I89-4: what the seat's next run asks for, resolved as the runner and Motores do (the seat's own value, else the
+  // company default, else null: the CLI's own), and whether each part is the seat's own. Preguntar: a PO seat only.
+  motor_effective: EffectiveMotor;
+  consulta_motor_effective: EffectiveMotor | null;
 };
+export type EffectiveMotor = { model: string | null; effort: string | null; own_model: boolean; own_effort: boolean };
+type CompanyMotor = { model: string | null; effort: string | null };
+
+export function effectiveMotor(row: Pick<Agent, "motorModel" | "motorEffort" | "consultaModel" | "consultaEffort">, company: CompanyMotor, consulta: boolean): EffectiveMotor {
+  const m = resolveMotor({ consulta, seat: { model: row.motorModel, effort: row.motorEffort, consultaModel: row.consultaModel, consultaEffort: row.consultaEffort }, company });
+  const own = (src: string) => (consulta ? src === "consulta" : src === "seat");
+  return { model: m.model, effort: m.effort, own_model: own(m.source.model), own_effort: own(m.source.effort) };
+}
 
 type TokenRow = { name: string; agent: string; prefix: string; machine: string | null };
 
@@ -205,7 +217,7 @@ function tokensFor(row: Agent, tokens: TokenRow[]): AgentView["tokens"] {
     .map((t) => ({ name: t.name, prefix: t.prefix, machine: t.machine }));
 }
 
-function viewOf(row: Agent, byId: Map<string, Agent>, tokens: TokenRow[], status: AgentView["status"]): AgentView {
+function viewOf(row: Agent, byId: Map<string, Agent>, tokens: TokenRow[], status: AgentView["status"], company: CompanyMotor): AgentView {
   const parent = row.reportsTo ? byId.get(row.reportsTo) : undefined;
   return {
     slug: row.slug,
@@ -226,6 +238,8 @@ function viewOf(row: Agent, byId: Map<string, Agent>, tokens: TokenRow[], status
     tokens: tokensFor(row, tokens),
     motor: { model: row.motorModel, effort: row.motorEffort },
     consulta_motor: { model: row.consultaModel, effort: row.consultaEffort },
+    motor_effective: effectiveMotor(row, company, false),
+    consulta_motor_effective: row.roleTemplate === "product-owner" ? effectiveMotor(row, company, true) : null,
   };
 }
 
@@ -233,7 +247,10 @@ async function shapeRows(db: Q, rows: Agent[], now = new Date()): Promise<AgentV
   const byId = new Map(rows.map((r) => [r.id, r]));
   const tokens = await loadTokens(db);
   const claims = await liveClaims(db, now);
-  return rows.map((r) => viewOf(r, byId, tokens, presenceOf(r.lastCheckInAt, claimsFor(r, claims), now)));
+  // PLA-I89-4: read only (loadSettings would create the row).
+  const rs = await readerOf(db).get("runnerSettings", { id: 1 });
+  const company = { model: rs?.defaultModel ?? null, effort: rs?.defaultEffort ?? null };
+  return rows.map((r) => viewOf(r, byId, tokens, presenceOf(r.lastCheckInAt, claimsFor(r, claims), now), company));
 }
 
 export async function listAgents(db: Q, now = new Date()): Promise<{ agents: AgentView[] }> {

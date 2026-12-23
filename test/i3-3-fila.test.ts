@@ -48,7 +48,7 @@ test("I3-3 #2: one token figure per initiative", () => {
   assert.equal(fila.tokensLabel(1_500), "1.5 k tokens");
   assert.equal(fila.tokensLabel(999_700), "1 M tokens", "never «1000 k»");
   assert.equal(fila.tokensLabel(14_200_000), "14 M tokens");
-  assert.equal(fila.tokensTitle({ used: 2_410_000, cache_read: 1_200_000, cache_write: 30_000, runs: 3 }), "Entrada y salida: 2,410,000 · caché leída: 1,200,000 · caché escrita: 30,000 (3 corridas)");
+  assert.equal(fila.tokensTitle({ used: 2_410_000, cache_read: 1_200_000, cache_write: 30_000, runs: 3 }), "Todos los tokens: 2,410,000 · de ellos releídos: 1,200,000 · guardados para releer: 30,000 (3 corridas)");
 });
 
 test("I3-3: an initiative carries its tokens through Cosa; violet with a dot while a step is live", () => {
@@ -58,9 +58,9 @@ test("I3-3: an initiative carries its tokens through Cosa; violet with a dot whi
   assert.equal(all.find((c: any) => c.key === "FIL-I1").tokens.used, 2_410_000);
   assert.equal(all.find((c: any) => c.key === "FIL-9").tokens, null, "a loose step shows no figure");
   const out = html(h(todo.TodoList, { p, cosas, links, companyPaused: false }));
-  assert.match(out, /class="cor-tokens live"[^>]*><i aria-hidden="true"><\/i>2\.4 M tokens/);
-  assert.match(out, /class="cor-tokens"[^>]*>96 k tokens/);
-  assert.match(out, /title="Entrada y salida: 96,000/);
+  assert.match(out, /class="td-tokens live"[^>]*><i aria-hidden="true"><\/i>2\.4 M tokens/);
+  assert.match(out, /class="td-tokens"[^>]*>96 k tokens/);
+  assert.match(out, /title="Todos los tokens: 96,000/);
 });
 
 test("I3-3 #3: pressing a count shows only that group; Todo shows all", () => {
@@ -98,7 +98,7 @@ test("I3-3: the counts row replaces the summary line; only non-empty groups get 
   assert.deepEqual([...out.matchAll(/<section[^>]*data-grupo="(\w+)"/g)].map((m) => m[1]), ["fila"], "no header for empty groups, none for an empty Hecho");
   assert.doesNotMatch(out, /Te toca · 0/);
   assert.doesNotMatch(out, /cor-ellipsis/, "titles wrap, nothing is cut");
-  assert.match(out, /class="cor-cosa-espera" title="[^"]+"/, "«qué toca» keeps its full text in a title");
+  assert.match(out, /class="td-espera" title="[^"]+"/, "«qué toca» keeps its full text in a title");
 });
 
 test("I3-3: columns, thread stops and the fold", () => {

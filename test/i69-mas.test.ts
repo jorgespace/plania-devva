@@ -6,8 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import type { NewRow } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv } from "./helpers.js";
 
 useTestEnv();
 const STORE = mkdtempSync(path.join(tmpdir(), "plania-i69m-"));
@@ -19,15 +18,6 @@ const marks = await import("../src/brand/marks.js");
 const marca = await import("../src/brand/marca.js");
 const { stageUpload, useUpload } = await import("../src/brand/upload.js");
 const { makeDb } = await import("../src/db/client.js");
-const { deleteProject } = await import("../src/mcp/project.js");
-// A fresh «tienda» project and no logo anywhere. The store has no cascade: deleteProject takes every row under the old one.
-const freshTienda = (store: TestStore, extra: Partial<NewRow<"projects">> = {}) =>
-  store.fix(async (uow) => {
-    const old = await uow.get("projects", { slug: "tienda" });
-    if (old) await deleteProject(uow, old.id);
-    await uow.delete("projectLogos", {});
-    return uow.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND", ...extra });
-  });
 
 const view = (files: Record<string, Buffer | string>) => {
   const m = new Map(Object.entries(files).map(([k, v]) => [k, typeof v === "string" ? Buffer.from(v) : v] as const));
@@ -38,21 +28,25 @@ const MAN = `export default function manifest() { return { name: "Tienda", theme
 const repo = { "package.json": "{}", "src/app/layout.tsx": "export const metadata = {};", "src/app/manifest.ts": MAN };
 const tile = async (fill: string) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="${fill}"/><circle cx="50" cy="50" r="22" fill="#ffffff"/></svg>`), { density: 600 }).resize(1024, 1024).png().toBuffer();
 
-let store: TestStore;
+let raw: Awaited<ReturnType<typeof resetTestDb>>;
 let db: ReturnType<typeof makeDb>["db"];
 let project: import("../src/db/schema.js").Project;
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   db = makeDb().db;
 });
 after(async () => {
-  await store.end();
+  await raw.end();
   rmSync(STORE, { recursive: true, force: true });
 });
 beforeEach(async () => {
   marca.forgetMarca();
   rmSync(path.join(STORE, "_marca", "tienda"), { recursive: true, force: true });
-  project = await freshTienda(store);
+  await raw.query("delete from project_logos");
+  await raw.query("delete from agents where project_id in (select id from projects where slug = 'tienda')");
+  await raw.query("delete from projects where slug = 'tienda'");
+  await raw.query("insert into projects (slug, title, key_prefix) values ('tienda', 'Tienda', 'TND')");
+  project = (await raw.query("select * from projects where slug = 'tienda'")).rows[0];
 });
 
 test("#1 a switch adds its surface's row; off, nothing is asked", async () => {
@@ -96,11 +90,11 @@ test("#3 install screenshots: a tall phone page is cut from its top; a desktop s
 test("#4 project settings take the switches and refuse anything else", async () => {
   const { setProject } = await import("../src/mcp/project.js");
   const ctx = { actor: { agent: "test", session_id: "s-i69m" } } as never;
-  const p = (await store.get("projects", { slug: "tienda" }))!;
+  const p = (await raw.query("select version from projects where slug = 'tienda'")).rows[0];
   await setProject(db, { project: "tienda", version: p.version, settings: { marca: { native: false, extras: { avisos: true } } } } as never, ctx);
-  const s = (await store.get("projects", { slug: "tienda" }))!.settings;
+  const s = (await raw.query("select settings from projects where slug = 'tienda'")).rows[0].settings;
   assert.deepEqual(s.marca, { native: false, extras: { avisos: true } });
-  const v = (await store.get("projects", { slug: "tienda" }))!.version;
+  const v = (await raw.query("select version from projects where slug = 'tienda'")).rows[0].version;
   await assert.rejects(setProject(db, { project: "tienda", version: v, settings: { marca: { extras: { colores: true } } } } as never, ctx), /INVALID_FILTER/);
 });
 
@@ -115,7 +109,7 @@ test("#5 Artist for one surface: the prompt names the surface and the logo; usin
   assert.match(prompt, /Draw 3 icons/);
   assert.match(prompt, new RegExp(logo.file));
   // Artist answers (as the run): the request is ready; one mark becomes Android's own picture.
-  await store.fix((uow) => uow.insert("agents", { slug: "artist-tienda", name: "Artist", role: "artist", kind: "bot", capabilities: ["design"], projectId: project.id, roleTemplate: "artist", adapter: "claude_code" }));
+  await raw.query("insert into agents (slug, name, role, kind, capabilities, project_id, role_template, adapter) select 'artist-tienda', 'Artist', 'artist', 'bot', '{design}', id, 'artist', 'claude_code' from projects where slug = 'tienda'");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#0f766e"/><circle cx="50" cy="50" r="20" fill="#ffffff"/></svg>`;
   const back = await marks.deliverMarks(db, { project: "tienda", id: r.id, marks: [{ name: "Torre", idea: "una torre", svg }] }, { agent: "artist-tienda" });
   assert.equal(back.kept, 1);

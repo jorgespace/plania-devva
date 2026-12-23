@@ -9,8 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, beforeEach, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
-import { ne, type NewRow } from "../src/store/types.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 process.env.PLANIA_EVENT_WAKES = "1";
@@ -27,7 +26,7 @@ const { wakeAgent } = await import("../src/jobs/heartbeat.js");
 const { DENY_RULES } = await import("../src/runner/deny.js");
 
 type Db = ReturnType<typeof makeDb>["db"];
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
 let closeDb: () => Promise<void>;
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-i32-runner-"));
@@ -75,82 +74,51 @@ function fakes() {
   return { deps, spawned };
 }
 
-const pid = async (slug: string) => store.projectId(slug);
-const aid = async (slug: string) => (await store.get("agents", { slug }))!.id;
-const queued = async () => {
-  const slugs = new Map((await store.find("agents")).map((a) => [a.id, a.slug]));
-  return (await store.find("agentRuns", { status: ["queued", "running"] }, { orderBy: [{ column: "queuedAt" }] }))
-    .filter((r) => slugs.has(r.agentId))
-    .map((r) => ({ slug: slugs.get(r.agentId)!, status: r.status, task_key: r.taskKey, summary: r.summary }));
-};
+const pid = async (slug: string) => (await raw.query(`select id from projects where slug = $1`, [slug])).rows[0].id as string;
+const aid = async (slug: string) => (await raw.query(`select id from agents where slug = $1`, [slug])).rows[0].id as string;
+const queued = async () =>
+  (await raw.query(`select a.slug, r.status, r.task_key, r.summary from agent_runs r join agents a on a.id = r.agent_id where r.status in ('queued', 'running') order by r.queued_at`)).rows;
 const companyMessages = async () =>
   ((await (await app.request("/api/threads/company", { headers: jorge() })).json()) as { messages: { author: { agent: string }; body: string }[] }).messages;
 // A fresh plan reading at a given time, so the runner's plan guard reads "ok" then.
 const readingAt = async (at: Date) => {
-  await store.fix(async (uow) => {
-    await uow.delete("planReadings", {});
-    await uow.insert("planReadings", { at, source: "stream", status: "allowed", fiveHourPct: 10, fiveHourResetsAt: new Date(at.getTime() + 3 * 3_600_000) });
-  });
+  await raw.query(`delete from plan_readings`);
+  await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, five_hour_resets_at) values ($1, 'stream', 'allowed', 10, $2)`, [at, new Date(at.getTime() + 3 * 3_600_000)]);
 };
-// The runner's one settings row. The migration seeds it on Postgres; a fresh devva store has none until first read.
-const runnerSettings = (patch: Partial<NewRow<"runnerSettings">>) =>
-  store.fix(async (uow) => ((await uow.get("runnerSettings", { id: 1 })) ? uow.update("runnerSettings", { id: 1 }, patch) : uow.insert("runnerSettings", { id: 1, ...patch })));
-// Every goal, and the links to them Postgres would clear (tasks.goal_id is on delete set null).
-const deleteGoals = () =>
-  store.fix(async (uow) => {
-    const ids = (await uow.find("goals")).map((g) => g.id);
-    await uow.update("tasks", { goalId: ids }, { goalId: null });
-    await uow.delete("goals", {});
-  });
-const insertGoals = async () => {
-  const [micasa, mianovia] = [await pid("micasa"), await pid("mianovia")];
-  await store.fix(async (uow) => {
-    await uow.insert("goals", { projectId: micasa, title: "Lanzar la beta" });
-    await uow.insert("goals", { projectId: mianovia, title: "Primera boda" });
-  });
-};
-const deleteRuns = () => store.fix((uow) => uow.delete("agentRuns", {}));
 const wakesOn = { tz: "America/Mexico_City", env: { PLANIA_EVENT_WAKES: "1", PLANIA_HOME_PROJECT: "zigzag" } as NodeJS.ProcessEnv };
 
 before(async () => {
-  store = await resetTestStore();
-  await store.fix((uow) => uow.insert("projects", { slug: "mianovia", title: "Mianovia", keyPrefix: "MIA" }));
+  raw = await resetTestDb();
+  await raw.query(`insert into projects (slug, title, key_prefix) values ('mianovia', 'Mianovia', 'MIA')`);
   ({ db, close: closeDb } = makeDb());
   await seedOrg(db);
-  const actor = { agent: "test", session_id: "s" };
-  const micasa = await pid("micasa");
-  await store.fix(async (uow) => {
-    for (const title of ["Prompt: Product owner", "Prompt: Taller", "Prompt: Research", "Prompt: Artist", "Prompt: Asistente"]) {
-      await uow.insert("docs", { projectId: micasa, title, markdown: `# ${title}\nNever main.`, actor });
-    }
-  });
-  await insertGoals();
+  const actor = JSON.stringify({ agent: "test", session_id: "s" });
+  for (const title of ["Prompt: Product owner", "Prompt: Taller", "Prompt: Research", "Prompt: Artist", "Prompt: Asistente"]) {
+    await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, $2, $3, $4)`, [await pid("micasa"), title, `# ${title}\nNever main.`, actor]);
+  }
+  await raw.query(`insert into goals (project_id, title) values ($1, 'Lanzar la beta'), ($2, 'Primera boda')`, [await pid("micasa"), await pid("mianovia")]);
 });
 
 beforeEach(async () => {
   await runner.waitForAllRuns();
   runner.resetRunnerForTests();
   asistente.resetAsistenteForTests();
-  await store.fix(async (uow) => {
-    await uow.delete("agentRuns", {});
-    await uow.delete("heartbeatRuns", {});
-    const stale = (await uow.find("events")).filter((e) => e.type.startsWith("asistente.") || e.type === "po.propose_queued");
-    await uow.delete("events", { id: stale.map((e) => e.id) });
-  });
-  await runnerSettings({ companyPaused: false, maxConcurrent: 2, cooldownMinutes: 0, planGuardPct: 70, reserveTokens: 1000 });
-  await store.fix(async (uow) => {
-    await uow.update("projects", {}, { runsPaused: true });
-    await uow.update("projects", { slug: ["micasa", "mianovia"] }, { runsPaused: false });
-  });
-  await readingAt(new Date());
-  await deleteGoals();
-  await insertGoals();
+  await raw.query(`delete from agent_runs`);
+  await raw.query(`delete from heartbeat_runs`);
+  await raw.query(`delete from events where type like 'asistente.%' or type = 'po.propose_queued'`);
+  await raw.query(`update runner_settings set company_paused = false, max_concurrent = 2, cooldown_minutes = 0, plan_guard_pct = 70, reserve_tokens = 1000`);
+  await raw.query(`update projects set runs_paused = true`);
+  await raw.query(`update projects set runs_paused = false where slug in ('micasa', 'mianovia')`);
+  await raw.query(`delete from plan_readings`);
+  await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, five_hour_resets_at) values (now(), 'stream', 'allowed', 10, now() + interval '3 hours')`);
+  await raw.query(`delete from goals`);
+  await raw.query(`insert into goals (project_id, title) values ($1, 'Lanzar la beta'), ($2, 'Primera boda')`, [await pid("micasa"), await pid("mianovia")]);
 });
 
 after(async () => {
   await runner.waitForAllRuns();
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -169,8 +137,7 @@ test("I32-5 #1: Jorge's message wakes Asistente; the queued run starts, runs wit
   assert.ok(DENY_RULES.includes("Bash(gh pr merge*)"));
   f.spawned[0]!.child.finish();
   await runner.waitForAllRuns();
-  const [r] = await store.find("agentRuns");
-  const run = r && { status: r.status, role: r.role, slug: (await store.get("projects", { id: r.projectId }))!.slug };
+  const run = (await raw.query(`select r.status, r.role, p.slug from agent_runs r join projects p on p.id = r.project_id`)).rows[0];
   assert.deepEqual(run, { status: "ok", role: "asistente", slug: "zigzag" });
 });
 
@@ -178,7 +145,7 @@ test("I32-5 #1: Jorge's message wakes Asistente; the queued run starts, runs wit
 // Wakes on and an Asistente agent present: on four days in a row, from 06:00 to 13:00, nothing is ever queued for
 // the brief and no asistente.brief_run event is written; one Morning brief a day is stored and projected instead.
 test("PLA-I41-6 check 4: no Asistente brief run is ever queued; the Morning brief is stored instead (fake spawnPass)", async () => {
-  await deleteGoals();
+  await raw.query(`delete from goals`);
   const schedule = await import("../src/brief/schedule.js");
   let clock = new Date("2026-11-10T12:00:00Z");
   const spawned: string[] = [];
@@ -202,17 +169,14 @@ test("PLA-I41-6 check 4: no Asistente brief run is ever queued; the Morning brie
       await schedule.waitForScheduledBrief();
     }
   }
-  const slugs = new Map((await store.find("agents")).map((a) => [a.id, a.slug]));
-  const runs = (await store.find("agentRuns")).filter((r) => slugs.has(r.agentId)).map((r) => ({ slug: slugs.get(r.agentId)!, summary: r.summary }));
+  const runs = (await raw.query(`select a.slug, r.summary from agent_runs r join agents a on a.id = r.agent_id`)).rows as { slug: string; summary: string }[];
   assert.equal(runs.filter((r) => /brief/i.test(r.summary)).length, 0, "no run was queued for the brief");
   assert.ok(runs.filter((r) => r.slug === "asistente").every((r) => r.summary.includes("2-hour check")), "Asistente runs only for the 2-hourly check");
-  assert.equal(await store.count("events", { type: "asistente.brief_run" }), 0);
-  const briefs = (await store.find("morningBriefs", {}, { orderBy: [{ column: "localDate" }] }))
-    .filter((b) => b.localDate >= "2026-11-10" && b.localDate <= "2026-11-13")
-    .map((b) => ({ d: b.localDate, trigger: b.trigger }));
+  assert.equal((await raw.query(`select count(*)::int as n from events where type = 'asistente.brief_run'`)).rows[0].n, 0);
+  const briefs = (await raw.query(`select local_date::text as d, trigger from morning_briefs where local_date between '2026-11-10' and '2026-11-13' order by 1`)).rows;
   assert.deepEqual(briefs, ["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13"].map((d) => ({ d, trigger: "schedule" })), "one scheduled Morning brief a day");
   assert.deepEqual(spawned, Array(4).fill(["brief", "ideas"]).flat(), "pass A then pass B, once a day");
-  const ev = (await store.find("events", { type: "asistente.brief" }, { orderBy: [{ column: "id" }] })).map((r) => r.payload);
+  const ev = (await raw.query(`select payload from events where type = 'asistente.brief' order by id`)).rows.map((r) => r.payload);
   assert.ok(ev.length >= 4 && ev.every((p) => p.source === "morning_brief" && p.link === "/ceo?v=brief"), "Brief de hoy is the 0-token projection");
   assert.equal((await companyMessages()).some((m) => m.body.startsWith("Resumen del servidor")), false, "no free-text summary in the company thread");
 });
@@ -220,32 +184,30 @@ test("PLA-I41-6 check 4: no Asistente brief run is ever queued; the Morning brie
 test("I32-5 #2: a PO's ticket In review that Jorge asked for, with its checks done, is accepted by Asistente with a line", async () => {
   const thread = await app.request("/api/threads/micasa/messages", { method: "POST", headers: jorge(), body: JSON.stringify({ body: "Escribe el texto de bienvenida" }) });
   const key = ((await thread.json()) as { created: { key: string } }).created.key;
-  await deleteRuns();
-  const [t] = await store.fix((uow) => uow.update("tasks", { key }, { status: "In review" }));
+  await raw.query(`delete from agent_runs`);
+  await raw.query(`update tasks set status = 'In review' where key = $1`, [key]);
   // Not yet: a check is open.
   assert.equal(await asistente.routineAccept(db, new Date()), 0);
-  await store.fix((uow) => uow.update("checks", { taskId: t!.id }, { done: true, doneAt: uow.now }));
+  await raw.query(`update checks set done = true, done_at = now() where task_id = (select id from tasks where key = $1)`, [key]);
   // PLA-156: not while it carries a PR: code goes through the owner's card and merge.
-  await store.fix((uow) => uow.update("tasks", { key }, { prUrl: "https://github.com/o/r/pull/71" }));
+  await raw.query(`update tasks set pr_url = 'https://github.com/o/r/pull/71' where key = $1`, [key]);
   assert.equal(await asistente.routineAccept(db, new Date()), 0, "a ticket with a PR is never auto-accepted");
-  assert.equal((await store.get("tasks", { key }))!.status, "In review");
-  await store.fix((uow) => uow.update("tasks", { key }, { prUrl: null }));
+  assert.equal((await raw.query(`select status from tasks where key = $1`, [key])).rows[0].status, "In review");
+  await raw.query(`update tasks set pr_url = null where key = $1`, [key]);
   // A PO line about it, which loses its buttons once accepted.
-  const micasa = await pid("micasa");
-  await store.fix(async (uow) => {
-    for (const thread of await uow.find("threads", { projectId: micasa })) {
-      await uow.insert("threadMessages", { threadId: thread.id, authorAgent: "po-micasa", authorRole: "product-owner", body: "Listo", links: [{ kind: "ticket", ref: key, title: "x" }] });
-    }
-  });
+  await raw.query(
+    `insert into thread_messages (thread_id, author_agent, author_role, body, links) select t.id, 'po-micasa', 'product-owner', 'Listo', $1::jsonb from threads t join projects p on p.id = t.project_id where p.slug = 'micasa'`,
+    [JSON.stringify([{ kind: "ticket", ref: key, title: "x" }])],
+  );
   // An unrelated ticket of Taller's in review stays untouched.
   const other = (await writes.createTask(db, { project: "micasa", title: "Código", scope: "s", checks: ["c"], work_type: "ops", owner_agent: "taller-micasa" } as never, A)) as { key: string };
-  const [o] = await store.fix((uow) => uow.update("tasks", { key: other.key }, { status: "In review", origin: "owner" }));
-  await store.fix((uow) => uow.update("checks", { taskId: o!.id }, { done: true }));
+  await raw.query(`update tasks set status = 'In review', origin = 'owner' where key = $1`, [other.key]);
+  await raw.query(`update checks set done = true where task_id = (select id from tasks where key = $1)`, [other.key]);
 
   const out = await asistente.runAsistente(db, new Date("2026-11-13T20:00:00Z"), wakesOn);
   assert.equal(out.accepted, 1);
-  assert.equal((await store.get("tasks", { key }))!.status, "Done");
-  assert.equal((await store.get("tasks", { key: other.key }))!.status, "In review");
+  assert.equal((await raw.query(`select status from tasks where key = $1`, [key])).rows[0].status, "Done");
+  assert.equal((await raw.query(`select status from tasks where key = $1`, [other.key])).rows[0].status, "In review");
   const msgs = ((await (await app.request("/api/threads/micasa", { headers: jorge() })).json()) as { messages: { author: { agent: string }; body: string; action_state: unknown }[] }).messages;
   assert.match(msgs.at(-1)!.body, new RegExp(`^Acepté ${key}`));
   assert.equal(msgs.at(-1)!.author.agent, "asistente");
@@ -253,16 +215,34 @@ test("I32-5 #2: a PO's ticket In review that Jorge asked for, with its checks do
   assert.ok((await asistente.buildBrief(db, new Date())).some((l) => l.includes(`Acepté 1 entregable de rutina: ${key}`)));
 });
 
+test("PLA-I87-25: Asistente leaves a request alone while a step it was split into is open, and accepts it once the step is closed", async () => {
+  const thread = await app.request("/api/threads/micasa/messages", { method: "POST", headers: jorge(), body: JSON.stringify({ body: "Cuenta las personas activas" }) });
+  const key = ((await thread.json()) as { created: { key: string } }).created.key;
+  await raw.query(`delete from agent_runs`);
+  await raw.query(`update tasks set status = 'In review', pr_url = null where key = $1`, [key]);
+  await raw.query(`update checks set done = true, done_at = now() where task_id = (select id from tasks where key = $1)`, [key]);
+  // The PO split it into a code step through a plan (proposal.order names the request, created the step).
+  const step = (await writes.createTask(db, { project: "micasa", title: "Contar activas", scope: "s", checks: ["c"], work_type: "code", status: "Ready", owner_agent: "taller-micasa" } as never, A)) as { key: string };
+  await raw.query(
+    `insert into thread_messages (thread_id, author_agent, author_role, body, proposal) select t.id, 'po-micasa', 'product-owner', 'Plan', $1::jsonb from threads t join projects p on p.id = t.project_id where p.slug = 'micasa' limit 1`,
+    [JSON.stringify({ kind: "plan", order: key, created: [step.key] })],
+  );
+  assert.equal(await asistente.routineAccept(db, new Date()), 0, "not while its step is open");
+  assert.equal((await raw.query(`select status from tasks where key = $1`, [key])).rows[0].status, "In review");
+  await raw.query(`update tasks set status = 'Done' where key = $1`, [step.key]);
+  assert.equal(await asistente.routineAccept(db, new Date()), 1, "accepted once its step is closed");
+  assert.equal((await raw.query(`select status from tasks where key = $1`, [key])).rows[0].status, "Done");
+});
+
 test("I32-5: an idle PO with a goal is woken to propose ideas, at most once a week", async () => {
-  const pos = (await store.find("agents", { slug: ["po-micasa", "po-mianovia"] })).map((a) => a.id);
-  await store.fix((uow) => uow.update("tasks", { ownerAgent: pos, status: ne("Done") }, { status: "Done" }));
-  await store.fix((uow) => uow.update("projects", { slug: "micasa" }, { runsPaused: true }));
+  await raw.query(`update tasks set status = 'Done' where owner_agent in (select id from agents where slug in ('po-micasa', 'po-mianovia')) and status not in ('Done')`);
+  await raw.query(`update projects set runs_paused = true where slug = 'micasa'`);
   const n1 = await asistente.idleProposals(db, wakesOn.env, new Date());
   assert.equal(n1, 1);
   const [q] = await queued();
-  assert.deepEqual([q!.slug, q!.task_key], ["po-mianovia", null]);
-  assert.match(q!.summary, /propose 2-3 ideas/);
-  await deleteRuns();
+  assert.deepEqual([q.slug, q.task_key], ["po-mianovia", null]);
+  assert.match(q.summary, /propose 2-3 ideas/);
+  await raw.query(`delete from agent_runs`);
   assert.equal(await asistente.idleProposals(db, wakesOn.env, new Date()), 0, "once a week");
   assert.equal(await asistente.idleProposals(db, wakesOn.env, new Date(Date.now() + 8 * 24 * 3_600_000)), 1);
 });
@@ -270,10 +250,9 @@ test("I32-5: an idle PO with a goal is woken to propose ideas, at most once a we
 test("I32-5 #3 (PLA-21): no budget stops a team or Asistente, however much they spent this week", async () => {
   const f = fakes();
   await writes.createTask(db, { project: "micasa", key: "MIC-900", title: "Arreglo", scope: "s", checks: ["c"], status: "Ready", owner_agent: "taller-micasa" } as never, A);
-  await deleteRuns();
-  const [research, micasa, asistenteId, zigzag] = [await aid("research-micasa"), await pid("micasa"), await aid("asistente"), await pid("zigzag")];
-  await store.fix((uow) => uow.insert("agentRuns", { agentId: research, projectId: micasa, role: "research", status: "ok", startedAt: uow.now, endedAt: uow.now, tokensTotal: 900_000_000 }));
-  await store.fix((uow) => uow.insert("agentRuns", { agentId: asistenteId, projectId: zigzag, role: "asistente", status: "ok", startedAt: uow.now, endedAt: uow.now, tokensTotal: 900_000_000 }));
+  await raw.query(`delete from agent_runs`);
+  await raw.query(`insert into agent_runs (agent_id, project_id, role, status, started_at, ended_at, tokens_total) values ($1, $2, 'research', 'ok', now(), now(), 900000000)`, [await aid("research-micasa"), await pid("micasa")]);
+  await raw.query(`insert into agent_runs (agent_id, project_id, role, status, started_at, ended_at, tokens_total) values ($1, $2, 'asistente', 'ok', now(), now(), 900000000)`, [await aid("asistente"), await pid("zigzag")]);
   const ok = await wakeAgent(db, { agent: "taller-micasa", taskKey: "MIC-900", now: new Date() }, { runner: f.deps as never });
   assert.equal(ok.run!.status, "running", ok.run!.summary);
   const asis = await wakeAgent(db, { agent: "asistente", now: new Date() }, { runner: f.deps as never });
@@ -284,20 +263,16 @@ test("I32-5 #3 (PLA-21): no budget stops a team or Asistente, however much they 
 
 test("I32-5 #4: an event wake on a Mianovia ticket goes to taller-mianovia, never another project's Taller", async () => {
   await writes.createTask(db, { project: "mianovia", key: "MIA-1", title: "Invitaciones", scope: "s", checks: ["c"], work_type: "code" } as never, A);
-  const t = (await store.get("tasks", { key: "MIA-1" }))!;
+  const t = (await raw.query(`select version from tasks where key = 'MIA-1'`)).rows[0];
   await writes.setTask(db, { project: "mianovia", key: "MIA-1", status: "Ready", version: t.version } as never, A);
-  // PLA-I3-5: the loop also queues what earlier tests left wanted in other projects; this ticket's run is Mianovia's.
+  // PLA-I85-1: the loop also queues what earlier tests left wanted in other projects; this ticket's run is Mianovia's.
   assert.deepEqual((await queued()).filter((r) => r.task_key === "MIA-1").map((r) => [r.slug, r.task_key]), [["taller-mianovia", "MIA-1"]]);
 
   // An idea moving to research wakes that project's Research.
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   const idea = (await writes.createTask(db, { project: "mianovia", kind: "idea", title: "Mesa de regalos" } as never, A)) as { key: string };
-  await store.fix(async (uow) => {
-    for (const it of await uow.find("tasks", { key: idea.key })) {
-      await uow.insert("docs", { projectId: it.projectId, taskId: it.id, title: "Idea", markdown: "# Idea", actor: { agent: "t", session_id: "s" } });
-    }
-  });
-  const v = (await store.get("tasks", { key: idea.key }))!.version;
+  await raw.query(`insert into docs (project_id, task_id, title, markdown, actor) select project_id, id, 'Idea', '# Idea', '{"agent":"t","session_id":"s"}'::jsonb from tasks where key = $1`, [idea.key]);
+  const v = (await raw.query(`select version from tasks where key = $1`, [idea.key])).rows[0].version;
   const moved = await writes.setTask(db, { project: "mianovia", key: idea.key, stage: "research", version: v } as never, A).catch((e: Error) => e);
   if (!(moved instanceof Error)) assert.deepEqual((await queued()).filter((r) => r.task_key === idea.key).map((r) => r.slug), ["research-mianovia"]);
 });

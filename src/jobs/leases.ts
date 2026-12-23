@@ -1,6 +1,6 @@
 import type { Db } from "../db/client.js";
 import { liveTaskFootprint } from "../mcp/footprint-read.js";
-import { SYSTEM_ACTOR, iso, writeTx } from "../mcp/tx.js";
+import { SYSTEM_ACTOR, iso, trimWriteRequests, writeTx } from "../mcp/tx.js";
 import { readerOf, uowOf } from "../store/port.js";
 import type { Job } from "./index.js";
 
@@ -59,5 +59,6 @@ export async function reapExpired(db: Db, now = new Date()): Promise<number> {
 export const leasesJob: Job = {
   name: "leases",
   intervalMs: 60 * 1000,
-  runOnce: async (db, now) => ({ warned: await warnExpiringLeases(db, now), expired: await reapExpired(db, now) }),
+  // PLA-I87-1: also trims request ids past their 30 days, outside the write lock (writeTx used to, on every write).
+  runOnce: async (db, now) => ({ warned: await warnExpiringLeases(db, now), expired: await reapExpired(db, now), request_ids_trimmed: await trimWriteRequests(db) }),
 };

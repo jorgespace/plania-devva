@@ -48,8 +48,6 @@ export const Dot = ({ grey }: { grey?: boolean }) => <span aria-hidden className
 export const Agent = ({ small }: { small?: boolean }) => <span aria-hidden className={cls("cor-agent", small && "small")} />;
 /** Te toca: the amber rhombus, the only warm light. */
 export const You = ({ small, flat }: { small?: boolean; flat?: boolean }) => <span aria-hidden className={cls("cor-you", small && "small", flat && "flat")} />;
-/** The small live light (EN VIVO). */
-export const Live = () => <span aria-hidden className="cor-live" />;
 
 /** The project's logo, the one place its colour shows. */
 /** The project's own mark, as on Inicio (PLA-59); a project with no logo yet gets its monogram. */

@@ -85,13 +85,19 @@ export type BriefCheckReply = { item_id: string; checked: boolean };
 export type PlanState = "waiting_paused" | "queued" | "running" | "done" | "failed";
 export type PlanResult = {
   code: string;
-  status: "created" | "duplicate" | "proposed" | "failed";
+  status: "created" | "duplicate" | "proposed" | "not_now" | "failed" | "undone" | "replaced";
+  // PLA-I88-17: the tickets «Empezar a construir» made Ready.
+  started?: string[];
+  // PLA-I88-15: the shape the product bot chose, and its reason.
+  shape?: "ticket" | "extend" | "initiative" | "research_first" | "sketch_first" | "duplicate" | "not_now";
+  why?: string;
   idea_key?: string;
   initiative_key?: string;
   ticket_keys?: string[];
   note?: string;
 };
-export type PlanIdeaProgress = { code: string; slug: string; project: string; title: string; state: PlanState; note: string | null; result: PlanResult | null };
+// PLA-I88-17: round (2 and up after «Cambiar forma»), the request it belongs to, and the initiative's title.
+export type PlanIdeaProgress = { code: string; slug: string; project: string; title: string; state: PlanState; note: string | null; round: number; request_id: string; initiative_title: string | null; result: PlanResult | null };
 export type PlanProgress = {
   id: string;
   brief_id: string;
@@ -170,6 +176,9 @@ export const briefApi = {
   doctor: () => call<{ lines: DoctorLine[] }>("GET", "/doctor"),
   sendPlan: (briefId: string, codes: string[]) => call<PlanSendReply>("POST", "/plan", { brief_id: briefId, codes }),
   plan: (id: string) => call<PlanProgress>("GET", `/plan/${encodeURIComponent(id)}`),
+  planCard: (id: string, code: string, action: "start" | "reshape" | "undo", body?: { shape: string; initiative?: string }) =>
+    call<{ started?: string[]; closed?: string[]; round?: number }>("POST", `/plan/${encodeURIComponent(id)}/idea/${encodeURIComponent(code)}/${action}`, body ?? {}),
+  planInitiatives: (id: string, slug: string) => call<{ initiatives: { key: string; title: string }[] }>("GET", `/plan/${encodeURIComponent(id)}/initiatives/${encodeURIComponent(slug)}`),
   state: (briefId: string) => call<BriefStateReply>("GET", `/${encodeURIComponent(briefId)}/state`),
   act: (body: ActRequest) => actCall(body),
   undo: (actionId: string) => call<{ status: "undone"; line: string; state: ItemState }>("POST", `/act/${encodeURIComponent(actionId)}/undo`, {}),
@@ -478,6 +487,11 @@ export type PlanLine =
   | { kind: "queued" }
   | { kind: "planning"; project: string }
   | { kind: "planned"; key: string; tickets: number }
+  | { kind: "ticket"; key: string }
+  | { kind: "extended"; key: string; tickets: number }
+  | { kind: "researchFirst"; key: string }
+  | { kind: "sketchFirst"; key: string }
+  | { kind: "notNow"; why: string }
   | { kind: "duplicate"; key: string }
   | { kind: "proposed" }
   | { kind: "failed"; note: string }
@@ -486,7 +500,12 @@ export type PlanLine =
 
 export function planLine(p: PlanIdeaProgress): PlanLine {
   const r = p.result;
+  if (r?.status === "created" && r.shape === "ticket" && r.ticket_keys?.[0]) return { kind: "ticket", key: r.ticket_keys[0] };
+  if (r?.status === "created" && r.shape === "extend" && r.initiative_key) return { kind: "extended", key: r.initiative_key, tickets: r.ticket_keys?.length ?? 0 };
+  if (r?.status === "created" && r.shape === "research_first" && r.idea_key) return { kind: "researchFirst", key: r.idea_key };
+  if (r?.status === "created" && r.shape === "sketch_first" && r.idea_key) return { kind: "sketchFirst", key: r.idea_key };
   if (r?.status === "created" && r.initiative_key) return { kind: "planned", key: r.initiative_key, tickets: r.ticket_keys?.length ?? 0 };
+  if (r?.status === "not_now") return { kind: "notNow", why: r.why ?? "" };
   if (r?.status === "duplicate") return { kind: "duplicate", key: r.initiative_key ?? r.idea_key ?? "" };
   if (r?.status === "proposed") return { kind: "proposed" };
   if (r?.status === "failed" || p.state === "failed") return { kind: "failed", note: r?.note ?? p.note ?? "" };
@@ -498,8 +517,7 @@ export function planLine(p: PlanIdeaProgress): PlanLine {
 /** The key an idea's progress links to, and where (Plania opens a ticket or initiative in its project). */
 export function planLink(p: PlanIdeaProgress): { key: string; href: string } | null {
   const l = planLine(p);
-  if (l.kind !== "planned" && l.kind !== "duplicate") return null;
-  if (!l.key) return null;
+  if (!("key" in l) || !l.key) return null;
   return { key: l.key, href: `/p/${encodeURIComponent(p.slug)}?task=${encodeURIComponent(l.key)}` };
 }
 
@@ -514,6 +532,21 @@ export function usePlanProgress(id: string | null) {
     staleTime: 0,
     refetchInterval: (q) => planPollInterval(q.state.data),
   });
+}
+
+/** PLA-I88-17: Empezar a construir, Cambiar forma or Deshacer on one planned idea; the progress reloads after. */
+export function usePlanCard() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; code: string; action: "start" | "reshape" | "undo"; shape?: string; initiative?: string }) =>
+      briefApi.planCard(v.id, v.code, v.action, v.action === "reshape" ? { shape: v.shape!, ...(v.initiative ? { initiative: v.initiative } : {}) } : undefined),
+    onSettled: (_r, _e, v) => void qc.invalidateQueries({ queryKey: briefKeys.plan(v.id) }),
+  });
+}
+
+/** The open initiatives of an idea's project, for «Cambiar forma», loaded once the menu opens. */
+export function usePlanInitiatives(id: string | null, slug: string | null) {
+  return useQuery({ queryKey: ["brief", "plan-initiatives", id ?? "", slug ?? ""] as const, queryFn: () => briefApi.planInitiatives(id!, slug!), enabled: !!id && !!slug, staleTime: 60_000 });
 }
 
 export function useSendPlan() {

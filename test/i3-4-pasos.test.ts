@@ -13,7 +13,6 @@ const load = async (p: string) => (await import(new URL(`../ui/src/${p}`, import
 const tramo = await load("lib/tramo.ts");
 const cosasLib = await load("lib/cosas.ts");
 const todo = await load("components/corriente/todo.tsx");
-const hilo = await load("components/corriente/hilo.tsx");
 const h = React.createElement;
 const html = (el: React.ReactElement) => renderToStaticMarkup(h(QueryClientProvider, { client: new QueryClient() }, h(MemoryRouter, { initialEntries: ["/ceo"] }, el)));
 const css = readFileSync(new URL("../ui/src/corriente.css", import.meta.url), "utf8");
@@ -107,11 +106,11 @@ test("I3-4 #1: every step is a button in a toolbar, one tab stop per row, named 
   assert.match(out, /<button type="button" class="cor-paso" tabindex="0" aria-label="Paso 2 de 3, «Paso FIL-2»: construyendo, Taller, [^"]+\." data-paso="FIL-2"/, "the tab stop is the first open step");
   assert.match(out, /aria-label="Paso 1 de 2, «Paso FIL-4»: lista para empezar\."/);
   // The toolbar is not inside an aria-hidden parent; the decorative stops are hidden one by one.
-  const thread = out.match(/<span class="cor-hilo born act[^"]*"[^>]*>/)?.[0] ?? "";
+  // Redesign (board Main): the thread is the row's «Sus pasos» cell, td-hilo, around the toolbar.
+  const thread = out.match(/<span class="td-hilo"[^>]*><span class="cor-h-sg pasos" role="toolbar"/)?.[0] ?? "";
   assert.ok(thread && !thread.includes("aria-hidden"), thread);
-  // The Hecho row's small thread stays decorative.
-  assert.match(out, /<span class="cor-hilo born sm" aria-hidden="true" data-hilo="publicado">/);
-  assert.equal((out.match(/data-hilo="publicado"[^]*?<\/li>/)?.[0] ?? "").includes("<button"), false);
+  // Done things are one line under the list (Hecho · N), with no row and no steps of their own.
+  assert.doesNotMatch(out, /data-hilo="publicado"/);
 });
 
 test("I3-4: without a step link (and when small) the thread stays decorative", () => {
@@ -120,9 +119,7 @@ test("I3-4: without a step link (and when small) the thread stays decorative", (
   const { paso: _, ...sin } = links;
   const out = html(h(todo.TodoList, { p, cosas, links: sin, companyPaused: false }));
   assert.equal(out.includes("cor-paso"), false);
-  assert.match(out, /class="cor-hilo born" aria-hidden="true"/);
-  const c = cosas.grupos.flatMap((g: any) => g.cosas)[0];
-  assert.equal(html(h(hilo.Hilo, { h: c.hilo, small: true, onOpen: () => {} })).includes("<button"), false);
+  assert.match(out, /class="td-segs" aria-hidden="true"/);
 });
 
 test("I3-4: 44 px hit areas that touch, growth by transform, none with reduced motion", () => {

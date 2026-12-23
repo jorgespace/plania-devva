@@ -277,7 +277,10 @@ test("PLA-I67-5: lessons keep a floor past the always-on budget (PLA-I82-26), an
   // keep LESSON_FLOOR_WORDS of room, and only that much past the cap.
   assert.equal(carried, 10, `carried ${carried} of 10`);
   assert.ok(lessonWords <= watch.LESSON_FLOOR_WORDS, "lessons stay within their floor");
-  assert.ok(words(run.seen.rolePrompt!) + kitWords + lessonWords <= watch.ALWAYS_ON_WORDS + watch.LESSON_FLOOR_WORDS + 40, "past the budget by the lessons' floor at most");
+  // PLA-I95-1/5: the protocol and the endings block ride after the role, the context and «tu manera»; they are Plania's
+  // own text, which reached a run as the server's instructions before, and stay out of the owner's knowledge budget.
+  const owned = run.seen.rolePrompt!.split("\n# Plania protocol\n")[0]!;
+  assert.ok(words(owned) + kitWords + lessonWords <= watch.ALWAYS_ON_WORDS + watch.LESSON_FLOOR_WORDS + 40, "past the budget by the lessons' floor at most");
   assert.ok(r.budget.used <= r.budget.budget + watch.LESSON_FLOOR_WORDS, "the page counts the lessons' floor too");
   assert.ok(r.budget.room_for_lessons >= watch.LESSON_FLOOR_WORDS);
 });

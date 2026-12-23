@@ -306,8 +306,9 @@ test("NEWPROJ-6: the view's refusals are plain Spanish, never the code", () => {
 });
 
 test("NEWPROJ-6: the verify lines are checked before sending", () => {
-  assert.deepEqual(aj.comandos("pnpm test\n\n  pnpm lint \n"), ["pnpm test", "pnpm lint"]);
-  assert.equal(aj.comandosAviso(aj.comandos("a\nb\nc\nd\ne\nf\ng\nh\ni")), "Caben 8 comandos como máximo.");
+  // Ajustes redesign: one row per command; empty rows are not saved.
+  assert.deepEqual(aj.filasGuardar([{ id: 1, cmd: "pnpm test", cuando: "step", rapido: "" }, { id: 2, cmd: "  ", cuando: "step", rapido: "" }, { id: 3, cmd: " pnpm lint ", cuando: "step", rapido: "" }]).cmds, ["pnpm test", "pnpm lint"]);
+  assert.equal(aj.comandosAviso("abcdefghi".split("")), "Caben 8 comandos como máximo.");
   assert.equal(aj.comandosAviso(["x".repeat(301)]), "Cada comando cabe en 300 caracteres.");
   assert.equal(aj.comandosAviso(["pnpm test"]), null);
 });

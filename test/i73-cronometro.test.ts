@@ -65,7 +65,7 @@ test("I73-1 #4: the screen words: durations, bars in a fixed order, headline ope
   assert.equal(ui.duracion(26 * 60_000), "26 min");
   assert.equal(ui.duracion(227 * 60_000), "3 h 47");
   assert.equal(ui.duracion(120 * 60_000), "2 h");
-  const totals = { construye: 74, rehace: 11, fotos: 46, verifica: 0, dueno: 53, detenido: 16 };
+  const totals = { construye: 74, rehace: 11, fotos: 46, verifica: 0, dueno: 53, turno: 0, detenido: 16 };
   const bars = ui.barsOf(totals);
   assert.deepEqual(bars.map((b) => b.tramo), ["construye", "rehace", "fotos", "dueno", "detenido"], "an empty piece is left out, the order is fixed");
   assert.equal(bars[0]!.label, "Taller construye");
@@ -81,4 +81,26 @@ test("I73-1 #5: a new macOS install keeps its copies in worktrees.noindex; an ex
   assert.equal(worktreesDefault(root, () => true, "darwin"), path.join(root, "worktrees"), "an install that has the old folder keeps it");
   assert.equal(worktreesDefault(root, () => false, "linux"), path.join(root, "worktrees"));
   assert.equal(defaultFolders("/home/ana", () => false).projects, path.join(root, "projects"));
+});
+
+// PLA-I101-5: a step waited 1 h 13 while its siblings, touching the same files, were built; the bar said «Detenido 1 h 21».
+test("PLA-I101-5: Ready while a sibling step is being built is waiting its turn; the owner's question is his turn; alone it is stalled", () => {
+  const steps = [
+    { key: "Y-1", title: "Uno", phase: 1, createdAt: at(0), createdStatus: "Ready" },
+    { key: "Y-2", title: "Dos", phase: 2, createdAt: at(0), createdStatus: "Ready" },
+  ];
+  const evs = [
+    ev("Y-2", "task.status", 5, { from: "Ready", to: "Needs owner" }),
+    ev("Y-2", "task.status", 8, { from: "Needs owner", to: "Ready" }),
+    ev("Y-1", "pr.merged", 45),
+    ev("Y-2", "pr.merged", 70),
+  ];
+  // Y-2 runs 0-5, waits for the owner 5-8, then waits while Y-1 is built 10-40, then nobody 40-50, then runs 50-60.
+  const c = cronometro(steps, evs, [run("Y-2", 0, 5), run("Y-1", 10, 40), run("Y-2", 50, 60)], at(80));
+  const y2 = c.steps[1]!;
+  assert.equal(y2.totals.dueno, 3 * 60_000, "Needs owner is the owner's turn");
+  assert.equal(y2.totals.turno, 30 * 60_000, "in line while the sibling was built");
+  assert.equal(y2.totals.detenido, (2 + 10 + 10) * 60_000, "8-10 and 40-50 nobody, 60-70 merged later");
+  assert.equal(Object.values(y2.totals).reduce((a, b) => a + b, 0), y2.ms);
+  assert.equal(ui.barsOf(y2.totals).find((b) => b.tramo === "turno")!.label, "Esperando turno: otro paso tocaba lo mismo");
 });

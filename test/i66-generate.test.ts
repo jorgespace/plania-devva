@@ -7,8 +7,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import type { NewRow } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv } from "./helpers.js";
 
 useTestEnv();
 const STORE = mkdtempSync(path.join(tmpdir(), "plania-i66g-"));
@@ -21,15 +20,6 @@ const marca = await import("../src/brand/marca.js");
 const logos = await import("../src/brand/logos.js");
 const up = await import("../src/brand/upload.js");
 const { makeDb } = await import("../src/db/client.js");
-const { deleteProject } = await import("../src/mcp/project.js");
-// A fresh «tienda» project and no logo anywhere. The store has no cascade: deleteProject takes every row under the old one.
-const freshTienda = (store: TestStore, extra: Partial<NewRow<"projects">> = {}) =>
-  store.fix(async (uow) => {
-    const old = await uow.get("projects", { slug: "tienda" });
-    if (old) await deleteProject(uow, old.id);
-    await uow.delete("projectLogos", {});
-    return uow.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND", ...extra });
-  });
 const ui = await import("../ui/src/lib/marca.js");
 
 const tileSvg = (color: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="${color}"/><path d="M28 72V28h44" stroke="#fff" stroke-width="12" fill="none" stroke-linecap="round"/></svg>`;
@@ -145,22 +135,26 @@ function fakeGit(repo: Repo): import("../src/brand/logos.js").Git {
 }
 
 describe("asking Taller, and the repo changing the logo", () => {
-  let store: TestStore;
+  let raw: Awaited<ReturnType<typeof resetTestDb>>;
   let db: ReturnType<typeof makeDb>["db"];
   let project: import("../src/db/schema.js").Project;
   const C1 = "1".repeat(40), C2 = "2".repeat(40);
   let repo: Repo;
   const owner = { agent: "screen", session_id: "web" };
   before(async () => {
-    store = await resetTestStore();
+    raw = await resetTestDb();
     db = makeDb().db;
   });
   after(async () => {
-    await store.end();
+    await raw.end();
     rmSync(STORE, { recursive: true, force: true });
   });
   beforeEach(async () => {
-    project = await freshTienda(store);
+    await raw.query("delete from project_logos");
+    await raw.query("delete from tasks where project_id in (select id from projects where slug = 'tienda')");
+    await raw.query("delete from projects where slug = 'tienda'");
+    await raw.query("insert into projects (slug, title, key_prefix) values ('tienda', 'Tienda', 'TND')");
+    project = (await raw.query("select * from projects where slug = 'tienda'")).rows[0];
     project.settings ??= {};
     repo = { refs: { sandbox: C1 }, commits: { [C1]: { "package.json": Buffer.from("{}"), "src/app/layout.tsx": Buffer.from(""), "public/brand/icon.svg": Buffer.from(tileSvg("#2563eb")) } } };
     marca.forgetMarca();
@@ -171,13 +165,13 @@ describe("asking Taller, and the repo changing the logo", () => {
     const deps = { git: fakeGit(repo) };
     await marca.marcaRead(db, "tienda", deps);
     const r = await pedido.requestIcons(db, project, "faltan");
-    const t = (await store.get("tasks", { key: r.key }))!;
+    const t = (await raw.query("select status, work_type, scope from tasks where key = $1", [r.key])).rows[0];
     assert.equal(t.status, "Ready");
-    assert.equal(t.workType, "code");
-    assert.match(t.scope!, /<!-- plania:marca set=[0-9a-f]{16} rows=[a-z0-9,]+ -->/);
-    assert.ok(t.scope!.includes(r.set.dir));
-    assert.ok(t.scope!.includes("`src/app/apple-icon.png`"));
-    assert.ok((await store.count("checks", { taskId: t.id })) >= 2);
+    assert.equal(t.work_type, "code");
+    assert.match(t.scope, /<!-- plania:marca set=[0-9a-f]{16} rows=[a-z0-9,]+ -->/);
+    assert.ok(t.scope.includes(r.set.dir));
+    assert.ok(t.scope.includes("`src/app/apple-icon.png`"));
+    assert.ok((await raw.query("select count(*)::int as n from checks c join tasks t on t.id = c.task_id where t.key = $1", [r.key])).rows[0].n >= 2);
     const onDisk = readFileSync(path.join(r.set.dir, "src/app/apple-icon.png"));
     assert.equal((await sharp(onDisk).metadata()).width, 180);
     const read = (await marca.marcaRead(db, "tienda", deps))!;

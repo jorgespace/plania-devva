@@ -51,6 +51,8 @@ const fakeFetch = async (url: string, init?: { method?: string; body?: string })
   if (p === `/repos/${REPO}/rulesets` && method === "POST") return ok({ id: 77, name: body.name }, 201);
   if (/\/rulesets\/\d+$/.test(p)) return method === "DELETE" ? ok(null, 204) : ok({ id: 77 });
   if (p.startsWith(`/repos/${REPO}/git/refs/heads/`) && method === "DELETE") return ok(null, 204);
+  if (p === `/repos/${REPO}/git/ref/heads/main` && method === "GET") return ok({ ref: "refs/heads/main", object: { sha: "abc123" } });
+  if (p === `/repos/${REPO}/git/refs` && method === "POST") return ok({ ref: body.ref }, 201);
   if (p.startsWith("/repos/acme/other")) return ok({ message: "Not Found" }, 404);
   return ok({ message: "Not Found" }, 404);
 };
@@ -176,11 +178,12 @@ describe("applying in order", () => {
     const out = (await res.json()) as Json;
     assert.deepEqual(out.results.map((r: Json) => [r.kind, r.ok, r.dest]), [["roles", true, "plania"], ["ruleset", true, "github"], ["repo_merge", true, "github"]]);
     const create = calls.find((c) => c.method === "POST" && c.path === `/repos/${REPO}/rulesets`)!;
-    assert.deepEqual(create.body, rulesetBody("main", { on: true, pr: true, nodel: true, agents: false }, []));
+    // PLA-I89-3: the published branch of an integration project keeps the promotion's merge commit.
+    assert.deepEqual(create.body, rulesetBody("main", { on: true, pr: true, nodel: true, agents: false }, [], ["merge", "squash"]));
     assert.equal(create.body.name, "plania-main");
     assert.deepEqual(create.body.bypass_actors, [], "nobody bypasses it");
     assert.deepEqual((create.body.rules as Json[]).map((r) => r.type), ["pull_request", "deletion", "non_fast_forward"]);
-    assert.deepEqual(calls.find((c) => c.method === "PATCH")!.body, { allow_squash_merge: true, allow_merge_commit: true, delete_branch_on_merge: true, allow_update_branch: true });
+    assert.deepEqual(calls.find((c) => c.method === "PATCH")!.body, { allow_squash_merge: true, allow_merge_commit: true, allow_rebase_merge: false, squash_merge_commit_title: "PR_TITLE", squash_merge_commit_message: "PR_BODY", delete_branch_on_merge: true, allow_update_branch: true });
     const h = (await history()).slice(before);
     assert.deepEqual(h.map((x) => [x.label, x.dest]), [["Cómo se publica", "plania"], ["Regla de GitHub para main", "github"], ["Cómo se fusionan las propuestas", "github"]]);
     assert.ok(h.every((x) => x.undo), "each says how to undo it");
@@ -227,6 +230,13 @@ describe("applying in order", () => {
     out = await applyChanges(db, "zigzag", { version: await version(), changes: [{ kind: "delete_branch", label: "x", branch: "feat/old" }] });
     caminoDeps.env = env;
     assert.equal(out.stopped?.error, "CAMINO_NO_GITHUB");
+  });
+
+  test("PLA-I91-2: a missing branch is created from another one's head, and says how to undo it", async () => {
+    const out = await applyChanges(db, "zigzag", { version: await version(), changes: [{ kind: "create_branch", label: "Crear la rama trabajo", branch: "trabajo", from: "main" }] });
+    assert.deepEqual(out.results.map((r) => [r.kind, r.ok, r.dest]), [["create_branch", true, "github"]]);
+    assert.deepEqual(calls.find((c) => c.method === "POST" && c.path === `/repos/${REPO}/git/refs`)!.body, { ref: "refs/heads/trabajo", sha: "abc123" });
+    assert.equal((await history()).at(-1)!.undo, "Borrar la rama trabajo en Repositorio y ramas");
   });
 
   test("turning a rule off deletes Plania's ruleset; the body carries the required checks", async () => {
@@ -294,5 +304,55 @@ describe("changes made outside Plania", () => {
     const b = base({ repo: { full_name: REPO, default_branch: "trunk", merge: { squash: false, merge: true, rebase: false, delete_on_merge: false, suggest_update: false } }, rules: { available: true, list: [r(1, "scan", "active"), r(4, "new")] } });
     assert.deepEqual(outsideChanges(a, b), ["Regla «new» creada en GitHub", "Regla «old» borrada en GitHub", "Regla «scan» cambiada en GitHub", "La rama por defecto pasó a trunk en GitHub", "Las opciones de fusión cambiaron en GitHub"]);
     assert.deepEqual(outsideChanges(a, a), []);
+  });
+});
+
+// PLA-I91-3: the redrawn Repositorio, Commits and Conexiones, and the shared «Recomendado» card.
+describe("PLA-I91-3: the sections redrawn", () => {
+  test("«Recomendado» says how many changes, where they go and that they can be undone; the button counts them", () => {
+    const es = codigo.codigoWords("es").recom;
+    assert.equal(es.count(2, es.where.github), "2 cambios en GitHub, se pueden deshacer");
+    assert.equal(es.count(1, ""), "1 cambio, se puede deshacer");
+    assert.equal(es.apply(1), "Aplicar");
+    assert.equal(es.apply(3), "Aplicar los 3");
+    const en = codigo.codigoWords("en").recom;
+    assert.equal(en.count(2, en.where.pr), "2 changes in a PR, they can be undone");
+    assert.equal(en.apply(2), "Apply the 2");
+  });
+
+  test("the card draws a ring for a pending line, never the ○ glyph", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(path.join(import.meta.dirname, "../ui/src/components/corriente/camino.tsx"), "utf8");
+    const recom = src.slice(src.indexOf("export const Recom"), src.indexOf("export const Experto"));
+    assert.ok(recom.includes("cam-ring"));
+    assert.ok(!recom.includes("○"));
+  });
+
+  test("the branch callout names the branch, never a folder; the drawing counts the required checks", () => {
+    const w = codigo.codigoWords("es");
+    const body = w.branch.body("sandbox", "main");
+    assert.match(body, /sandbox/);
+    assert.match(body, /main/);
+    assert.doesNotMatch(body, /\/Users|~\//);
+    assert.equal(w.flow.proposal(0), "propuesta, sin pruebas exigidas");
+    assert.equal(w.flow.proposal(1), "propuesta + 1 prueba");
+    assert.equal(w.flow.proposal(2), "propuesta + 2 pruebas");
+    assert.equal(codigo.codigoWords("en").flow.proposal(2), "PR + 2 checks");
+  });
+
+  test("every commit format has a one-line description in both languages; the catalog says the mode in one word or two", async () => {
+    const cw = (await import(new URL("../ui/src/lib/camino-commits-words.ts", import.meta.url).href)) as typeof import("../ui/src/lib/camino-commits-words.js");
+    const conn = (await import(new URL("../ui/src/lib/camino-conexiones-words.ts", import.meta.url).href)) as typeof import("../ui/src/lib/camino-conexiones-words.js");
+    for (const lang of ["es", "en"] as const) {
+      const w = cw.commitsPageWords(lang);
+      for (const k of ["conventional", "area", "ticket", "gitmoji", "classic", "kernel", "custom"] as const) {
+        assert.ok(w.short[k] && !w.short[k].includes("\n"), `${lang} ${k}`);
+        assert.ok(w.short[k].length <= 70, `${lang} ${k} fits one line`);
+      }
+      const c = conn.conexionesWords(lang);
+      assert.ok(Object.values(c.mode).every((m) => m.split(" ").length <= 3));
+    }
+    assert.equal(cw.commitsPageWords("es").stripAiSub(1, 122), "Hoy 1 de 122 commits la lleva.");
+    assert.equal(conn.conexionesWords("es").mode.native, "Por API");
   });
 });

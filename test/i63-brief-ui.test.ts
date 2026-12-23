@@ -61,15 +61,15 @@ test("I63-1: the tools: Generar ahora with three passes, Días anteriores, Ajust
   assert.match(html(h(page.BriefTools, base)), /data-brief="settings"/);
 });
 
-test("I63-1/5: the states without a brief, and the Brief tab after Plomería with its amber count", () => {
+test("I63-1/5: the states without a brief, and the Brief tab before Plomería (the canvas order) with its amber count", () => {
   for (const [state, text] of [["empty", "lo primero que te toca"], ["off", "brief apagado"], ["failed", "Reintentar"]] as const) {
     const out = html(h(page.BriefView, { kick: "Brief · mar 17 nov", live: false, headline: delta.noBriefHeadline(state), tools: null, state, onRetry: () => {} }));
     assert.match(out, new RegExp(`data-brief-state="${state}"`));
     assert.match(out, new RegExp(text));
   }
   assert.match(html(h(page.BriefView, { kick: "k", live: false, headline: delta.noBriefHeadline("loading"), tools: null, state: "loading" })), /aria-busy="true".*role="status"/s);
-  const head = (view: string | null, briefToca = 0) => html(h(header.Head, { view, waiting: 0, now: Date.parse("2026-11-17T15:00:00Z"), pedirTo: "/ceo?v=pedir", tocaTo: "/ceo?v=tetoca", briefToca }));
-  assert.match(head("corriente"), />Plomería<\/a><a class="cor-tab" href="\/ceo\?v=brief"[^>]*>Brief<\/a>/);
+  const head = (view: string | null, briefToca = 0) => html(h(header.Head, { view, waiting: 0, now: Date.parse("2026-11-17T15:00:00Z"), briefToca }));
+  assert.match(head("corriente"), /<a class="cor-tab cn-pill" href="\/ceo\?v=brief"[^>]*>Brief<\/a><a class="cor-tab cn-pill" href="\/machine"[^>]*>Plomería<\/a>/);
   assert.match(head("brief"), /aria-current="page"[^>]*>Brief/);
   assert.match(head("corriente", 5), />Brief<span class="cor-count amber">5<\/span>/);
   assert.match(css, /\.cor-bf-h1 \{ font-size: 40px/);
@@ -297,7 +297,6 @@ test("I63-5: /brief, the Te toca link and a plan notice open /ceo?v=brief; Brief
   const org = readFileSync(new URL("../src/api/company-org.ts", import.meta.url), "utf8");
   assert.match(org, /link: "\/ceo\?v=brief" \} : null/);
   assert.match(readFileSync(new URL("../src/brief/pipeline.ts", import.meta.url), "utf8"), /link: "\/ceo\?v=brief"/);
-  assert.match(readFileSync(new URL("../ui/src/lib/org.ts", import.meta.url), "utf8"), /brief_plan"\) return "\/ceo\?v=brief"/);
   const shell = readFileSync(new URL("../ui/src/components/app-shell.tsx", import.meta.url), "utf8");
   assert.match(shell, /\["\/ceo", "\/machine"\]/);
   for (const gone of ["../ui/src/pages/brief.tsx", "../ui/src/components/brief/city.tsx"]) assert.equal(existsSync(new URL(gone, import.meta.url)), false, gone);

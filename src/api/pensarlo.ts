@@ -1,10 +1,13 @@
 // PLA-I3-16 «Pensarlo mejor»: the owner's routes. Mounted under /api/projects after the session check, so only the
-// screen's cookie opens them; an MCP Bearer or a run's token never does (src/app.ts). No page uses them yet (the
-// screen's page is a later step); the words are in ui/src/lib/pensarlo.ts.
+// screen's cookie opens them; an MCP Bearer or a run's token never does (src/app.ts). PLA-I86-5: the step ficha's
+// «Pensarlo mejor» button uses them; the POST also refuses a request that carries a Bearer even with a cookie (as the
+// release route does), and the GET says whether a use may start now (allowed, why). The words are in
+// ui/src/lib/pensarlo.ts.
 //   POST /api/projects/:slug/tasks/:key/pensarlo   {question, facts?, sides?}: start a use on a ticket at «Siempre»
 //   GET  /api/projects/:slug/tasks/:key/pensarlo   the ticket's uses: status, and for a finished one its two options at
 //                                                  most and the judge's pick; never the drafts, the critic's notes or
-//                                                  any run's text
+//                                                  any run's text; allowed and why (below_always, open, cap) for
+//                                                  the button
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { withDb } from "../db/client.js";
@@ -29,6 +32,7 @@ const body = z
   .strict();
 
 pensarloRoutes.post("/:slug/tasks/:key/pensarlo", async (c) => {
+  if (/^\s*bearer\b/i.test(c.req.header("Authorization") ?? "")) return c.json({ error: "HUMAN_ONLY", hint: "a deliberation starts from the owner's screen only" }, 403);
   const b = body.safeParse(await c.req.json().catch(() => undefined));
   if (!b.success) return c.json({ error: "INVALID_BODY", hint: "question, and optionally facts and sides" }, 400);
   try {

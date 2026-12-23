@@ -26,9 +26,6 @@ export const HOME_WORDS = defineWords({
     machineHas: (list: string) => `, y la máquina tiene ${list}.`,
     // a tile
     nothingQueued: "nada en cola",
-    noEnvs: "sin entornos registrados",
-    branchesAhead: (n: number) => `${n} ${n === 1 ? "rama" : "ramas"} adelante`,
-    dbAhead: "DB adelante del código",
     noEnv: "Sin entorno registrado",
     onEnv: (env: string) => ` en ${env}`,
     published: (where: string, ago: string) => `Publicado${where} ${ago}`,
@@ -54,9 +51,6 @@ export const HOME_WORDS = defineWords({
     stale: (n: number) => `${n} stale`,
     machineHas: (list: string) => `, and the machine has ${list}.`,
     nothingQueued: "nothing queued",
-    noEnvs: "no environments registered",
-    branchesAhead: (n: number) => `${n} ${n === 1 ? "branch" : "branches"} ahead`,
-    dbAhead: "DB ahead of the code",
     noEnv: "No environment registered",
     onEnv: (env: string) => ` on ${env}`,
     published: (where: string, ago: string) => `Published${where} ${ago}`,
@@ -244,17 +238,6 @@ export function nextLine(p: Pick<HomeProject, "line" | "next_line" | "next_claim
   if (p.next_claimable) return { key: p.next_claimable.key, text: p.next_claimable.title };
   if (line.startsWith("En curso:") || !line.trim()) return { key: null, text: nothing };
   return { key: null, text: line };
-}
-
-export function envLine(envs: EnvSummary[], nowMs = Date.now(), language: Language = getLanguage()): string {
-  const w = words(HOME_WORDS, language);
-  const env = envs.find((e) => e.env === "prod") ?? envs[0];
-  if (!env) return w.noEnvs;
-  const parts = [`${env.env} ${env.commit ? env.commit.slice(0, 7) : "?"}`];
-  if (env.deployed_at) parts.push(ago(env.deployed_at, nowMs, language));
-  if (env.behind > 0) parts.push(w.branchesAhead(env.behind));
-  if (env.flags.db_ahead_of_code) parts.push(w.dbAhead);
-  return parts.join(" · ");
 }
 
 /** The tile's deploy line, without commit hashes: when prod last got code, and what it still lacks. */

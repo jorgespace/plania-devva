@@ -1,17 +1,17 @@
 // PLA-I62-5: pictures on a request, as the building's ImageDrop (PLA-I54-2): ⌘V of a screenshot in the request's
-// text, drag and drop on the box, or Elegir imágenes; PNG, JPEG or WebP up to 5 MB, six per request. It uploads
+// text, drag and drop on the box, or Elegir imágenes; PNG, JPEG or WebP up to 5 MB each, no count per request. It uploads
 // nothing: the page sends them once the request has its key (uploadPedidoImages).
 import { useEffect, useId, useRef, useState, type DragEvent, type RefObject } from "react";
-import { PEDIDO_IMAGE_MAX, PEDIDO_IMAGE_MAX_BYTES } from "@/lib/api";
+import { PEDIDO_IMAGE_MAX_BYTES } from "@/lib/api";
 import { words } from "@/lib/i18n";
 import { IMAGES_WORDS } from "@/lib/images-words";
 import { Btn } from "./parts";
 
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 
-export function pickImages(incoming: readonly File[], current: readonly File[], max: number): { files: File[]; error: string | null } {
+// PLA-I88-13: no count per request; type and the 5 MB per picture are the only refusals.
+export function pickImages(incoming: readonly File[], current: readonly File[]): { files: File[]; error: string | null } {
   const w = words(IMAGES_WORDS);
-  const room = Math.max(0, max - current.length);
   const ok: File[] = [];
   let error: string | null = null;
   for (const f of incoming) {
@@ -24,10 +24,6 @@ export function pickImages(incoming: readonly File[], current: readonly File[], 
       continue;
     }
     if (current.includes(f) || ok.includes(f)) continue;
-    if (ok.length >= room) {
-      error ??= w.tooMany(PEDIDO_IMAGE_MAX);
-      continue;
-    }
     ok.push(f);
   }
   return { files: [...current, ...ok], error };
@@ -55,7 +51,7 @@ export const Images = ({ files, onChange, textarea, count, disabled }: { files: 
   const add = (incoming: File[]) => {
     const { files: cur, onChange: set, disabled: off } = latest.current;
     if (off || !incoming.length) return;
-    const r = pickImages(incoming, cur, PEDIDO_IMAGE_MAX);
+    const r = pickImages(incoming, cur);
     setError(r.error);
     if (r.files.length !== cur.length) set(r.files);
   };
@@ -122,7 +118,7 @@ export const Images = ({ files, onChange, textarea, count, disabled }: { files: 
       )}
       {count && <span className="cor-cap">{count}</span>}
       <input ref={input} id={id} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden onChange={(e) => (add(Array.from(e.target.files ?? [])), (e.target.value = ""))} data-control="imagenes-input" />
-      <Btn kind="secondary" onClick={() => input.current?.click()} disabled={disabled || files.length >= PEDIDO_IMAGE_MAX} data-control="elegir-imagenes">
+      <Btn kind="secondary" onClick={() => input.current?.click()} disabled={disabled} data-control="elegir-imagenes">
         {w.choose}
       </Btn>
     </div>

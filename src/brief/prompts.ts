@@ -14,7 +14,7 @@ export const IDEA_PERSONA_DOC = "Idea persona";
 // Spec §7.2: a persona is at most 2,000 characters.
 export const PERSONA_MAX_CHARS = 2000;
 
-export const PROMPT_FILES = ["system.md", "brief.md", "ideas.md", "po-plan-ideas.md"] as const;
+export const PROMPT_FILES = ["system.md", "brief.md", "ideas.md", "po-plan-ideas.md", "po-reshape-idea.md"] as const;
 export type PromptFile = (typeof PROMPT_FILES)[number];
 export type BriefPass = "brief" | "ideas";
 
@@ -204,6 +204,30 @@ export function poPlanIdeasPrompt(v: { briefDate: string; requestId: string; pro
     PROJECT_SLUG: v.projectSlug,
     IDEAS: ideasBlock(v.ideas),
     FIRST_CODE: v.ideas[0]!.code,
+  });
+}
+
+// PLA-I88-17: «Cambiar forma» on the brief card. The shape is the owner's; the PO plans that shape only.
+export type ReshapeShape = "ticket" | "extend" | "initiative" | "sketch_first";
+const RESHAPE_WORDS: Record<ReshapeShape, (initiative?: string) => { shape: string; example: string }> = {
+  ticket: () => ({ shape: "one ticket", example: "ticket ABC-31" }),
+  extend: (k) => ({ shape: `part of ${k} (new tickets under it)`, example: `extend ${k} (${k}-6, ${k}-7)` }),
+  initiative: () => ({ shape: "its own initiative", example: "initiative ABC-I19 (4 tickets)" }),
+  sketch_first: () => ({ shape: "sketch first (the idea moves to design and Artist draws it)", example: "sketch first ABC-IDEA9" }),
+};
+
+export function poReshapeIdeaPrompt(v: { briefDate: string; requestId: string; idea: PlanIdea; round: number; shape: ReshapeShape; initiative?: string; ideaKey: string; closed: string[] }): string {
+  const w = RESHAPE_WORDS[v.shape](v.initiative);
+  return render(readPrompt("po-reshape-idea.md"), {
+    BRIEF_DATE: v.briefDate,
+    REQUEST_ID: v.requestId,
+    CODE: v.idea.code,
+    ROUND: String(v.round),
+    SHAPE: w.shape,
+    EXAMPLE: w.example,
+    IDEA_BLOCK: ideasBlock([v.idea]),
+    IDEA_KEY: v.ideaKey,
+    CLOSED: v.closed.length ? v.closed.join(", ") : "nothing",
   });
 }
 

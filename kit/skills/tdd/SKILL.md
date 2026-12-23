@@ -70,7 +70,8 @@ the result what was and was not covered. A missing test setup is its own ticket:
 
 ## 5. Finish
 
-Run the whole suite and the project's other checks at the final commit (see `verify-before-done`).
+The whole suite and the project's other checks run at the final commit: `finish` does that where the
+project has a verify list, you do where it has none (see `verify-before-done`).
 Record the result with the real numbers, the commit and the `check_ns` it proves.
 
 ## Done when

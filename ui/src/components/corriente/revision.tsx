@@ -1,13 +1,14 @@
-// PLA-I74-6: «Revisar proyecto», the card at the top of Máquinas. One line: the title, how the last pass went and when,
-// the eight steps as chips (name, time, coloured by result) and the button. A chip opens its detail below (what it
-// found and, on a failure, the last lines it printed). Rules and words in lib/revision.ts.
+// PLA-I74-6: «Revisar proyecto». Redesign (canvas Equipo y Máquinas, boards MaqRevision and MaqRevisionCorriendo):
+// no longer a strip above the machines but a chip of Máquinas' summary («Revisión: todo bien hace 2 h») that opens
+// its drawer: the pill, the button, the eight steps (name, how it went, time) and, on a step, what it found and the
+// last lines it printed. Rules and words in lib/revision.ts. useRevision also feeds the warning next to «Constrúyelo».
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { words } from "@/lib/i18n";
-import { REVISION_UI, firstOpen, stateWord, stepName, stepsOf, summaryOf, timeText, type RevisionRead, type StepId } from "@/lib/revision";
-import { Btn } from "./parts";
+import { REVISION_UI, chipOf, firstOpen, stepLines, type RevisionRead, type StepId } from "@/lib/revision";
+import { B, Cajon, Dot, type Tone } from "./maquinas-partes";
 
 export const revisionKey = (slug: string) => ["revision", slug] as const;
 
@@ -19,10 +20,24 @@ export const useRevision = (slug: string) =>
     retry: 0,
   });
 
-export const Revision = ({ slug }: { slug: string }) => {
+const toneOf = (t: string): Tone => (t === "ok" ? "ok" : t === "bad" ? "bad" : t === "warn" ? "warn" : t === "live" ? "live" : "idle");
+
+/** The summary chip. */
+export const RevisionChip = ({ r, open, onOpen }: { r: RevisionRead | undefined; open: boolean; onOpen: () => void }) => {
+  if (!r) return null;
+  const c = chipOf(r, Date.now());
+  return (
+    <button type="button" className={`mq-chip ${toneOf(c.tone)} ${open ? "on" : ""}`} aria-expanded={open} onClick={onOpen} data-control="chip-revision" data-revision={c.tone}>
+      <Dot tone={toneOf(c.tone)} />
+      {c.text}
+    </button>
+  );
+};
+
+/** The drawer. */
+export const RevisionCajon = ({ slug, r, onClose }: { slug: string; r: RevisionRead; onClose: () => void }) => {
   const w = words(REVISION_UI);
   const client = useQueryClient();
-  const q = useRevision(slug);
   const [open, setOpen] = useState<StepId | null | undefined>(undefined);
   const start = useMutation({
     mutationFn: () => api.revisar(slug),
@@ -31,56 +46,44 @@ export const Revision = ({ slug }: { slug: string }) => {
       toast(x.started ? w.started : w.already);
     },
   });
-  const r = q.data;
-  if (!r) return null;
-  const sum = summaryOf(r, Date.now());
+  const c = chipOf(r, Date.now());
   const last = r.last;
-  const shown = open === undefined ? firstOpen(last) : open;
-  const steps = last ? stepsOf(last) : [];
-  const detail = steps.find((s) => s.id === shown);
+  const shown = r.running ? null : open === undefined ? firstOpen(last) : open;
+  const lines = stepLines(r);
   return (
-    <section className="rv" data-revision={sum.tone} aria-label={w.title}>
-      <div className="rv-row">
-        <div className="rv-tt">
-          <h3>{w.title}</h3>
-          <span className={`rv-sum ${sum.tone}`} role="status">
-            {sum.text}
-          </span>
-        </div>
-        {steps.length > 0 && (
-          <ol className="rv-steps">
-            {steps.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  className={`rv-step ${s.estado} ${shown === s.id ? "on" : ""} ${r.running?.step === s.id ? "live" : ""}`}
-                  aria-pressed={shown === s.id}
-                  onClick={() => setOpen(shown === s.id ? null : s.id)}
-                  title={`${stepName(s.id)}: ${stateWord(s.estado)}`}
-                  data-paso={s.id}
-                  data-estado={s.estado}
-                >
-                  <span className="rv-dot" aria-hidden />
-                  {stepName(s.id)}
-                  {s.estado !== "omitido" && <small>{timeText(s.ms)}</small>}
-                </button>
-              </li>
-            ))}
-          </ol>
-        )}
-        <Btn kind={last && last.ok ? "secondary" : "primary"} small disabled={!r.available || !!r.running || start.isPending} onClick={() => start.mutate()} data-control="revisar">
+    <Cajon title={w.title} pill={[toneOf(c.tone), c.pill]} sub={r.running ? w.subRunning : w.sub} onClose={onClose} data-drawer="shared:revision" data-revision={c.tone}>
+      <span className="mq-acts">
+        <B kind={!r.running && !(last && last.ok) ? "primary" : "secondary"} disabled={!r.available || !!r.running || start.isPending} onClick={() => start.mutate()} data-control="revisar">
           {w.button}
-        </Btn>
-      </div>
-      {detail && (
-        <div className={`rv-detail ${detail.estado}`} data-detalle={detail.id}>
-          <p>
-            <b>{stepName(detail.id)}</b> · {stateWord(detail.estado)} · {detail.detalle ?? w.noDetail}
-          </p>
-          {detail.id === "arranque" && detail.estado === "ok" && last?.cold_start_ms ? <p className="rv-note">{w.coldStart(Math.round(last.cold_start_ms / 1000))}</p> : null}
-          {detail.tail && <pre>{detail.tail}</pre>}
-        </div>
+        </B>
+      </span>
+      {!last && !r.running && r.available && <p className="mq-note">{w.never}</p>}
+      {lines.length > 0 && (
+        <ol className="mq-steps">
+          {lines.map((l) => {
+            const on = shown === l.id;
+            const can = !!l.step && (!!l.step.detalle || !!l.step.tail || (l.id === "arranque" && !!last?.cold_start_ms));
+            return (
+              <li key={l.id} className={`mq-step ${l.tone}`} data-paso={l.id} data-estado={l.step?.estado ?? l.tone}>
+                <button type="button" className="mq-stepb" aria-expanded={can ? on : undefined} disabled={!can} onClick={() => setOpen(on ? null : l.id)}>
+                  <Dot tone={l.tone} />
+                  <b>{l.name}</b>
+                  <span className="mq-stepw">{l.word}</span>
+                  <span className="mq-stept">{l.time}</span>
+                </button>
+                {on && l.step && (
+                  <div className="mq-stepd" data-detalle={l.id}>
+                    <p>{l.step.detalle ?? w.noDetail}</p>
+                    {l.id === "arranque" && l.step.estado === "ok" && last?.cold_start_ms ? <p>{w.coldStart(Math.round(last.cold_start_ms / 1000))}</p> : null}
+                    {l.step.tail && <pre className="mq-log">{l.step.tail}</pre>}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ol>
       )}
-    </section>
+      {r.running && <p className="mq-note">{w.started}</p>}
+    </Cajon>
   );
 };

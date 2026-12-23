@@ -16,6 +16,8 @@
 //     latest lane fail: returned, or a first attempt (QA sends it back itself) → devuelto; a later attempt → te_toca
 //       ("revísala tú", qaGate's hold) · latest lane error → te_toca
 //     PR merged → integrado (the poller has not moved the ticket yet)
+//     PLA-I99-11: a step of an initiative built on one branch the owner accepted (its PR is the initiative's, still
+//       open) → en_revision, «llega con su iniciativa»: nobody's turn until the initiative's PR merges
 //     PR open with CI pending or failure → en_revision (ci says which)
 //     the latest delivery message for the ticket waits on the owner (no action yet) → te_toca; while El Probador
 //       still takes its pictures (PLA-52: the card is not raised yet) → en_revision
@@ -36,8 +38,7 @@ import { isGating } from "../mcp/owner-lines.js";
 import { roleOf } from "../runner/limits.js";
 import { readerOf } from "../store/port.js";
 import { ne, notNull, type Reader, type Row } from "../store/types.js";
-import { qaAgentOf, qaTicket, sameCommit } from "../runner/qa.js";
-import { probadorGate } from "../captures/probador.js";
+import { qaAgentOf, qaTicket, redeliveredSince, sameCommit } from "../runner/qa.js";
 import { OWNER_AUTHOR } from "../runner/threads.js";
 import { byKey } from "./company-plan.js";
 import { zonasOf, type Zona } from "./zonas.js";
@@ -49,6 +50,10 @@ import { isRunSession, sessionsOf } from "../runner/run-session.js";
 import { projectTurns } from "../state/turn-facts.js";
 import type { TurnOrNobody } from "../state/turn.js";
 import { entregasRotas, type EntregaRota } from "./entrega-rota.js";
+import { waitsOnSteps } from "../mcp/order-steps.js";
+import { runActivity, type RunActivity } from "../runner/activity.js";
+import { runTokensOf } from "../lib/run-tokens.js";
+import { verificationGate } from "../runner/verification-hold.js";
 
 export const ETAPAS = ["despues", "lista", "en_espera", "pospuesto", "bloqueado", "construyendo", "devuelto", "sin_dueno", "en_qa", "en_revision", "te_toca", "integrado", "publicado", "hecho"] as const;
 export type EtapaId = (typeof ETAPAS)[number];
@@ -69,6 +74,11 @@ export type Etapa = {
   ci: Ci | null;
   // One sentence in Spanish when the stage needs a why (bloqueado, en_espera, devuelto, sin_dueno, te_toca…).
   reason: string | null;
+  // PLA-I99-11: on an accepted step of an initiative built on one branch, that initiative's title (src/state/turn.ts).
+  lands_with?: string | null;
+  // PLA-I88-8: while a builder's run works it (construyendo, devuelto), what the run is doing now, read from its stream;
+  // absent when unknown. A sub-state: the stage stays the same.
+  doing?: RunActivity;
 };
 
 const OPEN_INITIATIVE = ["Planning", "Active", "Shipping", "On hold"];
@@ -81,10 +91,12 @@ export type EtapaFacts = {
   owner: Holder;
   lease: { holder: Holder; since: Date | null; until: Date | null } | null;
   // A running agent_run on this ticket.
-  run: { holder: Holder; since: Date | null } | null;
+  run: { holder: Holder; since: Date | null; doing?: RunActivity | null } | null;
   qa: {
     applies: boolean;
-    lane: { status: string; returned: boolean; attempt: number; commit: string | null; createdAt: Date; startedAt: Date | null; endedAt: Date | null } | null;
+    // redelivered (PLA-I87-20): the builder delivered again after this lane opened; its verdict is not this delivery's.
+    // hold (PLA-I92-2): why a lane in error stopped, shown on the card in place of a bare «no pudo terminar».
+    lane: { status: string; returned: boolean; attempt: number; commit: string | null; createdAt: Date; startedAt: Date | null; endedAt: Date | null; redelivered?: boolean; hold?: string | null } | null;
   };
   // PLA-187: mergedAt, when the PR merged (optional: older callers and tests leave it out).
   pr: { state: string; ci: string | null; head: string | null; mergedAt?: Date | null } | null;
@@ -95,11 +107,15 @@ export type EtapaFacts = {
   blockedNote: string | null;
   postponed: boolean;
   // The latest delivery message that links this ticket: answered «cambios» (sent back), or still waiting (open).
-  delivery: { returned: boolean; open: boolean; at: Date } | null;
+  // PLA-I99-11: landsWith, the initiative's title when the owner accepted this step of an initiative built on one branch
+  // (nothing merged; it lands with the initiative's one PR).
+  delivery: { returned: boolean; open: boolean; at: Date; landsWith?: string | null } | null;
   // PLA-52: El Probador has not finished the delivery's pictures (probadorGate, the rule the delivery card reads).
   photos?: boolean;
   // PLA-158 (F-27): what that pass waits on (probador.waiting), so the board line says it instead of only «toma las fotos».
   photosWaiting?: string | null;
+  // The delivery's own checks still run on its commit (verificationGate, the rule that keeps its card hidden meanwhile).
+  checks?: boolean;
   // PLA-I82-7: how many loose steps wait on this one in Backlog, never moved (they follow once it lands).
   leadsChain?: number;
 };
@@ -113,12 +129,19 @@ export const ETAPA_WORDS = defineWords({
     qaQueued: "En la cola de QA.",
     qaReturned: "QA encontró fallas y la devolvió.",
     qaAgain: "QA encontró fallas otra vez: revísala tú.",
-    qaError: "QA no pudo terminar: revísala tú.",
+    qaError: (why: string | null) => (why ? `QA no pudo terminar (${why}): revísala tú.` : "QA no pudo terminar: revísala tú."),
     ciFail: "Las pruebas del PR fallan.",
     ciRun: "Las pruebas del PR corren.",
     photos: "Plania toma las fotos de la entrega.",
+    checks: "Plania corre las pruebas de la entrega.",
     delivered: "Entregada: espera que la aceptes.",
+    // PLA-303: a delivery the next sweep accepts by itself (src/api/auto-accept.ts markAlone).
+    entraSola: "Entra sola a la copia de prueba: no te necesita.",
+    // PLA-I108-6: «Al final», a question of the team that the product owner answers.
+    poAnswers: "PO responde la pregunta del equipo: no te necesita.",
     prClosed: "El PR se cerró sin fusionar.",
+    // PLA-I99-11: an accepted step of an initiative built on one branch.
+    landsWith: "Aceptado: llega con su iniciativa.",
     returnedLapsed: "La devolvieron y nadie la está arreglando: la reserva venció.",
     nobody: "Nadie la tiene: la reserva venció y no corre ningún paso.",
     returned: "La devolvieron: espera que la arreglen.",
@@ -140,12 +163,16 @@ export const ETAPA_WORDS = defineWords({
     qaQueued: "In the QA queue.",
     qaReturned: "QA found failures and sent it back.",
     qaAgain: "QA found failures again: review it yourself.",
-    qaError: "QA could not finish: review it yourself.",
+    qaError: (why: string | null) => (why ? `QA could not finish (${why}): review it yourself.` : "QA could not finish: review it yourself."),
     ciFail: "The PR's tests fail.",
     ciRun: "The PR's tests are running.",
     photos: "Plania is taking the delivery's pictures.",
+    checks: "Plania is running the delivery's checks.",
     delivered: "Delivered: waits for you to accept it.",
+    entraSola: "It goes into the test copy by itself: it does not need you.",
+    poAnswers: "The product owner answers the team's question: it does not need you.",
     prClosed: "The PR was closed without merging.",
+    landsWith: "Accepted: it lands with its initiative.",
     returnedLapsed: "It was sent back and nobody is fixing it: the hold expired.",
     nobody: "Nobody has it: the hold expired and no step is running.",
     returned: "It was sent back: waits to be fixed.",
@@ -169,6 +196,8 @@ const ciOf = (pr: EtapaFacts["pr"]): Ci | null => {
   const c = pr.ci;
   return c === "pending" || c === "success" || c === "failure" || c === "none" ? c : "none";
 };
+
+const doingOf = (f: EtapaFacts): Pick<Etapa, "doing"> => (f.run?.doing ? { doing: f.run.doing } : {});
 
 /** PLA-187: the step's PR merged after the step's last status change. */
 export const mergedSinceMove = (f: Pick<EtapaFacts, "pr" | "statusChangedAt">): boolean =>
@@ -202,7 +231,7 @@ export function etapaOf(f: EtapaFacts, now: Date): Etapa | null {
       if ((f.run && f.run.holder.role === "qa") || (lane && QA_RUNNING.includes(lane.status))) {
         return make("en_qa", { qa: "running", holder: f.run?.holder ?? { agent: "qa", role: "qa" }, live: true, since: iso(f.run?.since ?? lane?.startedAt ?? lane?.createdAt) ?? at });
       }
-      const stale = !!lane && !!f.pr?.head && !!lane.commit && !sameCommit(f.pr.head, lane.commit);
+      const stale = (!!lane && !!f.pr?.head && !!lane.commit && !sameCommit(f.pr.head, lane.commit)) || !!lane?.redelivered;
       if (f.qa.applies && (!lane || lane.status === "queued" || stale)) {
         return make("en_qa", { qa: "queued", holder: { agent: "qa", role: "qa" }, since: iso(lane && !stale ? lane.createdAt : null) ?? at, reason: ew().qaQueued });
       }
@@ -210,13 +239,16 @@ export function etapaOf(f: EtapaFacts, now: Date): Etapa | null {
         if (lane.returned || lane.attempt === 1) return make("devuelto", { holder: worker?.holder ?? f.owner, live: !!worker, since: iso(lane.endedAt) ?? at, reason: ew().qaReturned });
         return make("te_toca", { holder: { ...OWNER_AUTHOR }, since: iso(lane.endedAt) ?? at, reason: ew().qaAgain });
       }
-      if (lane?.status === "error") return make("te_toca", { holder: { ...OWNER_AUTHOR }, since: iso(lane.endedAt) ?? at, reason: ew().qaError });
+      if (lane?.status === "error") return make("te_toca", { holder: { ...OWNER_AUTHOR }, since: iso(lane.endedAt) ?? at, reason: ew().qaError(lane.hold ? (lane.hold.length > 120 ? `${lane.hold.slice(0, 119).trimEnd()}…` : lane.hold) : null) });
       if (f.pr?.state === "merged") return make("integrado");
+      if (f.delivery?.landsWith) return make("en_revision", { since: iso(f.delivery.at) ?? at, reason: ew().landsWith, lands_with: f.delivery.landsWith });
       if (f.pr?.state === "open" && (ci === "pending" || ci === "failure")) {
         return make("en_revision", { reason: ci === "failure" ? ew().ciFail : ew().ciRun });
       }
       // PLA-52: no card is raised before the pictures exist, so it is not the owner's turn yet either.
       if (f.delivery?.open && f.photos) return make("en_revision", { since: iso(f.delivery.at) ?? at, reason: f.photosWaiting ? `${ew().photos} ${f.photosWaiting}` : ew().photos });
+      // Its card stays hidden while the delivery's own checks run (company-decisions.ts, PLA-I108-8): not the owner's turn yet.
+      if (f.delivery?.open && f.checks) return make("en_revision", { since: iso(f.delivery.at) ?? at, reason: ew().checks });
       if (f.delivery?.open) return make("te_toca", { holder: { ...OWNER_AUTHOR }, since: iso(f.delivery.at) ?? at, reason: ew().delivered });
       return make("en_revision", { reason: f.pr?.state === "closed" ? ew().prClosed : null });
     }
@@ -229,9 +261,9 @@ export function etapaOf(f: EtapaFacts, now: Date): Etapa | null {
     return make("sin_dueno", { since: iso(f.lease?.until) ?? at, reason: sentBack ? ew().returnedLapsed : ew().nobody });
   }
   if (sentBack && (f.status === "Ready" || worker)) {
-    return make("devuelto", { holder: worker?.holder ?? f.owner, live: !!worker, since: worker?.since ?? sentAt, reason: worker ? null : ew().returned });
+    return make("devuelto", { holder: worker?.holder ?? f.owner, live: !!worker, since: worker?.since ?? sentAt, reason: worker ? null : ew().returned, ...doingOf(f) });
   }
-  if (worker) return make("construyendo", { holder: worker.holder, live: true, since: worker.since });
+  if (worker) return make("construyendo", { holder: worker.holder, live: true, since: worker.since, ...doingOf(f) });
   // PLA-187: a Ready or Backlog step whose PR merged after its last move is shipped work the poller is about to move
   // (jobs/github.ts mergeLateReviews, the same rule): it reads as merged, not as queued. A merge from before that move
   // is old work the step was reopened from, so the step still counts.
@@ -262,14 +294,17 @@ export type AhoraItem = { key: string; title: string; initiative: string | null 
 // the run's summary and when it ended. Null otherwise, and once a newer run is queued, runs or ends.
 export type Arranque = { summary: string; at: string | null };
 // PLA-I3-1: what the runner measured on a ticket or an initiative (agent_runs, never the self-reported token_usage).
-// used is input + output, the figure the screen shows; the prompt cache is kept apart (cache_read, cache_write) since
-// it costs a fraction of fresh tokens. runs counts the runs summed, of any status.
+// used is every kind of token (input, output, cache read and cache write: src/lib/run-tokens.ts, PLA-I96-1), the figure
+// the screen shows; cache_read and cache_write say how much of it was the prompt cache. runs counts the runs summed, of
+// any status.
 export type Tokens = { used: number; cache_read: number; cache_write: number; runs: number };
 export const NO_TOKENS: Tokens = Object.freeze({ used: 0, cache_read: 0, cache_write: 0, runs: 0 }) as Tokens;
 export const addTokens = (a: Tokens, b: Tokens): Tokens => ({ used: a.used + b.used, cache_read: a.cache_read + b.cache_read, cache_write: a.cache_write + b.cache_write, runs: a.runs + b.runs });
 // PLA-I74-5: turn, whose turn the step is (src/state/turn.ts); the board's working/queued/waiting text reads it.
 // PLA-201: entrega_rota when the step's PR is open and green but its delivery was refused (src/api/entrega-rota.ts).
-export type ProjectTicket = { key: string; title: string; status: string; phase: number | null; parent_key: string | null; etapa: Etapa; zonas: Zona[]; arranque: Arranque | null; tokens: Tokens; turn?: TurnOrNobody; entrega_rota?: EntregaRota };
+// PLA-343: accepted, the owner accepted this step's newest delivery on an initiative built on one branch. Kept apart
+// from the stage: while QA runs the step's tests the stage is en_qa, and the step is still accepted.
+export type ProjectTicket = { key: string; title: string; status: string; phase: number | null; parent_key: string | null; etapa: Etapa; accepted?: boolean; zonas: Zona[]; arranque: Arranque | null; tokens: Tokens; turn?: TurnOrNobody; entrega_rota?: EntregaRota };
 // A completed initiative (Done), for the board's folded line: no tickets.
 export type DoneInitiative = { key: string; title: string; done_at: string | null };
 // PLA-I56-1: done counts landed tickets (Merged, Released, Done); closed only Done. can_close: every ticket is Done,
@@ -370,7 +405,7 @@ export async function projectTokens(db: Db, projectId: string): Promise<Map<stri
   for (const x of runs) {
     const id = idByKey.get(x.taskKey!) ?? aliasByKey.get(x.taskKey!);
     if (id == null) continue; // a key no task has (a deleted ticket): nothing to show it on
-    out.set(id, addTokens(out.get(id) ?? NO_TOKENS, { used: x.inputTokens + x.outputTokens, cache_read: x.cacheReadTokens, cache_write: x.cacheCreateTokens, runs: 1 }));
+    out.set(id, addTokens(out.get(id) ?? NO_TOKENS, { used: runTokensOf(x), cache_read: x.cacheReadTokens, cache_write: x.cacheCreateTokens, runs: 1 }));
   }
   return out;
 }
@@ -412,10 +447,10 @@ export async function projectEtapas(db: Db, p: Project, now = new Date()): Promi
   // The running run on each ticket: the latest started (never started last), with its agent's slug.
   const running = await r.find("agentRuns", { projectId: p.id, status: "running", taskKey: notNull() });
   const runSlug = new Map((running.length ? await r.find("agents", { id: [...new Set(running.map((x) => x.agentId))] }) : []).map((a) => [a.id, a.slug]));
-  const runBy = new Map<string, { slug: string; role: string; startedAt: Date | null }>();
+  const runBy = new Map<string, { id: string; slug: string; role: string; startedAt: Date | null }>();
   for (const x of running.sort((a, b) => (a.startedAt ? 0 : 1) - (b.startedAt ? 0 : 1) || (b.startedAt?.getTime() ?? 0) - (a.startedAt?.getTime() ?? 0))) {
     const slug = runSlug.get(x.agentId);
-    if (slug !== undefined && !runBy.has(x.taskKey!)) runBy.set(x.taskKey!, { slug, role: x.role, startedAt: x.startedAt });
+    if (slug !== undefined && !runBy.has(x.taskKey!)) runBy.set(x.taskKey!, { id: x.id, slug, role: x.role, startedAt: x.startedAt });
   }
   // PLA-I74-5 (PLA-167): a lease a runner run holds is live only while that run is; one an ended run left is nobody's.
   const liveSessions = new Set((await r.find("agentRuns", { status: ["starting", "running"] })).flatMap((x) => sessionsOf(x.id)));
@@ -492,6 +527,9 @@ export async function projectEtapas(db: Db, p: Project, now = new Date()): Promi
   for (const w of waits) waitBy.set(w.taskId, [...(waitBy.get(w.taskId) ?? []), w.b.title]);
   const heldBy = new Map<string, string>();
   for (const b of typed) if (!heldBy.has(b.taskId)) heldBy.set(b.taskId, heldText(b.type, b.spec ?? {}));
+  // PLA-270 (review of the guided-test fixes): a request waiting on its own open steps is not «delivered»: the step's
+  // card is the one to accept, so the Panel does not list the request as a second delivery.
+  for (const t of tickets) if (t.status === ST.inReview && t.origin === "owner" && deliveryBy.has(t.key) && (await waitsOnSteps(db, t))) deliveryBy.delete(t.key);
   const rotas = await entregasRotas(db, p.id, tickets);
 
   const byTicket = new Map<string, ProjectTicket>();
@@ -504,17 +542,30 @@ export async function projectEtapas(db: Db, p: Project, now = new Date()): Promi
     const lane = laneBy.get(t.id);
     const pr = prBy.get(t.id);
     const d = deliveryBy.get(t.key);
-    const action = (d?.actionState as { action?: string } | null | undefined)?.action ?? null;
+    const actionState = d?.actionState as { action?: string; result?: { lands_with?: string } } | null | undefined;
+    const action = actionState?.action ?? null;
     const parent = t.parentId ? parentOf.get(t.parentId) : undefined;
     const facts: EtapaFacts = {
       status: t.status,
       statusChangedAt: t.statusChangedAt ?? t.createdAt,
       owner,
       lease: actor && t.leaseUntil && !(isRunSession(actor.session_id) && !liveSessions.has(actor.session_id)) ? { holder: leaseAgent ? { agent: leaseAgent.slug, role: roleOf(leaseAgent) ?? leaseAgent.role } : { agent: actor.agent, role: owner.role }, since: t.claimedAt ?? null, until: t.leaseUntil } : null,
-      run: run ? { holder: { agent: run.slug, role: run.role }, since: run.startedAt } : null,
+      run: run ? { holder: { agent: run.slug, role: run.role }, since: run.startedAt, doing: runActivity(run.id) } : null,
       qa: {
         applies: qaOn && qaTicket(t),
-        lane: lane ? { status: lane.status, returned: lane.returned, attempt: lane.attempt, commit: lane.commit ?? null, createdAt: lane.createdAt, startedAt: lane.startedAt, endedAt: lane.endedAt } : null,
+        lane: lane
+          ? {
+              status: lane.status,
+              returned: lane.returned,
+              attempt: lane.attempt,
+              commit: lane.commit ?? null,
+              createdAt: lane.createdAt,
+              startedAt: lane.startedAt,
+              endedAt: lane.endedAt,
+              hold: lane.hold ?? null,
+              redelivered: t.status === ST.inReview && !!lane.endedAt && lane.createdAt.getTime() < (t.statusChangedAt ?? t.createdAt).getTime() && (await redeliveredSince(db, t.id, lane.createdAt)),
+            }
+          : null,
       },
       pr: pr ? { state: pr.state, ci: pr.ciState ?? null, head: pr.headSha ?? null, mergedAt: pr.mergedAt ?? null } : null,
       waitsOn: waitBy.get(t.id) ?? [],
@@ -525,14 +576,16 @@ export async function projectEtapas(db: Db, p: Project, now = new Date()): Promi
       postponed:
         !!parent &&
         ((parent.id === here?.id && t.status === "Backlog" && t.statusChangedAt !== null) || (parent.status === "On hold" && (t.status === "Backlog" || t.status === "Ready"))),
-      delivery: d ? { returned: action === "cambios", open: !action, at: d.at } : null,
-      photos: !!pr && probadorGate(p, t, pr.headSha ?? null).pending,
+      delivery: d ? { returned: action === "cambios", open: !action, at: d.at, landsWith: action === "aceptar" ? (actionState?.result?.lands_with ?? null) : null } : null,
+      // PLA-I109-2: no photo pass runs after a delivery, so nothing on the board waits for one.
+      photos: false,
       photosWaiting: t.probador?.state === "tomando" ? (t.probador.waiting ?? null) : null,
+      checks: t.status === ST.inReview && !!d && !action ? (await verificationGate(db, p, t, pr?.headSha ?? null).catch(() => null))?.pending === true : false,
       leadsChain: t.parentId ? 0 : (chainBy.get(t.id) ?? 0),
     };
     const etapa = etapaOf(facts, now);
     const rota = rotas.get(t.id);
-    if (etapa) byTicket.set(t.key, { key: t.key, title: t.title, status: t.status, phase: t.phase ?? null, parent_key: parent?.key ?? null, etapa, zonas: zonasOf(t.areas), arranque: arranqueBy.get(t.key) ?? null, tokens: tokensBy.get(t.id) ?? NO_TOKENS, ...(rota ? { entrega_rota: rota } : {}) });
+    if (etapa) byTicket.set(t.key, { key: t.key, title: t.title, status: t.status, phase: t.phase ?? null, parent_key: parent?.key ?? null, etapa, zonas: zonasOf(t.areas), arranque: arranqueBy.get(t.key) ?? null, tokens: tokensBy.get(t.id) ?? NO_TOKENS, ...(rota ? { entrega_rota: rota } : {}), ...(t.status === ST.inReview && facts.delivery?.landsWith ? { accepted: true } : {}) });
   }
 
   // PLA-I74-5: whose turn each step is.

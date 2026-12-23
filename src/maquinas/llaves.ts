@@ -4,6 +4,10 @@
 import { chmodSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Db } from "../db/client.js";
+import { forgetAppSecrets } from "../mcp/app-secrets.js";
+import { webCtx, writeTx } from "../mcp/tx.js";
+import { uowOf } from "../store/port.js";
+import { isPlaniaOwn, TEST_ENV_NAME, testEnvNames } from "../runner/run-env.js";
 import { checkoutEnv, shellExec } from "../captures/run.js";
 import { defineWords, say } from "../words.js";
 import { EXAMPLE_FILES, exampleNames, parseEnv } from "./env.js";
@@ -11,7 +15,9 @@ import { MaquinaError } from "./errors.js";
 import { appEnvOf, maquinasSettingsOf, mdeps, projectOf } from "./machines.js";
 
 // PLA-I72-4: iniciativas: the initiatives whose branch asks for a key the start copy's does not.
-export type Llave = { name: string; set: boolean; from: ("ejemplo" | "código")[]; public: boolean; iniciativas?: string[] };
+// PLA-298: builds: a Taller build gets this key's value (buildTestEnv); builds_fixed: the owner cannot change that
+// here (a TEST name, which builds always get, or one of Plania's own, which they never get).
+export type Llave = { name: string; set: boolean; from: ("ejemplo" | "código")[]; public: boolean; iniciativas?: string[]; builds: boolean; builds_fixed: boolean };
 export type LlavesRead = {
   env_file: string | null;
   where: "prueba" | "repo" | null;
@@ -92,8 +98,12 @@ export async function llaves(db: Db, slug: string): Promise<LlavesRead> {
     }
   }
   for (const n of only.keys()) names.set(n, new Set(["ejemplo"]));
+  const named = new Set(testEnvNames(p.settings));
   const list: Llave[] = [...names.entries()]
-    .map(([name, from]) => ({ name, set: (env.values.get(name) ?? "").trim() !== "", from: [...from].sort(), public: /^(NEXT_PUBLIC_|VITE_|PUBLIC_)/.test(name), ...(only.has(name) ? { iniciativas: only.get(name)! } : {}) }))
+    .map(([name, from]) => {
+      const fixed = TEST_ENV_NAME.test(name) || isPlaniaOwn(name);
+      return { name, set: (env.values.get(name) ?? "").trim() !== "", from: [...from].sort(), public: /^(NEXT_PUBLIC_|VITE_|PUBLIC_)/.test(name), ...(only.has(name) ? { iniciativas: only.get(name)! } : {}), builds: !isPlaniaOwn(name) && (TEST_ENV_NAME.test(name) || named.has(name)), builds_fixed: fixed };
+    })
     .sort((a, b) => Number(a.set) - Number(b.set) || a.name.localeCompare(b.name));
   return { env_file: env.file, where: env.where, example_file: example.file, llaves: list, set: list.filter((l) => l.set).length, missing: list.filter((l) => !l.set).length };
 }
@@ -182,10 +192,36 @@ export async function ponerLlave(db: Db, slug: string, name: unknown, value: unk
       throw new MaquinaError("COMMAND_FAILED", W.writeFailed(file));
     }
   }
+  // PLA-298: agents' words are checked against the app's keys: read the new value on the next check.
+  forgetAppSecrets();
   // PLA-I72-4: a copy reads its env file at start (copied from the app's): the ones on now need a restart.
   const { copiasRead } = await import("./copias.js");
   const on = (await copiasRead(db, slug, false)).copias.filter((c) => c.managed && ["live", "capturing", "starting"].includes(c.phase)).map((c) => ({ id: c.id, title: c.title }));
   return { ...(await llaves(db, slug)), reiniciar: on };
+}
+
+// PLA-298: «La usan las compilaciones». A Taller build works in a fresh worktree with no env file, may not read one,
+// and gets an allow-listed environment: an app key reaches it only through settings.runner.test_env
+// (buildTestEnv, PLA-I82-25), which agents may not set. The owner turns a key on or off here; only that list
+// changes, names only, never a value. TEST names (always passed) and Plania's own (never) are refused.
+export async function llaveParaCompilaciones(db: Db, slug: string, name: unknown, on: unknown): Promise<LlavesRead> {
+  const W = say(LLAVE_WORDS);
+  const p = await projectOf(db, slug);
+  const before = await llaves(db, slug);
+  if (typeof name !== "string" || !before.llaves.some((l) => l.name === name)) throw new MaquinaError("KEY_NOT_LISTED", W.notListed);
+  if (typeof on !== "boolean") throw new MaquinaError("KEY_NOT_ALLOWED", W.onOff);
+  if (isPlaniaOwn(name)) throw new MaquinaError("KEY_NOT_ALLOWED", W.planiaOwn);
+  if (TEST_ENV_NAME.test(name)) throw new MaquinaError("KEY_NOT_ALLOWED", W.alwaysTest);
+  await writeTx(db, p, { ...webCtx, tool: "screen.llaves" }, async (tx, emit) => {
+    const uow = uowOf(tx);
+    const row = await uow.get("projects", { id: p.id });
+    const now = testEnvNames(row?.settings);
+    const next = on ? [...new Set([...now, name])] : now.filter((n) => n !== name);
+    if (next.length === now.length && next.every((n, i) => n === now[i])) return;
+    await uow.update("projects", { id: p.id }, { settings: { ...row?.settings, runner: { ...row?.settings.runner, test_env: next } } });
+    await emit("project.runner", null, { test_env: next });
+  });
+  return llaves(db, slug);
 }
 
 const LLAVE_WORDS = defineWords({
@@ -200,6 +236,9 @@ const LLAVE_WORDS = defineWords({
     notIgnored: (f: string) => `git no ignora ${f}: el valor se subiría con el próximo commit. Agrégalo a .gitignore primero.`,
     unreadable: "Ese valor no se puede guardar tal cual; ponlo a mano en el archivo.",
     writeFailed: (f: string) => `No pude escribir ${f}.`,
+    onOff: "Di si las compilaciones la usan o no.",
+    planiaOwn: "Esa llave es de Plania: las compilaciones nunca la reciben.",
+    alwaysTest: "Las llaves de pruebas ya llegan siempre a las compilaciones.",
   },
   en: {
     notListed: "That key is not on the app's list.",
@@ -212,5 +251,8 @@ const LLAVE_WORDS = defineWords({
     notIgnored: (f: string) => `git does not ignore ${f}: the value would go out with the next commit. Add it to .gitignore first.`,
     unreadable: "That value cannot be saved as it is; put it in the file by hand.",
     writeFailed: (f: string) => `Could not write ${f}.`,
+    onOff: "Say whether builds use it or not.",
+    planiaOwn: "That key is Plania's own: builds never get it.",
+    alwaysTest: "Test keys always reach builds already.",
   },
 });

@@ -1,15 +1,15 @@
 // PLA-I54-2: pictures on a request. The owner pastes, drops or picks a screenshot on Pedir; it is stored once per
 // content under <captures dir>/pedidos/<project>/<sha256>.<ext> (the capture store's root, src/captures/store.ts,
 // default ~/plania-captures; never in an app repo) and a task_images row says which request it belongs to.
-// The type comes from the file's first bytes, never its name. 5 MB each, 6 per request. Errors are in Spanish:
+// The type comes from the file's first bytes, never its name. 5 MB each, any number per request (PLA-I88-13). Errors are in Spanish:
 // the screen shows them as they come.
 import { createHash, randomUUID } from "node:crypto";
 import { defineWords, say } from "../words.js";
 
 // PLA-I2-10: the refusals the owner reads, in the install's language (Spanish unchanged).
 export const IMAGE_WORDS = defineWords({
-  es: { empty: "No llegó ninguna imagen.", type: "Solo se aceptan imágenes PNG, JPEG o WebP.", big: "La imagen pesa más de 5 MB.", many: (n: number) => `Un pedido admite hasta ${n} imágenes.`, task: "No encontré ese pedido.", image: "No encontré esa imagen." },
-  en: { empty: "No image arrived.", type: "Only PNG, JPEG or WebP images are accepted.", big: "The image is larger than 5 MB.", many: (n: number) => `A request takes up to ${n} images.`, task: "I could not find that request.", image: "I could not find that image." },
+  es: { empty: "No llegó ninguna imagen.", type: "Solo se aceptan imágenes PNG, JPEG o WebP.", big: "La imagen pesa más de 5 MB.", task: "No encontré ese pedido.", image: "No encontré esa imagen." },
+  en: { empty: "No image arrived.", type: "Only PNG, JPEG or WebP images are accepted.", big: "The image is larger than 5 MB.", task: "I could not find that request.", image: "I could not find that image." },
 });
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -19,8 +19,9 @@ import type { Actor, ImageMime, TaskImage } from "../db/schema.js";
 import { writeVia } from "../runner/limits.js";
 import { readerOf } from "../store/port.js";
 
+// The per-picture limit protects the disk and the runs. PLA-I88-13: there is no count per request any more (it was six,
+// with no reason written); the owner attaches what the request needs.
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-export const MAX_IMAGES_PER_TASK = 6;
 const EXT: Record<ImageMime, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 const FILE = /^[0-9a-f]{64}\.(png|jpg|webp)$/;
 
@@ -38,7 +39,6 @@ export const imageErrors = {
   empty: () => new ImageError("IMAGEN_VACIA", 400, say(IMAGE_WORDS).empty),
   type: () => new ImageError("TIPO_NO_ADMITIDO", 415, say(IMAGE_WORDS).type),
   big: () => new ImageError("IMAGEN_GRANDE", 413, say(IMAGE_WORDS).big),
-  many: () => new ImageError("DEMASIADAS_IMAGENES", 409, say(IMAGE_WORDS).many(MAX_IMAGES_PER_TASK)),
   task: () => new ImageError("PEDIDO_NO_ENCONTRADO", 404, say(IMAGE_WORDS).task),
   image: () => new ImageError("IMAGEN_NO_ENCONTRADA", 404, say(IMAGE_WORDS).image),
 };
@@ -159,7 +159,7 @@ async function taskOf(db: Db, slug: string, key: string): Promise<{ projectId: s
 }
 
 // Checks the bytes, writes the file and adds the row. The same picture twice on one request is the row it already
-// has (created: false). The count is checked inside one serialized write, so two uploads at once never make a seventh.
+// has (created: false). The look-up and the insert are one serialized write, so two uploads at once never store it twice.
 export async function addTaskImage(
   db: Db,
   input: { slug: string; key: string; bytes: Buffer; actor: Actor },
@@ -178,7 +178,6 @@ export async function addTaskImage(
       const rows = await uow.find("taskImages", { taskId });
       const same = rows.find((r) => r.file === file);
       if (same) return { image: view(input.slug, input.key, same), created: false };
-      if (rows.length >= MAX_IMAGES_PER_TASK) throw imageErrors.many();
       const row = await uow.insert("taskImages", { projectId, taskId, file, mime, bytes: buf.length, width: size?.width ?? null, height: size?.height ?? null, actor: input.actor });
       return { image: view(input.slug, input.key, row), created: true };
     },

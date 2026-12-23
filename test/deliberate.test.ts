@@ -1,17 +1,23 @@
-// PLA-I3-16 «Pensarlo mejor», on a throwaway store with fake engines (no real claude ever runs):
+// PLA-I86-5 (fork PLA-I3-16) «Pensarlo mejor», on the throwaway plania_test_<hash> database with fake engines (no real
+// claude ever runs):
 //   check 1  drafts start from clean contexts and never see each other: what each run was given, at the procedure's
-//            port (a fake ThinkEngine) and at the engine port (claudeThink with a fake startRun)
+//            port (a fake ThinkEngine) and at the engine port (claudeThink with a fake start); the drafts run one
+//            after another (PLA-I86-5, 8 GB)
 //   check 2  the result holds at most two options, each with a worst case, in plain Spanish; anything else ends the
 //            use as failed and shows the owner nothing; the screen's route never returns the runs
 //   check 3  the caps stop a further use before any run starts
 //   check 4  work below «Siempre» cannot call it; nor can a worker, a verifier or a plain agent token
+//   PLA-I86-5, no El motor: a turns budget stops a run through the wrapper (a fake detached spawn and log, a fake kill);
+//            the memory check holds a use before its first run; the screen's GET says whether a use may start and
+//            why not; a Bearer alone gets 401, a Bearer with a cookie 403 on the POST.
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { resetTestStore, useOwnerCode, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useOwnerCode, useTestEnv, type TestDb } from "./helpers.js";
 
 // The repo's own kit: the sides and the rubric are data there (useTestEnv points elsewhere unless this is set).
 process.env.PLANIA_KIT_DIR = path.resolve(import.meta.dirname, "..", "kit");
@@ -30,12 +36,13 @@ const { claudeThink, thinkArgs } = await import("../src/runner/deliberate/engine
 const { checkJudge, ownerWordProblems } = await import("../src/runner/deliberate/shape.js");
 const { sidesOf, rubricOf } = await import("../src/runner/deliberate/kit.js");
 const { requestUse, runUse, setDeliberateDeps } = await import("../src/runner/deliberate/use.js");
-const { RUNS_PER_USE, USES_PER_WEEK } = await import("../src/runner/deliberate/caps.js");
+const { RUNS_PER_USE } = await import("../src/runner/deliberate/caps.js");
 const { questionOf } = await import("../ui/src/lib/pensarlo.js");
 
 type Json = Record<string, any>;
 type Call = { step: string; label: string; system: string; prompt: string; schema: object };
-let store: TestStore;
+let raw: TestDb;
+let store: TestDb["store"];
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 let pid: string;
@@ -101,13 +108,13 @@ const FACTS = {
 const project = async () => (await store.get("projects", { slug: "micasa" }))!;
 const setSettings = async (patch: Json) => {
   const p = await project();
-  await store.fix((uow) => uow.update("projects", { id: p.id }, { settings: { ...p.settings, ...patch } as never }));
+  await store.fix((uow: any) => uow.update("projects", { id: p.id }, { settings: { ...p.settings, ...patch } as never }));
 };
 let n = 0;
 async function ticket(title: string, opt: { work_type?: string; files?: string[]; cambio?: string } = {}) {
   const t = (await writes.createTask(db, { project: "micasa", title: `${title} ${++n}`, scope: "s", checks: ["c"], work_type: opt.work_type ?? "code" } as never, { actor: { agent: "po-micasa", session_id: "s" } })) as Json;
   if (opt.files || opt.cambio) {
-    await store.fix(async (uow) => {
+    await store.fix(async (uow: any) => {
       const [row] = await uow.update("tasks", { key: t.key }, { cambio: opt.cambio ?? "se_ve" });
       if (opt.files) await uow.insert("events", { projectId: pid, taskId: row!.id, taskKey: t.key, type: "task.areas_touched", actor: { agent: "plania", session_id: "system" } as never, payload: { files: opt.files } });
     });
@@ -116,7 +123,7 @@ async function ticket(title: string, opt: { work_type?: string; files?: string[]
 }
 async function runRow(slug: string, role: string, key: string | null, extra: Json = {}): Promise<string> {
   const agent = (await store.get("agents", { slug })) ?? (await store.get("agents", { slug: "po-micasa" }))!;
-  return store.fix(async (uow) => (await uow.insert("agentRuns", { agentId: agent.id, projectId: pid, role, status: "running", startedAt: uow.now, summary: "r", taskKey: key, workKey: `task:${key}`, trigger: "event", lane: "work", ...extra } as never)).id);
+  return store.fix(async (uow: any) => (await uow.insert("agentRuns", { agentId: agent.id, projectId: pid, role, status: "running", startedAt: uow.now, summary: "r", taskKey: key, workKey: `task:${key}#${crypto.randomUUID().slice(0, 8)}`, trigger: "event", lane: "work", ...extra } as never)).id);
 }
 async function mcpAs(runId: string | null): Promise<Client> {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
@@ -141,7 +148,8 @@ async function waitFor(id: string): Promise<Json> {
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
+  store = raw.store;
   ({ db, close: closeDb } = makeDb());
   await seedOrg(db);
   await app.request("/api/company", { headers: jorge() });
@@ -150,7 +158,7 @@ before(async () => {
 
 beforeEach(async () => {
   setDeliberateDeps(null);
-  await store.fix(async (uow) => {
+  await store.fix(async (uow: any) => {
     for (const r of await uow.find("deliberationRuns", {})) await uow.delete("deliberationRuns", { id: r.id });
     for (const r of await uow.find("deliberations", {})) await uow.delete("deliberations", { id: r.id });
     await uow.update("runnerSettings", { id: 1 }, { companyPaused: false });
@@ -164,7 +172,7 @@ beforeEach(async () => {
 after(async () => {
   setDeliberateDeps(null);
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
 });
 
 // ---- Check 1: clean contexts
@@ -201,14 +209,14 @@ test("I3-16 #1: each draft is a new run given the same facts and its own side, a
 
 test("I3-16 #1: the real engine starts each run in a new empty folder, with no tools, no MCP server and no session", async () => {
   const seen: { args: string[]; cwd: string; runId: string; env: NodeJS.ProcessEnv; files: string[]; mcp: string; settings: string }[] = [];
-  const fakeStart = (async (opts: Json) => {
-    const { readdirSync } = await import("node:fs");
+  // PLA-I86-5: the start is superviseDetached's shape (sync, returns the supervised run).
+  const fakeStart = ((opts: Json) => {
     seen.push({ args: opts.args, cwd: opts.cwd, runId: opts.runId, env: opts.env, files: readdirSync(opts.cwd).sort(), mcp: readFileSync(path.join(opts.cwd, "mcp.json"), "utf8"), settings: readFileSync(path.join(opts.cwd, "settings.json"), "utf8") });
     const out = seen.length <= 3 ? DRAFTS[seen.length - 1] : { notes: [] };
     opts.onStdout(JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, structured_output: out, modelUsage: { m: { inputTokens: 10, outputTokens: 5 } } }) + "\n");
-    return { pid: null, engine: "wrapper", done: Promise.resolve({ code: 0, signal: null, timedOut: false, stoppedBy: null }), stop: () => undefined };
+    return { pid: null, done: Promise.resolve({ code: 0, signal: null, timedOut: false, stoppedBy: null }), stop: () => undefined };
   }) as never;
-  const think = claudeThink({ env: { ...process.env, ANTHROPIC_API_KEY: "sk-test-not-a-key", PLANIA_STRIP_ANTHROPIC_ENV: "1", PLANIA_MOTOR_DIR: "" }, start: fakeStart });
+  const think = claudeThink({ env: { ...process.env, ANTHROPIC_API_KEY: "sk-test-not-a-key", PLANIA_STRIP_ANTHROPIC_ENV: "1" }, start: fakeStart });
   const prompts = ["primer borrador", "segundo borrador", "tercer borrador"];
   const outs = await Promise.all(prompts.map((p, i) => think({ step: "draft", label: `draft ${i}`, system: "sistema", prompt: p, schema: { type: "object" } })));
   assert.deepEqual(outs.map((o) => o.output), DRAFTS);
@@ -301,7 +309,7 @@ test("I3-16 #2: three options, a missing worst case or English text end the use 
     ["owner_words", (p) => ({ ...goodJudge(p), why: "The first one keeps a copy and can be undone." })],
   ];
   for (const [reason, judge] of cases) {
-    await store.fix(async (uow) => {
+    await store.fix(async (uow: any) => {
       for (const r of await uow.find("deliberations", {})) await uow.update("deliberations", { id: r.id }, { createdAt: new Date(Date.now() - 30 * 86_400_000) });
     });
     const key = await ticket("Borrar lo viejo");
@@ -345,7 +353,7 @@ test("I3-16 #3: more runs than the cap per use, or a use past the week's cap, is
   const route4 = await http("POST", `/api/projects/micasa/tasks/${key}/pensarlo`, { question: "¿Cómo?", sides: ["safest", "simplest", "easiest_to_undo", "safest"] });
   assert.equal(route4.status, 202, "the same side twice is one side");
   await waitFor(route4.json.id);
-  await store.fix(async (uow) => {
+  await store.fix(async (uow: any) => {
     for (const r of await uow.find("deliberations", {})) await uow.delete("deliberations", { id: r.id });
   });
   // A kit with four sides: the cap refuses the fourth draft's use.
@@ -363,31 +371,29 @@ test("I3-16 #3: more runs than the cap per use, or a use past the week's cap, is
   );
   assert.equal((await uses()).length, 0, "nothing queued");
   assert.equal(f.calls.length, before, "no run started");
-  // The week: USES_PER_WEEK uses, then the next is refused, from the route and from a planner's tool alike.
-  for (let i = 0; i < USES_PER_WEEK; i++) {
+  // PLA-284: no weekly cap. Five uses in one week all start, from the route and from a planner's tool alike.
+  for (let i = 0; i < 4; i++) {
     const k = await ticket("Paso sin vuelta");
     const a = await requestUse(db, { project: "micasa", key: k, question: "¿Cómo?" }, ownerWho, ownerCtx);
     assert.equal(await runUse(db, a.id, { engine: f.engine as never }), "done");
   }
-  const runsBefore = f.calls.length;
   const k = await ticket("Uno más");
-  const refused = await http("POST", `/api/projects/micasa/tasks/${k}/pensarlo`, { question: "¿Cómo?" });
-  assert.equal(refused.status, 409);
-  assert.equal(refused.json.error, "DELIBERATE_CAP");
-  assert.equal(refused.json.cap, "uses_per_week");
-  assert.equal(refused.json.used, USES_PER_WEEK);
-  const runId = await runRow("po-micasa", "product-owner", k);
+  const fifth = await http("POST", `/api/projects/micasa/tasks/${k}/pensarlo`, { question: "¿Cómo?" });
+  assert.notEqual(fifth.json.error, "DELIBERATE_CAP", fifth.text);
+  assert.equal((await store.find("deliberations", { taskKey: k })).length, 1);
+  const k2 = await ticket("Y otro más");
+  const runId = await runRow("po-micasa", "product-owner", k2);
   const c = await mcpAs(runId);
-  const viaTool = await callTool(c, "deliberate", { project: "micasa", key: k, question: "¿Cómo?" });
+  const viaTool = await callTool(c, "deliberate", { project: "micasa", key: k2, question: "¿Cómo?" });
   await c.close();
-  assert.equal(viaTool.error, "DELIBERATE_CAP");
-  assert.equal(f.calls.length, runsBefore, "no run started");
-  assert.equal((await store.find("deliberations", { taskKey: k })).length, 0);
+  assert.notEqual(viaTool.error, "DELIBERATE_CAP", JSON.stringify(viaTool));
+  assert.equal((await store.find("deliberations", { taskKey: k2 })).length, 1);
   // A use that failed before any run (the company paused) does not count.
-  await store.fix(async (uow) => {
+  await store.fix(async (uow: any) => {
     for (const r of await uow.find("deliberations", {})) await uow.delete("deliberations", { id: r.id });
     await uow.update("runnerSettings", { id: 1 }, { companyPaused: true });
   });
+  const runsBefore = f.calls.length;
   const held = await requestUse(db, { project: "micasa", key: k, question: "¿Cómo?" }, ownerWho, ownerCtx);
   assert.equal(await runUse(db, held.id, { engine: f.engine as never }), "failed");
   assert.equal((await store.get("deliberations", { id: held.id }))!.reason, "held");
@@ -466,4 +472,146 @@ test("I3-16 #4: only the owner's screen, or a planner's run on its own ticket, m
   const ans = await callTool(c2, "answer", { project: "micasa", question_id: q.id, answer: q.options[0] });
   await c2.close();
   assert.equal(ans.error, "HUMAN_ONLY", "no agent answers for the owner");
+});
+
+// ---- PLA-I86-5: on this Mac (no El motor)
+
+// A fake detached wrapper: the wrapper's args are [wrapper, runId, logPath, exitPath, "--", claude, ...]. It writes the
+// given stream lines to the log; with exitAfter it also writes the exit file, else only a kill ends it.
+function fakeWrapper(lines: string[], opts: { exitAfter?: boolean } = {}) {
+  const killed: { pid: number; signal: string }[] = [];
+  let exitPath = "";
+  const spawnDetached = ((_cmd: string, args: string[]) => {
+    const logPath = args[2]!;
+    exitPath = args[3]!;
+    writeFileSync(logPath, lines.map((l) => `${l}\n`).join(""));
+    if (opts.exitAfter) writeFileSync(exitPath, JSON.stringify({ code: 0, signal: null }));
+    return { pid: 424_242, unref: () => undefined, on: () => undefined };
+  }) as never;
+  const kill = (pid: number, signal: NodeJS.Signals) => {
+    killed.push({ pid, signal });
+    if (signal === "SIGINT") writeFileSync(exitPath, JSON.stringify({ code: null, signal: "SIGINT" }));
+  };
+  return { spawnDetached, kill, killed };
+}
+const assistant = (id: string) => JSON.stringify({ type: "assistant", message: { id, content: [{ type: "text", text: "pensando" }], usage: { input_tokens: 10, output_tokens: 5 } } });
+const resultLine = (out: unknown) => JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 2, structured_output: out, modelUsage: { m: { inputTokens: 10, outputTokens: 5 } } });
+const thinkEnv = () => ({ ...process.env, CLAUDE_CODE_BIN: "/fake/bin/claude" });
+
+test("I86-5 check 2: a run past its turns budget is stopped through the wrapper's group, the use fails, no retry and no question", async () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "pla-i86-5-turns-"));
+  try {
+    const w = fakeWrapper(["m1", "m2", "m3", "m4", "m5", "m6"].map(assistant));
+    const think = claudeThink({ env: thinkEnv(), spawnDetached: w.spawnDetached, kill: w.kill as never, pollMs: 10, tmpDir: tmp });
+    await assert.rejects(think({ step: "draft", label: "draft A", system: "s", prompt: "p", schema: { type: "object" } }), /draft A went past its 4 turns/);
+    assert.deepEqual(w.killed[0], { pid: 424_242, signal: "SIGINT" }, "SIGINT to the wrapper's pid, from Plania's budget");
+
+    // The same engine inside a use: it ends failed at the first draft, one run kept, nothing asked.
+    const key = await ticket("Cobrar con tarjeta", { files: ["src/payments/charge.ts"] });
+    const w2 = fakeWrapper(["a1", "a2", "a3", "a4", "a5", "a6"].map(assistant));
+    const asked = await requestUse(db, { project: "micasa", key, question: FACTS.question }, ownerWho, ownerCtx);
+    const status = await runUse(db, asked.id, { engine: claudeThink({ env: thinkEnv(), spawnDetached: w2.spawnDetached, kill: w2.kill as never, pollMs: 10, tmpDir: tmp }) });
+    assert.equal(status, "failed");
+    const d = (await store.get("deliberations", { id: asked.id }))!;
+    assert.equal(d.reason, "draft_failed");
+    const runs = await store.find("deliberationRuns", { deliberationId: d.id });
+    assert.deepEqual(runs.map((r) => [r.label, r.ok]), [["draft A", false]], "one run, no second attempt, no further draft");
+    assert.match(runs[0]!.error ?? "", /went past its 4 turns/);
+    assert.equal((await store.find("questions", { taskId: d.taskId })).length, 0, "nothing reaches the owner");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("I86-5: within its budget a run through the wrapper answers, its folder is gone, and its settings carry the Mac wall", { skip: process.platform !== "darwin" && "the wall without El motor is the Mac's own" }, async () => {
+  const tmp = mkdtempSync(path.join(tmpdir(), "pla-i86-5-ok-"));
+  try {
+    let settings: Json = {};
+    const w = fakeWrapper([assistant("m1"), assistant("m2"), resultLine(DRAFTS[0])], { exitAfter: true });
+    const spawnDetached = ((cmd: string, args: string[], o: Json) => {
+      const at = args.indexOf("--settings");
+      settings = JSON.parse(readFileSync(args[at + 1]!, "utf8"));
+      return (w.spawnDetached as any)(cmd, args, o);
+    }) as never;
+    const out = await claudeThink({ env: thinkEnv(), spawnDetached, kill: w.kill as never, pollMs: 10, tmpDir: tmp })({ step: "draft", label: "draft A", system: "s", prompt: "p", schema: { type: "object" } });
+    assert.deepEqual(out.output, DRAFTS[0]);
+    assert.equal(w.killed.length, 0, "never stopped");
+    assert.equal(settings.sandbox?.enabled, true);
+    assert.equal(settings.sandbox?.failIfUnavailable, true);
+    assert.deepEqual(settings.sandbox?.network?.allowedDomains, []);
+    assert.ok((settings.permissions.deny as string[]).includes("Read"), "every tool denied");
+    // PLA-I93-5: no scenarios folder any more; Plania's checkout is what the wall keeps.
+    assert.ok((settings.sandbox?.filesystem?.denyRead as string[]).length === 1, "Plania's checkout denied to the shell");
+    assert.ok((settings.permissions.deny as string[]).some((r) => r.startsWith("Read(") && r.endsWith("/**)")), "Plania's checkout denied to Read");
+    assert.deepEqual(readdirSync(tmp), [], "the run's folder is gone");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("I86-5 check 1: the drafts run one after another; no two runs of a use overlap", async () => {
+  const kit = sidesOf();
+  const sides = kit.default.map((k) => kit.sides[k]!);
+  const { engine } = fakeEngine();
+  let live = 0;
+  let most = 0;
+  const slow = async (call: Call) => {
+    live += 1;
+    most = Math.max(most, live);
+    await new Promise((r) => setTimeout(r, 15));
+    try {
+      return await engine(call);
+    } finally {
+      live -= 1;
+    }
+  };
+  const out = await deliberate({ facts: FACTS, sides, language: "es" }, slow as never);
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.equal(most, 1, "one run at a time");
+});
+
+test("I86-5: no room in memory holds the use before its first run; it does not count against the week", async () => {
+  const key = await ticket("Borrar los datos de un cliente", { files: ["src/clients/delete.ts"] });
+  const f = fakeEngine();
+  const asked = await requestUse(db, { project: "micasa", key, question: FACTS.question }, ownerWho, ownerCtx);
+  const before = (await http("GET", `/api/projects/micasa/tasks/${key}/pensarlo`)).json.uses_this_week;
+  const status = await runUse(db, asked.id, { engine: f.engine as never, machine: () => ({ freeMb: 10, freeDiskGb: 100 }) });
+  assert.equal(status, "failed");
+  const d = (await store.get("deliberations", { id: asked.id }))!;
+  assert.deepEqual([d.reason, d.runs], ["held", 0]);
+  assert.equal(f.calls.length, 0, "no run started");
+  assert.equal((await store.find("deliberationRuns", { deliberationId: d.id })).length, 0);
+  const view = (await http("GET", `/api/projects/micasa/tasks/${key}/pensarlo`)).json;
+  assert.equal(view.uses_this_week, before - 1, "a use held before any run does not count");
+});
+
+test("I86-5: the GET says whether a use may start and why not; a Bearer alone gets 401, a Bearer with the cookie 403", async () => {
+  // With nothing set every kind is at «Siempre»: research is put lighter for this one.
+  await setSettings({ asking: { levels: { research: "at_end" } } });
+  const light = await ticket("Cambiar un texto", { work_type: "research" });
+  const lightView = await http("GET", `/api/projects/micasa/tasks/${light}/pensarlo`);
+  assert.equal(lightView.status, 200, lightView.text);
+  assert.deepEqual([lightView.json.allowed, lightView.json.why], [false, "below_always"]);
+  await setSettings({ asking: undefined });
+  const key = await ticket("Cobrar la reserva", { files: ["src/payments/charge.ts"] });
+  const free = (await http("GET", `/api/projects/micasa/tasks/${key}/pensarlo`)).json;
+  assert.deepEqual([free.allowed, free.why], [true, null]);
+  await requestUse(db, { project: "micasa", key, question: "¿Cómo?" }, ownerWho, ownerCtx);
+  const open = (await http("GET", `/api/projects/micasa/tasks/${key}/pensarlo`)).json;
+  assert.deepEqual([open.allowed, open.why], [false, "open"]);
+  // PLA-284: no weekly cap. Four more uses on other tickets this week and a fresh ticket still may start one.
+  for (let i = 0; i < 4; i++) {
+    const k = await ticket("Pagar", { files: ["src/payments/pay.ts"] });
+    const a = await requestUse(db, { project: "micasa", key: k, question: "¿Cómo?" }, ownerWho, ownerCtx);
+    await store.fix((uow: any) => uow.update("deliberations", { id: a.id }, { status: "failed", reason: "test", runs: 1 }));
+  }
+  const fresh = await ticket("Cobrar otra vez", { files: ["src/payments/charge.ts"] });
+  const still = (await http("GET", `/api/projects/micasa/tasks/${fresh}/pensarlo`)).json;
+  assert.deepEqual([still.allowed, still.why], [true, null]);
+  assert.equal("uses_per_week" in still, false);
+  // Bearer alone: the session check stops it. Bearer with a cookie: refused on the POST.
+  const bearerOnly = await http("POST", `/api/projects/micasa/tasks/${key}/pensarlo`, { question: "¿Cómo?" }, { Authorization: "Bearer test-token", "Content-Type": "application/json" });
+  assert.equal(bearerOnly.status, 401);
+  const both = await http("POST", `/api/projects/micasa/tasks/${key}/pensarlo`, { question: "¿Cómo?" }, { ...jorge(), Authorization: "Bearer test-token" });
+  assert.equal(both.status, 403);
 });

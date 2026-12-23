@@ -144,7 +144,7 @@ export async function dumpStore(opts: DevvaOptions, file: string, tries = 3): Pr
       return;
     } catch (e) {
       await rm(file, { force: true });
-      if (attempt >= tries || !/^restore drill: /.test(e instanceof Error ? e.message : "")) throw e;
+      if (attempt >= tries || !(e instanceof Error && e.message.startsWith("restore drill: "))) throw e;
     } finally {
       live.close();
     }

@@ -17,6 +17,7 @@ import { keyCommand, missingPart, stations, type CityCard, type Station } from "
 import { dayLine, hhmm, deltaOf, firstLight, headlineOf, hopStream, kickOf, mergeLocal, nextAfter, noBriefHeadline, stepLight, type Delta, type Headline, type Light, type Local } from "@/lib/brief-delta";
 import { linkTo } from "@/lib/corriente";
 import { BriefCard, EmptyHand, stampOf, type CardKeys } from "./brief-card";
+import { Avisos } from "./brief-avisos";
 import { BriefDelta, BriefPhone, useStage } from "./brief-delta";
 import { Btn } from "./parts";
 import { corLabels } from "@/lib/brief-i18n";
@@ -28,7 +29,7 @@ export type BriefEmptyKind = "loading" | "empty" | "off" | "failed";
 // ---- the tools: Generar ahora (three passes), Días anteriores, Ajustes
 
 /** A button with a small menu under it; Esc and a click outside close it. */
-function MenuButton({ label, open, onOpen, disabled, primary, data, children }: { label: string; open: boolean; onOpen: (open: boolean) => void; disabled?: boolean; primary?: boolean; data: string; children: ReactNode }) {
+function MenuButton({ label, open, onOpen, disabled, primary, data, dialog, children }: { label: string; open: boolean; onOpen: (open: boolean) => void; disabled?: boolean; primary?: boolean; data: string; /** What opens is read, not chosen from: its name. */ dialog?: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -50,11 +51,11 @@ function MenuButton({ label, open, onOpen, disabled, primary, data, children }: 
   }, [open, onOpen]);
   return (
     <div className="cor-menu" ref={ref}>
-      <Btn kind={primary ? "primary" : "secondary"} small disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => onOpen(!open)} data-brief={data}>
+      <Btn kind={primary ? "primary" : "secondary"} small disabled={disabled} aria-haspopup={dialog ? "dialog" : "menu"} aria-expanded={open} onClick={() => onOpen(!open)} data-brief={data}>
         {label}
       </Btn>
       {open && !disabled && (
-        <div className="cor-menu-list down right cor-bf-menu" role="menu" data-brief={`${data}-menu`}>
+        <div className="cor-menu-list down right cor-bf-menu" role={dialog ? "dialog" : "menu"} aria-label={dialog} data-brief={`${data}-menu`}>
           {children}
         </div>
       )}
@@ -74,14 +75,16 @@ export type ToolsProps = {
   date: string | null;
   onDate: (date: string | null) => void;
   onSettings: () => void;
+  /** PLA-379: Asistente's notices; null while the company is still being read. */
+  avisos?: { unread: number; body: ReactNode } | null;
   /** For tests: a menu open from the start. */
-  initialMenu?: "gen" | "dias" | null;
+  initialMenu?: "gen" | "dias" | "avisos" | null;
 };
 
 export function BriefTools(p: ToolsProps) {
   const c = BRIEF_LABELS[p.language].c;
   const w = words(BRIEF_PAGE_WORDS, p.language);
-  const [menu, setMenu] = useState<"gen" | "dias" | null>(p.initialMenu ?? null);
+  const [menu, setMenu] = useState<"gen" | "dias" | "avisos" | null>(p.initialMenu ?? null);
   const days = p.history.filter((h) => h.local_date !== p.todayDate).slice(0, 14);
   const passes: [string, [string, string], BriefPass[] | undefined][] = [
     ["both", c.genBoth, undefined],
@@ -133,7 +136,13 @@ export function BriefTools(p: ToolsProps) {
           );
         })}
       </MenuButton>
-      <Btn kind="quiet" small onClick={p.onSettings} data-brief="settings">
+      {p.avisos && (
+        <MenuButton label={p.avisos.unread > 0 ? w.avisosNew(p.avisos.unread) : w.avisos} open={menu === "avisos"} onOpen={(o) => setMenu(o ? "avisos" : null)} data="avisos" dialog={w.avisosMenu}>
+          <p className="cor-bf-menu-h">{w.avisosMenu}</p>
+          {p.avisos.body}
+        </MenuButton>
+      )}
+      <Btn kind="quiet" small onClick={p.onSettings} title={w.settings} data-brief="settings">
         {w.settings}
       </Btn>
     </div>
@@ -161,6 +170,28 @@ export type BriefViewProps = {
   phone?: boolean;
 };
 
+/** The keys line as the board draws it: each key in its cap, then its word («J K mover · ← → proyecto · …»). */
+const KEY = /^(?:[A-Z]|Enter|Esc|[←→↑↓↵])$/;
+export function FootKeys({ text }: { text: string }) {
+  return (
+    <span className="cn-keys" aria-label={text}>
+      {text.split(" · ").map((part, i) => {
+        const bits = part.split(" ");
+        const n = bits.findIndex((b) => !KEY.test(b));
+        const keys = n < 0 ? bits : bits.slice(0, n);
+        return (
+          <span key={i} className="cn-key" aria-hidden>
+            {keys.map((k) => (
+              <kbd key={k}>{k}</kbd>
+            ))}
+            {n >= 0 && bits.slice(n).join(" ")}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
 export function BriefView(p: BriefViewProps) {
   const w = words(BRIEF_PAGE_WORDS);
   return (
@@ -184,7 +215,7 @@ export function BriefView(p: BriefViewProps) {
         {p.phone && p.delta}
       </div>
       <footer className="cor-bf-foot">
-        <span className="cor-bf-foot-l">{p.footLeft ?? (p.state === "brief" ? w.keys : null)}</span>
+        <span className="cor-bf-foot-l">{p.footLeft ?? (p.state === "brief" || p.state === "loading" ? <FootKeys text={w.keys} /> : null)}</span>
         {!p.footLeft || p.footRight ? <span className="cor-bf-foot-r">{p.footRight ?? (p.state === "brief" ? w.footBrief : w.footEmpty)}</span> : null}
       </footer>
     </div>
@@ -281,7 +312,7 @@ export function diaOf(search: string): string | null {
   return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
 }
 
-export function BriefPlace({ now, timeZone }: { now: number; timeZone: string }) {
+export function BriefPlace({ now, timeZone, asistente = null }: { now: number; timeZone: string; /** The company thread, for its notices. */ asistente?: { thread_id: string; unread?: number } | null }) {
   const location = useLocation();
   const navigate = useNavigate();
   const latest = useBriefLatest();
@@ -351,6 +382,7 @@ export function BriefPlace({ now, timeZone }: { now: number; timeZone: string })
   const plans = useMemo(() => new Map<string, PlanIdeaProgress>((progress.data && progress.data.brief_id === briefId ? progress.data.ideas : []).map((x) => [x.code, x])), [progress.data, briefId]);
   const list = useMemo(() => (data ? stations(data, live_, { checks: shown?.checks ?? [], sentCodes, maxItems: settings.data?.settings.max_items_per_app }) : []), [data, live_, shown?.checks, sentCodes, settings.data?.settings.max_items_per_app]);
   const [stageRef, size] = useStage();
+  const pw = words(BRIEF_PAGE_WORDS);
   // The phone wraps its rows, so its labels follow the full stage's rule (not the phone's width).
   const phone = useNarrow();
   const sw = phone ? 1440 : size.w;
@@ -497,6 +529,7 @@ export function BriefPlace({ now, timeZone }: { now: number; timeZone: string })
       date={date}
       onDate={setDate}
       onSettings={() => setSettingsOpen(true)}
+      avisos={asistente ? { unread: asistente.unread ?? 0, body: <Avisos threadId={asistente.thread_id} language={language} now={now} /> } : null}
     />
   );
 
@@ -518,12 +551,26 @@ export function BriefPlace({ now, timeZone }: { now: number; timeZone: string })
               <BriefDelta delta={delta} selected={selected} onPick={setPicked} inHand={!!light?.card.open} arrived={arrived} stageRef={stageRef} />
             )
           ) : (
-            <div className="cor-bf-delta" ref={stageRef} aria-hidden />
+            // BriefVacio / BriefApagado / BriefNoLeyo: the stage's dashed place; BriefLeyendo: four rows in skeleton.
+            <div className="cor-bf-delta" ref={stageRef} aria-hidden={state === "loading" || undefined}>
+              {state === "loading" ? (
+                <div className="cn-bf-skel">
+                  {[0, 1, 2, 3].map((i) => (
+                    <span key={i} className="cn-bf-skel-row">
+                      <span className="cn-skel" style={{ width: 180, height: 52, borderRadius: 14 }} />
+                      <span className="cn-skel" style={{ flex: 1, height: 2 }} />
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="cn-bf-place">{pw.stageEmpty}</p>
+              )}
+            </div>
           )
         }
         card={card}
         phone={phone}
-        footLeft={hasNotice ? notice : undefined}
+        footLeft={hasNotice ? notice : date ? <span data-brief="read-only">{t.d.readOnly}</span> : undefined}
         footRight={footRight}
       />
     </>

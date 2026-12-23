@@ -31,14 +31,14 @@ export type CompanyProject = {
   playbook: { title: string; version: number } | null;
 };
 
-export function readProductOwnerTemplate(): { skills: string; playbook: string } {
-  const text = readFileSync(TEMPLATE, "utf8").replace(/\r\n/g, "\n").trim();
+export function readProductOwnerTemplate(file = TEMPLATE): { skills: string; playbook: string } {
+  const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n").trim();
   const marker = "\n# Playbook\n";
   const at = text.indexOf(marker);
-  if (at < 0) throw new Error("product-owner template is missing the Playbook section");
+  if (at < 0) throw new ToolError("PRODUCT_OWNER_TEMPLATE_BROKEN", { reason: "missing_playbook" });
   const skills = text.slice(0, at).replace(/^# Skills\n+/, "").trim();
   const playbook = text.slice(at + 1).trim();
-  if (!skills || !playbook) throw new Error("product-owner template is empty");
+  if (!skills || !playbook) throw new ToolError("PRODUCT_OWNER_TEMPLATE_BROKEN", { reason: "empty" });
   return { skills, playbook };
 }
 

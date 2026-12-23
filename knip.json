@@ -1,0 +1,25 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "scripts/**/*.{ts,mjs}!",
+    "ui/src/main.tsx!",
+    "ui/sw.js!",
+    "vite.config.ts!",
+    "drizzle.config.ts!",
+    "config/*.mjs!",
+    "test/**/*.ts"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx}!",
+    "ui/src/**/*.{ts,tsx}!",
+    "scripts/**/*.{ts,mjs}!",
+    "config/*.mjs!",
+    "test/**/*.ts"
+  ],
+  "paths": {
+    "@/*": [
+      "./ui/src/*"
+    ]
+  },
+  "ignoreExportsUsedInFile": true
+}

@@ -6,8 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deflateSync } from "node:zlib";
-import type { NewRow } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv } from "./helpers.js";
 
 useTestEnv();
 const STORE = mkdtempSync(path.join(tmpdir(), "plania-i66m-"));
@@ -17,15 +16,6 @@ const { checkRepo, icoSizes, reach, parseManifest, TEMPLATE_ICO } = await import
 const marca = await import("../src/brand/marca.js");
 const logos = await import("../src/brand/logos.js");
 const { makeDb } = await import("../src/db/client.js");
-const { deleteProject } = await import("../src/mcp/project.js");
-// A fresh «tienda» project and no logo anywhere. The store has no cascade: deleteProject takes every row under the old one.
-const freshTienda = (store: TestStore, extra: Partial<NewRow<"projects">> = {}) =>
-  store.fix(async (uow) => {
-    const old = await uow.get("projects", { slug: "tienda" });
-    if (old) await deleteProject(uow, old.id);
-    await uow.delete("projectLogos", {});
-    return uow.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND", ...extra });
-  });
 const ui = await import("../ui/src/lib/marca.js");
 const { setLanguageForTests: setLanguage } = await import("../ui/src/lib/i18n.js");
 
@@ -185,18 +175,20 @@ function fakeGit(repo: Repo): import("../src/brand/logos.js").Git {
 }
 
 describe("the Marca read", () => {
-  let store: TestStore;
+  let raw: Awaited<ReturnType<typeof resetTestDb>>;
   let db: ReturnType<typeof makeDb>["db"];
   before(async () => {
-    store = await resetTestStore();
+    raw = await resetTestDb();
     db = makeDb().db;
   });
   after(async () => {
-    await store.end();
+    await raw.end();
     rmSync(STORE, { recursive: true, force: true });
   });
   beforeEach(async () => {
-    await freshTienda(store);
+    await raw.query("delete from project_logos");
+    await raw.query("delete from projects where slug = 'tienda'");
+    await raw.query("insert into projects (slug, title, key_prefix) values ('tienda', 'Tienda', 'TND')");
     marca.forgetMarca();
     logos.forgetLogoLooks();
   });
