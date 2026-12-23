@@ -332,7 +332,7 @@ test("the server lists, for Plania itself only, migration files in a delivery", 
     const pid = await store.projectId("zigzag");
     await store.fix(async (uow) => {
       const z = (await uow.get("projects", { id: pid }))!;
-      await uow.update("projects", { id: pid }, { settings: { ...(z.settings ?? {}), local: { repo_path: root } } as typeof z.settings });
+      await uow.update("projects", { id: pid }, { settings: { ...z.settings, local: { repo_path: root } } as typeof z.settings });
       await uow.insert("tasks", { projectId: pid, kind: "ticket", key: "ZIG-90", title: "Guardar el idioma", status: "In review", scope: "s", workType: "code", branch: "jl/mig" });
       await uow.insert("tasks", { projectId: pid, kind: "ticket", key: "ZIG-91", title: "Ya hecho", status: "Done", scope: "s", workType: "code", branch: "jl/old" });
     });

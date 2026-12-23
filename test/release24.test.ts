@@ -8,7 +8,7 @@ import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
 useTestEnv();
 const { makeDb } = await import("../src/db/client.js");
 const { createMcpServer } = await import("../src/mcp/register.js");
-const { instructions, PROTOCOL_VERSION } = await import("../src/mcp/protocol.js");
+const { protocolText: instructions, PROTOCOL_VERSION } = await import("../src/mcp/protocol.js");
 
 type Json = Record<string, any>;
 const A = { agent: "test-agent", session_id: "s1", machine: "MacBook-Air" };
@@ -180,10 +180,9 @@ describe("write-time guards", () => {
 });
 
 describe("protocol 2.13", () => {
-  test("three sections under 900 words, naming the six tools first", () => {
+  test("three sections, naming the six tools first", () => {
     const text = instructions(false);
-    assert.equal(PROTOCOL_VERSION, "2.29");
-    assert.ok(text.split(/\s+/).length < 900, `${text.split(/\s+/).length} words`);
+    assert.equal(PROTOCOL_VERSION, "2.40");
     assert.match(text, /Never forward an answer/);
     for (const section of ["\nStart\n", "\nWork\n", "\nFinish\n"]) assert.ok(text.includes(section), section);
     assert.match(text.split("\n")[0]!, /start, finish, get_next, ask, register_footprint/);

@@ -13,7 +13,7 @@ import path from "node:path";
 
 export const KIT_PLUGIN = "plania";
 const SLUG = /^[a-z][a-z0-9-]{0,39}$/;
-// PLA-I3-12: the four functions' names (src/runner/functions.ts FUNCTION_NAMES; this file may not import it).
+// PLA-I3-12 (PLA-I86-1): the four functions' names (src/runner/functions.ts FUNCTION_NAMES; this file may not import it).
 const FUNCTION_KEYS = new Set(["planner", "worker", "verifier", "tender"]);
 
 // The process's own PLANIA_KIT_DIR counts too: the runner is often handed a reduced env (tests, a child's env).
@@ -89,7 +89,7 @@ export function repoSkills(env: NodeJS.ProcessEnv = process.env): KitSkill[] {
 }
 
 // kit/kits.json: the skills a role carries by default. A missing or broken file means none.
-// PLA-I3-12: a function (planner, worker, verifier, tender) carries the skills kit/functions/functions.json gives it.
+// PLA-I3-12 (PLA-I86-1): a function (planner, worker, verifier, tender) carries the skills kit/functions/functions.json gives it.
 export function defaultSkills(role: string, env: NodeJS.ProcessEnv = process.env): string[] {
   if (FUNCTION_KEYS.has(role)) {
     try {

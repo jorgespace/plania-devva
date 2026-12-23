@@ -30,7 +30,16 @@ import {
   type Sheet,
 } from "@/lib/conexiones";
 import { conexionesApi } from "@/lib/conexiones-api";
-import { Btn, Label, ReadError, State, Switch } from "./parts";
+import { Btn, Label, ReadError, State } from "./parts";
+
+/** A tool's switch: the board shows only the tool's name beside it. The shared Switch adds «· encendido/apagado» for
+ *  pages where the word is needed; here the state is the switch itself, read out through aria-checked. */
+const ToolSwitch = ({ on, label, onChange, disabled, ...rest }: { on: boolean; label: string; onChange: (on: boolean) => void; disabled?: boolean } & Omit<React.HTMLAttributes<HTMLButtonElement>, "onChange">) => (
+  <button type="button" role="switch" aria-checked={on} className="cor-switch" onClick={() => onChange(!on)} disabled={disabled} {...rest}>
+    <i aria-hidden />
+    <span>{label}</span>
+  </button>
+);
 
 const W = () => words(CONEXIONES_WORDS);
 const nameOf = (id: string) => W().entries[id]?.name ?? id;
@@ -360,7 +369,7 @@ const CableCard = ({ slug, agent, c, sel }: { slug: string; agent: string; c: Ca
         <div className="cnx-writes" role="group" aria-label={w.writeTools}>
           <Label as="p">{w.writeTools}</Label>
           {c.writes.map((t) => (
-            <Switch key={t.tool} on={t.on} label={t.tool} disabled={busy} onChange={(on) => change.mutate(() => conexionesApi.setWrite(slug, agent, c.server, t.tool, on))} data-control={`escribe-${c.server}-${t.tool}`} />
+            <ToolSwitch key={t.tool} on={t.on} label={t.tool} disabled={busy} onChange={(on) => change.mutate(() => conexionesApi.setWrite(slug, agent, c.server, t.tool, on))} data-control={`escribe-${c.server}-${t.tool}`} />
           ))}
           <p className="cor-cap">{w.writeHint}</p>
         </div>
@@ -561,12 +570,12 @@ export const ConnectSheet = ({
             <ul className="cnx-perm">
               {it.readTools.map((t) => (
                 <li key={t}>
-                  <Switch on label={t} disabled onChange={() => undefined} data-lee={t} />
+                  <ToolSwitch on label={t} disabled onChange={() => undefined} data-lee={t} />
                 </li>
               ))}
               {it.writes.map((t) => (
                 <li key={t} className="w">
-                  <Switch on={sheet.writes.includes(t)} label={t} onChange={() => setS({ ...sheet, writes: toggle(sheet.writes, t) })} data-control={`hoja-escribe-${t}`} />
+                  <ToolSwitch on={sheet.writes.includes(t)} label={t} onChange={() => setS({ ...sheet, writes: toggle(sheet.writes, t) })} data-control={`hoja-escribe-${t}`} />
                   <span className="cnx-chip am">{w.writesTag}</span>
                 </li>
               ))}

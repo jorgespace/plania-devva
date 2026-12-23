@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { appSecrets } from "./app-secrets.js";
 import { refuseSecretText } from "./secret-text.js";
 import { branchRoles } from "../camino/roles.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -30,6 +31,7 @@ import {
 } from "./queries.js";
 import { resumeDigest } from "./resume.js";
 import { openPr } from "./open-pr.js";
+import { look } from "../captures/look.js";
 import { projectSequences, reserveSequence } from "./sequences.js";
 import { nextKeys } from "./keys.js";
 import { runBatch } from "./batch.js";
@@ -39,7 +41,8 @@ import { attachDoc, getDoc } from "./docs.js";
 import { search } from "./search.js";
 import { MAX_FRAMES, attachFrames } from "../pedidos/frames.js";
 import { REVIEW_EVIDENCE, RESULT_KINDS, VERDICTS, addResult, validateEvidence } from "./evidence.js";
-import { checkSizes } from "./limits.js";
+import { SCHEMA_SIZED, checkSizes } from "./limits.js";
+import { runSession } from "../runner/run-session.js";
 import type { Ctx } from "./tx.js";
 import { ENV_CONDITIONS, projectMetricsOf, setMetricInTx } from "./blockers.js";
 import { projectBranches } from "./branches.js";
@@ -48,7 +51,7 @@ import { registerFootprint, releaseFootprint } from "./footprint.js";
 import { consume, leaseResource, projectResources, releaseResource } from "./resources.js";
 import { SEVERITIES } from "./lifecycle.js";
 import { writeTx } from "./tx.js";
-import { PROTOCOL_VERSION, instructions } from "./protocol.js";
+import { PROTOCOL_VERSION, instructions, protocolText } from "./protocol.js";
 import { LEGACY, isOwnerAgent, personalize, readOldSpellings } from "../owner.js";
 import { releasePlan } from "./release-plan.js";
 import { answerDelegated } from "./delegate.js";
@@ -66,18 +69,19 @@ import { registerHeartbeatTools } from "./heartbeat.js";
 import { closingLine, questionLine, registerThreadTools } from "./threads.js";
 import { registerConsultaTools } from "./consultas.js";
 import { registerSeatTools } from "./seats.js";
+import { registerDeliberateTools } from "./deliberate.js";
 import { registerConnectionTools } from "./connections.js";
+import { registerReviewCheckTools } from "./review-checks.js";
 import { registerMarksTools } from "./marks.js";
+import { registerCaminoMeaningTools } from "./camino-meanings.js";
 import { registerProposalTools } from "./proposals.js";
 import { registerStageTools } from "./stage-docs.js";
-import { finish, start } from "./agent-surface.js";
-import { registerWorldTools } from "./world.js";
-import { registerClipTools } from "./clip.js";
-import { registerWalkTools } from "./walks.js";
-import { registerSimulatedTools } from "./simulated.js";
-import { registerDeliberateTools } from "./deliberate.js";
-import { muestraSchema } from "../captures/muestra.js";
-import { afterFinish, warmOn } from "../captures/entrega.js";
+// PLA-I102-5: post_finding, a running idea stage's findings as it goes.
+import { registerFindingTools } from "./findings.js";
+import { registerAppMapTools } from "./app-map.js";
+import { finish, start, type FinishDeps } from "./agent-surface.js";
+import { MUESTRA_LIM, muestraSchema } from "../captures/muestra.js";
+import { ownerQuestionSchema } from "../asking/owner-question.js";
 import { projectReleases } from "./releases.js";
 import { runnerOfProject } from "../api/company-runner.js";
 import { DIGEST_PER_PROJECT_DEFAULT, QUIET_MIN, getDigest, getRunning, listProjects, readerOf } from "./watch.js";
@@ -142,9 +146,9 @@ const blockedBy = z
 
 const actor = z
   .object({
-    agent: z.string().min(1).max(60).optional().describe("Your client, e.g. Claude Code, Codex, Cursor. Filled from your agent token when it has one"),
+    agent: z.string().min(1).max(60).optional().describe("Your client, e.g. Claude Code, Codex, Cursor. Filled from your agent token when it has one; a different value is replaced (warning ACTOR_FILLED)"),
     session_id: z.string().min(1).max(120).describe("Stable id of this session. It owns your claims; reuse it on every call"),
-    machine: z.string().max(120).optional().describe("Host name of the machine you run on. Filled from your agent token when it has one"),
+    machine: z.string().max(120).optional().describe("Host name of the machine you run on. Filled from your agent token when it has one; a different value is replaced (warning ACTOR_FILLED)"),
     model: z.string().max(120).optional(),
   })
   .describe("Who is writing. Required on every write; recorded in the event log");
@@ -162,18 +166,48 @@ const verbose = z
 
 type WriteInput = { actor: z.infer<typeof actor>; request_id?: string; verbose?: boolean } & Record<string, unknown>;
 
+// PLA-I97-1: what the token replaced in the caller's actor, as warnings on the result. No caller can claim another
+// identity: the token's agent and machine are the ones recorded.
+export function actorWarnings(input: unknown, identity: Identity | undefined): { code: string; field: string; sent: string; used: string; fix_hint: string }[] {
+  const sent = (input as { actor?: { agent?: unknown; machine?: unknown } } | null)?.actor;
+  if (!identity || !sent) return [];
+  const out = [];
+  const fix_hint = "leave actor.agent and actor.machine out: this token fills them";
+  if (typeof sent.agent === "string" && sent.agent !== identity.agent) out.push({ code: ACTOR_FILLED, field: "agent", sent: sent.agent, used: identity.agent, fix_hint });
+  if (typeof sent.machine === "string" && identity.machine && sent.machine !== identity.machine) {
+    out.push({ code: ACTOR_FILLED, field: "machine", sent: sent.machine, used: identity.machine, fix_hint });
+  }
+  return out;
+}
+export const ACTOR_FILLED = "ACTOR_FILLED";
+
+// Adds warnings to a successful JSON tool result (an object; anything else is left alone).
+function withWarnings(result: CallToolResult, extra: unknown[]): CallToolResult {
+  if (!extra.length || result.isError) return result;
+  const first = result.content?.[0];
+  if (!first || first.type !== "text") return result;
+  let body: unknown;
+  try {
+    body = JSON.parse(first.text);
+  } catch {
+    return result;
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return result;
+  const b = body as { warnings?: unknown };
+  const warnings = [...(Array.isArray(b.warnings) ? b.warnings : []), ...extra];
+  return { ...result, content: [{ ...first, text: JSON.stringify({ ...b, warnings }) }, ...result.content.slice(1)] };
+}
+
 // Every write: size limits, the actor ("owner" is reserved for the screen; an agent token fills
-// agent and machine and refuses values that disagree) and the idempotency key.
+// agent and machine, replacing what the caller sent) and the idempotency key.
 function writeCtx(tool: string, input: WriteInput, identity: Identity | undefined): Ctx {
-  checkSizes(input);
+  checkSizes(input, SCHEMA_SIZED[tool]);
   // PLA-I76-5: no secret in an agent's words (set_env has its own check, SECRET_LIKE_VALUE).
   if (tool !== "set_env") refuseSecretText(input);
   let { agent, machine } = input.actor;
   if (identity) {
-    if (agent !== undefined && agent !== identity.agent) throw new ToolError("ACTOR_MISMATCH", { field: "agent", expected: identity.agent });
-    if (machine !== undefined && identity.machine && machine !== identity.machine) {
-      throw new ToolError("ACTOR_MISMATCH", { field: "machine", expected: identity.machine });
-    }
+    // PLA-I97-1: the token says who is calling. A different agent or machine from the caller is replaced, not
+    // refused (one run in four lost its first call to ACTOR_MISMATCH); actorWarnings tells the caller.
     agent = identity.agent;
     machine = identity.machine ?? machine;
   }
@@ -199,7 +233,7 @@ const createFields = {
   blocked_by: blockedBy.optional(),
   status: z.string().optional().describe("Tickets: Backlog | Ready. Initiatives always start in Planning. Ideas always start in Open"),
   work_type: z.string().optional().describe(`Tickets: ${WORK_TYPES.join(" | ")}; default code`),
-  base_branch: z.string().min(1).optional().describe("Initiatives only; defaults to main"),
+  base_branch: z.string().min(1).optional().describe("Initiatives only: the branch its steps start from; defaults to the project's start branch (a trunk project: its published branch). Any other is BASE_NOT_ALLOWED"),
   next_action: z.string().optional().describe("Initiatives only: what comes next, shown in get_resume"),
   state_note: z.string().optional().describe("Initiatives only: where it stands, apart from the scope"),
   integration_branch: z.string().min(1).optional().describe("Initiatives only: the branch its phases build on (one PR per initiative). Registered to it: BRANCH_IN_USE for another live initiative unless share_branch"),
@@ -232,7 +266,7 @@ const setTaskFields = {
     .describe("Replaces the Done when list. Keep n to keep an item (and its done state); omit n for a new one. derived_from: a child ticket's key; the check ticks itself when that ticket is Done"),
   phase: z.number().int().nullable().optional().describe("Tickets only"),
   body: z.string().optional().describe("Removed in v2 (BODY_REMOVED): use scope, checks and note"),
-  base_branch: z.string().min(1).optional().describe("Initiatives only"),
+  base_branch: z.string().min(1).optional().describe("Initiatives only: the project's start branch (a trunk project: also its published branch); any other is BASE_NOT_ALLOWED"),
   next_action: z.string().optional().describe("Initiatives only"),
   in_progress_note: z.string().optional().describe("Initiatives only"),
   state_note: z.string().optional().describe("Initiatives only: where it stands, apart from the scope (the spec). The server flags it stale once a ticket moves after it"),
@@ -290,7 +324,7 @@ const addResultFields = {
   exit_code: z.number().int().optional(),
   counts: z.object({ pass: z.number().int().optional(), fail: z.number().int().optional(), skip: z.number().int().optional() }).optional(),
   duration_s: z.number().int().optional(),
-  attachments: z.array(z.string()).optional().describe("Links to screenshots, logs or traces (Plania stores no files)"),
+  attachments: z.array(z.string()).optional().describe("Links (https://...) to screenshots, logs or traces (Plania stores no files); a local path is moved into cite with warning ATTACHMENT_LOCAL"),
   viewport: z.string().optional().describe("UI checks: e.g. 375x812"),
   device: z.string().optional(),
   metrics: z.record(z.string(), z.number()).optional().describe("Values this run measured, for metric_gte blockers, e.g. {pickevent_nights: 31}"),
@@ -326,16 +360,34 @@ const batchOp = z.discriminatedUnion("op", [
 
 // scopes: what the token may do (read tools; writes; ops tools). identity: the agent token behind
 // the connection, when there is one. Without options the server is wide open (tests, local tools).
-export type ServerOptions = { scopes?: Scope[]; identity?: Identity; readOnly?: boolean };
+// finishDeps (PLA-I99-6): the outside calls finish makes (the project's checks, git), for tests.
+export type ServerOptions = { scopes?: Scope[]; identity?: Identity; readOnly?: boolean; finishDeps?: FinishDeps };
+
+// PLA-I99-6: a tool that works for minutes (finish, while the project's checks run) tells its caller so. Sent only when
+// the request asked for progress (a progress token); a client that resets its timeout on progress then never drops
+// the call as silent.
+function progressOf(extra: unknown): ((message: string, n: number) => void) | undefined {
+  const x = extra as { _meta?: { progressToken?: string | number }; sendNotification?: (n: { method: "notifications/progress"; params: { progressToken: string | number; progress: number; message: string } }) => Promise<void> } | undefined;
+  const token = x?._meta?.progressToken;
+  const send = x?.sendNotification;
+  if (token === undefined || !send) return undefined;
+  return (message, n) => void send({ method: "notifications/progress", params: { progressToken: token, progress: n, message } }).catch(() => undefined);
+}
 
 // Writes that touch what runs where or shared numbers: ops scope only.
 export const OPS_TOOLS = new Set(["set_env", "set_metric", "reserve_sequence", "lease_resource", "release_resource", "consume"]);
+
+// PLA-I103-4: the writes an answer-scoped token (a question run's) may call.
+export const ANSWER_TOOLS = new Set(["answer_consulta"]);
 
 export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
   const scopes = opts.readOnly ? ["read"] : (opts.scopes ?? ["read", "write", "ops"]);
   const canWrite = scopes.includes("write");
   const canOps = scopes.includes("ops");
-  const identity = opts.identity;
+  // PLA-I103-4: read tools plus ANSWER_TOOLS; every other write stays registered and answers SCOPE_FORBIDDEN.
+  const answerOnly = !canWrite && scopes.includes("answer");
+  // PLA-I97-4: a run token names its run; that run is the session the server reads, whatever header came with it.
+  const identity = opts.identity?.runId ? { ...opts.identity, runSession: runSession(opts.identity.runId) } : opts.identity;
   const server = new McpServer(
     { name: "plania", version: `${PROTOCOL_VERSION}.0` },
     { instructions: instructions(!canWrite) },
@@ -353,15 +405,17 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
   {
     const register = server.registerTool.bind(server);
     server.registerTool = ((name: string, config: { annotations?: { readOnlyHint?: boolean } }, cb: (input: unknown, extra: unknown) => unknown) =>
-      register(name, config as never, (config.annotations?.readOnlyHint || name === "set_env"
+      register(name, config as never, (config.annotations?.readOnlyHint
         ? cb
-        : (input: unknown, extra: unknown) => {
+        : async (input: unknown, extra: unknown) => {
             try {
-              refuseSecretText(input);
+              // PLA-298: the app keys Llaves holds count too, not only Plania's own. set_env has its own check.
+              if (name !== "set_env") refuseSecretText(input, await appSecrets(db));
             } catch (e) {
               return fail(e);
             }
-            return cb(input, extra);
+            // PLA-I97-1: say what the token replaced in the actor.
+            return withWarnings((await cb(input, extra)) as CallToolResult, actorWarnings(input, identity));
           }) as never)) as typeof server.registerTool;
   }
 
@@ -370,20 +424,31 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
   if (!canWrite || !canOps) {
     const register = server.registerTool.bind(server);
     server.registerTool = ((name: string, config: { annotations?: { readOnlyHint?: boolean } }, cb: never) => {
-      const tool = register(name, config as never, cb);
       const isRead = !!config.annotations?.readOnlyHint;
-      if ((!isRead && !canWrite) || (OPS_TOOLS.has(name) && !canOps)) tool.remove();
+      // PLA-I103-4: an answer token's other writes are refused by name, with the error a run can read, instead of
+      // vanishing (a missing tool reads as a broken server and gets retried).
+      if (answerOnly && !isRead) {
+        if (ANSWER_TOOLS.has(name)) return register(name, config as never, cb);
+        const refuse = async () => fail(new ToolError("SCOPE_FORBIDDEN", { tool: name, scope: "answer", allowed: [...ANSWER_TOOLS] }));
+        return register(name, config as never, refuse as never);
+      }
+      const tool = register(name, config as never, cb);
+      // PLA-306: reserve_sequence stays for a write token without ops (a build run's), limited inside the tool to a
+      // migration number for a ticket the caller holds, since finish refuses a migration nobody reserved.
+      const opsGated = OPS_TOOLS.has(name) && !canOps && !(name === "reserve_sequence" && canWrite);
+      if ((!isRead && !canWrite) || opsGated) tool.remove();
       return tool;
     }) as typeof server.registerTool;
   }
 
   // Registers a write tool: adds actor, request_id and verbose to its schema and builds its Ctx.
-  function writeHandler<I extends WriteInput>(tool: string, fn: (input: Omit<I, "actor" | "request_id" | "verbose">, ctx: Ctx) => Promise<unknown>) {
-    return (input: I) =>
+  // extra: the request's own handle (its progress token and how to notify the caller), for a tool that takes minutes.
+  function writeHandler<I extends WriteInput>(tool: string, fn: (input: Omit<I, "actor" | "request_id" | "verbose">, ctx: Ctx, extra?: unknown) => Promise<unknown>) {
+    return (input: I, extra?: unknown) =>
       run(() => {
         const ctx = writeCtx(tool, input, identity);
         const { actor: _a, request_id: _r, verbose: _v, ...rest } = input;
-        return fn(rest, ctx);
+        return fn(rest, ctx, extra);
       });
   }
 
@@ -396,7 +461,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         "readiness is read-only {state, reasons, line}. state is ready, caution, blocked or no_context: no_context wins, then blocked, then caution, else ready.",
         "no_context: no live or expired claim, no ticket In review, no initiative next_action, no next claimable ticket, and no event in 14 days.",
         "blocked: BLOCKER_OPEN (unsatisfied blocker or Blocked), CI_FAILURE, DEPLOY_BLOCKED (failed deploy or env behind the integration branch, on a ticket In review), AREAS_OVERLAP, DECISION_PENDING (open question or human_action on the ticket to resume).",
-        "caution: LEASE_EXPIRED, OWNER_ABSENT (footprint old or missing), CLAIM_QUIET (past PLANIA_QUIET_MIN), WORKTREE_DIRTY, DIRTY_UNKNOWN, ENV_UNKNOWN (missing environment commit or integration head, on a ticket In review), NOTE_STALE, PR_PENDING, PR_UNREADABLE, DECISION_ELSEWHERE, NO_NEXT.",
+        "caution: LEASE_EXPIRED, OWNER_ABSENT (footprint old or missing), CLAIM_QUIET (past PLANIA_QUIET_MIN), WORKTREE_DIRTY, DIRTY_UNKNOWN, ENV_UNKNOWN (missing environment commit or integration head, on a ticket In review), NOTE_STALE, PR_PENDING, PR_UNREADABLE, DECISION_ELSEWHERE, NO_NEXT, PHOTO_FAILED (the latest project check-up could not take the photo).",
         "ready: a healthy live claim, a ticket In review with checks passing, or a clear next step, and none of the above. Unknown or missing data (dirty null, a live claim with no footprint, an unreadable PR, a missing environment commit or integration head) is caution, never ready.",
         "Each reason is {code, severity, text, task_key}; text is one short sentence in the owner's language naming the ticket. line is one sentence.",
         "Also the headline {generated, note}: generated from the data (what the release target runs, the release step, claims, what waits on the owner, what is next), and the note set_project wrote (stale: true once an env, an initiative or a Done moved after it),",
@@ -415,8 +480,8 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
       description: [
         "Project title, long body (stack, repo, prod, constraints), rules (project-specific additions to the protocol in the server instructions) with rules_version, protocol_version, headline (the note set_project writes; get_resume has the generated line), settings (release_target, branch_pattern, claim_from, resources, quotas, github, vercel, release),",
         "ticket counts, env (per environment: commit, branch, migrations, flags, deployed_at and its source), branches (each with its owner, head and merge state), resources (live leases, today's quotas), metrics, reserved sequence numbers with the ticket holding each,",
-        "and release: the step settings.release names (from → into), with how far from is ahead, the merged tickets it ships, their migrations, the before-steps, open checks, the command the owner runs, its mode (command, or merge: the owner ships it from the screen) and merged once they did (null without settings.release). Agents never merge it.",
-        "branch_roles: how the project publishes (trunk, integ, tags), its published and integration branches and the work-branch pattern, as the owner set them in Despliegue; read them instead of assuming branch names.",
+        "and release: the step settings.release names (from → into), with how far from is ahead, the merged tickets it ships, their migrations, the before-steps, open checks, the command the owner runs (a pull request, command_route pr, once into takes pull requests only and the owner cannot skip that rule: into_rule), its mode (command, or merge: the owner ships it from the screen) and merged once they did (null without settings.release). Agents never merge it.",
+        "branch_roles: how the project publishes (trunk, integ, tags), its published and integration branches and the work-branch pattern, as the owner set them in Camino; read them instead of assuming branch names.",
         "runner: the project's run limits set in Motores (max_concurrent, consulta_slots, max_per_agent, serialize_areas) and what is live now (work, consulta). Read-only: no tool changes them.",
       ].join(" "),
       inputSchema: { project },
@@ -525,6 +590,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         "Fixed memory: rules, design_docs (project docs, with markdown; view summary lists them without it), and the decision log, newest first (limit default 100, max 500).",
         "Filter decisions by task_key, initiative_key (the initiative and its tickets) or tag.",
         "Reversed (superseded_by) and retired decisions are left out unless include_superseded / include_retired is true.",
+        "protocol: true adds protocol, the whole working protocol (the server's instructions are its short form).",
       ].join(" "),
       inputSchema: {
         project,
@@ -535,10 +601,11 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         include_retired: z.boolean().optional(),
         view: z.enum(["summary", "full"]).optional(),
         limit: z.number().int().min(1).max(500).optional(),
+        protocol: z.boolean().optional(),
       },
       annotations: readOnly,
     },
-    ({ project, task_key, initiative_key, tag, include_superseded, include_retired, view, limit }) =>
+    ({ project, task_key, initiative_key, tag, include_superseded, include_retired, view, limit, protocol }) =>
       run(async () => {
         const memory = await getMemory(db, await findProject(db, project), {
           taskKey: task_key,
@@ -548,8 +615,10 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
           includeRetired: include_retired,
           limit,
         });
-        if (view !== "summary") return memory;
-        return { ...memory, design_docs: memory.design_docs.map(({ markdown: _m, ...d }) => ({ ...d, chars: _m.length })) };
+        // PLA-I95-1: the whole protocol, for a client that is not a Plania run.
+        const withProtocol = protocol ? { ...memory, protocol: protocolText(!canWrite) } : memory;
+        if (view !== "summary") return withProtocol;
+        return { ...withProtocol, design_docs: memory.design_docs.map(({ markdown: _m, ...d }) => ({ ...d, chars: _m.length })) };
       }),
   );
 
@@ -669,7 +738,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
       description: [
         "Open a ticket in one call: claim on key (In progress, your lease) plus get_context for the workspace. The reply is get_context's shape (initiative, tickets, my_claims, pinned_decisions, open_questions, approvals, footprint, audit findings on your tickets, requests) with key, status, version, claim, workspace and, when the ticket was handed to you, handoff (the previous session's note and head_sha).",
         "workspace {worktree_path, branch}: a phase defaults to its initiative's integration branch (one PR per initiative); a branch another live initiative owns is BRANCH_IN_USE; names follow the project's branch_pattern.",
-        "Errors are claim's: CLAIM_HELD (pick another), NOT_CLAIMABLE (status or an unsatisfied blocker), HANDOFF_HELD. warnings name other live claims on overlapping areas.",
+        "Errors are claim's: CLAIM_HELD (pick another), NOT_CLAIMABLE (status or an unsatisfied blocker), HANDOFF_HELD. A lease your own earlier session holds (same agent token, or same agent on the same machine) says your_earlier_session: start again with take_over true to take it. warnings name other live claims on overlapping areas.",
         `The lease lasts ttl_minutes (default ${TTL.default}): send claim action heartbeat (key "*" for all yours) before it runs out. Calling start again on a ticket you hold extends it.`,
       ].join(" "),
       inputSchema: {
@@ -681,6 +750,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         workspace: workspace.optional(),
         ttl_minutes: z.number().int().optional(),
         since_cursor: z.number().int().min(0).optional().describe("Events after this cursor that touch these tickets"),
+        take_over: z.boolean().optional().describe("Take over a live lease your own earlier session holds (same agent token, or same agent on the same machine); logged as claim.taken_over, the old session is fenced. Never for a session still working"),
       },
       annotations: write,
     },
@@ -695,9 +765,10 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         "Code tickets need pr_url (TASK_MISSING_PR_URL), or no_pr_reason when the work had no PR. Put \"Plania: <KEY>\" in the PR body so the poller links it. Commit and push first: In review means committed, not merged.",
         "Every check must be done or waived: CHECKS_OPEN lists each open one with its n and text (tick them with result.check_ns, set_check, or waive_check with a reason).",
         "The result must be a pass of a kind the work_type accepts, at the branch head: EVIDENCE_STALE says the head the poller sees and the commit your pass named.",
+        "It answers in seconds: the project's checks (settings.qa.verify) are not run here. They run after it, outside your run, on a clean checkout of the delivered commit (the one result.commit names, else the workspace's HEAD), so uncommitted work is not checked. The answer carries verification {state, commit, checks}: queued, or pass when that commit already passed them. A failing check sends the step back to Ready with the failing output in its note and your session is resumed: fix, commit, finish again. Only a project that keeps its checks inside finish (settings.qa.verify_on_finish true) runs them here and refuses with VERIFY_FAILED.",
         "version: the one you read (STALE_VERSION if it moved); omit it to take the current one. note: the initiative's new next_action, when it changed.",
         "A branch that adds a numbered migration file must hold that number (reserve_sequence name 'migration'): MIGRATION_NOT_RESERVED, or MIGRATION_NUMBER_TAKEN when another ticket holds it.",
-        "muestra: a delivery whose diff touches the screen, on a project Plania photographs (settings.capture), needs one: MUESTRA_REQUIRED lists the screen files. Plania shows the owner those views before asking; nobody approves what they cannot see.",
+        "muestra: a delivery whose diff touches the screen, on a project Plania photographs (settings.capture), needs one: MUESTRA_REQUIRED lists the screen files. Plania shows the owner those views before asking; nobody approves what they cannot see. A view behind the login that the test account could not open at your last look of it is refused (MUESTRA_ACCESS: give the view as: \"<role>\", or fix the route, look again, then finish). No step is photographed after finish: your own look photos of the delivered commit are what the owner sees. Every muestra view names the part the change is in (scroll, or a #anchor in path: MUESTRA_PART_REQUIRED); a screen delivery needs a clean look photo of each view at desktop and phone, with that part found (CHANGE_PHOTOS_MISSING, PHOTO_PART_MISSING), and those photos close its visual checks (VISUAL_NEEDS_PHOTO names the views that lack one). A step whose plan says se_ve false sends no muestra (MUESTRA_NOT_EXPECTED). Where the project's app map was read, the diff decides through it: only the views that open a screen the diff reaches count (look at those), a step planned to show nothing whose diff reaches a screen needs a muestra (MUESTRA_REQUIRED names the screens) and the miss reaches the owner, a diff that reaches no screen takes no muestra, and a step whose reached screens all photograph the same as before your change (look before changing them) is internal: its photos are dropped. A step built in a folder of its own beside a sibling is joined onto the initiative's branch here: STEP_NOT_INTEGRATED names the files in conflict; merge the initiative's branch into yours, resolve, commit and call finish again.",
       ].join(" "),
       inputSchema: {
         project,
@@ -711,21 +782,31 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         version: z.number().int().optional(),
         note: z.string().optional().describe("The initiative's next_action, replaced"),
         no_pr_reason: z.string().optional().describe("Why a code ticket has no PR"),
+        pregunta: ownerQuestionSchema
+          .optional()
+          .describe(
+            "PLA-359: what the owner reads when this delivery waits for the owner because it touches payments, deletes saved data, touches sign-in or changes how the app ships. cambia: one plain sentence, in the owner's language, on what changes for a person using the app («Al guardar una lista en /admin, sus películas se reemplazan por las que elijas.»). si_falla: the worst case and how to recover («Si algo falla a mitad de guardar, la lista puede quedar vacía; la vuelves a guardar y se arregla.»). No code, file paths, table or function names: OWNER_QUESTION_INVALID. Leaving it out on such a delivery is a warning, and the owner sees a generic sentence. At most 200 characters each.",
+          ),
         muestra: muestraSchema
           .optional()
           .describe(
-            "What the owner will be shown (El Probador): frase (one sentence on what changes for the app's users), vistas (the views it touched: key, label, path, estado?, session?, follow?, acciones? [{click: a button's visible text or a CSS selector} | {fill: a CSS selector, value}], scroll? (a CSS selector of the part the change is in, scrolled into view; every view is photographed as a whole page, and a #anchor in path is scrolled to, PLA-I82-4); plain CSS only: Playwright forms such as :has-text( or >> are MUESTRA_SELECTOR, PLA-158), pasos (three ways to try it). Each view must land on the screen that changed: a record page reached from a list (one client, one ticket) needs follow: the href prefix of the link to open (e.g. /panel/novias/) or a CSS selector of that link; a view whose before and after are the same shows the owner nothing (PLA-70); a page that shows the framework's error overlay or a 5xx is marked error and holds Aceptar back (PLA-76). url: the path the photo must land on (default: path; with a follow, anything under the follow path, or under path for a CSS follow; a plain url beside a follow also means anything under it; :name matches one segment, a final * the rest); a photo taken on another URL is marked wrong and holds Aceptar back (PLA-I74-10). Empty-state frames Artist put on the idea become extra views, photographed before datos loads. datos: when a view needs rows the app's dev data lacks (an appointment today, a client at some stage), the SQL that inserts fake ones (example.com, times from now()); Plania runs it on both throwaway copies' databases, never the app's own, in one transaction before the pictures (PLA-78). The views run in order on that one database, every view on desktop and then every view on phone, so acciones may open, pick and fill but never press a button that saves, cancels or sends: a later view would find the data changed. Show a state after a save (a moved appointment, its history) by seeding it in datos and opening it with path or follow (PLA-107). The rows of the initiative's earlier accepted steps are loaded after yours, statement by statement, skipping what your datos already made (PLA-97): seed only what this step needs. Derive every fake id, link token and other unique value in datos from the ticket key (e.g. the key in lowercase as a prefix), never a fixed one another step could reuse: steps that shared a token showed impossible states (PLA-158). Required when the diff touches the screen on a project with settings.capture (MUESTRA_REQUIRED)",
+            "What the owner will be shown (El Probador): frase (one sentence on what changes for the app's users), vistas (the views it touched: key, label, path, estado?, session?, as? (the role of another test account of the project, e.g. admin, for a screen the plain test user may not open: the photo is taken signed in as it; a role the project does not have is MUESTRA_INVALID, and a signed-in view the account was refused at your last look is MUESTRA_ACCESS, PLA-I108-4), follow?, acciones? [{click: a button's visible text or a CSS selector} | {fill: a CSS selector, value}], scroll (a CSS selector of the part the change is in, scrolled into view; every view is photographed as a whole page and the owner's photo is framed on that part; required on a project Plania photographs unless path has a #anchor, which is scrolled to: MUESTRA_PART_REQUIRED, PLA-I109-2); plain CSS only: Playwright forms such as :has-text( or >> are MUESTRA_SELECTOR, PLA-158), pasos (three ways to try it). The photos the owner sees are yours: before finish, look at the delivered commit with every view (both sizes). Each view must land on the screen that changed: a record page reached from a list (one client, one ticket) needs follow: the href prefix of the link to open (e.g. /panel/novias/) or a CSS selector of that link; a page that shows the framework's error overlay or a 5xx is marked error and holds Aceptar back (PLA-76). url: the path the photo must land on (default: path; with a follow, anything under the follow path, or under path for a CSS follow; a plain url beside a follow also means anything under it; :name matches one segment, a final * the rest); a photo taken on another URL is marked wrong and holds Aceptar back (PLA-I74-10). path is opened exactly as written: a placeholder (<id>, [id], :id, {id}) is MUESTRA_PATH, and so is a path that answers 404 or shows the app's not-found page on the running delivery copy; path_command is no longer run (PLA-I109-4): give a path your look can open; a view that opens the not-found page is a failed photo (PLA-I92-3). datos: when a view needs rows the app's dev data lacks (an appointment today, a client at some stage), the SQL that inserts fake ones (example.com, times from now()); Plania loads it, in one transaction, into the copy the owner tries live («Pruébala en vivo»), never the app's own (PLA-78); give the same datos to look so your photos show the rows. The views run in order on that one database, every view on desktop and then every view on phone, so acciones may open, pick and fill but never press a button that saves, cancels or sends: a later view would find the data changed. Show a state after a save (a moved appointment, its history) by seeding it in datos and opening it with path or follow (PLA-107). The rows of the initiative's earlier accepted steps are loaded after yours, statement by statement, skipping what your datos already made (PLA-97): seed only what this step needs. Derive every fake id, link token and other unique value in datos from the ticket key (e.g. the key in lowercase as a prefix), never a fixed one another step could reuse: steps that shared a token showed impossible states (PLA-158). Required when the diff touches the screen on a project with settings.capture (MUESTRA_REQUIRED). " +
+              // PLA-I97-5: the forms runs learned by failing, and the limits, from the schema's own numbers.
+              `follow is a path that starts with / (the first link whose href starts with it) or a plain CSS selector; a full URL or a path without its / is read as that path. Limits: frase ${MUESTRA_LIM.frase}, label ${MUESTRA_LIM.label}, path and url ${MUESTRA_LIM.path}, follow ${MUESTRA_LIM.follow}, 1 to ${MUESTRA_LIM.vistas} vistas, ${MUESTRA_LIM.pasos} pasos of ${MUESTRA_LIM.paso}, datos ${MUESTRA_LIM.datos}. ` +
+              'Example: {"frase":"La recepción ve las citas de mañana.","vistas":[{"key":"cita","label":"Ficha de una cita","path":"/panel","follow":"/panel/citas/","session":true}],"pasos":["Abre el panel","Entra a una cita de mañana","Revisa la hora"]}',
+
           ),
       },
       annotations: write,
     },
-    writeHandler("finish", async (input, ctx) => {
-      const out = await finish(db, input as never, ctx);
+    writeHandler("finish", async (input, ctx, extra) => {
+      const progress = progressOf(extra);
+      const out = await finish(db, input as never, ctx, { ...opts.finishDeps, ...(progress ? { progress } : {}) });
       // PLA-I32-3: a runner's finish leaves its line in the project thread (best effort, after the commit).
       const i = input as { project: string; key: string; result?: { cite?: string; verdict?: string }; pr_url?: string };
       await closingLine(db, ctx, { project: i.project, key: i.key, via: "finish", cite: i.result?.cite, verdict: i.result?.verdict, prUrl: i.pr_url }).catch((e) => (console.log(`[thread] closing line of ${i.project}/${i.key} failed: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`), null));
-      // PLA-I52-2/3: a delivery with a muestra warms its own copy and gets its pairs for El Probador (background).
-      if (warmOn()) afterFinish(db, i.project, i.key);
+      // PLA-I108-8: the delivery's checks were queued: the lane starts now instead of at the next heartbeat.
+      if ((out as { verification?: { state?: string } }).verification?.state === "queued") (await import("../runner/verification-lane.js")).kickVerifications(db);
       return out;
     }),
   );
@@ -736,7 +817,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
       description: [
         "Create a ticket (default), an initiative, or an idea.",
         "Idea: kind idea, key PREFIX-IDEA<n> (TND-IDEA3), status Open, stage idea. It is not claimed, not offered by get_next, and not counted in the release plan.",
-        "Initiative: starts in Planning; scope holds the PRD and the phased plan; base_branch defaults to main; next_action optional. Then create one ticket per phase.",
+        "Initiative: starts in Planning; scope holds the PRD and the phased plan; base_branch defaults to the project's start branch, the branch its steps start from (a trunk project: its published branch), and any other is BASE_NOT_ALLOWED; next_action optional. Then create one ticket per phase.",
         "Ticket with parent_key: a phase of that initiative, with phase N, its scope (without copying the PRD) and checks (the Done when list, one string each). Without parent_key: a standalone spec.",
         "Tickets: priority defaults to P2, status to Backlog (or Ready), work_type to code. origin defaults to discovered when the parent is Active or Shipping, otherwise chartered.",
         "Every ticket needs a scope; code and ops tickets need at least one check (TEMPLATE_INVALID lists what is missing). Convention slips come back as warnings.",
@@ -765,7 +846,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         "Anything else is INVALID_TRANSITION with the allowed moves.",
         "Finishing a phase: finish does add_result and In review in one call. By hand: add_result first, then status 'In review' (committed, not merged) with branch and pr_url; without fitting evidence it is EVIDENCE_REQUIRED.",
         "Merged and Released are the pollers' (GitHub merge; deploy, or with no deploy the release branch containing the merge, settings.release_on); by hand they need a ci pass result naming the merge commit (and, for Released, the release target env containing it).",
-        "Done is yours once the work is finished: code, bug and debt tickets from Merged or Released; ops and research from In review on; decision-needed once answered (Backlog, Ready or In progress); an initiative from any open status. Elsewhere it is INVALID_TRANSITION with allowed_from. A released code, bug or debt ticket with every check closed and no open question moves to Done by itself (settings.auto_done, on unless false); get_resume status.released_waiting_done lists the Released tickets something still holds. Under the same setting an initiative whose tickets are all closed closes itself, and one whose tickets are all merged or released gets the next_action that only publishing is left (PLA-82).",
+        "Done is yours once the work is finished: code, bug and debt tickets from Merged or Released, or from In review when GitHub shows the PR merged (the server records the merge as the poller would; otherwise detail.github says why not); ops and research from Backlog, Ready or In progress too, once a fitting result is recorded and every check closed (batch: add_result, then set_task Done); decision-needed once answered (Backlog, Ready or In progress); an initiative from any open status. Elsewhere it is INVALID_TRANSITION with allowed_from. A released code, bug or debt ticket with every check closed and no open question moves to Done by itself (settings.auto_done, on unless false); get_resume status.released_waiting_done lists the Released tickets something still holds. Under the same setting an initiative whose tickets are all closed closes itself, and one whose tickets are all merged or released gets the next_action that only publishing is left (PLA-82).",
         "Done, Merged or Released on a code ticket needs pr_url (on the ticket or in this call): TASK_MISSING_PR_URL, unless no_pr_reason says why there is none.",
         "Won't do and reopening a closed task are the owner's: HUMAN_ONLY unless this call has a reason. On screen the reason is enough. An agent also sends delegated_by_owner {message_id, quote}. The move is logged. An approval_id is ignored.",
         "In review (and later Done) needs every check done or waived: CHECKS_OPEN lists the open numbers. An initiative needs every ticket closed: INITIATIVE_CHILDREN_OPEN.",
@@ -796,6 +877,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         "Record evidence on a task: kind, verdict pass|warn|fail, cite (what ran and what it showed), url (CI run, screenshot, recording), and the structured fields: commit, branch, env, command, exit_code, counts, duration_s, attachments, viewport, device, metrics.",
         "A result that names a commit on a branch the poller tracks is marked stale_for_head once the branch moves; In review then needs a fresh pass (EVIDENCE_STALE).",
         "Anyone may add results: the owner, a QA session, CI. A pass with check_ns also ticks those Done when items, linked to this result.",
+        'Example: {"project":"tienda","key":"TND-12","kind":"test","verdict":"pass","cite":"pnpm test: 84 pass, 0 fail","command":"pnpm test","commit":"3bedc4a","branch":"plania/tnd-12","counts":{"pass":84,"fail":0},"check_ns":[1]}. commit is 7-40 hex (40 for kind scan).',
         `In review needs a pass recorded during the current claim: code ${REVIEW_EVIDENCE.code!.join("|")}; ops ${REVIEW_EVIDENCE.ops!.join("|")}; research any result or a doc; decision-needed never (it is answered).`,
       ].join(" "),
       inputSchema: { project, actor, request_id, verbose, ...addResultFields },
@@ -838,9 +920,9 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
     {
       description: [
         "Artist: put the design's frames on an idea so the owner sees them on the screen (the idea's Diseño stop and its review table).",
-        "One image per frame (PNG, JPEG or WebP, 5 MB each, up to 40), each with a short id (T, A1, B3), a name, an optional group, what it does (hace) and why (porque), in the order to show them.",
+        "One image per frame (PNG, JPEG or WebP, 5 MB each, up to 40), each with a short id (T, A1, B3), a name, its group (the option it belongs to: A, B, C), what it does (hace) and why (porque), in the order to show them.",
         "path is a file inside the canvases folder on this machine (PLANIA_CANVASES_ROOT, by default ~/plania/canvases); anything else is FRAME_INVALID.",
-        "A new call replaces the idea's whole set. Deliver the design stage itself with deliver_stage (approach, scope, out_of_scope), which writes the Design doc.",
+        "Frames are kept per round (PLA-I119): a call after the owner answered Diseño with changes or an option starts the next round and the earlier rounds stay on his screen; otherwise the call replaces the latest round. The reply says which round (ronda). Deliver the design stage itself with deliver_stage (approach, scope, out_of_scope, and options, recommended and answers), which writes the Design doc.",
       ].join(" "),
       inputSchema: {
         project,
@@ -873,7 +955,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         `Lease a ticket so no other session works on it. action claim (default): status becomes In progress, owned by your session_id for ttl_minutes (default ${TTL.default}, ${TTL.min}-${TTL.max}).`,
         "Claiming a ticket you already hold extends it. heartbeat: extend your lease while you work; send it before it runs out. heartbeat with key \"*\" extends every lease your session holds in the project in one call (reply: extended keys), and logs nothing.",
         "release: give it back; In progress goes to release_to (default Ready). Moving the ticket to any other status also releases it.",
-        "Errors: CLAIM_HELD (someone else holds a live lease; owner and workspace say who and where), NOT_CLAIMABLE (status, or unsatisfied blocked_by), LEASE_EXPIRED (heartbeat after your lease ran out: claim again).",
+        "Errors: CLAIM_HELD (someone else holds a live lease; owner and workspace say who and where). When the holder is your own earlier session (same agent token, or the same agent on the same machine without one) the error says your_earlier_session: claim again with take_over true and the lease is yours (claim.taken_over names the old session, which is fenced). Other errors: NOT_CLAIMABLE (status, or unsatisfied blocked_by), LEASE_EXPIRED (heartbeat after your lease ran out: claim again).",
         "An expired lease is free: anyone may claim it. Pass workspace so others know where the code is checked out: a phase defaults to its initiative's integration branch (one PR per initiative), a branch another live initiative owns is BRANCH_IN_USE, names follow the project's branch_pattern.",
         "warnings name other live claims on overlapping areas, and the handoff note when the ticket was handed to you. start does claim and get_context in one call.",
       ].join(" "),
@@ -887,6 +969,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         ttl_minutes: z.number().int().optional(),
         workspace: workspace.optional(),
         release_to: z.enum(["Ready", "Backlog"]).optional(),
+        take_over: z.boolean().optional().describe("Take over a live lease your own earlier session holds (same agent token, or same agent on the same machine); logged as claim.taken_over, the old session is fenced. Never for a session still working"),
       },
       annotations: write,
     },
@@ -918,6 +1001,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         "value takes a specific number: SEQUENCE_TAKEN if another ticket holds it, unless that ticket is Won't do. at_least skips ahead.",
         "width (digits, default 4) is fixed by the first reservation of a name. get_project lists every reservation.",
         "'migration' never hands out a number at or below the highest migration file already in the project's repo.",
+        "Without the ops scope (a build run's token) only name 'migration' is allowed, for a ticket whose live claim is yours: RESERVE_NOT_ALLOWED otherwise.",
       ].join(" "),
       inputSchema: {
         project,
@@ -932,7 +1016,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
       },
       annotations: write,
     },
-    writeHandler("reserve_sequence", (input, ctx) => reserveSequence(db, input, ctx)),
+    writeHandler("reserve_sequence", (input, ctx) => reserveSequence(db, input, ctx, { ownClaimOnly: !canOps })),
   );
 
   // PLA-212: the server opens a build's PR, so the agent's own gh (refused at times by its permission classifier) is not needed.
@@ -941,9 +1025,9 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
     {
       description: [
         "Open the pull request for a ticket you hold, from the server: use it instead of gh pr create.",
-        "head is the ticket's own work branch (push it first), base is the project's start branch; the body gets «Plania: KEY» and the ticket's pr_url is recorded.",
+        "head is the ticket's own work branch (push it first); a phase may open its initiative's branch, which its sibling phases share. base is the initiative's base_branch, else the project's start branch (a trunk project without one on GitHub: its published branch); the body gets «Plania: KEY» and the ticket's pr_url is recorded.",
         "An open PR from the same branch is returned (created: false).",
-        "OPEN_PR_REFUSED (detail reason): not_your_ticket, protected_head, protected_base, branch_of_other_ticket, not_pushed, not_ahead, no_repo, no_title. OPEN_PR_FAILED: gh failed (step, output).",
+        "OPEN_PR_REFUSED (detail reason): not_your_ticket, protected_head, protected_base, branch_of_other_ticket, not_pushed (GitHub lacks the head), not_ahead, no_repo, no_title. OPEN_PR_FAILED: gh failed (step list, compare or create; output).",
       ].join(" "),
       inputSchema: {
         project,
@@ -956,6 +1040,51 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
       annotations: write,
     },
     writeHandler("open_pr", (input, ctx) => openPr(db, input, ctx)),
+  );
+
+  // PLA-I105-1: the builder sees the screen it changes, while it builds, without a shell command of its own.
+  server.registerTool(
+    "look",
+    {
+      description: [
+        "See the screen you are changing: Plania starts the app from YOUR worktree (the claim's workspace.worktree_path, uncommitted edits included) on a free port with a seeded throwaway copy of the app's database, photographs each view at every size the project uses (desktop 1440x800, phone 390x844, plus settings.capture.viewports), and answers with the stills.",
+        "Each still has file (a PNG on this machine: open it with Read and look at it), image_url (a link for a result's attachments), status and error. The first call starts the copy (it may take minutes); later calls reuse it, with its browser and sign-in, and show your newer edits. A step of an initiative on one branch shares one copy with the initiative's other steps: it is already up when an earlier step looked, a migration you add is applied to it before the photo, and it stays up after your run. Any other copy stops when your run ends.",
+        "Use it instead of starting the app or making a database yourself. Call it after the first working version, compare with the design and the Done when items, fix, and call it again; two or three rounds is normal.",
+        "views: [{path, label?, key?, session? (behind the login: Plania signs in with the project's test user), as? (signed in as another test account of the project by its role, e.g. admin), follow?, acciones? [{click} | {fill, value}], scroll?}] as in finish's muestra, up to 8. viewports: only these sizes (names).",
+        "datos: the muestra's datos (SQL of fake rows), loaded once into the copy's own database before the photos (one transaction; never the app's database), so a view that needs rows shows them. Give the same datos as the muestra: your photos are the ones the owner sees.",
+        "sign_in: true also answers sign_in {user, password, login_path, user_field, password_field}, valid only on this copy, with base_url, for a browser that walks the copy. from_file {path, label?, viewport?, page_path?}: store a PNG your browser saved (a state reached by clicking) as a still.",
+        "dirty: true means the photos include uncommitted changes: fine while iterating; photos that prove a delivery are taken after the commit. Cite stills in a visual result: attachments their image_url, check_ns the Done when items they prove.",
+        "LOOK_REFUSED (detail reason): no_capture_settings, not_your_ticket, no_worktree, no_views, bad_view, too_many_views, unknown_viewport, bad_file, machine_busy (the machine is running another build or checks and the copy was not started in time: keep working and look again in a few minutes), datos_failed (the datos did not load: detail error; fix the SQL and look again), migration_failed (your worktree's migrations did not apply to the copy: detail command, tail; fix the migration). LOOK_FAILED (detail step, error, tail): the machine could not start the copy; never your change's failure: finish the step and say so.",
+      ].join(" "),
+      inputSchema: {
+        project,
+        actor,
+        request_id,
+        key,
+        views: z
+          .array(
+            z.object({
+              path: z.string().min(1).max(300),
+              key: z.string().max(40).optional(),
+              label: z.string().max(60).optional(),
+              session: z.boolean().optional(),
+              as: z.string().max(24).optional(),
+              follow: z.string().min(1).max(200).optional(),
+              url: z.string().max(300).optional(),
+              acciones: z.array(z.union([z.object({ click: z.string().min(1).max(80) }), z.object({ fill: z.string().min(1).max(200), value: z.string().max(200) })])).max(6).optional(),
+              scroll: z.string().min(1).max(200).optional(),
+            }),
+          )
+          .max(8)
+          .optional(),
+        viewports: z.array(z.string().min(1).max(24)).max(6).optional(),
+        sign_in: z.boolean().optional(),
+        datos: z.string().trim().min(1).max(MUESTRA_LIM.datos).optional(),
+        from_file: z.object({ path: z.string().min(1).max(500), key: z.string().max(40).optional(), label: z.string().max(60).optional(), viewport: z.string().max(24).optional(), page_path: z.string().max(300).optional() }).optional(),
+      },
+      annotations: write,
+    },
+    writeHandler("look", (input, ctx) => look(db, input as never, ctx)),
   );
 
   server.registerTool(
@@ -999,6 +1128,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
     {
       description: [
         "Record the owner's answer to a question that is not human_only (they answer those on the screen; otherwise they may tell you in chat and you record it here, quoting them).",
+        "The one answer that is your own: a product owner woken with a team question ([team question], on work the owner put at «Al final») answers it from the plan and the pinned decisions, in one or two plain sentences that start with what it chose; the owner reads it at the end, in what was assumed. Anything only the owner decides (money, production, deleting data, sign-in) is not answered: ask with human_only true.",
         "A human_only question is HUMAN_ONLY from here, including for actor agent plania-bot: it is answered on the owner's screen. The only bot path is answer_delegated, and only that agent may call it. Never forward an answer.",
         "Pass decision_text when the answer settles something worth keeping: that line goes to the decision log (tag answer). Without it no decision is written.",
         "When no question is left open the ticket returns to its previous status (In progress without a live lease returns to Ready).",
@@ -1025,7 +1155,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
         "One human_only question that has named options: pass question_id and option, one of the stored options. The question closes as theirs.",
         "An approval_id is ignored and the reply says so. Won't do and reopening go through set_task, with reason and delegated_by_owner.",
         "delegated_by_owner is required: message_id (8 to 200 characters) and quote (8 to 280 characters) of their instruction. Empty or short evidence is DELEGATION_EVIDENCE.",
-        "The server cannot prove this caller is the Plania bot or that the message exists: every bot shares the write token and the actor is declared on the request. The controls are the quote, the DELEGATED_ANSWER audit finding, the Delegada badge, 10 answers an hour, one per question, and the screen kill switch (default on). DELEGATION_OFF when that switch is off. DELEGATION_LIMIT when the hour or the question is already used.",
+        "The server cannot prove this caller is the Plania bot or that the message exists: every bot shares the write token and the actor is declared on the request. The controls are the quote, the DELEGATED_ANSWER audit finding, the Delegada badge, one answer per question, and the screen kill switch (default on). DELEGATION_OFF when that switch is off. DELEGATION_LIMIT when the question already has its answer.",
         "This tool cannot raise the limit or flip the switch. The answer tool stays HUMAN_ONLY. The screen click is unchanged. Not available on /api, /hooks or /bot/v1.",
       ].join(" "),
       inputSchema: z
@@ -1107,7 +1237,7 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
       description: [
         "Mark one Done when item as not going to be done, with the reason (it then counts as closed for In review and Done).",
         "The reason is the record at every status, including once the ticket is In review or later. An approval_id is ignored.",
-        "A visual check (how the screen looks, a still, a viewport) is waived only by the QA lane or the owner: anyone else gets WAIVE_VISUAL_FORBIDDEN and proves it with a visual result.",
+        "A visual check (how the screen looks, a still, a viewport) is waived only by the QA lane or the owner: anyone else gets WAIVE_VISUAL_FORBIDDEN and proves it with a visual result, or, once the owner has answered a question on this ticket to accept it, waives with that answer copied word for word in the reason.",
       ].join(" "),
       inputSchema: z.object({ project, actor, request_id, verbose, key, n: z.number().int(), reason: z.string().min(1) }).loose(),
       annotations: write,
@@ -1236,18 +1366,19 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
       description: [
         "Declare something you started that outlives the command: a dev server, a database or a copy of one, a container, a service, a tunnel, a worktree. Plania also watches the machine itself;",
         "a declaration for something it already sees merges into that row (source both) and adds who, why and how to remove it. Needs actor.machine (or an agent token with a machine).",
-        "locator by kind: server port:3069 (3069 and :3069 work); db_server postgres:5433; database name@host:port (name alone means @127.0.0.1:5432);",
+        "locator by kind: server port:3069 (3069, :3069, or a command or URL with one port in it, e.g. next dev :3069); db_server postgres:5433; database name@host:port (name alone means @127.0.0.1:5432; host:port/name and postgres:// URLs work too);",
         "worktree an absolute path; browser and tunnel pid:N; service brew:<formula> or launchagent:<label>; container docker:<name>; cache free text.",
         "teardown is the command that removes it (Plania never runs it). task_key defaults to your only live claim in the project (none or several: no ticket; pass task_key).",
         "Name databases <project>_<ticket key lowercased, - to _>_<purpose>, e.g. tienda_tnd_i5_scratch. FOOTPRINT_HELD when another live session declared it. Registering again updates your own.",
+        'Example: {"project":"tienda","kind":"server","locator":"port:3100","purpose":"next dev for TND-12","teardown":"kill $(lsof -ti tcp:3100)","task_key":"TND-12"}. A run\'s token fills actor.machine. The reply\'s footprint.id releases it (release_footprint id).',
         "Short commands (tests, builds) are not registered. What nobody registered and no claim explains shows as orphan, and what outlives its ticket as stale, in the audit. Closing a ticket with footprint still registered warns FOOTPRINT_LIVE per item with its teardown; handoff carries the list to the next session.",
       ].join(" "),
       inputSchema: {
         project,
         actor,
         request_id,
-        kind: z.enum(FOOTPRINT_KINDS),
-        locator: z.string().min(1),
+        kind: z.enum(FOOTPRINT_KINDS).describe("A dev server or any process listening on a port is server (locator port:N); a copy of a database is database"),
+        locator: z.string().min(1).describe("By kind, e.g. server port:3100, database tienda_tnd_12_scratch@127.0.0.1:5432, worktree /abs/path"),
         purpose: z.string().min(1).describe("What it is for, in a line"),
         teardown: z.string().min(1).describe("The command that removes it, e.g. kill 41152 or dropdb tienda_tnd_i5_scratch"),
         task_key: key.optional(),
@@ -1264,8 +1395,16 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
       description: [
         "Say a registered footprint is torn down; it leaves the Machine inventory. Only the session that declared it (or the owner) may: FOOTPRINT_HELD otherwise. A row the job only observed has no holder and anyone in the project may release it.",
         "Unknown locator: {released: false}. Release it after you ran its teardown; if Plania still sees it running on its next look, it comes back as a new observed row. kind is only needed when the locator fits several.",
+        "Pass locator (as registered, e.g. port:3100) or id (footprint.id in register_footprint's reply). A run's token fills actor.machine.",
       ].join(" "),
-      inputSchema: { project, actor, request_id, locator: z.string().min(1), kind: z.enum(FOOTPRINT_KINDS).optional() },
+      inputSchema: {
+        project,
+        actor,
+        request_id,
+        locator: z.string().min(1).optional().describe("As registered, e.g. port:3100; or pass id"),
+        id: z.string().optional().describe("The id register_footprint returned; instead of locator"),
+        kind: z.enum(FOOTPRINT_KINDS).optional(),
+      },
       annotations: write,
     },
     writeHandler("release_footprint", (input, ctx) => releaseFootprint(db, input, ctx)),
@@ -1315,20 +1454,19 @@ export function createMcpServer(db: Db, opts: ServerOptions = {}): McpServer {
   // PLA-I71-3: the PO proposes a seat; the owner decides it on the screen.
   registerSeatTools(server, { db, identity, actor, request_id, run, write });
   registerConnectionTools(server, { db, identity, actor, request_id, run, write });
+  registerReviewCheckTools(server, { db, identity, actor, request_id, run, write });
+  // PLA-I86-5 (fork PLA-I3-16): «Pensarlo mejor» (src/mcp/deliberate.ts).
+  registerDeliberateTools(server, { db, identity, writeCtx, actor, request_id, run, write });
   registerMarksTools(server, { db, identity, actor, request_id, run, write });
+  // PLA-I89-5: explain_steps, an agent fills the workflow steps nobody explained (src/mcp/camino-meanings.ts).
+  registerCaminoMeaningTools(server, { db, identity, actor, request_id, run, write });
   registerProposalTools(server, { db, identity, writeCtx, actor, request_id, run, write });
   // AUDIT-8: deliver_stage, an idea stage as data with content checks (src/mcp/stage-docs.ts).
   registerStageTools(server, { db, identity, writeCtx, actor, request_id, run, write });
-  // PLA-I3-8: El mundo, behaviours and hidden scenarios (src/mcp/world.ts).
-  registerWorldTools(server, { db, identity, writeCtx, actor, request_id, run, readOnly, write });
-  // PLA-I3-10: Video de prueba, the verifier's clip per behaviour (src/mcp/clip.ts).
-  registerClipTools(server, { db, identity, writeCtx, actor, request_id, run, write });
-  // PLA-I3-9: the verifier's tools for the owner's walks (src/mcp/walks.ts).
-  registerWalkTools(server, { db, identity, writeCtx, actor, request_id, run, write });
-  // PLA-I3-16: «Pensarlo mejor» (src/mcp/deliberate.ts).
-  registerDeliberateTools(server, { db, identity, writeCtx, actor, request_id, run, write });
-  // PLA-I3-19: a simulated user's walk records its result (src/mcp/simulated.ts).
-  registerSimulatedTools(server, { db, identity, writeCtx, actor, request_id, run, write });
+  // PLA-I102-5: post_finding, what a running idea stage finds as it goes (src/mcp/findings.ts).
+  registerFindingTools(server, { db, identity, writeCtx, actor, request_id, run, write });
+  // PLA-I110-5: app_map, the app map for agents, and name_map_parts, the PO's proposed part names (src/mcp/app-map.ts).
+  registerAppMapTools(server, { db, identity, writeCtx, actor, request_id, run, readOnly, write });
 
   return server;
 }

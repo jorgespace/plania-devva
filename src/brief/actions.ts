@@ -549,7 +549,7 @@ export const REGISTRY: Record<ActionId, ActionDef> = {
         if (!po) return { error: "NO_PO", hint: `${p.title} has no product owner that runs in Claude Code.` };
         const text = [row.title, row.detail, row.ref ? `(${row.ref})` : null, typeof input.note === "string" && input.note ? say(BRIEF_ACTION_WORDS, lang).ownerNote(ownerIn(lang, "de"), input.note) : null].filter(Boolean).join("\n");
         // A Ready ticket owned by the PO, origin owner; the loop queues the PO's wake once the write commits
-        // (ready-owner, PLA-I3-5). A busy PO is not lost: the want stays until a run of it has its turn. A paused
+        // (ready-owner, PLA-I85-1). A busy PO is not lost: the want stays until a run of it has its turn. A paused
         // project keeps the ticket and the loop queues the PO when its runs are turned on.
         const made = await createPoTicket(db, p, po, text, say(BRIEF_ACTION_WORDS).fromBrief);
         await reasonOnQueued(db, po.id, made.key, `order from the morning brief: ${row.title}`);

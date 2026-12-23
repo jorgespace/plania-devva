@@ -144,7 +144,7 @@ test("a negative count is refused and the screen route needs a session", async (
 
 test("the usage module has no cap or stop logic", () => {
   const root = path.resolve(import.meta.dirname, "..");
-  const files = ["src/mcp/usage.ts", "src/api/usage.ts", "ui/src/components/team/usage-card.tsx"].map((file) =>
+  const files = ["src/mcp/usage.ts", "src/api/usage.ts"].map((file) =>
     readFileSync(path.join(root, file), "utf8"),
   );
   const blob = files.join("\n");

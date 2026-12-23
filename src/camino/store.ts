@@ -106,6 +106,7 @@ export async function saveCaminoConfig(db: Db, projectId: string, config: Camino
 }
 
 /** PLA-I70-6: the work-branch pattern the runner names branches by: the owner's, else the neutral default. */
+// A transaction may pass itself (the runner's admission reads it while it holds the admission lock).
 export async function workPatternOf(db: Db, projectId: string): Promise<string> {
   const row = await caminoRow(db, projectId);
   return row.config.branches?.work_pattern?.trim() || RUNNER_WORK_PATTERN;
@@ -166,7 +167,8 @@ export async function appliedForEnv(db: Db, p: Project, envId: string, deps: Cam
   const branch = env.runs.kind === "branch" ? env.runs.branch : null;
   const facts = branch ? row.discovery?.repo?.[branch] : null;
   const tool = (facts?.ok ? facts.migrations?.tool : null) ?? row.discovery?.mac.migrations?.tool ?? null;
-  return appliedFor(p, env, tool, serversFor(p, deps), deps.fetch);
+  // PLA-I89-1: Neon is asked in the organization saved with the connection.
+  return appliedFor(p, env, tool, serversFor(p, deps), deps.fetch, undefined, row.config.connections?.neon?.org?.id ?? null);
 }
 
 /** PLA-I79-7: «Comprobar ahora» for one environment, as stored, with the host's public alias when Vercel lists one. */

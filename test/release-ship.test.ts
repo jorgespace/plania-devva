@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
-import { TEST_BEARER, ownerCode, resetTestStore, useOwnerCode, useTestEnv, type TestStore } from "./helpers.js";
+import { TEST_BEARER, ownerCode, resetTestDb, useOwnerCode, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 await useOwnerCode();
@@ -22,7 +22,7 @@ const { releaseGh, runReleaseGh, shipRelease } = await import("../src/mcp/releas
 const { inbox } = await import("../src/mcp/inbox.js");
 
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 const ctx = { actor: { agent: "t", session_id: "s1", machine: "ci" } };
@@ -77,23 +77,10 @@ async function ship(headers: Record<string, string> = {}) {
 async function merged(key: string, number: number) {
   const p = await project();
   const t = (await findTask(db, p.id, key))!;
-  await store.fix((uow) => uow.update("tasks", { id: t.id }, { status: "Merged", prUrl: `https://github.com/${REPO}/pull/${number}` }));
-  const sha = `${number}`.padEnd(40, "e");
-  await store.fix((uow) =>
-    uow.insert("pullRequests", {
-      projectId: p.id,
-      repo: REPO,
-      number,
-      url: `https://github.com/${REPO}/pull/${number}`,
-      title: key,
-      taskId: t.id,
-      state: "merged",
-      headSha: sha,
-      headBranch: `jl/${key.toLowerCase()}`,
-      baseBranch: "sandbox",
-      mergedAt: uow.now,
-      mergeSha: sha,
-    }),
+  await raw.query("update tasks set status = 'Merged', pr_url = $2 where id = $1", [t.id, `https://github.com/${REPO}/pull/${number}`]);
+  await raw.query(
+    "insert into pull_requests (project_id, repo, number, url, title, task_id, state, head_sha, head_branch, base_branch, merged_at, merge_sha) values ($1, $2, $3, $4, $5, $6, 'merged', $7, $8, 'sandbox', now(), $7)",
+    [p.id, REPO, number, `https://github.com/${REPO}/pull/${number}`, key, t.id, `${number}`.padEnd(40, "e"), `jl/${key.toLowerCase()}`],
   );
 }
 
@@ -103,7 +90,7 @@ const setRelease = async (release: Json) => {
 };
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   const made = makeDb();
   db = made.db;
   closeDb = made.close;
@@ -126,7 +113,7 @@ beforeEach(() => {
 
 after(async () => {
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
 });
 
 describe("settings.release.mode", () => {
@@ -150,13 +137,12 @@ describe("settings.release.mode", () => {
 describe("the Lanzar gate", () => {
   test("off while a before-step is open, then while a check is open", async () => {
     assert.equal((await releasePlan(db, await project()))!.ship.reason, "before_steps");
-    await store.fix((uow) => uow.update("blockers", { type: "human_action" }, { satisfiedAt: uow.now }));
+    await raw.query("update blockers set satisfied_at = now() where type = 'human_action'");
     assert.equal((await releasePlan(db, await project()))!.ship.reason, "open_checks");
     const res = await ship();
     assert.equal(res.status, 409);
     assert.equal(((await res.json()) as Json).reason, "open_checks");
-    const phases = await store.find("tasks", { key: ["ZIG-I1-1", "ZIG-I1-2"] });
-    await store.fix((uow) => uow.update("checks", { taskId: phases.map((t) => t.id) }, { done: true }));
+    await raw.query("update checks set done = true where task_id in (select id from tasks where key in ('ZIG-I1-1', 'ZIG-I1-2'))");
     assert.deepEqual((await releasePlan(db, await project()))!.ship, { ready: true, reason: null });
   });
 
@@ -272,7 +258,7 @@ describe("shipping", () => {
 
   test("without an open PR one is created; the poller then sees main contain sandbox and the step goes", async () => {
     // A new sandbox head (another release) makes the step shippable again.
-    await store.fix((uow) => uow.delete("events", { type: "release.merged" }));
+    await raw.query("delete from events where type = 'release.merged'");
     const res = await ship();
     assert.equal(res.status, 200);
     assert.deepEqual(calls.map((c) => c[1]), ["list", "create", "merge", "view"]);
@@ -286,5 +272,33 @@ describe("shipping", () => {
     assert.equal((await releasePlan(db, p))!.shipped, true);
     assert.equal((await inbox(db, p)).items.filter((i) => i.kind === "release").length, 0);
     assert.equal((await listEvents(db, p.id, { types: ["release.shipped"] })).events.length, 1);
+  });
+
+  test("PLA-345: a step merged into the test copy after the last release is never «already merged»; the click reads GitHub again and publishes", async () => {
+    // The last release shipped sandbox at SANDBOX. A step lands in sandbox from the screen; the poller has not read it yet.
+    const made = (await createTask(db, { project: "zigzag", title: "Late step", scope: "s", work_type: "research", status: "Ready" }, ctx)) as Json;
+    await merged(made.key, 602);
+    await raw.query("update tasks set status_changed_at = now() + interval '1 minute' where key = $1", [made.key]);
+    const plan = (await releasePlan(db, await project()))!;
+    assert.equal(plan.from.head_sha, SANDBOX, "Plania still holds the old head");
+    assert.equal(plan.from_stale, true);
+    assert.equal(plan.merged, null);
+    assert.deepEqual(plan.ship, { ready: false, reason: "no_github_data" });
+
+    const { shipDeps } = await import("../src/mcp/release-ship.js");
+    let rechecked = 0;
+    shipDeps.recheck = async () => {
+      rechecked++;
+      heads = { sandbox: "5ddddddd44444444444444444444444444444444", main: "6eeeeeee55555555555555555555555555555555" };
+      await poll();
+    };
+    try {
+      const res = await ship();
+      assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+      assert.equal(rechecked, 1);
+      assert.ok(calls.some((c) => c[1] === "merge"), "the release was merged after the fresh read");
+    } finally {
+      delete shipDeps.recheck;
+    }
   });
 });

@@ -3,6 +3,7 @@
 const PLACES_EN: Record<string, string> = {
   "Compañía": "Company",
   "el hilo del proyecto": "the project thread",
+  "Plania Light": "Plania Light",
   "el brief de la mañana": "the morning brief",
 };
 export const placeEn = (place: string): string => PLACES_EN[place] ?? place;

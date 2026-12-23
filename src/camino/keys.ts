@@ -45,14 +45,23 @@ export class MemoryCaminoKeyStore implements CaminoKeyStore {
 
 // ---- keychain
 export type SecurityCall = (args: string[], stdin: string, timeoutMs: number) => Promise<string>;
-const defaultSecurity: SecurityCall = (args, stdin, timeoutMs) =>
+/**
+ * Run a command, hand it stdin, resolve with its stdout. PLA-302: `security find-generic-password` never reads stdin
+ * and may exit before the pipe is written; the write then fails with EPIPE on child.stdin, which with no listener was
+ * an uncaught 'error' that killed the whole server. The child's own exit (the callback) is the only verdict, so a
+ * stdin error is swallowed, and a call with no input writes nothing.
+ */
+export const runWithStdin = (cmd: string, args: string[], stdin: string, timeoutMs: number): Promise<string> =>
   new Promise((resolve, reject) => {
-    const child = execFile("security", args, { encoding: "utf8", timeout: timeoutMs, maxBuffer: 64 * 1024 }, (err, stdout) => {
+    const child = execFile(cmd, args, { encoding: "utf8", timeout: timeoutMs, maxBuffer: 64 * 1024 }, (err, stdout) => {
       if (err) reject(err instanceof Error ? err : new Error("keychain command failed"));
       else resolve(stdout ?? "");
     });
-    child.stdin?.end(stdin);
+    child.stdin?.on("error", () => {});
+    if (stdin) child.stdin?.end(stdin);
+    else child.stdin?.end();
   });
+const defaultSecurity: SecurityCall = (args, stdin, timeoutMs) => runWithStdin("security", args, stdin, timeoutMs);
 
 /** The `security -i` lines that replace one item (delete, then add without -U, which would hang on SecurityAgent). */
 export function keychainWriteLines(slug: string, provider: ProviderId, value: string): { del: string; add: string } {

@@ -1,8 +1,8 @@
-// PLA-I3-13: the sketch rows, read and written through the store port only (the runner and the round share them).
+// PLA-I86-3 (fork PLA-I3-13): the sketch rows the runner and the round share.
 import type { Sketch } from "../db/schema.js";
 import type { Q } from "../mcp/tx.js";
-import { readerOf } from "../store/port.js";
 import { writeVia } from "../runner/limits.js";
+import { readerOf } from "../store/port.js";
 
 export const SKETCH_OUTPUT_MAX = 6_000;
 
@@ -13,7 +13,8 @@ export async function sketchById(db: Q, id: string): Promise<Sketch | null> {
 
 type Patch = Partial<Pick<Sketch, "runId" | "worktreePath" | "status" | "summary" | "output" | "diff" | "endedAt">>;
 
-// db: the plain Db (a write of its own, under the sketch's project) or a write's handle (the change goes in that write).
+// A run-bookkeeping write, like the runner's own agent_runs updates: on the handle it is given (the plain Db: a write
+// of its own, under the sketch's project; or a write's handle, so the change goes in that write).
 export async function setSketch(db: Q, sketch: Pick<Sketch, "id" | "projectId">, patch: Patch): Promise<void> {
   await writeVia(db, (uow) => uow.update("sketches", { id: sketch.id }, { ...patch, ...(patch.summary !== undefined ? { summary: patch.summary.slice(0, 500) } : {}) }), sketch.projectId);
 }

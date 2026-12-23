@@ -15,8 +15,7 @@ const { makeDb } = await import("../src/db/client.js");
 const { seedOrg } = await import("../scripts/seed-org.js");
 const load = async (rel: string) => (await import(new URL(`../ui/src/${rel}`, import.meta.url).href)) as Record<string, any>;
 const alaVez = await load("lib/a-la-vez.ts");
-const cir = await load("lib/circuito.ts");
-const { PANEL } = await load("lib/panel-words.ts");
+const { ORBITAS } = await load("lib/orbitas-words.ts");
 
 test("PLA-I82-1 #1: what the machine holds follows admission's floor, never above its capacity", () => {
   // 1.2 GB free under a 1.5 GB floor, one build live: it holds that one, nothing more.
@@ -49,17 +48,12 @@ test("PLA-I82-1 #2: Motores's line and the Panel's sentence, in plain Spanish", 
     { run_id: "r3", agent: "po-tienda", lane: "work", ticket: "TND-4", title: "Plan", kind: "ticket", waited_min: 1, held_code: "project_cap", held_detail: null, weight: 1 },
   ];
   assert.equal(alaVez.machineWaits({ queue }), 2);
-  const runner = { live: { work: 1, consulta: 0, total: 1 }, queue, machine: m };
-  const p = { team: [], paused: false, runner };
-  const c = { fichas: [], counts: { total: 3 } };
-  const f = cir.fraseOf(p, c);
-  assert.deepEqual(f.machine, { n: 2, short: "memory" });
-  assert.equal(f.working, 1);
-  assert.equal(PANEL.es.frase.machine(f.machine.n, f.machine.short), "2 cosas esperan a la máquina, no al proyecto: le queda poca memoria libre.");
-  assert.equal(PANEL.es.frase.machine(1, null), "Una cosa espera a la máquina, no al proyecto: le falta memoria o disco libre.");
-  // Nothing held by the machine, or the project paused: the sentence says nothing about it.
-  assert.equal(cir.fraseOf({ ...p, runner: { ...runner, queue: [queue[2]] } }, c).machine, undefined);
-  assert.equal(cir.fraseOf({ ...p, paused: true }, c).machine, undefined);
+  // The Panel's sentence adds this line when the machine holds work (components/corriente/panel.tsx).
+  assert.equal(ORBITAS.es.machine(2, "memory"), "2 cosas esperan a la máquina, no al proyecto: le queda poca memoria libre.");
+  assert.equal(ORBITAS.es.machine(1, null), "Una cosa espera a la máquina, no al proyecto: le falta memoria o disco libre.");
+  assert.equal(ORBITAS.en.machine(1, "disk"), "One thing waits for the machine, not the project: it is low on free disk.");
+  // Nothing held by the machine: no line.
+  assert.equal(alaVez.machineWaits({ queue: [queue[2]] }), 0);
 });
 
 let raw: TestStore;

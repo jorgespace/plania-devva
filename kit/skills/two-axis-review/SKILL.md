@@ -18,7 +18,7 @@ acts on it.
 - `get_task` with `fields: ["title", "scope", "checks"]`: the only thing you read from the ticket.
 - Do **not** read the project thread, the ticket's notes or its log before your verdict. You judge the
   change on its own, without the builder's account of it.
-- The change: `git diff origin/sandbox...HEAD` and the files it touches.
+- The change: `git diff origin/<start branch>...HEAD` (the base your run prompt names) and the files it touches.
 - What Plania already ran on this commit is in your run prompt. Do not repeat it; you may run a single
   test again to check a point.
 

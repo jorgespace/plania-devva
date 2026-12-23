@@ -110,6 +110,8 @@ export const HISTORIAL_WORDS = defineWords({
     } as Record<string, string>,
     pr: "Ver el PR",
     guide: "La guía de entonces",
+    what: "Qué",
+    backNote: "Volver a ella la deja como una versión nueva; la de hoy sigue en esta lista.",
     when: (iso: string) => new Date(iso).toLocaleString(LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
   },
   en: {
@@ -151,6 +153,8 @@ export const HISTORIAL_WORDS = defineWords({
     } as Record<string, string>,
     pr: "See the PR",
     guide: "The guide back then",
+    what: "What",
+    backNote: "Going back makes it a new version; today's stays in this list.",
     when: (iso: string) => new Date(iso).toLocaleString(LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
   },
 });

@@ -22,6 +22,9 @@ export const COMPANIA_LIB_WORDS = defineWords({
     untilDown: "hasta que baje",
     planBanner: (head: string, until: string) =>
       `${head} · la ventana de 5 h pasó el guardia · no arrancan corridas nuevas ${until} para que te quede plan a ti · las que corren terminan su paso`,
+    // PLA-264: a weekly warning at or over the guard holds until the week's reset.
+    planBannerWeek: (head: string, until: string) =>
+      `${head} · la semana pasó el guardia · no arrancan corridas nuevas ${until} para que te quede plan a ti · las que corren terminan su paso`,
     pausedSince: (clock: string) => `La compañía está detenida · desde ${clock}, por ti`,
     paused: "La compañía está detenida, por ti",
     // the En marcha header
@@ -33,8 +36,8 @@ export const COMPANIA_LIB_WORDS = defineWords({
     idle: "Nada corre.",
     planUnknown: "No se pudo leer el uso del plan. Desconocido = alto: no arranca nada nuevo.",
     run: { ok: "ok", fail: "falló", skipped: "omitida", stopped: "detenida", running: "corriendo", queued: "en espera" } as Record<string, string>,
-    // The header's three links, by path.
-    nav: { "/ceo": "Compañía", "/inbox": "Bandeja", "/machine": "Máquina" } as Record<string, string>,
+    // The header's four links, by path.
+    nav: { "/ceo": "Compañía", "/inbox": "Bandeja", "/progreso": "Progreso", "/machine": "Máquina" } as Record<string, string>,
   },
   en: {
     noMove: "no activity",
@@ -48,6 +51,8 @@ export const COMPANIA_LIB_WORDS = defineWords({
     untilDown: "until it goes down",
     planBanner: (head: string, until: string) =>
       `${head} · the 5 h window passed the guard · no new runs start ${until} so you keep some plan for yourself · the ones running finish their step`,
+    planBannerWeek: (head: string, until: string) =>
+      `${head} · the week passed the guard · no new runs start ${until} so you keep some plan for yourself · the ones running finish their step`,
     pausedSince: (clock: string) => `The company is stopped · since ${clock}, by you`,
     paused: "The company is stopped, by you",
     cap: (n: number) => `Limit: ${n} at a time`,
@@ -58,12 +63,12 @@ export const COMPANIA_LIB_WORDS = defineWords({
     idle: "Nothing is running.",
     planUnknown: "The plan's usage could not be read. Unknown = high: nothing new starts.",
     run: { ok: "ok", fail: "failed", skipped: "skipped", stopped: "stopped", running: "running", queued: "waiting" },
-    nav: { "/ceo": "Company", "/inbox": "Inbox", "/machine": "Machine" },
+    nav: { "/ceo": "Company", "/inbox": "Inbox", "/progreso": "Progress", "/machine": "Machine" },
   },
 });
 
 // PLA-21: no weekly budgets. This week's tokens are shown, never checked.
-// PLA-I46-5: used is input + output; the parts come from a server that sends them.
+// PLA-I96-1: used is every kind of token; the parts come from a server that sends them.
 export type Usage = { used: number; last_week?: number; input?: number; output?: number; cache_read?: number; cache_create?: number };
 export type RunnerRole = "product-owner" | "taller" | "research" | "artist" | "asistente";
 export type CompanyRun = {
@@ -106,6 +111,9 @@ export type CompanyPlan = {
   read_at: string | null;
   source: string | null;
   override?: boolean;
+  // PLA-264: the window a warning is about, and when the window that stops runs resets.
+  warning_window?: string | null;
+  hold_until?: string | null;
 };
 
 export type CompanyProjectRow = { slug: string; title: string; paused: boolean; paused_at: string | null; usage: Usage };
@@ -147,18 +155,6 @@ export type Company = {
 // PLA-I33: what the plumbing blocks read. GET /api/company used to carry it; Máquina's plumbing does now.
 export type Plumbed = Pick<Company, "company" | "settings" | "week" | "projects" | "runs" | "plan">;
 
-export type ProjectSheetData = {
-  slug: string;
-  title: string;
-  goal: string | null;
-  pipeline: { stage: "idea" | "research" | "design" | "planning" | "ready"; count: number; newest: string | null }[];
-  in_progress: { key: string; title: string; status: string; owner: string | null }[];
-  blocked: { key: string; title: string; status: string; why: string }[];
-  next: { key: string; title: string; priority: string | null; yours?: boolean }[];
-  runs: RunBrief[];
-  bot_work?: number;
-};
-
 // NEWPROJ-8: what POST /company/projects returns (NewProject in src/runner/new-project.ts): the team's agent slugs too.
 export type NewProjectResult = { slug: string; key_prefix: string; paused: true; po: string; team: string[]; prompt_doc_id: string | null };
 
@@ -191,6 +187,14 @@ export type Tone = "ok" | "warn" | "stop" | "idle";
 export function clock(iso: string | null, timeZone?: string): string {
   if (!iso) return "—";
   return new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit", hour12: false, timeZone }).format(new Date(iso));
+}
+
+// PLA-264: a reset days away: «mié 10 dic, 12:00».
+export function dayClock(iso: string | null, timeZone?: string): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  const day = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric", month: "short", timeZone }).format(d).replace(/\./g, "");
+  return `${day}, ${clock(iso, timeZone)}`;
 }
 
 // 0:42, 14:32, 1:02:45. Never wraps.
@@ -237,8 +241,15 @@ export function bannersOf(c: Plumbed): Banner[] {
 // Copy for the banners, kept here so the tests pin the words and that there is no money in them.
 export function planBannerText(plan: CompanyPlan, timeZone?: string, language: Language = getLanguage()): string {
   const w = words(COMPANIA_LIB_WORDS, language);
+  // PLA-264: a weekly warning names the week's figure and its reset day, not the five-hour window.
+  if (plan.warning_window === "seven_day") {
+    const head = plan.seven_day_pct == null ? w.planHead : `${pct(plan.seven_day_pct)}`;
+    const at = plan.hold_until ?? plan.seven_day_resets_at;
+    return w.planBannerWeek(head, at ? w.until(dayClock(at, timeZone)) : w.untilDown);
+  }
   const head = plan.five_hour_pct == null ? w.planHead : `${pct(plan.five_hour_pct)}`;
-  const until = plan.resets_at ? w.until(clock(plan.resets_at, timeZone)) : w.untilDown;
+  const at = plan.hold_until ?? plan.resets_at;
+  const until = at ? w.until(clock(at, timeZone)) : w.untilDown;
   return w.planBanner(head, until);
 }
 
@@ -325,16 +336,14 @@ export function ceoRedirect(search: string): string | null {
   return null;
 }
 // Old routes (PLA-I30-2). /goals scrolls to the team cards; /equipo goes to Máquina, where the plumbing lives (PLA-I33).
-// PLA-I1-1: Progreso was removed; its addresses, saved or shared, land on Inicio.
 export const LEGACY_REDIRECTS: Record<string, string> = {
   "/ahora": "/ceo",
   "/goals": "/ceo#proyectos",
   "/equipo": "/machine",
-  "/progreso/*": "/",
 };
 
-// The header: Inicio is the logo, then these three. NAV keeps the Spanish labels; the header reads navItems().
-const NAV_PATHS = ["/ceo", "/inbox", "/machine"] as const;
+// The header: Inicio is the logo, then these four. NAV keeps the Spanish labels; the header reads navItems().
+const NAV_PATHS = ["/ceo", "/inbox", "/progreso", "/machine"] as const;
 export const navItems = (language: Language = getLanguage()): { to: string; label: string }[] =>
   NAV_PATHS.map((to) => ({ to, label: words(COMPANIA_LIB_WORDS, language).nav[to]! }));
 export const NAV: { to: string; label: string }[] = navItems("es");

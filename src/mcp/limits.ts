@@ -63,16 +63,22 @@ export const ITEM_LIMITS: Record<string, { items: number; each: number }> = {
 };
 
 function checkText(field: string, value: string, max: number): void {
-  if (value.length > max) throw new ToolError("TOO_LARGE", { field, max });
+  // PLA-I97-2: the error names the field, the limit, what was sent and the fix.
+  if (value.length > max) throw new ToolError("TOO_LARGE", { field, max, sent: value.length, fix: `shorten ${field} to ${max} characters or fewer and send again` });
 }
 
+// PLA-I97-2: fields whose tool schema sets every nested limit itself. The walk below capped any nested string without an
+// entry at 500, under the schema's own limit: deliver_stage's data.approach (schema 2000) was refused 20 times in a month.
+export const SCHEMA_SIZED: Record<string, readonly string[]> = { deliver_stage: ["data"], finish: ["muestra"] };
+
 // Walks the top-level fields of a tool input (and one level into arrays and plain objects).
-export function checkSizes(input: Record<string, unknown>): void {
+export function checkSizes(input: Record<string, unknown>, schemaSized: readonly string[] = []): void {
   for (const [field, value] of Object.entries(input)) {
+    if (schemaSized.includes(field)) continue;
     if (typeof value === "string") checkText(field, value, TEXT_LIMITS[field] ?? DEFAULT_TEXT);
     else if (Array.isArray(value)) {
       const limit = ITEM_LIMITS[field] ?? { items: 100, each: DEFAULT_TEXT };
-      if (value.length > limit.items) throw new ToolError("TOO_LARGE", { field, max: limit.items });
+      if (value.length > limit.items) throw new ToolError("TOO_LARGE", { field, max: limit.items, sent: value.length, fix: `send ${limit.items} items or fewer` });
       for (const item of value) {
         if (typeof item === "string") checkText(field, item, limit.each);
         else if (item && typeof item === "object") {

@@ -216,11 +216,6 @@ export function geoOf(w: number, h: number, streams: number): Geo {
   return { w, h: scroll ? oy + 22 : h, x0: 198, xc, gx, gy, oy, y0, step: Math.floor(step), card: cardLeft, riverX: gx + 115, scroll };
 }
 
-/** The curve from a stream's straight run into Tú. */
-export const tail = (g: Geo, y: number) => `L ${g.xc} ${y} C ${g.xc + 92} ${y}, ${g.xc + 82} ${g.gy}, ${g.gx - 20} ${g.gy} L ${g.gx} ${g.gy}`;
-/** The river of Resuelto, from Tú down and out to the right. */
-export const outPath = (g: Geo) => `M ${g.gx} ${g.gy} C ${g.gx} ${g.gy + 150}, ${g.gx + 25} ${g.oy}, ${g.gx + 125} ${g.oy} L ${g.w} ${g.oy}`;
-
 /** The verb on an amber label, from what the row is about. */
 export function verbOf(item: Item, st: ItemState | undefined, language: Language = getLanguage()): string {
   const v = words(DELTA_WORDS, language).verbs;

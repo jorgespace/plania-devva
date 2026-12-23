@@ -16,6 +16,8 @@ export type RunReport = {
   stops: { stop: ReportStop; ms: number | null; open: boolean }[];
   gap: { ms: number; from: string; to: string } | null;
   tokens: { agent: string; tokens: number; runs: number }[];
+  /** PLA-I87-16; absent on reports from an older server. */
+  verify?: { ms: number; runs: number; refused: number };
 };
 
 export const INFORME_WORDS = defineWords({
@@ -33,6 +35,8 @@ export const INFORME_WORDS = defineWords({
     stopOpen: (t: string) => `${t}, sigue`,
     gap: (t: string) => `El rato más largo sin turno de nadie: ${t}`,
     noGap: "Siempre le tocó a alguien",
+    verify: (t: string, n: number, refused: number) =>
+      `Las pruebas del equipo antes de entregar tardaron ${t} en ${n === 1 ? "1 entrega" : `${n} entregas`}${refused ? ` (${refused === 1 ? "1 no pasó" : `${refused} no pasaron`})` : ""}`,
     tokensTitle: "Tokens por agente",
     noTokens: "Ninguna corrida anotó tokens",
     runs: (n: number) => (n === 1 ? "1 corrida" : `${n} corridas`),
@@ -69,7 +73,7 @@ export const INFORME_WORDS = defineWords({
       "note": "Nota al equipo",
       "idea.despertar": "Despertar",
     } as Record<string, string>,
-    area: { maquinas: "Máquinas", captures: "Fotos", camino: "Despliegue", settings: "Ajustes", logo: "Marca", marca: "Marca", team: "Equipo", seats: "Equipo" } as Record<string, string>,
+    area: { maquinas: "Máquinas", captures: "Fotos", camino: "Camino", settings: "Ajustes", logo: "Marca", marca: "Marca", team: "Equipo", seats: "Equipo" } as Record<string, string>,
     other: "Otros botones",
   },
   en: {
@@ -86,6 +90,8 @@ export const INFORME_WORDS = defineWords({
     stopOpen: (t: string) => `${t}, still going`,
     gap: (t: string) => `Longest stretch with nobody's turn: ${t}`,
     noGap: "It was always somebody's turn",
+    verify: (t: string, n: number, refused: number) =>
+      `The team's checks before delivering took ${t} over ${n === 1 ? "1 delivery" : `${n} deliveries`}${refused ? ` (${refused} did not pass)` : ""}`,
     tokensTitle: "Tokens per agent",
     noTokens: "No run recorded tokens",
     runs: (n: number) => (n === 1 ? "1 run" : `${n} runs`),
@@ -122,7 +128,7 @@ export const INFORME_WORDS = defineWords({
       "note": "Note to the team",
       "idea.despertar": "Wake up",
     } as Record<string, string>,
-    area: { maquinas: "Machines", captures: "Photos", camino: "Deploy", settings: "Settings", logo: "Brand", marca: "Brand", team: "Team", seats: "Team" } as Record<string, string>,
+    area: { maquinas: "Machines", captures: "Photos", camino: "Path", settings: "Settings", logo: "Brand", marca: "Brand", team: "Team", seats: "Team" } as Record<string, string>,
     other: "Other buttons",
   },
 });
@@ -152,6 +158,7 @@ export type InformeView = {
   stopsTitle: string;
   stops: { label: string; text: string }[];
   gap: string;
+  verify: string | null;
   tokensTitle: string;
   tokens: { agent: string; text: string }[];
   noTokens: string;
@@ -174,6 +181,7 @@ export function informeView(r: RunReport | null | undefined): InformeView {
     stopsTitle: x.stopsTitle,
     stops: r.stops.map((s) => ({ label: x.stop[s.stop], text: s.ms === null ? x.stopNone : s.open ? x.stopOpen(duracion(s.ms)) : duracion(s.ms) })),
     gap: r.gap && r.gap.ms > 0 ? x.gap(duracion(r.gap.ms)) : x.noGap,
+    verify: r.verify && r.verify.runs > 0 ? x.verify(duracion(r.verify.ms), r.verify.runs, r.verify.refused) : null,
     tokensTitle: x.tokensTitle,
     tokens: r.tokens.map((t) => ({ agent: t.agent, text: `${tokensText(t.tokens)} · ${x.runs(t.runs)}` })),
     noTokens: x.noTokens,

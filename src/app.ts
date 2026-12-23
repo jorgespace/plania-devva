@@ -27,7 +27,7 @@ const requireScope = (...allowed: Scope[]) =>
     const auth = await withDb((db) => resolveBearer(db, c.req.header("Authorization")));
     if (!auth || !auth.scopes.some((s) => allowed.includes(s))) return c.json({ error: "UNAUTHORIZED" }, 401);
     c.set("auth", auth);
-    await next();
+    return next();
   });
 
 app.use("/mcp", requireScope("read", "write", "ops"));

@@ -1,10 +1,10 @@
 // PLA-I41-7: the GitHub poller keeps the release compare's behind_by and status, so the Morning brief
 // facts pack says "diverged" (with ahead and behind) when into has commits from lacks, e.g. sandbox
-// 44 behind main. A recorded compare response, a counting fake fetch, and the throwaway test store only.
+// 44 behind main. A recorded compare response, a counting fake fetch, and the throwaway test DB only.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { makeDb } = await import("../src/db/client.js");
@@ -20,7 +20,7 @@ const MAIN = "0bbbbbb222222222222222222222222222222222";
 const recorded = JSON.parse(readFileSync(new URL("./fixtures/github/compare-diverged.json", import.meta.url), "utf8"));
 const ctx = { actor: { agent: "t", session_id: "s1", machine: "ci" } };
 
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 let heads: Record<string, string> = { sandbox: SANDBOX, main: MAIN };
@@ -42,7 +42,8 @@ const compares = () => requests.filter((r) => r.startsWith(`/repos/${REPO}/compa
 const facts = async () => (await buildFacts(db, { from: new Date(Date.now() - 86_400_000), to: new Date() })).projects.find((p) => p.slug === "zigzag")!;
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
+  await raw.query(`update projects set runs_paused = false`); // PLA-379: the brief covers active projects only
   ({ db, close: closeDb } = makeDb());
   const p = await project();
   await setProject(db, { project: "zigzag", version: p.version, settings: { github: { repo: REPO }, release_target: "prod", release: { from: "sandbox", into: "main", env: "prod" } } }, ctx);
@@ -50,7 +51,7 @@ before(async () => {
 
 after(async () => {
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
 });
 
 test("the poller stores behind_by and status from the recorded release compare", async () => {
@@ -87,11 +88,7 @@ test("buildFacts reports diverged with ahead and behind counts when both are abo
 test("buildFacts: ahead and behind both above 0 is diverged even if the cached status says otherwise", async () => {
   const p = await project();
   const cached = (await releaseCompareOf(db, p.id))!;
-  await store.fix(async (uow) => {
-    const at = { projectId: p.id, source: "github" };
-    const row = (await uow.get("pollState", at))!;
-    await uow.update("pollState", at, { cursor: { ...row.cursor, release: { ...cached, status: "ahead" } } });
-  });
+  await raw.query(`update poll_state set cursor = jsonb_set(cursor, '{release}', $2::jsonb) where project_id = $1 and source = 'github'`, [p.id, JSON.stringify({ ...cached, status: "ahead" })]);
   const r = (await facts()).release!;
   assert.equal(r.state, "diverged");
   assert.deepEqual([r.ahead, r.behind], [3, 44]);

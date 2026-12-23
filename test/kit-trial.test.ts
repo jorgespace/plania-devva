@@ -1,4 +1,4 @@
-// PLA-I3-19: trials of Plania's own prompts (scripts/kit-trial.ts, docs/maintenance.md) and the replay set's prompt
+// PLA-I86-8 (fork PLA-I3-19): trials of Plania's own prompts (scripts/kit-trial.ts, docs/maintenance.md) and the replay set's prompt
 // cases (replay/cases). No store, no network, no real claude: the engine and git are fakes.
 //   - check 3: the verdict is proven only at 10 of 10 with the change and at most 4 of 10 without, for every case; any
 //     other count is reported not proven with the counts; a change that touches two kit files (or a file outside kit/, or
@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
+// PLA-I86-8: no real machine reading here (readMachine answers null); the memory refusal is tested with injected facts.
+process.env.PLANIA_MACHINE_CHECK = "0";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const kt = await import("../scripts/kit-trial.js");
 const replay = await import("../scripts/replay.js");
@@ -211,5 +213,35 @@ test("check 3: the runner writes nothing in kit/, opens no PR, merges nothing, a
   for (const dir of ["src/jobs", "src/runner"]) {
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
     for (const f of walk(path.join(ROOT, dir))) assert.ok(!readFileSync(f, "utf8").includes("kit-trial"), `${f} starts no prompt trial`);
+  }
+});
+
+// ---- PLA-I86-8: on the MacBook
+
+test("PLA-I86-8: a trial refuses to start when the machine is short of memory or disk, and runs nothing", async () => {
+  let ran = 0;
+  const counting: Engine = async ({ case: c }) => (ran++, { output: c.examples.right });
+  const { git, calls } = fakeGit(refsWith({ "kit/roles/taller.md": `${KIT_BASE["kit/roles/taller.md"]}${FIX}\n` }));
+  const trial = (facts: { freeMb: number; freeDiskGb: number }) =>
+    kt.runKitTrial({ repo: scratch, base: "base", change: "change", casesDir: CASES, cases: [taller().id], engine: counting, git: git as never, tmpDir: scratch, machine: async () => facts, env: {} });
+  const short = await trial({ freeMb: 1200, freeDiskGb: 50 });
+  assert.equal(short.verdict, "refused");
+  assert.match(short.reason!, /MB of memory free/);
+  assert.match(kt.formatReport(short), /^refused: /);
+  const noDisk = await trial({ freeMb: 8000, freeDiskGb: 2 });
+  assert.deepEqual([noDisk.verdict, /disk/.test(noDisk.reason!)], ["refused", true]);
+  assert.equal(ran, 0, "nothing ran");
+  assert.equal(calls.length, 0, "not even git was read");
+  // With room it runs, one engine call at a time (the loops are sequential): 20 runs.
+  const roomy = await trial({ freeMb: 8000, freeDiskGb: 50 });
+  assert.equal(roomy.verdict, "not_proven");
+  assert.equal(ran, 20);
+  assert.equal(kt.machineShort(null), null, "no reading (the check turned off): a person's command may run");
+});
+
+test("PLA-I86-8: the prompt cases name a neutral stand-in project, never a real product", () => {
+  for (const c of kt.loadPromptCases(CASES)) {
+    for (const [, name] of `${c.prompt} ${c.examples.right} ${c.examples.wrong}`.matchAll(/\bproject (\w+)/g)) assert.equal(name, "tienda", `${c.id}: project ${name}`);
+    for (const [key] of `${c.prompt} ${c.examples.right}`.matchAll(/\b[A-Z]{2,5}-\d+\b/g)) assert.match(key, /^TND-/, `${c.id}: ${key}`);
   }
 });

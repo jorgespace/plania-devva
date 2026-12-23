@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import type { Decision, IdeaDetail, IdeaStop, OrgProject, PedidoStop } from "@/lib/api";
 import { seatName } from "@/lib/corriente";
 import { words } from "@/lib/i18n";
+import { FALLO_WORDS } from "@/lib/fallo";
 import { IDEA_WORDS } from "@/lib/idea-words";
 import type { CorrienteActs } from "./acts";
 import { Ficha, type FichaLinks } from "./ficha";
@@ -26,7 +27,7 @@ export function firstStop(d: Pick<IdeaDetail, "stops" | "stop">): PedidoStop {
 }
 
 /** The line under a stop, in the kit's words. */
-export function stopLine(s: IdeaStop, d: Pick<IdeaDetail, "quiet_since" | "state" | "queued">): { text: string; tone: "you" | "live" | "new" | "ok" | "" } {
+export function stopLine(s: IdeaStop, d: Pick<IdeaDetail, "quiet_since" | "state" | "queued" | "fallo">): { text: string; tone: "you" | "live" | "new" | "ok" | "" } {
   const w = words(IDEA_WORDS);
   const who = whoName(s.by);
   if (s.stop === "buzon") return { text: w.you, tone: "" };
@@ -35,7 +36,7 @@ export function stopLine(s: IdeaStop, d: Pick<IdeaDetail, "quiet_since" | "state
     if (d.queued) return { text: w.inQueue(whoName(d.queued)), tone: "live" };
     if (d.state === "espera") return { text: w.asksYou, tone: "you" };
     if (s.stop === "lista") return { text: w.waitsBuild, tone: "you" };
-    if (!s.delivered) return { text: d.quiet_since ? w.quiet : w.todo, tone: "" };
+    if (!s.delivered) return { text: d.fallo ? words(FALLO_WORDS).cap : d.quiet_since ? w.quiet : w.todo, tone: "" };
   }
   if (!s.delivered) return { text: s.state === "todo" ? w.notYet : "—", tone: "" };
   if (s.state === "todo") return { text: w.redone, tone: "" };

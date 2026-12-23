@@ -29,7 +29,7 @@ async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer
 
 dashboardRoutes.use("*", async (c, next) => {
   if (isBearer(c)) return c.json({ error: "UNAUTHORIZED" }, 401);
-  await next();
+  return next();
 });
 
 dashboardRoutes.get("/", async (c) => {

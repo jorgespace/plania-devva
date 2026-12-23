@@ -11,7 +11,7 @@
 //   live counts them apart: they take none of the project's «a la vez» nor a seat's
 import type { Db } from "../db/client.js";
 import type { AgentRun, Project } from "../db/schema.js";
-import { agentCapOf, livePidsOn, machineRoom, planWeight, projectLimits, readMachine, workerCapacity, workerId, type MachineFacts, type MachineRoom } from "../runner/admission.js";
+import { effectiveLimits, livePidsOn, machineRoom, maxSwapPctOf, planWeight, readMachine, seatCapIn, workerCapacity, workerId, type MachineFacts, type MachineRoom } from "../runner/admission.js";
 import { worktreeRoot } from "../runner/worktree.js";
 import { lastReading, loadSettings, planView } from "../runner/limits.js";
 import { resolveMotor } from "../runner/motor.js";
@@ -39,9 +39,9 @@ export type RunnerView = {
   ceiling: { max: number; live: number; live_other_projects: number; reserved: number; capacity: number };
   plan: { pct: number | null; read_at: string | null; guard: number; state: string; override: boolean; est_pct: number; live_weight: number };
   queue: RunnerQueued[];
-  seats: RunnerSeat[];
-  // PLA-I3-13: the project's live sketch runs.
+  // PLA-I86-3: the project's live sketch runs («Borrador»); they take none of the project's «a la vez» nor a seat's.
   sketches: RunnerLive[];
+  seats: RunnerSeat[];
   // PLA-I82-1: how many runs this machine holds now and its floors (null: not read, e.g. in tests).
   machine: MachineRoom | null;
 };
@@ -56,18 +56,19 @@ export async function runnerView(
 ): Promise<RunnerView> {
   const env = opts.env ?? process.env;
   const settings = await loadSettings(db);
-  const limits = projectLimits(p.settings?.runner);
+  const limits = effectiveLimits(p.settings); // PLA-I89-4: what admission applies, lanes included
   const r = readerOf(db);
   // The project's active runs, oldest first, each with its seat (a run whose agent is gone is left out) and its
   // ticket's title and kind when it has one.
-  const rows: { run: AgentRun; slug: string; agentProject: string | null; maxParallel: number | null; title: string | null; taskKind: string | null }[] = [];
   const active = await r.find("agentRuns", { projectId: p.id, status: ["queued", "starting", "running"] }, { orderBy: [{ column: "queuedAt" }] });
-  for (const run of active) {
-    const a = await r.get("agents", { id: run.agentId });
-    if (!a) continue;
-    const t = run.taskKey ? await r.get("tasks", { projectId: run.projectId, key: run.taskKey }) : undefined;
-    rows.push({ run, slug: a.slug, agentProject: a.projectId, maxParallel: a.maxParallel, title: t?.title ?? null, taskKind: t?.kind ?? null });
-  }
+  const agentById = new Map((active.length ? await r.find("agents", { id: [...new Set(active.map((x) => x.agentId))] }) : []).map((a) => [a.id, a]));
+  const keys = [...new Set(active.map((x) => x.taskKey).filter((k): k is string => !!k))];
+  const taskByKey = new Map((keys.length ? await r.find("tasks", { projectId: p.id, key: keys }) : []).map((t) => [t.key, t]));
+  const rows = active.flatMap((run: AgentRun) => {
+    const a = agentById.get(run.agentId);
+    const t = run.taskKey ? taskByKey.get(run.taskKey) : undefined;
+    return a ? [{ run, slug: a.slug, agentProject: a.projectId, maxParallel: a.maxParallel, title: t?.title ?? null, taskKind: t?.kind ?? null }] : [];
+  });
   const live = await r.find("agentRuns", { status: ["starting", "running"] });
   const all = { n: live.length, here: live.filter((x) => x.projectId === p.id).length };
   const reserved = (await r.find("runnerReservations", { expiresAt: gt(new Date()) })).reduce((a, x) => a + x.slots, 0);
@@ -90,7 +91,7 @@ export async function runnerView(
   const seats: RunnerSeat[] = team.map((a) => ({
     agent: a.slug,
     max_parallel: a.maxParallel,
-    cap: agentCapOf(a, limits),
+    cap: seatCapIn(a, p.settings),
     live: liveRows
       .filter((x) => x.run.agentId === a.id && x.run.lane === "work")
       .map((x) => ({
@@ -110,9 +111,8 @@ export async function runnerView(
   const minFreeMb = env.PLANIA_MIN_FREE_MB !== undefined ? Number(env.PLANIA_MIN_FREE_MB) : settings.minFreeMb;
   return {
     limits: { max_concurrent: limits.maxConcurrent, consulta_slots: limits.consultaSlots, max_per_agent: limits.maxPerAgent, serialize_areas: limits.serializeAreas },
-    live: { work: liveRows.filter((x) => x.run.lane === "work" && x.agentProject).length, consulta: liveRows.filter((x) => x.run.lane === "consulta").length, total: liveRows.length, sketch: liveRows.filter((x) => x.run.lane === "sketch").length },
+    live: { work: liveRows.filter((r) => r.run.lane === "work" && r.agentProject).length, consulta: liveRows.filter((r) => r.run.lane === "consulta").length, total: liveRows.length, sketch: liveRows.filter((r) => r.run.lane === "sketch").length },
     ceiling: { max: settings.maxConcurrent, live: all.n, live_other_projects: all.n - all.here, reserved, capacity },
-    machine: facts ? machineRoom(facts, all.n, capacity, minFreeMb, settings.minFreeDiskGb) : null,
     plan: { pct: view.five_hour_pct, read_at: view.read_at, guard: view.guard_pct, state: view.state, override: view.override, est_pct: settings.estPctPerRun, live_weight: Math.round(liveWeight * 100) / 100 },
     queue: rows
       .filter((x) => x.run.status === "queued")
@@ -130,8 +130,9 @@ export async function runnerView(
       })),
     seats,
     sketches: liveRows
-      .filter((x) => x.run.lane === "sketch")
-      .map((x) => ({ run_id: x.run.id, ticket: null, title: null, kind: "borrador" as const, since: x.run.startedAt?.toISOString() ?? null, model: x.run.requestedModel, effort: x.run.requestedEffort })),
+      .filter((r) => r.run.lane === "sketch")
+      .map((r) => ({ run_id: r.run.id, ticket: null, title: null, kind: "borrador" as const, since: r.run.startedAt?.toISOString() ?? null, model: r.run.requestedModel, effort: r.run.requestedEffort })),
+    machine: facts ? machineRoom(facts, all.n, capacity, minFreeMb, settings.minFreeDiskGb, maxSwapPctOf(env)) : null,
   };
 }
 

@@ -19,7 +19,14 @@ export interface BrowserPage {
   screenshot(fullPage: boolean): Promise<Buffer>;
   // PLA-I52-5: the session the page holds (El Probador's live copy signs the owner in with it). Optional for fakes.
   cookies?(): Promise<{ name: string; value: string }[]>;
+  // PLA-346: the signed-in state of the page's site (its cookies, whole), to give to another browser of the same copy;
+  // restore puts one back before the first page opens. watch notes the status of every answer the page gets until the
+  // returned function is called without keep (a sign-in the app answers 429 is said so). Optional for fakes.
+  session?(): Promise<SavedCookie[]>;
+  restore?(cookies: SavedCookie[]): Promise<void>;
+  watch?(): (keep?: boolean) => number[];
 }
+export type SavedCookie = { name: string; value: string; domain: string; path: string; expires?: number; httpOnly?: boolean; secure?: boolean; sameSite?: string };
 export interface Browser {
   page: BrowserPage;
   close(): Promise<void>;
@@ -180,6 +187,31 @@ class CdpPage implements BrowserPage {
   async cookies(): Promise<{ name: string; value: string }[]> {
     const r = await this.cdp.send<{ cookies: { name: string; value: string }[] }>("Network.getCookies");
     return r.cookies.map((c) => ({ name: c.name, value: c.value }));
+  }
+
+  // PLA-346
+  async session(): Promise<SavedCookie[]> {
+    const r = await this.cdp.send<{ cookies: (SavedCookie & { session?: boolean })[] }>("Network.getCookies");
+    return r.cookies.map((c) => ({
+      name: c.name,
+      value: c.value,
+      domain: c.domain,
+      path: c.path,
+      ...(c.session || !c.expires || c.expires < 0 ? {} : { expires: c.expires }),
+      ...(c.httpOnly ? { httpOnly: true } : {}),
+      ...(c.secure ? { secure: true } : {}),
+      ...(c.sameSite ? { sameSite: c.sameSite } : {}),
+    }));
+  }
+
+  async restore(cookies: SavedCookie[]): Promise<void> {
+    if (cookies.length) await this.cdp.send("Network.setCookies", { cookies });
+  }
+
+  watch(): (keep?: boolean) => number[] {
+    const seen: number[] = [];
+    const off = this.cdp.on("Network.responseReceived", (p: { response: { status: number } }) => void seen.push(p.response.status));
+    return (keep) => (keep || off(), seen);
   }
 
   async evaluate<T>(expression: string): Promise<T> {

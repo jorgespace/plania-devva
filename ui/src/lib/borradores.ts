@@ -1,4 +1,4 @@
-// PLA-I3-13 «Tres borradores»: the words and the pure shaping of the owner's data (src/api/sketches.ts: an idea's sketch
+// PLA-I86-3 «Tres borradores»: the words and the pure shaping of the owner's data (src/api/sketches.ts: an idea's sketch
 // rounds, and «Qué va a pasar» for work with no screen or a risky kind), tested without a browser. The word «Borrador»
 // marks a sketch wherever its run, its branch or its copy shows. No page uses this yet: the screen's page is a later
 // step. Pure: no "@/" imports, because node tests import this file.
@@ -34,9 +34,9 @@ export const BORRADOR_WORDS = defineWords({
     round: { open: "Esperando que elijas uno", kept: "Elegiste uno", discarded: "Descartados" } as Record<RoundStatus, string>,
     keep: "Quedarme con este",
     pinsLabel: "¿Qué tiene de malo?",
-    pinsHelp: "Una cosa por línea. Con esto y el borrador que elegiste se escriben los comportamientos.",
+    pinsHelp: "Una cosa por línea. Con esto y el borrador que elegiste se planea la idea.",
     discardAll: "No me sirve ninguno",
-    nextStep: "Ahora se escriben los comportamientos de la idea a partir del borrador que elegiste y de lo que marcaste.",
+    nextStep: "Ahora se planea la idea a partir del borrador que elegiste y de lo que marcaste.",
     neverLands: "Es un borrador: no se guarda en el código ni se publica.",
     // «Qué va a pasar»
     whatHappens: "Qué va a pasar",
@@ -70,9 +70,9 @@ export const BORRADOR_WORDS = defineWords({
     round: { open: "Waiting for you to pick one", kept: "You picked one", discarded: "Discarded" } as Record<RoundStatus, string>,
     keep: "Keep this one",
     pinsLabel: "What is wrong with it?",
-    pinsHelp: "One thing per line. The idea's behaviours are written from this and the draft you kept.",
+    pinsHelp: "One thing per line. The idea is planned from this and the draft you kept.",
     discardAll: "None of them works for me",
-    nextStep: "Now the idea's behaviours are written from the draft you kept and what you marked.",
+    nextStep: "Now the idea is planned from the draft you kept and what you marked.",
     neverLands: "It is a draft: it is not saved to the code or published.",
     whatHappens: "What will happen",
     why: { risky: "This touches something delicate, so instead of drafts here is what will happen.", no_screen: "This has no screen, so instead of drafts here is what will happen." } as Record<string, string>,

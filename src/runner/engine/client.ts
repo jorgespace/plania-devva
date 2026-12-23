@@ -1,6 +1,6 @@
 // PLA-I3-6: the client of El motor (motor/, the Rust run supervisor). One request per connection over loopback TCP,
 // newline-delimited JSON, the token from <dir>/motor.token. Where to connect comes from <dir>/motor.json, which the
-// motor writes when it starts. Protocol: docs/adr/0009-el-motor-supervises-runs.md.
+// motor writes when it starts. Protocol: docs/adr/0901-el-motor-supervises-runs.md.
 import { readFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";

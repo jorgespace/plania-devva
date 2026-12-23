@@ -13,7 +13,7 @@ import { words } from "@/lib/i18n";
 import { skillName } from "@/lib/oficio";
 import { EQUIPOS_WORDS } from "@/lib/equipos-words";
 import { Btn, Label, ReadError, useOnce } from "./parts";
-import { Organigrama } from "./organigrama";
+import { BackIcon, Organigrama, XIcon } from "./organigrama";
 
 const codeOf = (e: unknown) => (e instanceof ApiError ? e.code : e ? "NETWORK" : null);
 const roleTitle = (s: { role: string; title?: string | null }) => s.title ?? seatName(s.role);
@@ -27,11 +27,11 @@ async function sourceOf(url: string, file: File | null): Promise<PackageSource> 
   return { url: url.trim() };
 }
 
-/** The seats of a team as small bars (one per seat), the board's mark. */
-const Bars = ({ n }: { n: number }) => (
-  <span className="eqs-bars" aria-hidden>
-    {Array.from({ length: Math.min(n, 8) }, (_, i) => (
-      <i key={i} className={i === 0 ? "top" : undefined} />
+/** The seats of a team as small rings with the first letters of each puesto, the board's mark. */
+const Seats = ({ seats }: { seats: { role: string; title?: string | null }[] }) => (
+  <span className="eqs-seats" aria-hidden>
+    {seats.slice(0, 8).map((x, i) => (
+      <i key={i}>{roleTitle(x).slice(0, 2)}</i>
     ))}
   </span>
 );
@@ -64,45 +64,46 @@ export const EquiposPage = ({ p, nav, links }: { p: OrgProject; nav: React.React
   });
   const card = (t: TeamView) => (
     <li key={t.slug}>
-      <article className="cor-card eqs-card" data-team={t.slug}>
-        <span className="sum-card-top">
+      <article className={`eqs-card ${removing === t.slug ? "asking" : ""}`} data-team={t.slug}>
+        <span className="eqs-top">
           <b>{t.name}</b>
-          <span className={`org-tag ${t.origin === "imported" ? "ok" : t.origin === "owner" ? "vi" : ""}`}>{w.origin[t.origin]}</span>
+          <span className={`eqs-tag ${t.origin === "imported" ? "ok" : t.origin === "owner" ? "vi" : ""}`}>{w.origin[t.origin]}</span>
         </span>
-        <span className="eqs-mid">
-          <Bars n={t.seats.length} />
-          <span className="sum-card-line">{t.line || t.seats.map(roleTitle).join(", ")}</span>
+        <span className="eqs-count">
+          {w.seats(t.seats.length)} · {w.skills(t.skills)}
         </span>
-        <span className="eqs-foot">
-          <span className="cor-cap">
-            {w.seats(t.seats.length)} · {w.skills(t.skills)}
-          </span>
-          <Link className="cor-btn secondary" to={links.adopt(t.slug)} data-control={`adoptar-${t.slug}`}>
-            {w.adopt(p.title)}
-          </Link>
-        </span>
-        {t.origin !== "factory" &&
-          (removing === t.slug ? (
-            <span className="agt-retire" role="group" aria-label={w.remove}>
-              <p className="cor-text">{w.removeAsk(t.name)}</p>
-              <Btn kind="secondary" disabled={remove.isPending} onClick={() => onceRemove(() => remove.mutateAsync(t.slug))} data-control={`borrar-equipo-si-${t.slug}`}>
+        {t.line && <span className="eqs-line">{t.line}</span>}
+        <Seats seats={t.seats} />
+        {removing === t.slug ? (
+          <span className="eqs-ask" role="group" aria-label={w.remove}>
+            <p>{w.removeAsk(t.name)}</p>
+            <span className="eq-row">
+              <Btn kind="danger" small disabled={remove.isPending} onClick={() => onceRemove(() => remove.mutateAsync(t.slug))} data-control={`borrar-equipo-si-${t.slug}`}>
                 {w.removeYes}
               </Btn>
-              <Btn kind="quiet" onClick={() => setRemoving(null)} data-control="borrar-equipo-no">
+              <Btn kind="quiet" small onClick={() => setRemoving(null)} data-control="borrar-equipo-no">
                 {w.removeNo}
               </Btn>
-              {remove.isError && <span className="cor-cap cor-state bad">{w.removeFailed(remove.error instanceof ApiError ? remove.error.code : "NETWORK")}</span>}
             </span>
-          ) : (
-            <Btn kind="link" onClick={() => (remove.reset(), setRemoving(t.slug))} data-control={`borrar-equipo-${t.slug}`}>
-              {w.remove}
-            </Btn>
-          ))}
+            {remove.isError && <span className="cor-state bad">{w.removeFailed(remove.error instanceof ApiError ? remove.error.code : "NETWORK")}</span>}
+          </span>
+        ) : (
+          <span className="eqs-foot">
+            <Link className="cor-btn primary" to={links.adopt(t.slug)} data-control={`adoptar-${t.slug}`}>
+              {w.adopt(p.title)}
+            </Link>
+            {t.origin !== "factory" && (
+              <Btn kind="secondary" small onClick={() => (remove.reset(), setRemoving(t.slug))} data-control={`borrar-equipo-${t.slug}`}>
+                {w.remove}
+              </Btn>
+            )}
+          </span>
+        )}
       </article>
     </li>
   );
   return (
-    <div className="eqs" data-equipos={q.data?.teams.length ?? 0}>
+    <div className={`eqs eqn nv-page ${panel ? "has-panel" : ""}`} data-equipos={q.data?.teams.length ?? 0}>
       <div className="eq-head">
         {nav}
         <span className="tda-tools">
@@ -114,12 +115,20 @@ export const EquiposPage = ({ p, nav, links }: { p: OrgProject; nav: React.React
           </Btn>
         </span>
       </div>
-      <h2 className="eq-title">
-        {w.title} <span className="cor-text cor-muted eqs-sub">{w.sub}</span>
-      </h2>
+      <div className="eqs-head">
+        <h2 className="eq-h">{w.title}</h2>
+        <p className="eq-sub">{w.sub}</p>
+      </div>
       {panel === "save" && (
+        <aside className="eq-drawer eqs-side" aria-label={w.saveTitle}>
+        <header className="eq-drawer-head">
+          <h2 className="eqs-side-h">{w.saveTitle}</h2>
+          <button type="button" className="eq-x" aria-label={w.cancel} onClick={() => setPanel(null)} data-control="cerrar-guardar">
+            <XIcon />
+          </button>
+        </header>
         <form
-          className="cor-card eqs-form"
+          className="eq-drawer-body eqs-form"
           aria-label={w.saveTitle}
           onSubmit={(e) => {
             e.preventDefault();
@@ -139,17 +148,30 @@ export const EquiposPage = ({ p, nav, links }: { p: OrgProject; nav: React.React
             <span>{w.saveRefs}</span>
           </label>
           <span className="cor-cap">{w.saveHint}</span>
-          <Btn kind="primary" type="submit" disabled={save.isPending || !name.trim()} data-control="guardar-equipo-si">
-            {save.isPending ? w.saving : w.saveDo}
-          </Btn>
+          <span className="eq-row">
+            <Btn kind="primary" type="submit" disabled={save.isPending || !name.trim()} data-control="guardar-equipo-si">
+              {save.isPending ? w.saving : w.saveDo}
+            </Btn>
+            <Btn kind="quiet" onClick={() => setPanel(null)} data-control="guardar-equipo-no">
+              {w.cancel}
+            </Btn>
+          </span>
           <span className="cor-cap" role="status">
             {save.isError ? <span className="cor-state bad">{w.failed(codeOf(save.error)!)}</span> : save.data ? w.saved(save.data.name) : ""}
           </span>
         </form>
+        </aside>
       )}
       {panel === "bring" && (
+        <aside className="eq-drawer eqs-side" aria-label={w.bringTitle}>
+        <header className="eq-drawer-head">
+          <h2 className="eqs-side-h">{w.bringTitle}</h2>
+          <button type="button" className="eq-x" aria-label={w.cancel} onClick={() => setPanel(null)} data-control="cerrar-traer">
+            <XIcon />
+          </button>
+        </header>
         <form
-          className="cor-card eqs-form"
+          className="eq-drawer-body eqs-form"
           aria-label={w.bringTitle}
           onSubmit={(e) => {
             e.preventDefault();
@@ -165,13 +187,19 @@ export const EquiposPage = ({ p, nav, links }: { p: OrgProject; nav: React.React
             {w.bringFile}
           </label>
           <input id="eqs-file" type="file" accept=".tar,application/x-tar" onChange={(e) => setFile(e.target.files?.[0] ?? null)} data-control="equipo-archivo" />
-          <Btn kind="primary" type="submit" disabled={bring.isPending || (!url.trim() && !file)} data-control="traer-equipo-si">
-            {bring.isPending ? w.bringing : w.bringDo}
-          </Btn>
+          <span className="eq-row">
+            <Btn kind="primary" type="submit" disabled={bring.isPending || (!url.trim() && !file)} data-control="traer-equipo-si">
+              {bring.isPending ? w.bringing : w.bringDo}
+            </Btn>
+            <Btn kind="quiet" onClick={() => setPanel(null)} data-control="traer-equipo-no">
+              {w.cancel}
+            </Btn>
+          </span>
           <span className="cor-cap" role="status">
             {bring.isError ? <span className="cor-state bad">{w.failed(codeOf(bring.error)!)}</span> : bring.data ? w.brought(bring.data.ignored.length) : ""}
           </span>
         </form>
+        </aside>
       )}
       {q.isError ? (
         <ReadError what={w.readError} onRetry={() => void q.refetch()} />
@@ -180,17 +208,21 @@ export const EquiposPage = ({ p, nav, links }: { p: OrgProject; nav: React.React
           {w.loading}
         </p>
       ) : (
-        <ul className="eqs-grid">{q.data.teams.map(card)}</ul>
+        <ul className="eqs-grid">
+          {q.data.teams.map(card)}
+          <li>
+            <section className="eqs-card eqs-company" aria-label={w.company}>
+              <b className="eqs-top">{w.company}</b>
+              <span className="eqs-line">{w.companyLine}</span>
+              <span className="eqs-foot">
+                <Link className="cor-btn secondary" to={links.company} data-control="compania">
+                  {w.companyOpen}
+                </Link>
+              </span>
+            </section>
+          </li>
+        </ul>
       )}
-      <section className="cor-card eqs-company" aria-label={w.company}>
-        <span>
-          <b>{w.company}</b>
-          <span className="cor-text cor-muted">{w.companyLine}</span>
-        </span>
-        <Link className="cor-btn secondary" to={links.company} data-control="compania">
-          {w.companyOpen}
-        </Link>
-      </section>
     </div>
   );
 };
@@ -223,12 +255,13 @@ export const AdoptarPage = ({ p, team, links, onDone }: { p: OrgProject; team: s
   }, [plan, p.team]);
   const look = { line: (m: OrgMember) => (m.agent.startsWith("llega:") ? w.arriveLine : w.stayLine), tone: (m: OrgMember) => (m.agent.startsWith("llega:") ? "arrives" : null) };
   return (
-    <div className="sum" data-adoptar={team}>
+    <div className="sum eqn nv-page" data-adoptar={team}>
       <div className="sum-head">
         <Link to={links.equipos} className="cor-strip-back" data-control="volver-equipos">
-          ‹ {w.backTeams}
+          <BackIcon />
+          {w.backTeams}
         </Link>
-        <h2 className="eq-title">{plan ? w.adoptTitle(plan.name, p.title) : w.adoptTitleBare(p.title)}</h2>
+        <h2 className="eq-h">{plan ? w.adoptTitle(plan.name, p.title) : w.adoptTitleBare(p.title)}</h2>
         <p className="cor-cap sum-hint">{w.nothingChanges}</p>
       </div>
       {q.isError && q.error instanceof ApiError && q.error.status < 500 ? (
@@ -292,12 +325,14 @@ export const AdoptarPage = ({ p, team, links, onDone }: { p: OrgProject; team: s
             <p className="cor-cap" role="status">
               {go.isError ? <span className="cor-state bad">{w.failed(codeOf(go.error)!)}</span> : go.isSuccess ? w.adopted : ""}
             </p>
-            <Btn kind="primary" disabled={go.isPending || (plan.arrives.length === 0 && !plan.stays.some((s) => s.adds.length))} onClick={() => onceGo(() => go.mutateAsync())} data-control="adoptar-si">
-              {go.isPending ? w.adopting : w.adoptDo(p.title)}
-            </Btn>
-            <Link className="cor-btn quiet" to={links.equipos} data-control="adoptar-no">
-              {w.cancel}
-            </Link>
+            <span className="eq-row">
+              <Btn kind="primary" disabled={go.isPending || (plan.arrives.length === 0 && !plan.stays.some((s) => s.adds.length))} onClick={() => onceGo(() => go.mutateAsync())} data-control="adoptar-si">
+                {go.isPending ? w.adopting : w.adoptDo(p.title)}
+              </Btn>
+              <Link className="cor-btn quiet" to={links.equipos} data-control="adoptar-no">
+                {w.cancel}
+              </Link>
+            </span>
           </aside>
         </div>
       )}
@@ -336,12 +371,13 @@ export const CompaniaPage = ({ links }: { links: EquiposLinks }) => {
     </label>
   );
   return (
-    <div className="sum" data-compania>
+    <div className="sum eqn nv-page" data-compania>
       <div className="sum-head">
         <Link to={links.equipos} className="cor-strip-back" data-control="volver-equipos">
-          ‹ {w.backTeams}
+          <BackIcon />
+          {w.backTeams}
         </Link>
-        <h2 className="eq-title">{w.companyTitle}</h2>
+        <h2 className="eq-h">{w.companyTitle}</h2>
         <span className="eq-places trr-modes" role="group" aria-label={w.companyTitle} style={{ marginLeft: "auto" }}>
           <button type="button" aria-pressed={tab === "export"} onClick={() => setTab("export")} data-control="llevar">
             {w.exportTab}

@@ -34,11 +34,22 @@ import { hhmm, type Light, type Local } from "@/lib/brief-delta";
 import { getLanguage, words, type Language } from "@/lib/i18n";
 import { BRIEF_CARD_WORDS } from "@/lib/brief-card-words";
 import { Btn, Logo } from "./parts";
+import { CnIcon } from "./cn-icons";
+import { CnState } from "./cn-states";
+import { PlannedIdea } from "./plan-card";
 
 /** The card's place when nothing is in hand: loading, no brief yet, off, could not read. */
 export function EmptyHand({ state, onRetry, line, language }: { state: "loading" | "empty" | "off" | "failed" | "brief"; onRetry?: () => void; line?: string; language?: Language }) {
   const w = words(BRIEF_CARD_WORDS, language);
-  if (state === "loading") return <div className="cor-bf-hand cor-skel" role="status" aria-label={w.reading} data-brief="loading" />;
+  if (state === "loading")
+    return (
+      <div className="cor-bf-hand cn-bf-hand-load" role="status" aria-label={w.reading} data-brief="loading">
+        <span className="cn-skel" style={{ width: "60%", height: 14 }} />
+        <span className="cn-skel" style={{ width: "50%", height: 28 }} />
+        <span className="cn-skel" style={{ width: "100%", height: 12 }} />
+        <span className="cn-skel" style={{ width: "62%", height: 12 }} />
+      </div>
+    );
   const text =
     line ??
     (state === "empty"
@@ -49,14 +60,22 @@ export function EmptyHand({ state, onRetry, line, language }: { state: "loading"
           ? w.failed
           : "");
   return (
-    <section className="cor-bf-hand" aria-label={w.inHand} data-brief="empty-hand">
-      <h2 className="cor-h3">{w.nothingInHand}</h2>
-      {text && <p className="cor-text">{text}</p>}
-      {state === "failed" && onRetry && (
-        <Btn kind="secondary" onClick={onRetry} data-brief="retry">
-          {w.retry}
-        </Btn>
-      )}
+    <section className="cor-bf-hand" aria-label={w.inHand} data-brief="empty-hand" data-hand={state}>
+      {/* The board's state piece: the round icon in the state's tone, «Nada en la mano.», the line, Reintentar. */}
+      <CnState
+        icon={state === "off" ? "pause" : state === "failed" ? "warn" : state === "brief" ? "check" : "sun"}
+        tone={state === "off" ? "amber" : state === "failed" ? "red" : state === "brief" ? "green" : "blue"}
+        title={w.nothingInHand}
+        text={text || undefined}
+        actions={
+          state === "failed" && onRetry ? (
+            <Btn kind="primary" onClick={onRetry} data-brief="retry">
+              <CnIcon name="refresh" size={15} />
+              {w.retry}
+            </Btn>
+          ) : undefined
+        }
+      />
     </section>
   );
 }
@@ -69,10 +88,10 @@ export function HandHead({ position, onStep, language }: { position: [number, nu
       <span className="cor-label">{`${w.inHand}${position ? w.position(position[0], position[1]) : ""}`}</span>
       <span className="cor-bf-step">
         <button type="button" aria-label={w.prev} onClick={() => onStep(-1)} data-step="-1">
-          ↑
+          <CnIcon name="up" size={16} />
         </button>
         <button type="button" aria-label={w.next} onClick={() => onStep(1)} data-step="1">
-          ↓
+          <CnIcon name="down" size={16} />
         </button>
       </span>
     </div>
@@ -367,12 +386,16 @@ function Card(p: CardProps & { light: Light; station: Station }) {
     const plan = cd.kind === "idea" ? p.plans.get(cd.idea.code) : undefined;
     return (
       <>
-        {(st.line || plan) && (
-          <p className="cor-text" data-brief="outcome">
-            {plan ? t.planLine(planLine(plan)) : st.line}
-          </p>
+        {plan ? (
+          <PlannedIdea plan={plan} language={language} readOnly={p.readOnly} fallback={t.planLine(planLine(plan))} links={p.links} />
+        ) : (
+          st.line && (
+            <p className="cor-text" data-brief="outcome">
+              {st.line}
+            </p>
+          )
         )}
-        {!p.readOnly && st.undo && st.actionId && (
+        {!p.readOnly && st.undo && st.actionId && !plan?.result && (
           <div className="cor-bf-row">
             <Btn kind="secondary" disabled={acting} onClick={() => void p.onUndo(st.actionId!, cd.id)} data-undo={cd.id}>
               {d.undo} <kbd>Z</kbd>

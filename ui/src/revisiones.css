@@ -1,0 +1,19 @@
+/* PLA-I104: Equipo › Revisiones (ui/src/components/corriente/revisiones.tsx), frames B1, B2 and B3. No left accent
+   stripes; motion moves position only and stops under reduced motion. */
+.rev { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.rev-head { display: flex; flex-direction: column; gap: 4px; }
+.rev-head .cor-label { font-size: 21px; font-weight: 600; letter-spacing: -0.02em; text-transform: none; font-family: var(--cor-sans); color: var(--cor-text); }
+.rev-state { display: flex; flex-direction: column; gap: 12px; max-width: 560px; padding: 18px; }
+.rev-state-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--cor-text); }
+.rev-state .cor-btn, .rev-state > button { align-self: flex-start; }
+.rev-empty-art { display: block; width: 100%; max-width: 360px; height: auto; border-radius: 14px; border: 1px solid var(--cor-line); background: radial-gradient(120% 90% at 50% 40%, #0d0b16, #060608); }
+.rev-skel { display: block; height: 14px; width: 100%; border-radius: 6px; background: linear-gradient(90deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.05)); }
+.rev-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.rev-chk { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--cor-line); background: var(--cor-surface); color: var(--cor-body); font-size: 13px; text-align: left; }
+.rev-chk:hover { border-color: rgba(167, 139, 250, 0.5); }
+.rev-chk.sel { border-color: var(--cor-violet-3); background: linear-gradient(180deg, rgba(139, 92, 246, 0.12), rgba(139, 92, 246, 0.02)); }
+.rev-chk-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rev-chk-body b { color: var(--cor-text); font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rev-grate { flex: none; width: 14px; height: 30px; border-radius: 3px; background: repeating-linear-gradient(90deg, #c4b5fd 0 2px, transparent 2px 5px); }
+.rev-grate.off { background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.25) 0 2px, transparent 2px 5px); }
+.rev-grate.wait { background: repeating-linear-gradient(90deg, #ffb454 0 2px, transparent 2px 5px); }

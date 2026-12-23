@@ -135,7 +135,10 @@ function proxy(live: Omit<Live, "server" | "port" | "read">): http.Server {
   const open = new Set<Socket>();
   upgraded.set(server, open);
   server.on("upgrade", (req, socket: Socket, head) => {
-    if (!isLoopback(socket.remoteAddress)) return socket.destroy();
+    if (!isLoopback(socket.remoteAddress)) {
+      socket.destroy();
+      return;
+    }
     open.add(socket);
     socket.once("close", () => open.delete(socket));
     const up = connect(live.target, "127.0.0.1", () => {
@@ -150,6 +153,10 @@ function proxy(live: Omit<Live, "server" | "port" | "read">): http.Server {
     });
     up.on("error", () => socket.destroy());
     socket.on("error", () => up.destroy());
+    // PLA-332: pipe() never closes the other side. stopVivo destroys the owner's socket, and the connection on to
+    // the dev server stayed open (the test process never exited; a stopped copy kept a dangling live-reload socket).
+    socket.once("close", () => up.destroy());
+    up.once("close", () => socket.destroy());
   });
   return server;
 }

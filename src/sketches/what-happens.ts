@@ -1,8 +1,8 @@
-// PLA-I3-13: «Qué va a pasar». Work with no screen, and every risky kind of work, gets no sketch: it gets this record
+// PLA-I86-3 (fork PLA-I3-13): «Qué va a pasar». Work with no screen, and every risky kind of work, gets no sketch: it gets this record
 // instead, in plain Spanish: what changes, the worst case, and how to undo it. Data work adds a dry run on a copy of the
 // data with counts before and after (dry-run.ts); work on an outside service adds a «conexión de prueba» against its
 // twin (twins.ts: no twin exists yet, and the record says so). The record is written by the server from the idea's own
-// facts and kind (src/asking/kinds.ts), through the store port, and read by the owner's route.
+// facts and kind (src/asking/kinds.ts) and read by the owner's route.
 import type { Db } from "../db/client.js";
 import type { Project, Task, WhatHappens } from "../db/schema.js";
 import type { Classification } from "../asking/kinds.js";

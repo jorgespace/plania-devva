@@ -15,7 +15,7 @@ Paquete de habilidad de Plania (PLA-I46-12). Vive en Plania; el runner lo copia 
 
 ## La pasada
 1. Por cada punto de la lista: abre la página, haz lo que el punto dice y mira el resultado.
-2. Toma captura de escritorio a 1280 px y de teléfono a 390 px de cada pantalla que toca el ticket.
+2. Toma captura de cada pantalla que toca el ticket en los tamaños del proyecto: escritorio y teléfono, más los que el proyecto tenga anotados (`settings.capture.viewports`) y los que nombre un punto de «Listo cuando». Si Taller dejó fotos de este mismo commit, pártelas de ahí: son las mismas vistas.
 3. Revisa a 390: nada cortado, sin scroll horizontal, las filas envuelven, un solo botón principal.
 4. Revisa los estados: vacío, cargando, error y con datos, si el ticket los tiene.
 5. Mira la consola del navegador: cero errores nuevos.

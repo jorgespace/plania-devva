@@ -13,7 +13,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const load = async (p: string) => (await import(new URL(`../ui/src/${p}`, import.meta.url).href)) as Record<string, any>;
 const lib = await load("lib/brief.ts");
 const labels = await load("lib/brief-i18n.ts");
-const ceo = await load("components/dashboard/ceo-v2.tsx");
 const parts = await load("components/compania/parts.tsx");
 
 const h = React.createElement;
@@ -58,13 +57,7 @@ test("runMinutes is at least 1", () => {
   assert.equal(lib.runMinutes(new Date(0).toISOString(), 10 * 60_000), 10);
 });
 
-test("PLA-I42-5: Brief de hoy shows its lines and a link to the brief (PLA-I63-5: /ceo?v=brief)", () => {
-  const lines = ["Zigzag: Prod is down", "Workia: Need 1", "Workia: Need 2", "Workia: Need 3", "Workia: Need 4"];
-  const out = html(h(ceo.Brief, { lines, title: "Brief de hoy", sign: "Asistente", link: { to: "/ceo?v=brief", label: parts.BRIEF_LINK_LABEL } }));
-  assert.equal((out.match(/<li /g) ?? []).length, 5);
-  assert.match(out, /<a [^>]*data-brief-link[^>]*href="\/ceo\?v=brief"[^>]*>Ver el brief completo →<\/a>/);
-  assert.match(text(out), /Brief de hoy .*Asistente/);
-  assert.doesNotMatch(html(h(ceo.Brief, { lines })), /data-brief-link/, "older callers get no link");
+test("PLA-I42-5: the brief's title says today or the last one (PLA-I98-4: the old CEO screen's Brief card is gone)", () => {
   const tz = "America/Mexico_City";
   const now = Date.parse("2026-11-13T20:00:00Z");
   assert.equal(parts.briefTitle("2026-11-13T13:04:12Z", now, tz), "Brief de hoy");

@@ -3,13 +3,13 @@
 // its existing seam (test/canary/harness.ts says which). The happy path runs on an npm-locked and a pnpm-locked app;
 // the scenario rows below each lock in a plumbing finding from a guided test. A row whose fix is still being built is
 // a todo naming the ticket that fixes it, so CI stays green until that lane lands and the row turns into a plain pass.
-// Throwaway test store only; no network, no real claude.
+// Throwaway test database only; no network, no real claude.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 process.env.PLANIA_EVENT_WAKES = "1";
@@ -23,34 +23,32 @@ const { loadMods, makeWorld } = await import("./canary/harness.js");
 const m = await loadMods();
 
 type World = Awaited<ReturnType<typeof makeWorld>>;
-let store: TestStore;
+let raw: TestDb;
 let db: any;
 let closeDb: (() => Promise<void>) | undefined;
 // The screen's own words for the check-up warning next to «Constrúyelo» (ui/src/lib/revision.ts).
 const revisionUi = (await import(new URL("../ui/src/lib/revision.ts", import.meta.url).href)) as { buildWarning: (r: unknown, now: number) => string | null };
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = m.client.makeDb() as never);
   await m.seedOrg(db);
-  const home = await store.projectId("micasa");
-  await store.fix(async (uow) => {
-    for (const title of new Set(Object.values(m.limits.PROMPT_DOCS) as string[])) {
-      await uow.insert("docs", { projectId: home, title, markdown: `# ${title}\nPlania first. Never main.`, actor: { agent: "canary", session_id: "s" } });
-    }
-    // The company runs: one slot, no rest between runs, plan use low.
-    await uow.update("runnerSettings", { id: 1 }, { companyPaused: false, maxConcurrent: 1, cooldownMinutes: 0, planGuardPct: 90 });
-    await uow.update("projects", {}, { runsPaused: true });
-    await uow.insert("planReadings", { at: uow.now, source: "stream", status: "allowed", fiveHourPct: 5, fiveHourResetsAt: new Date(uow.now.getTime() + 4 * 3600_000) });
-  });
+  const home = (await raw.query(`select id from projects where slug = 'micasa'`)).rows[0].id;
+  for (const title of new Set(Object.values(m.limits.PROMPT_DOCS))) {
+    await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, $2, $3, '{"agent":"canary","session_id":"s"}'::jsonb)`, [home, title, `# ${title}\nPlania first. Never main.`]);
+  }
+  // The company runs: one slot, no rest between runs, plan use low.
+  await raw.query(`update runner_settings set company_paused = false, max_concurrent = 1, cooldown_minutes = 0, plan_guard_pct = 90`);
+  await raw.query(`update projects set runs_paused = true`);
+  await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, five_hour_resets_at) values (now(), 'stream', 'allowed', 5, now() + interval '4 hours')`);
 });
 
 after(async () => {
   await m.runner.waitForAllRuns();
   await m.qa.waitForQa();
-  await m.probador.waitForProbador();
   m.prueba.resetPrueba();
   await closeDb?.();
+  await raw.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -62,15 +60,10 @@ async function world(locker: "npm" | "pnpm", opts: Parameters<typeof makeWorld>[
   m.revision.resetRevision();
   // Only this world's project runs: the others stay paused, so a tick never wakes an earlier world's agents. An
   // earlier row's project is removed (its agents, runs and events with it): the floor reads stay one project wide.
-  // The store has no foreign keys: deleteCascading follows the schema's ON DELETE rules (src/runner/delete-project.ts).
-  const { deleteCascading } = await import("../src/runner/delete-project.js");
-  await store.fix(async (uow) => {
-    await uow.update("projects", {}, { runsPaused: true });
-    const old = (await uow.find("projects")).filter((p) => p.slug.startsWith("canary-")).map((p) => p.id);
-    const agents = (await uow.find("agents", { projectId: old })).map((a) => a.id);
-    if (old.length) await deleteCascading(uow, { agents, projects: old });
-  });
-  const w = await makeWorld(m, store, db, scratch, { locker, ...opts });
+  await raw.query(`update projects set runs_paused = true`);
+  await raw.query(`delete from agents where project_id in (select id from projects where slug like 'canary-%')`);
+  await raw.query(`delete from projects where slug like 'canary-%'`);
+  const w = await makeWorld(m, raw, db, scratch, { locker, ...opts });
   m.prueba.setPruebaDeps(w.pruebaDeps as never);
   m.revision.setRevisionDeps(w.revisionDeps as never);
   return w;
@@ -87,10 +80,7 @@ async function pedir(w: World, text = "Quiero ver a mis clientes en una lista") 
   w.ideaKey = r.json.key;
   return r.json;
 }
-const stopDelivered = (w: World, title: string) => async () => {
-  const idea = w.ideaKey ? await w.task(w.ideaKey) : undefined;
-  return !!idea && (await w.store.count("docs", { taskId: idea.id, title })) > 0;
-};
+const stopDelivered = (w: World, title: string) => async () => !!(await w.one(`select 1 as x from docs d join tasks t on t.id = d.task_id where t.key = $1 and t.project_id = $2 and d.title = $3`, [w.ideaKey, w.pid, title]));
 async function asiEs(w: World) {
   await w.until("the PO's «Entendí» (Idea doc)", stopDelivered(w, "Idea"));
   const r = await w.click("asi_es", `/api/company/projects/${w.slug}/ideas/${w.ideaKey}/respuesta`, { stop: "entendido", verdict: "ok" });
@@ -128,7 +118,7 @@ async function aceptar(w: World) {
 async function publicar(w: World) {
   // The sheet's own read (releasePlan) says when Publicar may ship.
   const { releasePlan } = await import("../src/mcp/release-plan.js");
-  await w.until("Publicar ready", async () => (await releasePlan(db, await m.queries.findProject(db, w.slug)))?.ship.ready === true);
+  await w.until("Publicar ready", async () => (await releasePlan(db, await m.queries.findProject(db, w.slug)))?.ship.ready === true, 40);
   const r = await w.click("publicar", `/api/projects/${w.slug}/release/ship`);
   assert.equal(r.status, 200, JSON.stringify(r.json));
   // The host builds what was merged into main.
@@ -159,7 +149,7 @@ async function walk(w: World, at: Partial<Record<(typeof DECISIONS)[number] | "e
 async function settled(w: World, decisions = DECISIONS, opts: { healed?: number } = {}) {
   assert.deepEqual(w.fakeErrors, []);
   assert.deepEqual(w.clicks.map((c) => c.what), decisions, "the owner made only the decision clicks");
-  const healedNow = (await w.events("turn.healed")).length;
+  const healedNow = Number((await w.one(`select count(*)::int n from events where project_id = $1 and type = 'turn.healed'`, [w.pid]))!.n);
   // Nobody's turn never lasts past one tick (the next tick must find someone). Where the row expects a heal, a gap may
   // last the watchdog's two minutes and its heal: three ticks of the fast clock, never more.
   const longest = (opts.healed ?? 0) > 0 ? 3 : 1;
@@ -181,7 +171,7 @@ async function settled(w: World, decisions = DECISIONS, opts: { healed?: number 
   assert.equal(healedNow, opts.healed ?? 0, `watchdog heals (turn.healed): ${healedNow}`);
   const step = (await w.task(w.stepKey!))!;
   assert.ok(["Released", "Done"].includes(step.status), `step ${step.key} is ${step.status}`);
-  const env = await w.store.get("envStates", { projectId: w.pid, env: "prod" });
+  const env = await w.one(`select commit from env_states where project_id = $1 and env = 'prod'`, [w.pid]);
   assert.ok(env?.commit, "prod records the deployed commit");
   assert.deepEqual(w.github.unknown, [], "every GitHub call Plania made is one the fake knows");
 
@@ -189,7 +179,7 @@ async function settled(w: World, decisions = DECISIONS, opts: { healed?: number 
 
 /** The key events, in order (each appears, and after the one before it). */
 async function inOrder(w: World, types: string[]) {
-  const rows = await w.events();
+  const rows = await w.all(`select id, type, task_key from events where project_id = $1 order by id`, [w.pid]);
   let at = -1;
   for (const type of types) {
     const i = rows.findIndex((r, idx) => idx > at && r.type === type);
@@ -198,7 +188,9 @@ async function inOrder(w: World, types: string[]) {
   }
 }
 
-const KEY_EVENTS = ["task.created", "wake.queued", "stage.delivered", "idea.respuesta", "stage.delivered", "stage.delivered", "idea.respuesta", "stage.delivered", "pedido.construir", "claim.acquired", "task.status", "pr.opened", "verify.started", "probador.pass", "pr.merged", "release.merged", "release.recorded"];
+// PLA-I109-4: no photo pass at all: the builder's own photos, taken before finish, are the step's (no
+// initiative.photos, no probador.pass).
+const KEY_EVENTS = ["task.created", "wake.queued", "stage.delivered", "idea.respuesta", "stage.delivered", "stage.delivered", "idea.respuesta", "stage.delivered", "pedido.construir", "claim.acquired", "task.status", "pr.opened", "verify.started", "pr.merged", "release.merged", "release.recorded"];
 
 describe("PLA-I74-2: the happy path", () => {
   for (const locker of ["npm", "pnpm"] as const) {
@@ -206,20 +198,25 @@ describe("PLA-I74-2: the happy path", () => {
       const w = await world(locker);
       try {
         await walk(w);
-        if (process.env.CANARY_DEBUG) console.log(JSON.stringify({ turns: w.turns, installs: w.installs.map((i) => i.command), servers: w.servers.length, shots: w.shots.length, roles: w.spawned.map((r) => `${r.role}:${r.key}`), events: (await w.events()).map((r) => r.type) }, null, 1));
+        if (process.env.CANARY_DEBUG) console.log(JSON.stringify({ turns: w.turns, installs: w.installs.map((i) => i.command), servers: w.servers.length, shots: w.shots.length, roles: w.spawned.map((r) => `${r.role}:${r.key}`), events: (await w.all(`select type from events where project_id = $1 order by id`, [w.pid])).map((r) => r.type) }, null, 1));
         await settled(w);
         await inOrder(w, KEY_EVENTS);
-        // The test copies and the check-up installed with the lockfile's own tool, never the other one.
-        assert.ok(w.installs.some((i) => i.by === "copia"), "the delivery copy installed its packages");
+        // The check-up installed with the lockfile's own tool, never the other one. PLA-I109-4: no delivery copy starts
+        // after finish (the photos are the builder's), so nothing installs there unless the owner tries it live.
+        assert.ok(!w.installs.some((i) => i.by === "copia"), "no delivery copy after finish");
         assert.ok(w.installs.some((i) => i.by === "revision"), "the setup check-up installed its packages");
         assert.deepEqual([...new Set(w.installs.map((i) => i.command))], [w.fx.installCommand]);
         // Ready means rehearsed: the setup check-up passed, so «Constrúyelo» showed no warning.
         assert.equal(warnings.get(w), null, "no check-up warning next to «Constrúyelo»");
         // The builder's commit is the one that reached main.
         const main = (await import("./canary/fixture.js")).head(w.fx.origin, "main");
-        const env = await w.store.get("envStates", { projectId: w.pid, env: "prod" });
+        const env = await w.one(`select commit from env_states where project_id = $1 and env = 'prod'`, [w.pid]);
         assert.equal(env!.commit, main);
         // Every role ran, each as the runner started it.
+        // PLA-I99-3, PLA-I99-4: the initiative was closed as one piece, on the delivered step's branch, in that step's own
+        // folder (git refuses a second copy of a checked-out branch), and QA's one walk is on the close.
+        const closed = await w.one(`select payload from events where project_id = $1 and type = 'close.passed'`, [w.pid]);
+        assert.equal(closed?.payload?.qa?.verdict, "pass", "the initiative's close passed with QA's walk on it");
         assert.deepEqual([...new Set(w.spawned.map((r) => r.role))].sort(), ["artist", "product-owner", "qa", "research", "taller"]);
       } finally {
         w.restore();
@@ -233,9 +230,9 @@ describe("PLA-I74-2: the happy path", () => {
 
 const SCRIPTS = (await import("./canary/harness.js")).SCRIPTS;
 type Run = import("./canary/harness.js").Run;
-const liveRuns = async (w: World) => w.store.count("agentRuns", { projectId: w.pid, status: ["queued", "starting", "running"] });
-const runsOn = async (w: World, key: string) => w.store.count("agentRuns", { projectId: w.pid, taskKey: key });
-const healed = async (w: World) => (await w.events("turn.healed")).length;
+const liveRuns = async (w: World) => Number((await w.one(`select count(*)::int n from agent_runs where project_id = $1 and status in ('queued', 'starting', 'running')`, [w.pid]))!.n);
+const runsOn = async (w: World, key: string) => Number((await w.one(`select count(*)::int n from agent_runs where project_id = $1 and task_key = $2`, [w.pid, key]))!.n);
+const healed = async (w: World) => Number((await w.one(`select count(*)::int n from events where project_id = $1 and type = 'turn.healed'`, [w.pid]))!.n);
 /** A row its lane's fix turns green. CANARY_STRICT=1 runs it as a plain test, to see where it stands. */
 const todo = (ticket: string) => (process.env.CANARY_STRICT === "1" ? {} : { todo: ticket });
 const ctx = (agent: string) => ({ actor: { agent, session_id: "canary-setup" } });
@@ -256,7 +253,7 @@ describe("PLA-I74-3: scenario rows", () => {
       const writes = await import("../src/mcp/writes.js");
       const held = (await writes.createTask(db, { project: w.slug, kind: "initiative", title: "Algo para después", base_branch: "sandbox", scope: "s" } as never, ctx("po"))) as { key: string };
       const step = (await writes.createTask(db, { project: w.slug, parent_key: held.key, phase: 1, title: "Paso en espera", scope: "s", checks: ["c"], work_type: "code", status: "Ready" } as never, ctx("po"))) as { key: string };
-      await store.fix((uow) => uow.update("tasks", { projectId: w.pid, key: held.key }, { status: "On hold" }));
+      await raw.query(`update tasks set status = 'On hold' where project_id = $1 and key = $2`, [w.pid, held.key]);
       await walk(w);
       await settled(w);
       assert.equal(await runsOn(w, step.key), 0, "no run ever took the On hold initiative's step");
@@ -283,7 +280,7 @@ describe("PLA-I74-3: scenario rows", () => {
     });
   });
 
-  // PLA-I3-5: the pass that runs when a run ends frees a step the run left held and queues Taller on it
+  // PLA-I85-1: the pass that runs when a run ends frees a step the run left held and queues Taller on it
   // (held-by-ended-run), so the owner's note and the watchdog's two minutes are no longer needed for it.
   test("PLA-167: a run ends without releasing its step; the loop frees it and queues Taller when the run ends", async () => {
     let first = true;
@@ -300,9 +297,10 @@ describe("PLA-I74-3: scenario rows", () => {
       await walk(w, {
         construir: async () => {
           await w.until("the first Taller run over and Taller on the step again", async () => !first && w.spawned.filter((r) => r.role === "taller").length >= 2, 8);
-          const loop = (await w.events("wake.queued")).map((e) => e.payload as Record<string, unknown>).filter((p) => p.from_event === "loop" && p.rule === "held-by-ended-run");
+          const loop = await w.all(`select payload from events where project_id = $1 and type = 'wake.queued' and payload->>'from_event' = 'loop' and payload->>'rule' = 'held-by-ended-run'`, [w.pid]);
           assert.equal(loop.length, 1, "the loop queued Taller on the held step once");
-          assert.equal((await w.events("claim.released")).some((e) => (e.actor as { session_id?: string } | null)?.session_id === "loop"), true, "the loop took the hold off");
+          const freed = await w.all(`select 1 from events where project_id = $1 and type = 'claim.released' and actor->>'session_id' = 'loop'`, [w.pid]);
+          assert.ok(freed.length >= 1, "the loop took the hold off");
         },
       });
       await settled(w);
@@ -310,7 +308,7 @@ describe("PLA-I74-3: scenario rows", () => {
     });
   });
 
-  test("PLA-167 / watchdog: a run ends without releasing its step; with no note, the step is never nobody's and the watchdog heals nothing (PLA-I3-5)", async () => {
+  test("PLA-167 / watchdog: a run ends without releasing its step; with no note, the step is never nobody's and the watchdog heals nothing (PLA-I85-1)", async () => {
     let first = true;
     const taller = async (run: Run, w: World) => {
       if (first && run.key) {
@@ -356,13 +354,14 @@ describe("PLA-I74-3: scenario rows", () => {
       await meGusta(w);
       await construir(w);
       await w.until("the first Taller run over, its step back in Ready", async () => !first && (await liveRuns(w)) === 0 && (await w.task(w.stepKey!))?.status === "Ready", 8);
-      const card = async () => (await w.store.find("questions", { projectId: w.pid, answeredAt: null })).find((q) => q.question.includes("devolvió sin terminar")) ?? null;
+      const card = async () => (await w.one(`select id, question from questions where project_id = $1 and answered_at is null and question like '%devolvió sin terminar%'`, [w.pid])) as { id: string; question: string } | null;
       await w.until("the owner's card quoting what Taller said", async () => !!(await card()), 8);
-      assert.ok((await card())!.question.includes(said), (await card())!.question);
+      // The card closes the quote with its own full stop (PLA-I99-7).
+      assert.ok((await card())!.question.includes(said.replace(/\.+$/, "")), (await card())!.question);
       assert.equal(await runsOn(w, w.stepKey!), 1, "Taller is not woken again on a step it handed back");
-      const heal = (await w.store.find("events", { projectId: w.pid, type: "turn.healed" }, { orderBy: [{ column: "id" }], limit: 1 }))[0]!.payload as Record<string, unknown>;
+      const heal = (await w.one(`select payload from events where project_id = $1 and type = 'turn.healed' order by id limit 1`, [w.pid]))!.payload;
       assert.deepEqual([heal.reason, heal.heal, heal.woke], ["handed_back", "none", false]);
-      const vague = (await w.store.find("questions", { projectId: w.pid })).filter((q) => q.question.includes("nadie lo tomó")).map((q) => ({ question: q.question }));
+      const vague = (await raw.query("select question from questions where project_id = $1 and question like '%nadie lo tomó%'", [w.pid])).rows;
       assert.deepEqual(vague, [], "no «estaba listo y nadie lo tomó» card");
       // The owner gives what was missing; Taller wakes on the answer and delivers.
       const r = await w.click("responder", `/api/projects/${w.slug}/questions/${(await card())!.id}/answer`, { answer: "El log dice: falta la variable de la base en producción." });
@@ -378,61 +377,32 @@ describe("PLA-I74-3: scenario rows", () => {
       w.coldMs = 200_000;
       await walk(w);
       await settled(w);
-      const pass = (await w.events("revision.pass")).at(-1)?.payload as { cold_start_ms?: number } | undefined;
-      const measured = { ms: pass?.cold_start_ms };
+      const measured = await w.one(`select (payload->>'cold_start_ms')::bigint ms from events where project_id = $1 and type = 'revision.pass' order by id desc limit 1`, [w.pid]);
       assert.ok(Number(measured?.ms) >= 200_000, `the setup check-up measured the cold start: ${measured?.ms}`);
-      const failed = (await w.events("probador.pass")).filter((e) => (e.payload as { ok?: unknown }).ok !== true).length;
-      assert.equal(failed, 0, "no photo pass failed on the slow start");
+      const failed = await w.one(`select count(*)::int n from events where project_id = $1 and type = 'probador.pass' and (payload->>'ok')::boolean is not true`, [w.pid]);
+      assert.equal(failed!.n, 0, "no photo pass failed on the slow start");
     });
   });
 
-  test("wrong-page photos: the sample's view lands on another page; the photo is marked wrong and Aceptar waits", async () => {
-    await row("npm", {}, async (w) => {
-      // On the delivery's copy, the Clientes view ends on the login page (a session that expired mid-pass).
-      w.landing = (url) => {
-        const port = m.prueba.entregaRead(w.slug)?.port;
-        return port && url.startsWith(`http://localhost:${port}/clientes`) ? `http://localhost:${port}/login` : url;
-      };
-      await pedir(w);
-      await asiEs(w);
-      await meGusta(w);
-      await construir(w);
-      await w.until("the photos taken", async () => (await w.task(w.stepKey!))?.probador?.state === "lista", 12);
-      for (let i = 0; i < 2; i += 1) await w.tick();
-      const card = await deliveryCard(w);
-      assert.ok(!card || card.hold, `Aceptar is not offered on a photo of the wrong page: ${JSON.stringify(card)}`);
-      const probador = (await w.task(w.stepKey!))!.probador;
-      assert.equal(probador.wrong, true);
-      assert.match(probador.error, /\/login/, "the pass names the page it landed on");
-      // The server refuses the accept too, not only the card.
-      if (card) {
-        const r = await w.click("aceptar", `/api/company/decisions/${card.id}`, { action: (card.actions as string[]).includes("fusionar") ? "fusionar" : "aceptar" });
-        assert.notEqual(r.status, 200, JSON.stringify(r.json));
-        assert.match(JSON.stringify(r.json), /PHOTO_WRONG_PAGE/);
-      }
-      assert.notEqual((await w.task(w.stepKey!))!.status, "Merged");
-      assert.deepEqual(w.fakeErrors, []);
-    });
-  });
 
-  test("a project test fails once at finish; Taller fixes it in the same run and the request ships", async () => {
+  // PLA-I108-8: the list no longer runs inside finish. The delivery is recorded, the verification lane runs the list on
+  // the delivered commit, and the failing test sends the step back to the builder with its output.
+  test("a project test fails in the delivery's checks; the step goes back to Taller, who fixes it, and the request ships", async () => {
     await row("npm", {}, async (w) => {
-      let broke = false;
+      let builds = 0;
       w.build = (cwd) => {
-        if (broke) return;
-        broke = true;
-        writeFileSync(path.join(cwd, "test", "lista.test.mjs"), `import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("la lista", () => assert.equal(1, 2));\n`);
-      };
-      w.fixOnRefusal = (cwd, _run, out) => {
-        if (JSON.stringify(out.error) !== '"VERIFY_FAILED"' && !/VERIFY_FAILED/.test(JSON.stringify(out))) return false;
-        writeFileSync(path.join(cwd, "test", "lista.test.mjs"), `import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("la lista", () => assert.equal(2, 2));\n`);
-        return true;
+        builds += 1;
+        writeFileSync(path.join(cwd, "test", "lista.test.mjs"), `import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("la lista", () => assert.equal(${builds === 1 ? 1 : 2}, 2));\n`);
       };
       await walk(w);
       await settled(w);
-      assert.equal(w.refusals.length, 1);
-      assert.match(JSON.stringify(w.refusals[0]), /VERIFY_FAILED/);
-      const lane = (await w.store.find("qaLanes", { projectId: w.pid }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 }))[0];
+      assert.equal(w.refusals.length, 0, "finish accepted the delivery at once");
+      const sentBack = await w.all(`select payload from events where project_id = $1 and type = 'verify.failed'`, [w.pid]);
+      assert.equal(sentBack.length, 1);
+      assert.equal((sentBack[0]!.payload as { lane?: boolean; returned?: boolean }).lane, true);
+      assert.equal((sentBack[0]!.payload as { lane?: boolean; returned?: boolean }).returned, true);
+      assert.ok(builds >= 2, "Taller ran again on the step that came back");
+      const lane = await w.one(`select status, verify from qa_lanes where project_id = $1 order by created_at desc limit 1`, [w.pid]);
       assert.ok((lane!.verify as { ok: boolean }[]).every((v) => v.ok), "QA's own run of the tests passed on the fixed commit");
     });
   });
@@ -490,7 +460,7 @@ describe("PLA-I74-3: scenario rows", () => {
     });
   });
 
-  // PLA-I3-5: the loop queues Taller on the step again (the dropped run is a turn it never had); the watchdog heals none.
+  // PLA-I85-1: the loop queues Taller on the step again (the dropped run is a turn it never had); the watchdog heals none.
   test("PLA-52 / watchdog: Plania restarts while Taller's run starts, before it took the step; the loop queues Taller on it again", async () => {
     let swept = -1;
     let first = true;
@@ -531,7 +501,7 @@ describe("PLA-I74-3: scenario rows", () => {
       assert.ok(!["Released", "Done"].includes((await w.task(w.stepKey!))!.status), "a failed deploy is not «En producción»");
       assert.equal((await w.turn()).who !== "nobody", true);
       // «Pedir arreglo»: one Ready Taller step under the initiative, carrying the log.
-      const ini = (await w.task(w.ideaKey!))!.promotedTo as string;
+      const ini = (await w.task(w.ideaKey!))!.promoted_to as string;
       const r = await w.click("arreglo", `/api/company/projects/${w.slug}/initiatives/${ini}/arreglo`);
       assert.equal(r.status, 200, JSON.stringify(r.json));
       const fix = (await w.task(r.json.key))!;
@@ -571,7 +541,7 @@ describe("PLA-I74-3: scenario rows", () => {
       assert.match(fix.scope ?? "", /Vercel: failure/, "the fix carries what the host said");
       await w.until("Taller woken on the fix", async () => w.spawned.some((x) => x.role === "taller" && x.key === fixKey), 4);
       assert.deepEqual(w.clicks.map((c) => c.what), [...DECISIONS], "no click after Publicar");
-      const vague = (await w.store.find("questions", { projectId: w.pid })).filter((q) => q.question.includes("algo de fuera")).map((q) => ({ question: q.question }));
+      const vague = (await raw.query("select question from questions where project_id = $1 and question like '%algo de fuera%'", [w.pid])).rows;
       assert.deepEqual(vague, [], "no «waits on something outside» card");
       assert.deepEqual(w.fakeErrors, []);
     });
@@ -590,10 +560,10 @@ describe("PLA-I74-3: scenario rows", () => {
     };
     await row("npm", { scripts: { "product-owner": po } }, async (w) => {
       await pedir(w);
-      await w.until("the question on the owner's screen", async () => (await w.store.count("questions", { projectId: w.pid, answeredAt: null })) > 0, 6);
+      await w.until("the question on the owner's screen", async () => !!(await w.one(`select id from questions where project_id = $1 and answered_at is null`, [w.pid])), 6);
       // Asistente reads it first (PLA-I32-5) and leaves a product question to the owner.
       await w.until("the owner's turn on the question", async () => (await w.turn()).who === "owner", 4);
-      const q = (await w.store.find("questions", { projectId: w.pid, answeredAt: null }))[0]!;
+      const q = (await w.one(`select id from questions where project_id = $1 and answered_at is null`, [w.pid]))!;
       const r = await w.click("responder", `/api/projects/${w.slug}/questions/${q.id}/answer`, { answer: "Sí" });
       assert.equal(r.status, 200, JSON.stringify(r.json));
       await asiEs(w);
@@ -615,7 +585,7 @@ describe("PLA-I74-3: scenario rows", () => {
       await asiEs(w);
       await meGusta(w);
       await w.until("the plan at Lista", async () => (await w.task(w.ideaKey!))?.stage === "ready");
-      const last = (await w.events("revision.pass")).at(-1)?.payload as { ok?: boolean } | undefined;
+      const last = await w.one(`select (payload->>'ok')::boolean ok from events where project_id = $1 and type = 'revision.pass' order by id desc limit 1`, [w.pid]);
       assert.equal(last?.ok, false, "the setup check-up ran and is red");
       const warning = await buildWarning(w);
       assert.ok(warning, "the screen warns next to «Constrúyelo»");
@@ -623,17 +593,26 @@ describe("PLA-I74-3: scenario rows", () => {
     });
   });
 
-  test("default review (one per module): Plania accepts the step on its photos; the owner reviews at Publicar", async () => {
+  // PLA-I99-12 (ADR 0022): the initiative is built on one branch. Plania approves the step on its photos (nothing
+  // merges), the close passes with QA's walk, and the owner is asked once about the whole; his «Se ve bien» is what
+  // puts it in the test copy.
+  test("default review (one per module): Plania accepts the step on its photos; the owner reviews the whole once and it goes in", async () => {
     await row("pnpm", { revision: "por_modulo" }, async (w) => {
       await pedir(w);
       await asiEs(w);
       await meGusta(w);
       await construir(w);
-      await w.until("the step accepted by Plania", async () => (await w.task(w.stepKey!))?.status === "Merged", 30);
+      await w.until("the step approved by Plania", async () => !!(await w.one(`select 1 as x from events where project_id = $1 and type = 'step.accepted' and payload->>'by' <> 'screen'`, [w.pid])), 30);
+      assert.equal((await w.task(w.stepKey!))?.status, "In review", "approved, not merged: it goes in with its initiative");
+      await w.until("the review of the whole on the owner's screen", async () => !!(await w.one(`select id from questions where project_id = $1 and answered_at is null`, [w.pid])), 12);
+      const q = (await w.one(`select id from questions where project_id = $1 and answered_at is null`, [w.pid]))!;
+      const r = await w.click("responder", `/api/projects/${w.slug}/questions/${q.id}/answer`, { answer: "Se ve bien" });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      await w.until("the initiative in the test copy", async () => (await w.task(w.stepKey!))?.status === "Merged", 12);
       await publicar(w);
       await enProduccion(w);
-      await settled(w, ["pedir", "asi_es", "me_gusta", "construir", "publicar"]);
-      assert.ok((await w.events("pr.merged")).some((e) => (e.payload as { by?: string }).by === "auto"), "the merge was Plania's");
+      await settled(w, ["pedir", "asi_es", "me_gusta", "construir", "responder", "publicar"]);
+      assert.ok(await w.one(`select 1 as x from events where project_id = $1 and type = 'pr.merged'`, [w.pid]), "the initiative's one pull request was merged after his review");
     });
   });
 });

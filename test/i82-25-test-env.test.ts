@@ -59,6 +59,8 @@ test("PLA-I82-25 #2: a build's env has them, its own env files win, and they rea
 
 test("PLA-I82-25 #3: the runner adds them for a Taller build only, under the taller database", () => {
   const src = readFileSync(new URL("../src/runner/runner.ts", import.meta.url), "utf8");
-  assert.match(src, /const testEnv = role === "taller" && run\.lane === "work" && !trial && !readOnly && !self \?/);
-  assert.match(src, /childEnv\(env, \{ \.\.\.testEnv, \.\.\.tallerEnv, \.\.\.heavy,/);
+  assert.match(src, /const builds = role === "taller" && run\.lane === "work" && !trial && !readOnly && !place && !isSelfProject\(/);
+  assert.match(src, /const shared = builds \?/);
+  assert.match(src, /const testEnv = ownTests\?\.env \?\? shared;/); // PLA-363: on the initiative's own database
+  assert.match(src, /childEnv\(env, \{ \.\.\.memoryEnv, \.\.\.testEnv, \.\.\.tallerEnv, \.\.\.heavy,/);
 });

@@ -12,6 +12,18 @@ const [tool, ...args] = process.argv.slice(2);
 const dir = process.env.PLANIA_HEAVY_DIR;
 const slots = Math.max(1, Number(process.env.PLANIA_HEAVY_SLOTS) || 1);
 const shimBin = process.env.PLANIA_HEAVY_BIN;
+// PLA-I99-8: where this run's waits are noted (one file per waiting process: "<start> <end>"), so the runner does not
+// count them against the run's time limit. Absent: nothing is noted.
+const waits = process.env.PLANIA_HEAVY_WAITS;
+const noteWait = (start, end) => {
+  if (!waits) return;
+  try {
+    mkdirSync(waits, { recursive: true });
+    writeFileSync(path.join(waits, String(process.pid)), end ? `${start} ${end}` : String(start));
+  } catch {
+    /* a note it cannot write only costs the run its minutes back */
+  }
+};
 
 const HEAVY_SCRIPT = /^(test|tests|test:.*|typecheck|type-check|tsc|build|lint|check|check:.*|e2e|e2e:.*|verify|ci)$/;
 const HEAVY_BIN = /^(tsc|vitest|jest|playwright|eslint|mocha|ava|cypress|next|vite|tsx)$/;
@@ -54,12 +66,14 @@ const alive = (pid) => {
 async function acquire() {
   mkdirSync(dir, { recursive: true });
   let told = false;
+  let waitedFrom = 0;
   for (;;) {
     for (let i = 1; i <= slots; i++) {
       const slot = path.join(dir, `slot-${i}`);
       try {
         mkdirSync(slot);
         writeFileSync(path.join(slot, "pid"), String(process.pid));
+        if (waitedFrom) noteWait(waitedFrom, Date.now());
         return slot;
       } catch {
         // Taken: free it if its holder died or it is older than a day.
@@ -73,6 +87,8 @@ async function acquire() {
       }
     }
     if (!told) {
+      waitedFrom = Date.now();
+      noteWait(waitedFrom, 0);
       process.stderr.write(`[plania] waiting for a heavy-work slot (${slots} on this machine)…\n`);
       told = true;
     }

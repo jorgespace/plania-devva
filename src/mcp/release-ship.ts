@@ -105,12 +105,34 @@ export function migrateMode(p: { settings: { capture?: { database?: unknown } } 
   return p.settings.capture?.database ? "auto" : "manual";
 }
 
+/** PLA-331: a release names its migrations twice, as tags («0049») and as files («drizzle/0049_x.sql»). What the owner
+ * reads and counts is one entry per migration: each file by its name, then each tag no file carries (matched by the
+ * leading number). Order: files first, as the plan lists them. */
+export function migrationEntries(tags: string[], files: string[]): string[] {
+  const lead = (s: string): string | null => {
+    const m = /^0*(\d{1,6})(?=$|[_.-])/.exec(s);
+    return m?.[1] ?? null;
+  };
+  const names = files.map((f) => f.split("/").pop()!).filter(Boolean);
+  const seen = new Set(names.map(lead).filter((n): n is string => n !== null));
+  const out = [...new Set(names)];
+  for (const t of tags) {
+    const n = lead(t);
+    if (n !== null ? seen.has(n) : out.includes(t)) continue;
+    if (n !== null) seen.add(n);
+    out.push(t);
+  }
+  return out;
+}
+
 // Test seam: the background migration.
 export const shipDeps: {
   migrar?: (db: Db, p: Awaited<ReturnType<typeof findProject>>, into: string, migrations: string[]) => Promise<unknown>;
   sqlReview?: SqlReview;
   /** PLA-I79-9: the dump of production taken before a release with migrations (tests fake it). */
   backup?: (p: Awaited<ReturnType<typeof findProject>>, env: CaminoEnv) => Promise<DumpOut>;
+  /** PLA-345: reads GitHub again for the project, before the one retry of a release refused on an old head (tests fake it). */
+  recheck?: (db: Db, slug: string) => Promise<unknown>;
 } = {};
 
 /** PLA-I79-9: a release that adds no migration takes no copy. */
@@ -122,7 +144,7 @@ export async function shipRelease(db: Db, slug: string, ctx: Ctx, opts: { skip_b
   const p = await findProject(db, slug);
   const plan = await releasePlan(db, p);
   if (!plan) throw new ToolError("RELEASE_NOT_READY", { reason: "no_release", hint: "the project has no settings.release" });
-  if (!plan.ship.ready) throw new ToolError("RELEASE_NOT_READY", { reason: plan.ship.reason, before: plan.before.length, open_checks: plan.open_checks });
+  if (!plan.ship.ready) throw new ToolError("RELEASE_NOT_READY", { reason: plan.ship.reason, before: plan.before.length, open_checks: plan.open_checks, ...(plan.from_stale ? { from_stale: true } : {}) });
   const repo = p.settings.github!.repo;
 
   // PLA-I68-6: Camino's production environment reviews the SQL (squawk) and asks the owner to approve the exact file
@@ -158,7 +180,7 @@ export async function shipRelease(db: Db, slug: string, ctx: Ctx, opts: { skip_b
     const env = prodEnvOf({ envs: effectiveConfig(p.settings, row?.config ?? {}, null).envs }, p.settings.release ?? null);
     // PLA-I82-29 (guided test 4): not for a project that releases by branch, unless its environment asked for it.
     if (env && dumpBeforeShip(env, plan.by_branch) && !opts.skip_backup) {
-      const out = await (shipDeps.backup ?? ((pp, e) => dumpBeforeRelease(pp, e, { servers: serversFor(pp), fetch: caminoDeps.fetch, now: new Date() })))(p, env);
+      const out = await (shipDeps.backup ?? ((pp, e) => dumpBeforeRelease(pp, e, { servers: serversFor(pp), fetch: caminoDeps.fetch, now: new Date(), neonOrg: row?.config?.connections?.neon?.org?.id ?? null })))(p, env);
       if (!out.ok) throw new ToolError("RELEASE_BACKUP_FAILED", { reason: out.reason, ...(out.detail ? { output: out.detail } : {}), folder: dumpFolder(p.slug) });
       backup = { path: out.path, bytes: out.bytes };
     }

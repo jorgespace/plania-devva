@@ -8,7 +8,7 @@ import pg from "pg";
 import type { Project } from "../db/schema.js";
 import { caminoKeys } from "./keys.js";
 import { localDbUrl, type LocalServer } from "./local-db.js";
-import type { HttpFetch } from "./providers.js";
+import { NEON, neonOrgQuery, type HttpFetch } from "./providers.js";
 import type { CaminoEnv } from "./types.js";
 
 export const MIGRATION_TABLES: Record<string, string> = {
@@ -39,7 +39,6 @@ export async function countOn(url: string, tool: string, ssl = false): Promise<n
   }
 }
 
-const NEON = "https://console.neon.tech/api/v2";
 async function neonJson(fetch: HttpFetch, key: string, path: string): Promise<any> {
   const r = await fetch(`${NEON}${path}`, { headers: { Authorization: `Bearer ${key}`, Accept: "application/json", "User-Agent": "plania" } });
   if (r.status === 401 || r.status === 403) throw Object.assign(new Error("refused"), { refused: true });
@@ -48,8 +47,9 @@ async function neonJson(fetch: HttpFetch, key: string, path: string): Promise<an
 }
 
 /** The Neon connection to a project (by id or name) on its default branch, for its app database. Server side only. */
-export async function neonUri(fetch: HttpFetch, key: string, project: string): Promise<{ uri: string; where: string } | null> {
-  const list = (await neonJson(fetch, key, "/projects?limit=100"))?.projects ?? [];
+/** PLA-I89-1: org is the Neon organization saved with the connection; the project list needs it on such accounts. */
+export async function neonUri(fetch: HttpFetch, key: string, project: string, org: string | null = null): Promise<{ uri: string; where: string } | null> {
+  const list = (await neonJson(fetch, key, `/projects?limit=100${neonOrgQuery(org)}`))?.projects ?? [];
   const p = (list as { id: string; name: string }[]).find((x) => x.id === project || x.name === project);
   if (!p) return null;
   const branches = ((await neonJson(fetch, key, `/projects/${encodeURIComponent(p.id)}/branches`))?.branches ?? []) as { id: string; name: string; default?: boolean; primary?: boolean }[];
@@ -63,7 +63,7 @@ export async function neonUri(fetch: HttpFetch, key: string, project: string): P
   return uri ? { uri, where: `${p.name} · ${b.name} · ${d.name}` } : null;
 }
 
-export async function appliedFor(p: Project, env: CaminoEnv, tool: string | null, servers: LocalServer[], fetch: HttpFetch, count: typeof countOn = countOn): Promise<Applied> {
+export async function appliedFor(p: Project, env: CaminoEnv, tool: string | null, servers: LocalServer[], fetch: HttpFetch, count: typeof countOn = countOn, org: string | null = null): Promise<Applied> {
   if (!tool || !MIGRATION_TABLES[tool]) return { ok: false, reason: "no_tool" };
   const db = env.database;
   if (!db?.provider || !db.name) return { ok: false, reason: "no_database" };
@@ -79,7 +79,7 @@ export async function appliedFor(p: Project, env: CaminoEnv, tool: string | null
     if (!key) return { ok: false, reason: "no_key" };
     let target: { uri: string; where: string } | null;
     try {
-      target = await neonUri(fetch, key, db.name);
+      target = await neonUri(fetch, key, db.name, org);
     } catch (e) {
       return { ok: false, reason: (e as { refused?: boolean }).refused ? "refused" : "unreachable" };
     }

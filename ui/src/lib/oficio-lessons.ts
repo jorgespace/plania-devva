@@ -18,9 +18,15 @@ export type LessonView = {
   at: string;
   carried: number;
   // PLA-I67-5
-  repeats?: { confirmed: number; flagged: boolean; suggested: { id: string; task_key: string | null; words: string | null }[]; last: { task_key: string | null; words: string | null; at: string } | null };
+  // PLA-I104-2: each repeat says where it came from (the owner, a QA send-back, El Probador); past is the history.
+  repeats?: { confirmed: number; flagged: boolean; suggested: RepeatLine[]; last: { task_key: string | null; words: string | null; at: string } | null; past?: RepeatLine[] };
   retire_due?: boolean;
+  // PLA-I104-3: the check it became or is proposed to become; check_asked while the PO writes the proposal.
+  check?: { id: string; state: string; name: string } | null;
+  check_asked?: boolean;
 };
+export type RepeatSource = "owner" | "qa" | "probador";
+export type RepeatLine = { id: string; task_key: string | null; task_title?: string | null; words: string | null; source?: RepeatSource; at?: string };
 export type Budget = { budget: number; role: number; manner: number; skills: number; references: number; lessons: number; lessons_wanted: number; used: number; room_for_lessons: number; over: boolean };
 export type HistoryItem = { at: string; kind: string; what: string; n?: number; by: "owner" | "plania" | "factory" };
 export type LessonsRead = { project: string; agent: string; lessons: LessonView[]; reading: { task_key: string | null; at: string }[]; budget?: Budget; history?: HistoryItem[]; repeat_counter?: "owner" };
@@ -83,4 +89,16 @@ export function historyLine(h: HistoryItem, language: Language = getLanguage()):
   const f = (w as Record<string, (what: string, n?: number) => string>)[h.kind];
   const what = h.what.replace(/\.$/, "");
   return f ? f(what, h.n) : what;
+}
+
+/** PLA-I104-2: the question under a lesson for a suggested repeat: QA's send-back is asked apart from the owner's. */
+export function suggestedLine(s: RepeatLine, language: Language = getLanguage()): string {
+  const w = words(LESSON_WORDS, language);
+  return s.source === "qa" ? w.suggestedQa(s.task_title ?? null) : w.suggested(s.task_key);
+}
+
+/** PLA-I104-2: one line of a lesson's history: the day, the delivery and who sent it back. */
+export function pastLine(r: RepeatLine, day: string, language: Language = getLanguage()): string {
+  const w = words(LESSON_WORDS, language);
+  return w.pastLine(day, r.task_title ?? null, w.source[r.source ?? "owner"] ?? w.source.owner!);
 }

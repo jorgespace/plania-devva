@@ -1,4 +1,4 @@
-// PLA-I3-12: the four functions (planner, worker, verifier, tender), as data in the kit (docs/functions.md):
+// PLA-I3-12 (PLA-I86-1): the four functions (planner, worker, verifier, tender), as data in the kit (docs/functions.md):
 //   kit/functions/functions.json   per function: runs_as (the runner role whose mechanics a run uses: worktree, read-only,
 //                                  deny rules, holds), replaces (the ten roles whose work it takes in a project on the
 //                                  four functions), skills (its default kit) and tools (the Plania MCP tools its run is

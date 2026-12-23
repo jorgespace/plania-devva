@@ -60,7 +60,8 @@ const loc = (language: Language) => (language === getLanguage() ? LOCALE : FALLB
 export function size(n: number | null | undefined, language: Language = getLanguage()): { v: string; u: string } | null {
   if (n === null || n === undefined || !Number.isFinite(n)) return null;
   const fmt = (x: number, d: number) => x.toLocaleString(loc(language), { minimumFractionDigits: d, maximumFractionDigits: d });
-  if (n >= 1024 ** 3) return { v: fmt(n / 1024 ** 3, 2), u: "GB" };
+  // The canvas writes 212 GB, 52 MB and 1,4 GB: one decimal only under 10 GB.
+  if (n >= 1024 ** 3) return { v: fmt(n / 1024 ** 3, n >= 10 * 1024 ** 3 ? 0 : 1), u: "GB" };
   if (n >= 1024 ** 2) return { v: fmt(n / 1024 ** 2, 0), u: "MB" };
   if (n >= 1024) return { v: fmt(n / 1024, 0), u: "KB" };
   return { v: String(Math.round(n)), u: "B" };
@@ -72,16 +73,16 @@ export const sizeText = (n: number | null | undefined, language: Language = getL
 export const pct = (part: number | null, whole: number | null): number | null => (part === null || whole === null || whole <= 0 ? null : Math.max(0, Math.min(100, Math.round((part / whole) * 100))));
 export const cpuText = (n: number | null, language: Language = getLanguage()): string => (n === null ? "—" : n.toLocaleString(loc(language), { maximumFractionDigits: 1 }));
 
-/** How long something has been on: 2 h 14 m, 41 m, 12 s, 6 días. */
+/** How long something has been on: 2 h 14 min, 41 min, 12 s, 6 días. */
 export function since(seconds: number | null, language: Language = getLanguage()): string {
   if (seconds === null || !Number.isFinite(seconds)) return "—";
   const s = Math.max(0, Math.round(seconds));
   if (s < 60) return `${s} s`;
-  if (s < 3600) return `${Math.floor(s / 60)} m`;
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
   if (s < 86400) {
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
-    return m ? `${h} h ${m} m` : `${h} h`;
+    return m ? `${h} h ${m} min` : `${h} h`;
   }
   return W(language).days(Math.floor(s / 86400));
 }
@@ -180,22 +181,30 @@ export function leftLine(s: Sobrante, now: number = Date.now(), language: Langua
 
 // ---- the drawer
 
-export type Focus = { who: "shared"; part: "mac" | "motor" | "llaves" } | { who: string; part: "servidor" | "base" };
+// The redesign (canvas Equipo y Máquinas) adds three drawers: the project's check-up and Plania's own migrations
+// (shared), and one table's rows (ver=maq:<copy>:filas:<table>; the old ver=tabla:<name> opens the start copy's).
+export type SharedPart = "mac" | "motor" | "llaves" | "revision" | "migraciones";
+const SHARED: SharedPart[] = ["mac", "motor", "llaves", "revision", "migraciones"];
+export type Focus = { who: "shared"; part: SharedPart } | { who: string; part: "servidor" | "base" } | { who: string; part: "filas"; table: string };
 /** The drawer named by the address (?ver=maq:<who>:<part>); the old single words open the start copy's parts. */
 export function focusOf(raw: string | null, copias: Copia[] = []): Focus | null {
   if (!raw) return null;
   const legacy: Record<string, string> = { servidor: "inicio:servidor", base: "inicio:base", registro: "inicio:servidor", llaves: "shared:llaves", mapa: "inicio:base" };
-  const v = legacy[raw] ?? (raw.startsWith("tabla:") ? "inicio:base" : raw);
+  const v = legacy[raw] ?? (raw.startsWith("tabla:") ? `inicio:filas:${raw.slice(6)}` : raw);
   const i = v.indexOf(":");
   if (i < 0) return null;
   const who = v.slice(0, i);
   const part = v.slice(i + 1);
-  if (who === "shared") return part === "mac" || part === "motor" || part === "llaves" ? { who: "shared", part } : null;
-  if (part !== "servidor" && part !== "base") return null;
+  if (who === "shared") return (SHARED as string[]).includes(part) ? { who: "shared", part: part as SharedPart } : null;
   if (copias.length && !copias.some((c) => c.id === who)) return null;
+  if (part.startsWith("filas:")) {
+    const table = part.slice(6);
+    return table ? { who, part: "filas", table } : null;
+  }
+  if (part !== "servidor" && part !== "base") return null;
   return { who, part };
 }
-export const focusKey = (f: Focus): string => `${f.who}:${f.part}`;
+export const focusKey = (f: Focus): string => (f.part === "filas" ? `${f.who}:filas:${f.table}` : `${f.who}:${f.part}`);
 
 /** Disk split bars of a server drawer, biggest first, without empty parts. */
 export function diskBars(d: DiskSplit | null, language: Language = getLanguage()): { key: string; label: string; bytes: number; text: string; share: number }[] {

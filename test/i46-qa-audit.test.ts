@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, beforeEach, test } from "node:test";
-import { ne, resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 process.env.PLANIA_EVENT_WAKES = "1";
@@ -28,7 +28,7 @@ const { worktreePathFor } = await import("../src/runner/worktree.js");
 
 type Db = ReturnType<typeof makeDb>["db"];
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
 let closeDb: () => Promise<void>;
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-i46-qa-audit-"));
@@ -102,41 +102,14 @@ function runnerFakes() {
   return { deps, spawned };
 }
 let rf = runnerFakes();
-const qaDeps = () => ({ exec, git, env: rf.deps.env, worktreeRoot: ROOT, startApp, capture, freePort: async () => 4455, runner: rf.deps as never, publicUrl: "http://127.0.0.1:3737" }) as never;
+const qaDeps = () => ({ exec, git, env: rf.deps.env, appEnv: () => new Map<string, string>(), load: () => 0, worktreeRoot: ROOT, startApp, capture, freePort: async () => 4455, runner: rf.deps as never, publicUrl: "http://127.0.0.1:3737" }) as never;
 
-const pid = (slug: string) => store.projectId(slug);
-// The newest lane (two in the same millisecond: the one written last), with run_id as the database named it.
-const lane = async (key: string): Promise<Json> => {
-  const l = (await store.find("qaLanes", { taskKey: key }, { orderBy: [{ column: "createdAt" }] })).at(-1)!;
-  return { ...l, run_id: l.runId };
-};
-const ticket = async (key: string) => {
-  const t = (await store.get("tasks", { projectId: await pid("zigzag"), key }))!;
-  return { id: t.id, status: t.status, version: t.version };
-};
-const runs = async () => {
-  const slugs = new Map((await store.find("agents")).map((a) => [a.id, a.slug]));
-  return (await store.find("agentRuns", {}, { orderBy: [{ column: "queuedAt" }] }))
-    .filter((r) => slugs.has(r.agentId))
-    .map((r) => ({ slug: slugs.get(r.agentId)!, id: r.id, status: r.status, task_key: r.taskKey, reason: r.reason })) as any[];
-};
+const pid = async (slug: string) => (await raw.query(`select id from projects where slug = $1`, [slug])).rows[0].id as string;
+const lane = async (key: string) => (await raw.query(`select * from qa_lanes where task_key = $1 order by created_at desc limit 1`, [key])).rows[0];
+const ticket = async (key: string) => (await raw.query(`select id, status, version from tasks where key = $1`, [key])).rows[0];
+const runs = async () => (await raw.query(`select a.slug, r.id, r.status, r.task_key, r.reason from agent_runs r join agents a on a.id = r.agent_id order by r.queued_at`)).rows;
 const promptOf = (s: { args: string[] }) => s.args[s.args.indexOf("-p") + 1]!;
-// zigzag's settings, changed by fn (on a copy), written back whole.
-const editSettings = (fn: (s: Json) => Json) =>
-  store.fix(async (uow) => {
-    const z = (await uow.get("projects", { slug: "zigzag" }))!;
-    await uow.update("projects", { id: z.id }, { settings: fn(structuredClone(z.settings) as Json) as never });
-  });
-const setQa = (field: string, value: boolean) => editSettings((s) => ({ ...s, qa: { ...(s.qa ?? {}), [field]: value } }));
-// Every run gone; run_locks went with them through the foreign key.
-const deleteRuns = () =>
-  store.fix(async (uow) => {
-    await uow.delete("runLocks", {});
-    await uow.delete("agentRuns", {});
-  });
-const lastNote = async (key: string) => (await store.find("events", { taskKey: key, type: "note" }, { orderBy: [{ column: "createdAt" }, { column: "id" }] })).at(-1)!.payload.text as string;
-const lastVerifyCite = async (key: string) => (await store.find("results", { taskId: (await ticket(key)).id, kind: "verify" }, { orderBy: [{ column: "createdAt" }] })).at(-1)!.cite;
-const retroMarks = () => store.count("events", { type: "retro.queued" });
+const setQa = (field: string, value: boolean) => raw.query(`update projects set settings = jsonb_set(settings, $1::text[], $2::jsonb) where slug = 'zigzag'`, [`{qa,${field}}`, JSON.stringify(value)]);
 const evidence = async (key: string) => (await (await app.request(`/api/projects/zigzag/qa/${key}`, { headers: jorge() })).json()) as Json;
 
 type Verdict = "pass" | "fail";
@@ -152,25 +125,23 @@ const twoAxis = (spec: Verdict, code: Verdict, marks: Verdict[] = [], extra: Jso
 async function deliver(key: string, head: string, prNumber: number) {
   const url = `https://github.com/jorg3l3on/zigzag/pull/${prNumber}`;
   const t = await ticket(key);
-  const projectId = await pid("zigzag");
+  if (t.status !== "In review") await raw.query(`update tasks set status = 'In review', status_changed_at = now(), pr_url = $2, branch = $3 where key = $1`, [key, url, `jl/${key.toLowerCase()}`]);
+  await raw.query(`update checks set done = true, done_at = now() where task_id = (select id from tasks where key = $1)`, [key]);
+  await raw.query(
+    `insert into pull_requests (project_id, repo, number, url, task_id, state, head_sha, head_branch, base_branch, ci_state)
+     values ($1, 'jorg3l3on/zigzag', $2, $3, (select id from tasks where key = $4), 'open', $5, $6, 'sandbox', 'none')
+     on conflict (project_id, repo, number) do update set head_sha = excluded.head_sha, updated_at = now()`,
+    [await pid("zigzag"), prNumber, url, key, head, `jl/${key.toLowerCase()}`],
+  );
   const { thread } = await resolveThread(db, "zigzag");
-  await store.fix(async (uow) => {
-    if (t.status !== "In review") await uow.update("tasks", { id: t.id }, { status: "In review", statusChangedAt: uow.now, prUrl: url, branch: `jl/${key.toLowerCase()}` });
-    await uow.update("checks", { taskId: t.id }, { done: true, doneAt: uow.now });
-    const pr = { projectId, repo: "jorg3l3on/zigzag", number: prNumber };
-    if (await uow.get("pullRequests", pr)) await uow.update("pullRequests", pr, { headSha: head, updatedAt: uow.now });
-    else await uow.insert("pullRequests", { ...pr, url, taskId: t.id, state: "open", headSha: head, headBranch: `jl/${key.toLowerCase()}`, baseBranch: "sandbox", ciState: "none" });
-    await uow.insert("threadMessages", {
-      threadId: thread.id,
-      authorAgent: "taller-zz",
-      authorRole: "taller",
-      body: `Listo ${key}: PR #${prNumber}`,
-      links: [
-        { kind: "ticket", ref: key, title: `Paso ${key}` },
-        { kind: "pr", ref: url, title: `PR #${prNumber}` },
-      ],
-    });
-  });
+  await raw.query(`insert into thread_messages (thread_id, author_agent, author_role, body, links) values ($1, 'taller-zz', 'taller', $2, $3)`, [
+    thread.id,
+    `Listo ${key}: PR #${prNumber}`,
+    JSON.stringify([
+      { kind: "ticket", ref: key, title: `Paso ${key}` },
+      { kind: "pr", ref: url, title: `PR #${prNumber}` },
+    ]),
+  ]);
   repo.head = head;
   repo.branch = `jl/${key.toLowerCase()}`;
   mkdirSync(worktreePathFor(ROOT, "zigzag", key), { recursive: true });
@@ -193,14 +164,11 @@ async function review(finish: string): Promise<string> {
   await tick();
   const from = rf.spawned.length;
   // Only the QA run starts here: a wake of Taller or the Asistente queued by an earlier step stays out.
-  const qaSeat = (await store.get("agents", { slug: "qa-zz" }))!.id;
-  // PLA-I3-5: ended, not deleted (a deleted run is a turn never had), and every other seat paused while admission runs:
+  // PLA-I85-1: ended, not deleted (a deleted run is a turn never had), and every other seat paused while admission runs:
   // its loop pass would queue a returned ticket's Taller beside the QA run.
-  await store.fix(async (uow) => {
-    await uow.update("agentRuns", { status: "queued", agentId: ne(qaSeat) }, { status: "ok", endedAt: uow.now, summary: "settled by the test" });
-    await uow.update("agents", { id: ne(qaSeat) }, { pausedAt: uow.now });
-  });
-  await runner.drainQueue(db, new Date(), rf.deps as never).finally(() => store.fix((uow) => uow.update("agents", { id: ne(qaSeat) }, { pausedAt: null })));
+  await raw.query(`update agent_runs set status = 'ok', ended_at = now(), summary = 'settled by the test' where status = 'queued' and agent_id <> (select id from agents where slug = 'qa-zz')`);
+  await raw.query(`update agents set paused_at = now() where slug <> 'qa-zz'`);
+  await runner.drainQueue(db, new Date(), rf.deps as never).finally(() => raw.query(`update agents set paused_at = null where slug <> 'qa-zz'`));
   const s = rf.spawned[from];
   assert.ok(s, "the QA run started");
   const prompt = promptOf(s);
@@ -211,19 +179,22 @@ async function review(finish: string): Promise<string> {
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
   mkdirSync(REPO, { recursive: true });
-  const actor = { agent: "test", session_id: "s" };
-  const micasa = await pid("micasa");
+  const actor = JSON.stringify({ agent: "test", session_id: "s" });
+  for (const title of ["Prompt: Taller", "Prompt: QA"]) {
+    await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, $2, $3, $4)`, [await pid("micasa"), title, `# ${title}\nNever main.`, actor]);
+  }
   const z = await pid("zigzag");
-  await store.fix(async (uow) => {
-    for (const title of ["Prompt: Taller", "Prompt: QA"]) await uow.insert("docs", { projectId: micasa, title, markdown: `# ${title}\nNever main.`, actor });
-    await uow.insert("agents", { slug: "taller-zz", name: "Taller", role: "engineer", kind: "coder", adapter: "claude_code", projectId: z, roleTemplate: "taller" });
-    await uow.insert("agents", { slug: "qa-zz", name: "QA Zigzag", role: "qa", kind: "bot", adapter: "claude_code", projectId: z, roleTemplate: "qa" });
-    await uow.delete("agents", { slug: "asistente-retro" });
-    await uow.insert("agents", { slug: "asistente-retro", name: "Asistente", role: "chief-of-staff", kind: "bot", adapter: "claude_code", roleTemplate: "asistente" });
-  });
+  await raw.query(
+    `insert into agents (slug, name, role, kind, adapter, project_id, role_template) values
+       ('taller-zz', 'Taller', 'engineer', 'coder', 'claude_code', $1, 'taller'),
+       ('qa-zz', 'QA Zigzag', 'qa', 'bot', 'claude_code', $1, 'qa')`,
+    [z],
+  );
+  await raw.query(`delete from agents where slug = 'asistente-retro'`);
+  await raw.query(`insert into agents (slug, name, role, kind, adapter, role_template) values ('asistente-retro', 'Asistente', 'chief-of-staff', 'bot', 'claude_code', 'asistente')`);
   const p = await findProject(db, "zigzag");
   await setProject(
     db,
@@ -237,7 +208,7 @@ before(async () => {
     } as never,
     A,
   );
-  await editSettings((s) => ({ ...s, local: { repo_path: REPO } }));
+  await raw.query(`update projects set settings = settings || $2::jsonb where slug = $1`, ["zigzag", JSON.stringify({ local: { repo_path: REPO } })]);
 });
 
 beforeEach(async () => {
@@ -245,13 +216,11 @@ beforeEach(async () => {
   await runner.waitForAllRuns();
   runner.resetRunnerForTests();
   rf = runnerFakes();
-  await store.fix(async (uow) => {
-    await uow.update("runnerSettings", { id: 1 }, { companyPaused: false, maxConcurrent: 2, cooldownMinutes: 0, planGuardPct: 70 });
-    await uow.update("projects", { slug: "zigzag" }, { runsPaused: false });
-    await uow.delete("planReadings", {});
-    await uow.insert("planReadings", { at: uow.now, source: "stream", status: "allowed", fiveHourPct: 10, fiveHourResetsAt: new Date(uow.now.getTime() + 3 * 3_600_000) });
-  });
-  await deleteRuns();
+  await raw.query(`update runner_settings set company_paused = false, max_concurrent = 2, cooldown_minutes = 0, plan_guard_pct = 70`);
+  await raw.query(`update projects set runs_paused = false where slug = 'zigzag'`);
+  await raw.query(`delete from plan_readings`);
+  await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, five_hour_resets_at) values (now(), 'stream', 'allowed', 10, now() + interval '3 hours')`);
+  await raw.query(`delete from agent_runs`);
   verifyOut = { "pnpm test": { code: 0, out: "ℹ tests 14\nℹ pass 14\nℹ fail 0\n" } };
 });
 
@@ -259,7 +228,7 @@ after(async () => {
   await qa.waitForQa();
   await runner.waitForAllRuns();
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -317,15 +286,15 @@ test("AUDIT-6 two verdicts: the brief asks for both, a failing axis goes back to
   assert.equal("walked" in l.review, false);
   assert.match(l.notes, /^- Revisión aparte · el código \(errores, casos límite, manejo inseguro\): src\/form\.ts:12 no valida/);
   assert.doesNotMatch(l.notes, /lo que se pidió/, "only the axis that failed");
-  const note = await lastNote(key);
+  const note = (await raw.query(`select payload from events where task_key = $1 and type = 'note' order by created_at desc limit 1`, [key])).rows[0].payload.text as string;
   assert.match(note, /QA devolvió la entrega \(a1b2c3d\), intento 1:\n- Revisión aparte · el código/);
-  const ev = (await store.find("events", { taskKey: key, type: "qa.failed" }))[0]!.payload;
+  const ev = (await raw.query(`select payload from events where task_key = $1 and type = 'qa.failed'`, [key])).rows[0].payload;
   assert.deepEqual([ev.review, ev.spec, ev.code], ["fail", "pass", "fail"]);
-  const cite = await lastVerifyCite(key);
+  const cite = (await raw.query(`select cite from results where task_id = $1 and kind = 'verify' order by created_at desc limit 1`, [(await ticket(key)).id])).rows[0].cite as string;
   assert.match(cite, /QA falla \(intento 1\) · pruebas 14 de 14 · lo pedido pasa · el código falla · check list 1 de 1/);
   // No retro unless the project asks for one.
   assert.equal((await runs()).some((r) => (r.reason ?? "").startsWith("retro:")), false);
-  assert.equal((await retroMarks()), 0);
+  assert.equal((await raw.query(`select count(*)::int n from events where type = 'retro.queued'`)).rows[0].n, 0);
 
   const read = await evidence(key);
   assert.equal(read.state, "returned");
@@ -365,9 +334,7 @@ test("AUDIT-6 calibration: where the owner decided against QA shows in the next 
   await review(fenced(twoAxis("pass", "pass")));
   assert.equal((await lane(a)).status, "pass");
   const ref = await resolveThread(db, "zigzag");
-  // The newest message linking the ticket with no action taken on it yet.
-  const msgOf = async (key: string) =>
-    (await store.find("threadMessages", { actionState: null }, { orderBy: [{ column: "at", desc: true }] })).find((m) => m.links.some((l) => l.kind === "ticket" && l.ref === key))!.id;
+  const msgOf = async (key: string) => (await raw.query(`select id from thread_messages where links @> $1::jsonb and action_state is null order by at desc limit 1`, [JSON.stringify([{ kind: "ticket", ref: key }])])).rows[0].id as string;
   const words = "El botón no guarda en el celular.\nMira C:\\Users\\jorge\\notas.txt y /Users/jorge/notas.txt, token=ghp_abcdefghijklmnopqrstuvwxyz012345";
   const out = await threadAction(db, ref, { message_id: await msgOf(a), action: "cambios", text: words });
   assert.equal("ok" in out && out.ok, true, JSON.stringify(out));
@@ -377,12 +344,11 @@ test("AUDIT-6 calibration: where the owner decided against QA shows in the next 
   await deliver(b, SHA1, 32);
   await review(fenced(twoAxis("fail", "pass")));
   assert.equal((await lane(b)).returned, true);
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   await deliver(b, SHA2, 32);
   await review(fenced(twoAxis("fail", "pass")));
   assert.deepEqual([(await lane(b)).attempt, (await lane(b)).status, (await lane(b)).returned], [2, "fail", false]);
-  const accepted = await msgOf(b);
-  await store.fix((uow) => uow.update("threadMessages", { id: accepted }, { actionState: { action: "aceptar", at: new Date().toISOString(), result: { merged: true, ticket: b } } as never }));
+  await raw.query(`update thread_messages set action_state = $2::jsonb where id = $1`, [await msgOf(b), JSON.stringify({ action: "aceptar", at: new Date().toISOString(), result: { merged: true, ticket: b } })]);
 
   const misses = await qa.qaMisses(db, await pid("zigzag"));
   assert.deepEqual(misses.map((m: Json) => [m.key, m.kind, m.title]), [[b, "failed_then_accepted", "Lista de invitados"], [a, "passed_then_changes", "Botón de guardar"]]);
@@ -391,7 +357,7 @@ test("AUDIT-6 calibration: where the owner decided against QA shows in the next 
   assert.ok(misses.every((m: Json) => !/\n/.test(m.qa + m.owner) && m.qa.length <= 222 && m.owner.length <= 220));
 
   // The next delivery's brief carries them under their heading, with nothing that must not travel.
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   const c = await newTicket("Pantalla de gracias");
   await deliver(c, SHA1, 33);
   const prompt = await review(fenced(twoAxis("pass", "pass")));
@@ -421,30 +387,29 @@ test("AUDIT-6 browser: with settings.qa.browser the brief says how to start, wal
     const l = await lane(key);
     assert.deepEqual([l.status, l.review?.walked], ["pass", true], JSON.stringify([l.status, l.hold, await runs()]));
     assert.equal((await evidence(key)).review.walked, true);
-    const cite = await lastVerifyCite(key);
+    const cite = (await raw.query(`select cite from results where task_id = $1 and kind = 'verify' order by created_at desc limit 1`, [(await ticket(key)).id])).rows[0].cite as string;
     assert.match(cite, /lo pedido pasa · el código pasa · recorrió la app/);
     // What the runner gets to add a browser tool server: the port is a free one, the command and the URL agree.
     const brief = (await qa.qaBriefFor(db, l.run_id, "/work/zigzag", { freePort: async () => 4466 }))!;
     assert.deepEqual([brief.browser, brief.appUrl, brief.appCommand], [true, "http://localhost:4466", "pnpm dev --port 4466"]);
 
     // A report that does not say it walked reads as not walked.
-    await deleteRuns();
+    await raw.query(`delete from agent_runs`);
     const other = await newTicket("Pie de página");
     await deliver(other, SHA1, 42);
     await review(fenced(twoAxis("pass", "pass")));
     assert.equal((await lane(other)).review.walked, false);
     // A login: the brief names the test user and how its password is set, never a password.
-    await editSettings((s) => ({
-      ...s,
-      capture: { ...s.capture, session: { login_path: "/entrar", user: "prueba@example.com", user_field: "email", password_field: "password", password_command: "pnpm run set-password {user}" } },
-    }));
+    await raw.query(`update projects set settings = jsonb_set(settings, '{capture,session}', $1::jsonb) where slug = 'zigzag'`, [
+      JSON.stringify({ login_path: "/entrar", user: "prueba@example.com", user_field: "email", password_field: "password", password_command: "pnpm run set-password {user}" }),
+    ]);
     const withLogin = (await qa.qaBriefFor(db, l.run_id, "/work/zigzag", { freePort: async () => 4466 }))!;
     assert.match(withLogin.prompt, /test user prueba@example\.com \(login at \/entrar\).*`pnpm run set-password prueba@example\.com`.*Never write that password/);
   } finally {
-    await editSettings((s) => ({ ...s, qa: (({ browser: _b, ...q }) => q)(s.qa ?? {}), capture: (({ session: _s, ...c }) => c)(s.capture ?? {}) }));
+    await raw.query(`update projects set settings = settings #- '{qa,browser}' #- '{capture,session}' where slug = 'zigzag'`);
   }
   // Off again: no walk-through in the brief, and a stray walked in a report is not stored.
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   const key = await newTicket("Sin recorrido");
   await deliver(key, SHA1, 43);
   const prompt = await review(fenced(twoAxis("pass", "pass", [], { walked: true })));
@@ -464,7 +429,7 @@ test("AUDIT-10 retro: a delivery QA sends back queues one Asistente wake per tic
     assert.equal(queued.length, 1);
     assert.deepEqual([queued[0].status, queued[0].task_key], ["queued", key]);
     assert.equal(queued[0].reason.split("\n")[0], `retro: QA sent back the delivery of ${key} (a1b2c3d): test falló: 2 de 14 fallan. \`pnpm test\``);
-    const marks = async () => (await store.find("events", { type: "retro.queued", taskKey: key }, { orderBy: [{ column: "createdAt" }, { column: "id" }] })).map((r) => r.payload);
+    const marks = async () => (await raw.query(`select payload from events where type = 'retro.queued' and task_key = $1 order by created_at`, [key])).rows.map((r) => r.payload);
     assert.deepEqual((await marks()).map((m: Json) => [m.delivery, m.cause, m.run_id]), [["a1b2c3d", "qa_returned", queued[0].id]]);
 
     // The owner asking for changes on the same commit is the same miss: nothing new.
@@ -492,19 +457,19 @@ test("AUDIT-10 retro: a delivery QA sends back queues one Asistente wake per tic
     assert.equal((await retro.queueRetro(db, { project: p as never, task: d, cause: "owner_changes", why: "Otra cosa", delivery: "m-2" })).kind, "queued");
 
     // A wake that cannot be queued leaves no mark, so a later miss on the same delivery may try again.
-    await store.fix((uow) => uow.update("runnerSettings", { id: 1 }, { companyPaused: true }));
+    await raw.query(`update runner_settings set company_paused = true`);
     const held = await retro.queueRetro(db, { project: p as never, task: d, cause: "owner_changes", why: "x", delivery: "m-3" });
     assert.deepEqual(held, { kind: "none", reason: "company paused" });
-    await store.fix((uow) => uow.update("runnerSettings", { id: 1 }, { companyPaused: false }));
+    await raw.query(`update runner_settings set company_paused = false`);
     assert.equal((await retro.queueRetro(db, { project: p as never, task: d, cause: "owner_changes", why: "x", delivery: "m-3" })).kind, "queued");
   } finally {
-    await editSettings((s) => ({ ...s, qa: (({ retro: _r, ...q }) => q)(s.qa ?? {}) }));
+    await raw.query(`update projects set settings = settings #- '{qa,retro}' where slug = 'zigzag'`);
   }
   // Off: nothing is queued and nothing is marked.
   const p = await findProject(db, "zigzag");
-  const before = (await retroMarks());
+  const before = (await raw.query(`select count(*)::int n from events where type = 'retro.queued'`)).rows[0].n;
   assert.deepEqual(await retro.queueRetro(db, { project: p as never, task: { id: (await ticket((await newTicket("Otro")))).id, key: "ZIG-0" }, cause: "qa_returned", commit: SHA1 }), { kind: "none", reason: "off" });
-  assert.equal((await retroMarks()), before);
+  assert.equal((await raw.query(`select count(*)::int n from events where type = 'retro.queued'`)).rows[0].n, before);
 });
 
 test("AUDIT-6/10 scrub: tokens, passwords and paths outside the repo never travel; repo paths and commits do", () => {

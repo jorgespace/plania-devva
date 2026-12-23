@@ -66,6 +66,9 @@ const ROWS: [string, Partial<TurnInput>, string][] = [
   ["a run took it and handed it back with a reason (PLA-188)", { handedBack: { agent: "taller", text: "No veo el log del build" } }, "nobody:handed_back"],
   ["handed back, sent back by the owner before (PLA-188)", { etapa: "devuelto", handedBack: { agent: "taller", text: "Falta la llave" } }, "nobody:handed_back"],
   ["handed back while its agent works another step (PLA-188)", { workerBusy: true, handedBack: { agent: "taller", text: "x" } }, "nobody:handed_back"],
+  ["its seat ended two runs in a row holding it, nothing done (PLA-I99-7)", { status: "In progress", lease: endedLease, etapa: "sin_dueno", stalled: { agent: "taller", text: "No pude subirlo" } }, "nobody:no_progress"],
+  ["stalled, and its hold lapsed since (PLA-I99-7)", { status: "In progress", etapa: "sin_dueno", stalled: { agent: "taller", text: null } }, "nobody:no_progress"],
+  ["stalled, set Ready by the lease reaper (PLA-I99-7)", { stalled: { agent: "taller", text: "No pude subirlo" } }, "nobody:no_progress"],
 ];
 
 const label = (t: NonNullable<ReturnType<typeof turnOf>>) =>
@@ -83,7 +86,7 @@ for (const [name, facts, want] of ROWS) {
 test("turnOf: every one of the five turns appears in the table, and nobody's reasons all carry a heal", () => {
   const got = ROWS.map(([, f]) => turnOf({ ...base, ...f }, NOW)!);
   for (const k of TURNS) assert.ok(got.some((t) => t.turn === k), k);
-  for (const t of got) if (t.turn === "nobody") assert.ok(t.why === "overdue" || t.why === "handed_back" ? t.heal.kind === "none" : t.heal.kind === "wake", t.why);
+  for (const t of got) if (t.turn === "nobody") assert.ok(t.why === "overdue" || t.why === "handed_back" || t.why === "no_progress" ? t.heal.kind === "none" : t.heal.kind === "wake", t.why);
   const held = turnOf({ ...base, status: "In progress", lease: endedLease }, NOW)!;
   assert.deepEqual(held.turn === "nobody" && held.heal, { kind: "wake", release: true, reason: "its run ended holding it" });
 });
@@ -107,4 +110,14 @@ test("turnOf (PLA-188): a handed-back step is never re-woken and carries what th
   assert.equal(turnOf({ ...base, ...back, queuedRun: { id: "r2", agent: "taller" } }, NOW)!.turn, "agent_queued");
   assert.equal(turnOf({ ...base, ...back, question: true }, NOW)!.turn, "owner");
   assert.equal(turnOf({ ...base, ...back, onHold: true }, NOW)!.turn, "owner");
+});
+
+test("turnOf (PLA-I99-7): a stalled step carries the last run's closing lines and is never re-woken; a live or queued run, a question and a live outside session still win", () => {
+  const stalled = { agent: "taller", text: "No pude subir el cambio" };
+  const held = { ...base, status: "In progress", lease: endedLease, stalled };
+  assert.deepEqual(turnOf(held, NOW), { turn: "nobody", why: "no_progress", heal: { kind: "none" }, agent: "taller", detail: "No pude subir el cambio" });
+  assert.equal(turnOf({ ...held, liveRun: run }, NOW)!.turn, "agent_working");
+  assert.equal(turnOf({ ...held, lease: null, status: "Ready", queuedRun: { id: "r2", agent: "taller" } }, NOW)!.turn, "agent_queued");
+  assert.deepEqual(turnOf({ ...held, status: "Needs owner", question: true }, NOW), { turn: "owner", card: "question", detail: null });
+  assert.equal(turnOf({ ...held, lease: { ...endedLease, runner: false, runnerEnded: false } }, NOW)!.turn, "agent_working");
 });

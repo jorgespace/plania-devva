@@ -1,0 +1,387 @@
+/* PLA-I90 (PLA-IDEA42): a project's Panel as orbits. Glyphs in the accepted style A: the edge is the steps, the centre
+   the kind. No card has a coloured stripe on its edge.
+   PLA-I90-5 polish: one quiet system. Hairline rings, sans-serif words in sentence case, one soft light per state, and
+   motion only where something happens (a thing moves, a card opens); nothing loops for decoration.
+   Panel redesign (canvas «Panel redesign»): the new pages' look (ficha-hoja.css): navy with three glows, glass cards,
+   one blue accent (the Ahora ring, links, what is picked), amber only for what waits on the owner, violet only for work
+   in progress, red for what is stopped. The Panel wears .fh, so every colour here is one of its --fh-* variables; the
+   page around it (bar, strip, pause notice, toasts) is panel-nuevo.css. */
+
+/* ---- the system (components/orbitas/sistema.tsx), on a stage scaled to its box */
+.ob-sys { position: absolute; left: 0; top: 0; transform-origin: 0 0; color: var(--fh-ink); font-family: var(--cor-sans); }
+.ob-sys > * { position: absolute; }
+.ob-glow { transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(closest-side, rgba(143, 208, 255, 0.1), rgba(143, 208, 255, 0.03) 55%, transparent); pointer-events: none; }
+.ob-ring { transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none; transition: border-color 0.3s ease; }
+/* PLA-I90-5 polish: the rings are the structure, so they are seen at rest; the inner one is the accent's */
+.ob-ring.now { border: 1.5px solid rgba(143, 208, 255, 0.42); background: radial-gradient(closest-side, rgba(143, 208, 255, 0.09), rgba(143, 208, 255, 0.035) 80%, rgba(143, 208, 255, 0.06)); }
+.ob-ring.next { border: 1px solid rgba(255, 255, 255, 0.16); }
+.ob-ring.idea { border: 1px dashed rgba(255, 255, 255, 0.16); }
+.ob-ring.hot { border-color: rgba(191, 228, 255, 0.55); }
+/* a ring's name sits on its line and cuts it, like a label on a map: a small mono chip */
+.ob-rn { transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 7px; height: calc(22px * min(var(--ob-k, 1), 1.6)); padding: 0 calc(10px * min(var(--ob-k, 1), 1.6)); border-radius: 999px; background: #111b31; border: 1px solid var(--fh-line); font-family: var(--cor-mono); font-size: calc(11px * min(var(--ob-k, 1), 1.6)); font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fh-mute); pointer-events: none; white-space: nowrap; }
+.ob-rn em { font-style: normal; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--fh-cap); }
+.ob-rn.now { color: var(--fh-accent); border-color: rgba(143, 208, 255, 0.35); }
+.ob-rn.now em { color: var(--fh-accent-2); }
+
+/* what moved today: a short violet light along its ring, behind the glyph */
+.ob-lines { left: 0; top: 0; overflow: visible; pointer-events: none; transition: opacity 0.25s ease; }
+.ob-lines path { fill: none; stroke-linecap: round; }
+.ob-lines .tl.soft { stroke-opacity: 0.22; stroke-width: 8; }
+.ob-lines .tl.line { stroke-opacity: 0.9; stroke-width: 1.5; }
+
+/* the core: what waits on the owner first (amber, a button to «Te toca»), then what is under way */
+.ob-core { z-index: 2; transform: translate(-50%, -50%); width: 128px; height: 128px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; background: radial-gradient(circle at 50% 28%, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0.03) 72%), #111b31; border: 1px solid rgba(143, 208, 255, 0.4); box-shadow: 0 0 0 8px rgba(143, 208, 255, 0.045), 0 0 60px rgba(143, 208, 255, 0.16); --t: min(var(--ob-k, 1), 1.3); }
+.ob-core b { font-size: calc(34px * var(--t)); font-weight: 700; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; color: var(--fh-ink); }
+.ob-core b.w { font-size: calc(15px * var(--t)); font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+.ob-core span { font-size: calc(12px * var(--t)); line-height: 1.25; white-space: nowrap; color: var(--fh-mute); }
+.ob-core > i { width: 44px; height: 1px; margin: 3px 0 1px; background: rgba(255, 255, 255, 0.14); }
+.ob-core .mv { color: #c4b5fd; }
+.ob-core.toca { border-color: rgba(255, 196, 107, 0.5); box-shadow: 0 0 0 8px rgba(255, 196, 107, 0.05), 0 0 60px rgba(255, 196, 107, 0.18); }
+.ob-core-toca { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 2px 10px; border: 0; border-radius: 14px; background: none; color: var(--fh-amber); font: inherit; cursor: pointer; transition: background 0.15s ease; }
+.ob-core-toca b { color: var(--fh-amber); }
+.ob-core-toca span { color: #ffdcab; }
+/* PLA-300: no box inside the round core: hover and keyboard focus light the circle itself. */
+.ob-core-toca b, .ob-core-toca span { transition: color 0.15s ease, text-shadow 0.15s ease; }
+.ob-core-toca:hover b, .ob-core-toca:focus-visible b { color: #ffd18a; text-shadow: 0 0 18px rgba(255, 196, 107, 0.45); }
+.ob-core-toca:hover span, .ob-core-toca:focus-visible span { color: #ffe6c2; }
+.cor .ob-core-toca:focus-visible { outline: none; } /* beats the screen-wide focus ring on buttons */
+.ob-core.toca { transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease; }
+.ob-core.toca:has(.ob-core-toca:hover), .ob-core.toca:has(.ob-core-toca:focus-visible) { border-color: rgba(255, 196, 107, 0.85); box-shadow: 0 0 0 8px rgba(255, 196, 107, 0.09), 0 0 70px rgba(255, 196, 107, 0.3); }
+.ob-core.toca:has(.ob-core-toca:focus-visible) { outline: 2px solid var(--fh-amber); outline-offset: 4px; }
+.ob-core.paused, .ob-core.empty { border-color: rgba(255, 255, 255, 0.18); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3); }
+/* Vacio: with nothing on the rings the centre is a little larger (140 px on the artboard) */
+.ob-core.empty { width: 143px; height: 143px; }
+
+/* the picked thing: one still white ring around it */
+.ob-ret { transform: translate(-50%, -50%); border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.85); box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.06); pointer-events: none; animation: ob-pop 0.25s cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+/* a glyph (components/orbitas/glifo.tsx) */
+.ob-g { transform: translate(-50%, -50%); padding: 0; border: 0; border-radius: 50%; cursor: pointer; color: inherit; font: inherit; background: #0d1629; transition: left 0.9s cubic-bezier(0.2, 0.8, 0.2, 1), top 0.9s cubic-bezier(0.2, 0.8, 0.2, 1), width 0.4s ease, height 0.4s ease, opacity 0.25s ease; }
+.ob-g.lit { background: radial-gradient(circle, color-mix(in srgb, var(--c) 16%, #0d1629) 0%, #0d1629 70%); box-shadow: 0 0 22px -4px color-mix(in srgb, var(--c) 50%, transparent); }
+/* a glyph's target is larger than its drawing (at least 24 px on the page, WCAG 2.5.8) */
+.ob-g::before { content: ""; position: absolute; inset: calc(-12px * var(--ob-k, 1)); border-radius: 50%; }
+.ob-g:focus-visible { outline: 2px solid var(--fh-accent); outline-offset: 6px; }
+.ob-gs { position: absolute; inset: 0; overflow: visible; transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1); animation: ob-in 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(var(--i, 0) * 35ms); }
+.ob-gs path { fill: none; stroke-linecap: round; }
+.ob-gs .nx { stroke: rgba(255, 255, 255, 0.14); }
+.ob-gs .nx.dash { stroke: rgba(255, 255, 255, 0.3); stroke-dasharray: 2 4.5; }
+.ob-gs .dn { stroke: var(--c); }
+.ob-gs .nw { stroke: #fff; }
+.ob-gs .core { fill: var(--c); stroke: none; }
+.ob-gs .core.hollow { fill: none; stroke: rgba(255, 255, 255, 0.42); stroke-width: 1.3; }
+.ob-g.new .core { fill: #fff; }
+.ob-g.moving .ob-gs .nw { animation: ob-head 2.2s ease-in-out infinite; }
+@keyframes ob-head { 50% { opacity: 0.35; } }
+.ob-gi { position: absolute; inset: 0; display: grid; place-items: center; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--fh-soft); pointer-events: none; }
+.ob-g.stopped .ob-gi { color: #3a0d12; font-size: 12px; font-weight: 700; }
+/* what waits on the owner: a still amber ring around it, a little brighter once in a while */
+.ob-g.owner::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 1.5px solid rgba(255, 196, 107, 0.6); pointer-events: none; animation: ob-glint 4s ease-in-out infinite; }
+
+/* a glyph's name: the title, and under it how far it is, both in the screen's sans */
+.ob-gl { position: absolute; left: 50%; top: 100%; margin-top: 8px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 1px; white-space: nowrap; pointer-events: none; text-shadow: 0 1px 8px #0b1222, 0 0 2px #0b1222; }
+.ob-gl .n { font-size: calc(13px * var(--ob-k, 1)); font-weight: 500; color: var(--fh-read); overflow: hidden; text-overflow: ellipsis; }
+.ob-gl .s { font-size: calc(12px * var(--ob-k, 1)); color: var(--fh-mute); font-variant-numeric: tabular-nums; }
+/* closer is louder: the inner ring's names lead, the ideas' stay quiet */
+.ob-g.r-now .ob-gl .n { font-size: calc(13.5px * var(--ob-k, 1)); font-weight: 600; color: var(--fh-ink); }
+.ob-g.r-next .ob-gl .n { color: var(--fh-read); }
+.ob-g.r-idea .ob-gl .n { font-size: calc(12.5px * var(--ob-k, 1)); color: var(--fh-mute); }
+.ob-gl.above { top: auto; bottom: 100%; margin: 0 0 7px; }
+.ob-gl.left, .ob-gl.right { top: 50%; margin: 0; transform: translateY(-50%); }
+.ob-gl.left { left: auto; right: 100%; margin-right: 10px; align-items: flex-end; }
+.ob-gl.right { left: 100%; margin-left: 10px; align-items: flex-start; }
+.ob-g.sel .ob-gl .n { color: #fff; font-weight: 600; }
+.ob-g.stopped .ob-gl .s { color: var(--fh-red); }
+.ob-g.owner .ob-gl .s { color: var(--fh-amber); }
+/* Panel redesign (Movil): on a phone a name wraps to two lines within its width instead of ending in «…» */
+.ob-gl.wrap .n { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; width: max-content; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
+.ob-gl.wrap.left .n { text-align: right; }
+.ob-gl.wrap.right .n { text-align: left; }
+.ob-gl.wrap2 .s { white-space: normal; text-align: inherit; }
+.ob-gl.wrap2.left { text-align: right; }
+.ob-gl.wrap2.right { text-align: left; }
+.ob-gl.wrap2.below, .ob-gl.wrap2.above { text-align: center; }
+.ob-gl.wrap2.al-start { text-align: left; }
+.ob-gl.wrap2.al-end { text-align: right; }
+.ob-gl.al-start { left: 0; transform: none; align-items: flex-start; }
+.ob-gl.al-end { left: auto; right: 0; transform: none; align-items: flex-end; }
+.ob-gl.wrap.al-start .n { text-align: left; }
+.ob-gl.wrap.al-end .n { text-align: right; }
+.ob-sys.phone .ob-core { width: 112px; height: 112px; }
+/* Panel redesign: on a narrow phone the core is small (84px at 360), so its small lines may wrap inside the circle
+   rather than run out over the glyphs; the words never step below 11px on screen. */
+.ob-sys.phone .ob-core:is(.paused, .empty) { padding: 0 12px; box-sizing: border-box; }
+.ob-sys.phone .ob-core:is(.paused, .empty) > span { white-space: normal; max-width: 100%; text-wrap: balance; font-size: max(11px * var(--ob-ik, 1), calc(12px * var(--t) * 0.94)); line-height: 1.15; }
+/* A core under 80px on screen (the sheet open, a small phone; sistema.tsx sets .lean) keeps only its main line (the
+   count, «En pausa», the empty title), at 11px or more; the other lines stay for a screen reader. Every line the core
+   shows on a phone keeps 11px or more (--ob-ik: the stage's true inverse scale). */
+.ob-sys.phone .ob-core span { font-size: max(calc(12px * var(--t)), 11px * var(--ob-ik, 1)); }
+.ob-sys.phone.lean .ob-core { padding: 0 4px; gap: 0; }
+.ob-sys.phone.lean .ob-core span, .ob-sys.phone.lean .ob-core > i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ob-sys.phone.lean .ob-core b { font-size: max(calc(34px * var(--t)), 18px * var(--ob-ik, 1)); }
+.ob-sys.phone.lean .ob-core b.w { font-size: max(calc(15px * var(--t)), 11px * var(--ob-ik, 1)); line-height: 1.1; white-space: nowrap; }
+/* too small a core for the words (under 60px, or «En pausa» cannot keep 6px from the edge at its floor; sistema.tsx
+   sets data-mark): the pause mark, two bars, sized on screen; «En pausa» stays for a screen reader */
+.ob-sys.phone.tiny .ob-core.paused b.w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ob-sys.phone.tiny .ob-core.paused::after, .ob-sys .ob-core.paused[data-mark]::after { content: ""; width: calc(14px * var(--ob-ik, 1)); height: calc(16px * var(--ob-ik, 1)); background: linear-gradient(90deg, #dfe6f2 0 36%, transparent 36% 64%, #dfe6f2 64%); border-radius: calc(2px * var(--ob-ik, 1)); }
+/* the count's three lines close up so the last one stays inside the circle */
+.ob-sys.phone .ob-core.toca { gap: 2px; }
+.ob-sys.phone .ob-core.toca span { line-height: 1.1; }
+.ob-sys.phone .ob-core.toca > i { margin: 1px 0 0; }
+.ob-sys.phone .ob-core.toca .ob-core-toca { gap: 1px; }
+/* the main line is always one line on a phone. On a phone and a computer alike, a line that cannot keep 6px from the
+   edge steps out (sistema.tsx marks it data-cut) and stays for a screen reader */
+.ob-sys.phone .ob-core b.w { white-space: nowrap; font-size: max(calc(15px * var(--t)), 11px * var(--ob-ik, 1)); }
+.ob-sys .ob-core [data-cut] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ob-gl.peek { z-index: 5; padding: 6px 11px; border-radius: var(--fh-r-pic); background: linear-gradient(180deg, rgba(31, 44, 72, 0.97), rgba(19, 28, 50, 0.98)); border: 1px solid var(--fh-line); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); text-shadow: none; animation: ob-peek 0.16s ease-out; }
+.ob-gl.peek.below { margin-top: 10px; }
+
+/* pointing at a glyph (or at its «Te toca» card) lights it and the rest step back */
+.ob-g:hover .ob-gs, .ob-g:focus-visible .ob-gs, .ob-g.hot .ob-gs { transform: scale(1.1); }
+.ob-g.hot, .ob-g:hover, .ob-g:focus-visible { z-index: 4; }
+.ob-g.hot::after { content: ""; position: absolute; inset: -8px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--c) 60%, transparent); box-shadow: 0 0 18px color-mix(in srgb, var(--c) 40%, transparent); animation: none; pointer-events: none; }
+.ob-sys.has-hot .ob-g:not(.hot):not(.sel) { opacity: 0.35; }
+.ob-sys.has-hot .ob-lines { opacity: 0.35; }
+
+/* paused: nothing moves, everything dims; what waits on the owner keeps its place */
+.ob-sys.paused *, .ob-sys.paused { animation-play-state: paused !important; }
+.ob-sys.paused .ob-g:not(.owner) { filter: saturate(0.15) brightness(0.75); }
+.ob-sys.paused .ob-g.lit:not(.owner) { background: #0d1629; box-shadow: none; }
+.ob-sys.paused .ob-gs { animation: none; }
+.ob-sys.paused .ob-g.owner::after { animation: none; }
+
+@keyframes ob-in { from { transform: scale(0.6); opacity: 0; } }
+@keyframes ob-pop { from { transform: translate(-50%, -50%) scale(0.8); opacity: 0; } }
+@keyframes ob-glint { 50% { border-color: var(--fh-amber); } }
+@keyframes ob-peek { from { opacity: 0; translate: 0 3px; } }
+
+/* «Cómo leerlo»: where a thing is and how it is, with the real shapes */
+.ob-legend { display: flex; flex-direction: column; gap: 14px; font-size: 13px; color: var(--fh-soft); }
+.ob-legend section { display: flex; flex-direction: column; gap: 8px; }
+.ob-legend section + section { padding-top: 14px; border-top: 1px solid var(--fh-line-2); }
+.ob-legend h3 { margin: 0; font-family: var(--cor-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fh-cap); }
+.ob-legend ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 7px; }
+.ob-legend li { display: flex; align-items: center; gap: 10px; line-height: 1.35; }
+.ob-legend li b { font-weight: 600; color: var(--fh-ink); }
+.ob-legend p { margin: 0; font-size: 12px; color: var(--fh-cap); }
+.ob-mini { flex: none; overflow: visible; }
+.ob-legend-ring { flex: none; width: 18px; height: 10px; border-radius: 50%; }
+.ob-legend-ring.now { border: 1.5px solid rgba(143, 208, 255, 0.8); background: rgba(143, 208, 255, 0.15); }
+.ob-legend-ring.next { border: 1px solid rgba(255, 255, 255, 0.45); }
+.ob-legend-ring.idea { border: 1px dashed rgba(255, 255, 255, 0.4); }
+
+/* ---- the page: the map over the whole width */
+.cor-pbody:has(.ob-panel) { padding: 0; overflow: hidden; }
+.cor:has(.ob-panel) > .cor-aura { display: none; }
+/* .fh brings the new pages' variables; the page's own background (panel-nuevo.css) shows through */
+.ob-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.ob-panel.fh { background: none; }
+.ob-panel .cor-pedir { padding: 10px 40px 12px; }
+.ob-main { position: relative; flex: 1; min-height: 0; display: flex; padding: 8px 36px 20px; }
+.ob-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
+.ob-box { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; overflow: clip; border-radius: var(--fh-r-deck); touch-action: none; user-select: none; -webkit-user-select: none; }
+.ob-box.zoomed { cursor: grab; }
+.ob-box.zoomed:active { cursor: grabbing; }
+.ob-view { position: absolute; inset: 0; overflow: hidden; overflow: clip; -webkit-mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent), linear-gradient(180deg, transparent, #000 18px, #000 calc(100% - 18px), transparent); -webkit-mask-composite: source-in; mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent), linear-gradient(180deg, transparent, #000 18px, #000 calc(100% - 18px), transparent); mask-composite: intersect; }
+.ob-cam { position: absolute; left: 0; top: 0; transform-origin: 0 0; transition: transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.ob-cam .ob-sys { transition: transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.ob-box.live .ob-cam, .ob-box.live .ob-cam .ob-sys { transition: none; }
+.ob-float { position: absolute; z-index: 6; }
+
+/* ---- the controls over the map: one family of glass pills, the same height */
+.ob-tools { left: 4px; top: 4px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 320px; }
+.ob-tool { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.04); color: var(--fh-soft); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease; }
+.ob-tool svg { width: 14px; height: 14px; color: currentColor; }
+.ob-tool:hover { color: var(--fh-ink); background: rgba(255, 255, 255, 0.08); }
+.ob-tool[aria-expanded="true"] { color: #fff; border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); }
+.ob-tool:focus-visible, .ob-zoom button:focus-visible, .ob-pill:focus-visible, .ob-x:focus-visible, .ob-back:focus-visible { outline: 2px solid var(--fh-accent); outline-offset: 2px; }
+.ob-howto { width: 320px; padding: 18px 20px; border-radius: var(--fh-r-box); border: 1px solid var(--fh-line); background: linear-gradient(180deg, rgba(31, 44, 72, 0.97), rgba(19, 28, 50, 0.98)); box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06); animation: ob-peek 0.16s ease-out; }
+.ob-howto h2 { margin: 0 0 14px; font-size: 14px; font-weight: 600; color: var(--fh-ink); }
+.ob-status { margin: 0; width: 320px; max-width: 100%; padding: 12px 16px; border-radius: var(--fh-r-box); border: 1px solid var(--fh-line); background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.035)); backdrop-filter: blur(12px); font-size: 13px; line-height: 1.45; color: var(--fh-soft); }
+/* PLA-I111-6: «Ruta acertada N de M»; when Design is the default, why, in one line under it. */
+.ob-ruta { display: flex; flex-direction: column; gap: 4px; }
+.ob-ruta-why { color: var(--fh-amber); font-size: 12px; }
+
+/* «Te toca»: one amber pill; pointing at it lights every glyph that waits on the owner */
+.ob-pill { right: 4px; top: 2px; display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 7px 0 16px; border-radius: 999px; border: 1px solid rgba(255, 196, 107, 0.4); background: rgba(255, 196, 107, 0.1); backdrop-filter: blur(12px); color: #ffdcab; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; transition: right 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.15s ease, background 0.15s ease; }
+.ob-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--fh-amber); box-shadow: 0 0 0 3px rgba(255, 196, 107, 0.18); }
+.ob-pill:hover { border-color: rgba(255, 196, 107, 0.7); background: rgba(255, 196, 107, 0.14); }
+.ob-pill[aria-expanded="true"] { border-color: var(--fh-amber); }
+.ob-pill b { min-width: 26px; height: 26px; padding: 0 8px; display: grid; place-items: center; border-radius: 999px; background: var(--fh-amber); color: #2a1a04; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* the zoom: − 100 % +, bottom left, so the drawer on the right never pushes it */
+.ob-zoom { left: 4px; bottom: 4px; display: flex; align-items: center; height: 36px; padding: 2px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.04); backdrop-filter: blur(12px); transition: right 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease; }
+.ob-zoom button { min-width: 32px; height: 30px; padding: 0 8px; display: grid; place-items: center; border: 0; border-radius: 999px; background: none; color: var(--fh-soft); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }
+.ob-zoom button.pct { min-width: 54px; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--fh-cap); }
+.ob-zoom button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); color: var(--fh-ink); }
+.ob-zoom button:disabled { color: var(--fh-faint); cursor: default; }
+.ob-zoom button.pct:disabled { color: var(--fh-cap); }
+
+/* ---- the drawer: a thing's card, or «Te toca»; it opens under «Te toca», so the button just pressed stays put */
+.ob-drawer { right: 4px; top: 54px; max-height: calc(100% - 122px); display: flex; flex-direction: column; border-radius: var(--fh-r-card); border: 1px solid var(--fh-line); background: linear-gradient(180deg, rgba(31, 44, 72, 0.97), rgba(19, 28, 50, 0.98)); backdrop-filter: blur(20px); box-shadow: 0 30px 70px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06); color: var(--fh-read); transform: translateX(calc(100% + 24px)); opacity: 0; visibility: hidden; transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.25s ease, visibility 0s linear 0.45s; }
+.ob-drawer:not([data-open]) { backdrop-filter: none; }
+.ob-drawer[data-open] { transform: none; opacity: 1; visibility: visible; transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.25s ease, visibility 0s; }
+.ob-dh { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 16px 0 24px; min-height: 52px; }
+.ob-dh h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--fh-ink); display: flex; align-items: center; gap: 8px; }
+.ob-dh h2 b { min-width: 22px; height: 22px; padding: 0 7px; display: grid; place-items: center; border-radius: 999px; background: rgba(255, 196, 107, 0.16); color: var(--fh-amber); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ob-x { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 999px; background: rgba(255, 255, 255, 0.04); color: var(--fh-soft); cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }
+.ob-x svg { width: 16px; height: 16px; }
+.ob-x:hover { background: rgba(255, 255, 255, 0.08); color: var(--fh-ink); }
+.ob-back { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0; border: 0; background: none; color: var(--fh-mute); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.ob-back:hover { color: var(--fh-ink); }
+.ob-back svg { width: 14px; height: 14px; }
+.ob-dbody { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 10px 24px 24px; scrollbar-width: none; scroll-padding-bottom: 76px; animation: ob-swap 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%); mask-image: linear-gradient(180deg, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%); }
+
+/* the picked thing's card */
+.ob-card { margin: 0; display: flex; flex-direction: column; gap: 18px; }
+.ob-card.pick { padding: 0; }
+.ob-card.hint { padding: 0; font-size: 14px; color: var(--fh-mute); }
+.ob-card header, .ob-card footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ob-card footer { border-top: 1px solid var(--fh-line-2); padding-top: 14px; }
+/* The drawer stops above the floating Pedir button (its 52px, its 24px from the foot, 12px of air: the 122px above);
+   when what is open inside is taller, the body scrolls and its foot («Se movió…», «Abrir ficha») stays in view. */
+/* Panel redesign: a card taller than the drawer keeps its title in view; what is under it scrolls and fades out beneath it
+   (no cut line). Opening «Pedir ajuste» brings the form up under the title. */
+.ob-dbody .ob-card.pick > .ob-head { position: sticky; top: 0; z-index: 2; padding-bottom: 16px; margin-bottom: -16px; }
+.ob-dbody .ob-card.pick > .ob-head::before { content: ""; position: absolute; z-index: -1; inset: -10px -24px 0; background: linear-gradient(180deg, rgb(29, 41, 68) calc(100% - 16px), rgba(29, 41, 68, 0)); pointer-events: none; }
+/* Panel redesign (Ajuste): while «Pedir ajuste» is open the Ahora / Luego rows step aside, so the form fits. */
+.ob-card.pick:has(.cor-ajuste) .ob-nx { display: none; }
+/* …and the card closes up a little, so at 1440 × 900 the drawer holds it all without scrolling. */
+.ob-card.pick:has(.cor-ajuste) { gap: 9px; }
+.ob-card.pick .ob-lever :has(> .cor-ajuste) { gap: 8px; }
+.ob-card.pick .cor-ajuste { gap: 10px; }
+.ob-dbody .ob-card.pick > footer { position: sticky; bottom: -24px; z-index: 1; margin-bottom: -24px; padding-bottom: 24px; background: #131c32; box-shadow: 0 24px 0 24px #131c32; clip-path: inset(-16px -24px -24px -24px); }
+/* What scrolls under the footer fades out above it, never a cut line. */
+.ob-dbody .ob-card.pick > footer::before { content: ""; position: absolute; left: -24px; right: -24px; top: -16px; height: 16px; background: linear-gradient(180deg, rgba(19, 28, 50, 0), #131c32); pointer-events: none; }
+.ob-card ul, .ob-card ol { margin: 0; padding: 0; list-style: none; }
+.ob-card h2 { margin: 0; }
+.ob-eye { font-size: 12px; font-weight: 400; color: var(--fh-cap); }
+.ob-eye.amber { color: var(--fh-amber); }
+.ob-eye.green { color: #7fe0a8; }
+.ob-head-end { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.ob-dh-kind { font-size: 13px; font-weight: 500; color: var(--fh-mute); }
+.ob-head { display: flex; flex-direction: column; gap: 8px; }
+/* the state, as a mono label in its colour; moving reads in the lighter violet of text (#c4b5fd) */
+.ob-state { margin: 0; display: inline-flex; align-items: center; gap: 8px; font-family: var(--cor-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--tc, var(--c)); }
+.ob-card[data-estado="moving"] { --tc: #c4b5fd; }
+.ob-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--tc, var(--c)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tc, var(--c)) 20%, transparent); }
+.ob-state span { color: var(--fh-cap); font-weight: 500; }
+.ob-head .ob-line { margin: 0; }
+.ob-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--c) 13%, transparent); color: var(--c); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.ob-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.ob-title { font-size: var(--fh-t-h1); font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; color: var(--fh-ink); overflow-wrap: anywhere; text-wrap: balance; }
+.ob-title:has(+ .ob-fold) { line-height: 1.45; }
+.ob-line { margin: 6px 0 0; font-size: var(--fh-t-body); color: var(--fh-soft); line-height: 1.5; }
+.ob-prog { display: flex; flex-direction: column; gap: 8px; }
+.ob-prog .top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.ob-prog .top .ob-eye { font-family: var(--cor-mono); font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fh-cap); }
+.ob-prog .segs { display: flex; gap: 3px; }
+.ob-prog .segs i { flex: 1; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); }
+/* the same colours as the glyph's edge: done in its state's colour, the current one white, the rest a dim track */
+.ob-prog .segs i.done { background: var(--tc, var(--c)); }
+.ob-prog .segs i.now { background: #fff; }
+.ob-prog .count { font-size: 12px; color: var(--fh-mute); font-variant-numeric: tabular-nums; }
+/* the step under way and the next one (the whole list is in the ficha) */
+.ob-nx { margin: 0; display: flex; flex-direction: column; border-radius: var(--fh-r-box); border: 1px solid var(--fh-line); overflow: hidden; }
+.ob-nx > div { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 12px 16px; }
+.ob-nx > div + div { border-top: 1px solid var(--fh-line-2); }
+.ob-nx dt { font-size: 12px; color: var(--fh-cap); }
+.ob-nx dd { margin: 0; font-size: 14px; color: var(--fh-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-nx .now { background: rgba(255, 255, 255, 0.04); }
+.ob-nx .now dt { color: var(--tc, var(--c)); }
+.ob-nx .now dd { color: #fff; font-weight: 500; }
+.ob-lever { display: flex; flex-wrap: wrap; gap: 8px; }
+.ob-drawer .ob-open { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--fh-accent); text-decoration: none; }
+.ob-drawer .ob-open:hover { color: var(--fh-accent-2); }
+.ob-open:focus-visible { outline: 2px solid var(--fh-accent); outline-offset: 3px; border-radius: 4px; }
+/* a «+N» cluster: one row per thing inside it */
+.ob-card .ob-fold { margin: 0 -10px; display: flex; flex-direction: column; gap: 2px; max-height: 264px; overflow-y: auto; scrollbar-width: thin; }
+.ob-fold button { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border: 0; border-radius: var(--fh-r-pic); background: none; color: var(--fh-read); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.ob-fold button:hover, .ob-fold button:focus-visible { background: rgba(255, 255, 255, 0.05); outline: none; color: #fff; }
+.ob-fold button > span { flex: 1; min-width: 0; }
+.ob-fold button > i { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--c); }
+.ob-fold em { font-style: normal; font-size: 12px; color: var(--fh-cap); white-space: nowrap; }
+.ob-card.pick:has(.ob-fold) { gap: 14px; }
+
+/* «Te toca» in the drawer: one glass card per thing, the lever under its words, Todo's menu in its corner */
+.ob-tl { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.ob-tl li { position: relative; display: flex; flex-direction: column; gap: 14px; padding: 16px 18px 18px; border-radius: var(--fh-r-box); border: 1px solid var(--fh-line); background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.035)); transition: border-color 0.15s ease, background 0.15s ease; animation: ob-rise 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
+.ob-tl li.hot, .ob-tl li:hover { border-color: rgba(255, 196, 107, 0.35); }
+.ob-tl .ob-menu { position: absolute; right: 10px; top: 10px; }
+.ob-tt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 0 40px 0 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ob-tt .ob-eye { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--fh-cap); }
+.ob-tt .ob-eye::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--fh-amber); }
+.ob-tt b { font-size: 16px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; color: var(--fh-ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.ob-tt > span:last-child { font-size: 14px; line-height: 1.45; color: var(--fh-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.ob-tt:hover b { color: #fff; }
+.ob-tt:focus-visible { outline: 2px solid var(--fh-amber); outline-offset: 4px; border-radius: 6px; }
+
+/* the lever inside the drawer: buttons from the left like the words above them; «Pedir ajuste» opens full width.
+   The one white button comes from .fh (ficha-hoja.css); the others are glass pills, a quiet one is bare words. */
+.ob-drawer .cor-palanca { width: 100%; max-width: none; align-items: stretch; gap: 12px; }
+.ob-drawer .cor-palanca-btns { flex-wrap: wrap; gap: 8px; }
+.ob-drawer .cor-palanca .cor-ajuste { width: auto; }
+.ob-drawer .cor-btn { min-height: 44px; padding: 0 18px; border-radius: 999px; font-size: 14px; }
+.ob-drawer .cor-btn.primary { padding: 0 22px; }
+.ob-drawer .cor-btn.quiet { padding: 0 12px; border-color: transparent !important; background: none !important; color: var(--fh-soft); }
+.ob-drawer .cor-btn.quiet:not(:disabled):hover { color: #fff; background: rgba(255, 255, 255, 0.05) !important; }
+/* «Pedir ajuste» while its form is open: a glass pill */
+.ob-drawer .cor-btn.quiet[aria-expanded="true"] { padding: 0 18px; border-color: rgba(255, 255, 255, 0.1) !important; background: rgba(255, 255, 255, 0.05) !important; color: var(--fh-read); }
+.ob-drawer .cor-btn.danger { border-color: rgba(255, 154, 154, 0.45); background: rgba(255, 154, 154, 0.07); color: var(--fh-red); }
+.ob-drawer .cor-btn.amber { border-color: rgba(255, 196, 107, 0.45); background: rgba(255, 196, 107, 0.08); color: var(--fh-amber); }
+/* an error under the lever: one plain red line */
+.ob-drawer .cor-palanca .cor-state.bad { font-family: inherit; font-size: 13px; line-height: 1.45; letter-spacing: 0; text-transform: none; white-space: normal; text-align: left; color: var(--fh-red); }
+/* «Pedir ajuste»: its own box, amber because it answers what waits on the owner */
+.ob-drawer .cor-ajuste { gap: 12px; margin-top: 0; padding: 16px; border: 1px solid rgba(255, 196, 107, 0.35); border-radius: var(--fh-r-box); background: rgba(255, 255, 255, 0.04); }
+.ob-drawer .cor-ajuste .cor-label { font-size: 11px; letter-spacing: 0.12em; color: var(--fh-amber); }
+.ob-drawer .cor-ajuste .cor-seg { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; border: 0; background: none; }
+.ob-drawer .cor-ajuste .cor-opt { min-height: 34px; height: auto; padding: 0 13px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.04); color: var(--fh-soft); font-size: 13px; font-weight: 500; box-shadow: none; }
+.ob-drawer .cor-ajuste .cor-opt:not(:disabled):hover { background: rgba(255, 255, 255, 0.08); color: var(--fh-ink); }
+.ob-drawer .cor-ajuste .cor-opt[aria-checked="true"] { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); color: #fff; }
+.ob-drawer .cor-ajuste .cor-ajuste-text { height: 67px; min-height: 67px; resize: none; padding: 12px 14px; border-radius: 14px; border-color: var(--fh-line); background: rgba(255, 255, 255, 0.045); color: var(--fh-ink); font-size: 14px; line-height: 1.5; }
+.ob-drawer .cor-ajuste .cor-ajuste-text::placeholder { color: var(--fh-cap); }
+.ob-drawer .cor-ajuste .cor-ajuste-text:focus { border-color: rgba(143, 208, 255, 0.45); }
+.ob-drawer .cor-ajuste .cor-cap { color: var(--fh-cap); }
+/* Todo's menu («⋯») on the drawer's card and on each «Te toca» card: a glass pill like the close button (.fh) */
+.ob-drawer .cor-mando-dots { width: 36px; padding: 0; }
+
+@keyframes ob-swap { from { opacity: 0; transform: translateY(4px); } }
+@keyframes ob-rise { from { opacity: 0; transform: translateY(6px); } }
+
+/* an empty project points at Pedir */
+.ob-empty { left: 50%; bottom: 10px; transform: translateX(-50%); margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 440px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--fh-mute); pointer-events: none; }
+.ob-empty i { font-style: normal; color: var(--fh-accent); }
+
+/* a small window keeps the universe; the drawer rises from the bottom as a sheet over it */
+.ob-empty-hint { left: 24px; right: 24px; bottom: 8px; margin: 0; text-align: center; font-size: 14px; line-height: 1.45; color: var(--fh-mute); pointer-events: none; }
+.ob-box.sheet .ob-drawer { left: 0; right: 0; top: auto; bottom: 0; width: auto; border-bottom-left-radius: 0; border-bottom-right-radius: 0; max-height: 66%; transform: translateY(calc(100% + 24px)); box-shadow: 0 -20px 50px -16px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+.ob-box.sheet .ob-drawer[data-open] { transform: none; }
+.ob-box.sheet .ob-drawer::before { content: ""; position: absolute; left: 50%; top: 8px; width: 36px; height: 4px; transform: translateX(-50%); border-radius: 999px; background: rgba(255, 255, 255, 0.2); }
+.ob-box.sheet.open .ob-zoom { opacity: 0; pointer-events: none; }
+/* Panel redesign (Vacio, phone): the empty sentence sits above the floating Pedir button, wrapped and centred */
+.ob-box.sheet .ob-empty-hint { left: 20px; right: 20px; bottom: 64px; text-wrap: balance; }
+/* while the sheet is up, the floating Pedir button would cover its foot ("Abrir ficha"); it steps aside, as in the phone artboard */
+.cor-project:has(.ob-box.sheet.open) > .cor-flota { visibility: hidden; }
+.ob-box.sheet .ob-tools { max-width: calc(100% - 150px); }
+.ob-box.sheet .ob-howto { width: min(320px, calc(100vw - 40px)); }
+.ob-box.sheet .ob-status { width: auto; max-width: calc(100vw - 180px); font-size: 12px; }
+@media (max-width: 639px) {
+  .ob-main { padding: 8px 8px 4px; }
+  .ob-panel .cor-pedir { padding: 8px 10px 10px; }
+  /* 44 px targets on a phone */
+  .ob-tool { height: 44px; padding: 0 14px; }
+  .ob-pill { height: 44px; padding-left: 14px; }
+  .ob-x, .ob-drawer .cor-mando-dots { width: 44px; height: 44px; }
+  .ob-back { min-height: 44px; }
+  /* levers keep their own width, as on the desktop drawer */
+  .ob-drawer .cor-palanca-btns > .cor-btn { flex: 0 0 auto; }
+  /* a phone pinches to zoom; the buttons would only cover names at the foot of the map */
+  .ob-zoom { display: none; }
+  /* A phone's page scrolls and keeps room for the app's tab bar; the Panel's universe fills exactly that room. */
+  .cor:has(.ob-panel) { height: calc(100svh - var(--cor-shell) - 4.5rem); min-height: 0; overflow: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-sys *, .ob-sys, .ob-sys *::after, .ob-sys *::before { animation: none !important; transition: none !important; }
+  .ob-cam, .ob-cam .ob-sys, .ob-view, .ob-drawer, .ob-drawer[data-open], .ob-pill, .ob-zoom { transition: none !important; }
+  .ob-howto, .ob-gl.peek, .ob-dbody, .ob-tl li { animation: none !important; }
+}

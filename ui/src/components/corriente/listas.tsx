@@ -7,7 +7,10 @@ import { Link } from "react-router";
 import { api, type Decision, type OrgFicha, type OrgProject } from "@/lib/api";
 import { cosasOf } from "@/lib/cosas";
 import { deliveryFor } from "@/lib/etapas";
-import { Key, Label, ReadError, You } from "./parts";
+import { Key, Label, You } from "./parts";
+import { PeState } from "./pe-parts";
+import { PE_WORDS } from "@/lib/pe-words";
+import { PARTS } from "@/lib/corriente-parts-words";
 import { LOCALE } from "@/lib/locale";
 import { words } from "@/lib/i18n";
 import { LISTAS_WORDS } from "@/lib/listas-words";
@@ -30,9 +33,35 @@ export function useAbiertas(p: OrgProject | null, decisions: Decision[], company
 export const Prs = ({ p, decisions, open, links }: { p: OrgProject; decisions: Decision[]; open: number | null; links: { pr: (n: number) => string; paso: (key: string) => string; entrega: (d: Decision) => string } }) => {
   const w = words(LISTAS_WORDS);
   const f = useFicha(p.slug, true);
-  if (f.isError) return <ReadError what={w.thePrs} onRetry={() => void f.refetch()} />;
-  if (!f.data) return <div className="cor-skel" style={{ height: 300 }} role="status" aria-busy="true" aria-label={w.readingPrs} />;
+  if (f.isError)
+    return (
+      <div className="pe-prs-card" data-prs-error>
+        <PeState tone="red" icon="warn" title={words(PE_WORDS).readTitle(w.thePrs)} text={words(PE_WORDS).asleep}>
+          <button data-pe-icon="refresh" type="button" className="pe-btn white" onClick={() => void f.refetch()}>
+            {words(PARTS).retry}
+          </button>
+        </PeState>
+      </div>
+    );
+  if (!f.data)
+    return (
+      <div className="cor-prs pe-prs-reading" role="status" aria-busy="true" aria-label={w.readingPrs}>
+        <div className="cor-prs-list">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <span key={i} className="cor-skel" />
+          ))}
+        </div>
+        <div className="cor-prdetail" />
+      </div>
+    );
   const prs = f.data.prs;
+  if (prs.length === 0)
+    return (
+      <div className="pe-prs-card" data-prs={0}>
+        <PeState icon="git" title={w.noPrs} className="cor-empty" />
+        <span hidden data-sin-prs />
+      </div>
+    );
   const sel = prs.find((x) => x.number === open) ?? prs[0] ?? null;
   const openOnes = prs.filter((x) => x.state === "open" || (!x.merged_at && x.state !== "closed"));
   const merged = prs.filter((x) => !openOnes.includes(x));
@@ -50,7 +79,7 @@ export const Prs = ({ p, decisions, open, links }: { p: OrgProject; decisions: D
               <You small flat /> {w.yourTurnAccept}
             </span>
           ) : (
-            <span className="cor-prstate cor-body">{x.merged_at ? w.mergedOn(dayOf(x.merged_at)) : x.state === "closed" ? w.closed : w.open}</span>
+            <span className="cor-prstate cor-body" data-estado={x.merged_at ? "merged" : x.state === "closed" ? "closed" : "open"}>{x.merged_at ? w.mergedOn(dayOf(x.merged_at)) : x.state === "closed" ? w.closed : w.open}</span>
           )}
         </Link>
       </li>

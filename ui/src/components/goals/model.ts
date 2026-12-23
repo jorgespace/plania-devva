@@ -1,5 +1,5 @@
 // Screen shape of a goal. Same fields list_goals returns. Progress is Done tickets over every linked ticket.
-import { getLanguage, words, type Language } from "@/lib/i18n";
+import { words } from "@/lib/i18n";
 import { GOALS_WORDS } from "@/lib/goals-words";
 
 export type GoalStatus = "active" | "done" | "dropped";
@@ -33,5 +33,3 @@ export type GoalWrite = {
 export const GOAL_STATUS_LABEL: Record<GoalStatus, string> = words(GOALS_WORDS).status;
 
 export const GOAL_STATUSES = ["active", "done", "dropped"] as const;
-
-export const progressText = (done: number, total: number, language: Language = getLanguage()) => words(GOALS_WORDS, language).progress(done, total);

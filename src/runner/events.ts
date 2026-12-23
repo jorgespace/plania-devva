@@ -1,9 +1,10 @@
-// PLA-I31-1, PLA-I3-5: queuing a wake, and the helpers that name who works what. Until PLA-I3-5 this file also held the
-// event-to-wake table: a hook inside writeTx read every event and queued the role it named (a ticket moved to Ready
-// woke Taller, an answer woke whoever asked, a landing woke the step it freed...), and a run that ended well woke its
-// agent's next waiting ticket (wakePoIfWaiting). A wake the table lost was lost for good. That table is gone: the loop
-// (src/runner/loop/act.ts) queues the runs the plan's state wants, every pass, and docs/loop.md maps each old rule to
-// the state condition that replaced it.
+// PLA-I31-1, PLA-I85-1 (fork PLA-I3-5): queuing a wake, and the helpers that name who works what. Until PLA-I85-1 this
+// file also held the event-to-wake table: a hook inside writeTx read every event and queued the role it named (a ticket
+// moved to Ready woke Taller, an answer woke whoever asked, a landing woke the step it freed...), a run that ended well
+// woke its agent's next waiting ticket (wakePoIfWaiting), and the heartbeat swept ideas stalled at a stage
+// (src/runner/stalled.ts). A wake the table lost was lost for good. That table is gone: the loop
+// (src/runner/loop/act.ts) queues the runs the plan's state wants, every pass, and docs/loop.md maps each old rule to the
+// state condition that replaced it.
 // What stays here is what everything else uses to queue one run on purpose: enqueueWake (the switches and the one
 // active run per slot, PLA-I60-1) and queueWake (the same, logged as wake.queued). The screen, the QA lane, the brief,
 // consultas, retries and the loop call them; none of them is a wake rule.
@@ -51,8 +52,8 @@ export async function runOfSession(tx: Q, sessionId: string | null | undefined):
 // PLA-I32-5: the runner agent for a role in a project is that project's team member (project_id). Only when
 // the project has no such member does a company-level row (no project, before 0041) take it: the one named
 // after the role first, else the first by slug. A member of another project's team never does.
-// PLA-I3-12: a project on the four functions (settings.crew) gets the function seat that replaces the role instead;
-// a project on the ten roles never gets a function seat (seatForRole, src/runner/function-seats.ts).
+// PLA-I3-12 (PLA-I86-1): a project on the four functions (settings.crew) gets the function seat that replaces the role
+// instead; a project on the ten roles never gets a function seat (seatForRole, src/runner/function-seats.ts).
 export async function serviceAgent(tx: Q, role: RunnerRole, project: ProjectRef): Promise<Agent | null> {
   const rows = await runnerAgents(tx);
   const p = await readerOf(tx).get("projects", { id: project.id });
@@ -72,6 +73,15 @@ export async function agentOfActor(tx: Q, actor: Actor | null | undefined): Prom
   const slug = (actor.agent ?? "").trim().toLowerCase();
   if (!slug) return null;
   return (await r.get("agents", { slug })) ?? null;
+}
+
+/** PLA-I97-4: the project of the run behind a call (its session id, else the run its token or connection names), or null. */
+export async function runProjectOfCtx(tx: Q, ctx: { actor: Actor | null | undefined; runSession?: string }): Promise<string | null> {
+  for (const session of [ctx.actor?.session_id, ctx.runSession]) {
+    const run = await runOfSession(tx, session);
+    if (run?.projectId) return run.projectId;
+  }
+  return null;
 }
 
 /** PLA-82 (F-12): the roster agent behind a write: its actor, else the run the runner named for the connection. */
@@ -122,7 +132,7 @@ export async function enqueueWake(
   return { kind: "queued", runId: out.run.id, agent: agent.slug, role, taskKey: input.taskKey, reason: input.reason };
 }
 
-// Queue one wake and log it as wake.queued (inserted directly, so it is never itself an event the hook reads).
+// Queue one wake and log it as wake.queued (inserted directly, so it is never itself an event that nudges the loop).
 // Inside the caller's write; a caller outside any write (a run that just ended) gets one write for both.
 export async function queueWake(
   tx: Q,
@@ -130,11 +140,13 @@ export async function queueWake(
   task: TaskRef,
   target: { agent: Agent | null; taskKey: string | null; reason: string },
   fromEvent: string,
+  // PLA-I92-5: owner, a wake for the owner's own request (Pedir, «Constrúyelo», Reenviar): admission takes it first.
+  trigger: RunTrigger = "event",
 ): Promise<EventWake> {
   return writeVia(
     tx,
     async (uow) => {
-      const out = await enqueueWake(uow.sql, { ...target, project });
+      const out = await enqueueWake(uow.sql, { ...target, project, trigger });
       if (out.kind === "queued") {
         await uow.insert("events", {
           projectId: project.id,

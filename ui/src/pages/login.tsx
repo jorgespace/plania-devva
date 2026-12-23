@@ -1,16 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { PlaniaMark } from "@/components/plania-mark";
+import { Btn } from "@/components/corriente/parts";
+import { Field, Night, PauseIcon, Sheet, SheetHead, Status } from "@/components/entrada/parts";
 import { ApiError, api, isUnauthorized } from "@/lib/api";
 import { words } from "@/lib/i18n";
 import { LOGIN } from "@/lib/login-words";
 import { waitText } from "@/lib/primer-arranque";
 
+// The login in the night look (boards Entrar, EntrarError): a wrong password says so under the field, too many tries
+// is an amber line over the button, anything else a red line under it. Styles: entrada.css.
 export function LoginPage() {
   const w = words(LOGIN);
   const [password, setPassword] = useState("");
@@ -36,43 +35,41 @@ export function LoginPage() {
     if (password) login.mutate();
   }
 
+  const wrong = login.isError && isUnauthorized(login.error);
+  const tooMany = login.isError && !wrong && login.error instanceof ApiError && login.error.status === 429;
+  const failed = login.isError && !wrong && !tooMany;
+
   return (
-    <div className="flex min-h-svh items-center justify-center bg-muted/40 px-4 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <PlaniaMark className="mb-2 size-10" />
-          <CardTitle className="font-display text-xl font-extrabold tracking-tight">Plania</CardTitle>
-          <CardDescription>{w.lead}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={submit} className="grid gap-4">
-            <div className="grid gap-2">
-              <Label htmlFor="password">{w.password}</Label>
-              <Input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                autoFocus
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                aria-invalid={login.isError || undefined}
-              />
-              {login.isError && (
-                <p className="text-sm text-destructive">
-                  {isUnauthorized(login.error)
-                    ? w.wrong
-                    : login.error instanceof ApiError && login.error.status === 429
-                      ? waitText(login.error.detail.retry_after)
-                      : w.failed}
-                </p>
-              )}
-            </div>
-            <Button type="submit" disabled={!password || login.isPending}>
-              {login.isPending ? w.submitting : w.submit}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+    <Night>
+      <Sheet>
+        <form onSubmit={submit}>
+          <SheetHead title="Plania" lead={w.lead} />
+          <Field
+            id="password"
+            label={w.password}
+            type="password"
+            autoComplete="current-password"
+            autoFocus
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            problem={wrong ? w.wrong : undefined}
+            aria-invalid={login.isError || undefined}
+          />
+          {tooMany ? (
+            <Status tone="amber" icon={<PauseIcon />}>
+              {waitText(login.error instanceof ApiError ? login.error.detail.retry_after : undefined)}
+            </Status>
+          ) : null}
+          <Btn type="submit" kind="primary" className="big block" disabled={!password || login.isPending}>
+            {login.isPending ? w.submitting : w.submit}
+          </Btn>
+          {failed ? (
+            <p className="en-hint bad" role="alert">
+              {w.failed}
+            </p>
+          ) : null}
+        </form>
+      </Sheet>
+    </Night>
   );
 }

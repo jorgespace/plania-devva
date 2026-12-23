@@ -9,7 +9,7 @@ const { checkStageData } = await import("../src/mcp/stage-docs.js");
 const { riesgoOf } = await import("../src/api/riesgo.js");
 const { velocidadOf, checkVelocidad } = await import("../src/runner/velocidad.js");
 
-const step = (over: Record<string, unknown> = {}) => ({ title: "La boutique agrega vestidos", done_when: "En «Vestidos» se crea un vestido con fotos y se ve en la lista", try_it: "Entra al panel, agrega un vestido con 3 fotos y míralo en la lista", ...over });
+const step = (over: Record<string, unknown> = {}) => ({ title: "La boutique agrega vestidos", done_when: "En «Vestidos» se crea un vestido con fotos y se ve en la lista", try_it: "Entra al panel, agrega un vestido con 3 fotos y míralo en la lista", se_ve: !!over.muestra, ...over });
 const muestra = { frase: "La boutique sube sus vestidos.", vistas: [{ key: "lista", label: "Lista", path: "/panel/vestidos", session: true }], pasos: ["Abre la lista", "Agrega uno", "Edítalo"] };
 
 test("I73-5 #1: a plan keeps the skeleton flag, dependencies, files, effort and a valid muestra", () => {
@@ -51,7 +51,7 @@ test("I73-3 #1: the risk check stops destructive SQL, login and payment files, a
 });
 
 test("I73 #settings: speed settings default on and refuse what is malformed", () => {
-  assert.deepEqual(velocidadOf({}), { apilar: true, revision: "por_modulo", carriles: 2, esqueleto_temprano: true, verificar: true });
+  assert.deepEqual(velocidadOf({}), { apilar: true, revision: "por_modulo", carriles: 2, esqueleto_temprano: true, verificar: true, una_rama: true, una_sesion: true, una_sesion_pasos: 3, pasos_a_la_vez: true });
   assert.equal(velocidadOf({ velocidad: { carriles: 9, revision: "por_paso" } }).carriles, 4);
   assert.equal(velocidadOf({ velocidad: { revision: "por_paso" } }).revision, "por_paso");
   checkVelocidad({ apilar: false, carriles: 3 });

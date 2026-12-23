@@ -3,7 +3,7 @@
 // Throwaway DB, fake values only; no watchdog tick runs here.
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
-import { resetTestStore, type TestStore, useOwnerCode, useTestEnv } from "./helpers.js";
+import { resetTestDb, useOwnerCode, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 await useOwnerCode();
@@ -16,44 +16,52 @@ const writes = await import("../src/mcp/writes.js");
 const { runSession } = await import("../src/runner/run-session.js");
 
 type Json = Record<string, any>;
-let raw: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 
 before(async () => {
-  raw = await resetTestStore();
+  raw = await resetTestDb();
   const made = makeDb();
   db = made.db;
   closeDb = made.close;
   await seedOrg(made.db);
-  await raw.fix(async (u) => {
-    await u.update("runnerSettings", { id: 1 }, { companyPaused: false });
-    await u.update("projects", {}, { runsPaused: false });
-  });
+  await raw.query(`update runner_settings set company_paused = false`);
+  await raw.query(`update projects set runs_paused = false`);
 });
 after(async () => {
   await closeDb?.();
+  await raw?.end();
 });
 beforeEach(async () => {
-  await raw.fix((u) => u.delete("agentRuns", {}));
+  await raw.query(`delete from agent_runs`);
 });
 
 async function agentOf(template: string): Promise<{ id: string; slug: string }> {
-  const micasa = await raw.projectId("micasa");
-  const a = (await raw.find("agents", { roleTemplate: template, projectId: [micasa, null] })).sort((x, y) => Number(x.projectId === null) - Number(y.projectId === null))[0];
+  const a = (
+    await raw.query(
+      `select * from agents where role_template = $1 and (project_id = (select id from projects where slug = 'micasa') or project_id is null) order by project_id nulls last`,
+      [template],
+    )
+  ).rows[0];
   assert.ok(a, `seed has a ${template}`);
   return { id: a.id, slug: a.slug };
 }
 // A live run of this agent, and the actor it writes as.
 async function liveRun(agentId: string, role: string): Promise<Json> {
-  const projectId = await raw.projectId("micasa");
-  const id = (await raw.fix((u) => u.insert("agentRuns", { agentId, projectId, taskKey: "MIC-PEDIDO", role, status: "running", workKey: "task:MIC-PEDIDO", startedAt: u.now }))).id;
+  const id = (
+    await raw.query(
+      `insert into agent_runs (agent_id, project_id, task_key, role, status, work_key, started_at)
+       values ($1, (select id from projects where slug = 'micasa'), 'MIC-PEDIDO', $2, 'running', 'task:MIC-PEDIDO', now()) returning id`,
+      [agentId, role],
+    )
+  ).rows[0].id as string;
   return { actor: { agent: "run", session_id: runSession(id) } };
 }
 const ticket = async (ctx: Json, title: string, extra: Json = {}) =>
   ((await writes.createTask(db, { project: "micasa", title, scope: "s", checks: ["c"], status: "Ready", ...extra } as never, ctx as never)) as Json).key as string;
 const queued = async (key: string) =>
-  Promise.all((await raw.find("agentRuns", { taskKey: key, status: "queued" })).map(async (r) => (await raw.get("agents", { id: r.agentId }))!.slug));
+  (await raw.query(`select a.slug from agent_runs r join agents a on a.id = r.agent_id where r.task_key = $1 and r.status = 'queued'`, [key])).rows.map((r) => r.slug as string);
 
 test("PLA-I82-35 #1: a Ready, unowned code ticket a PO run creates queues a Taller wake from task.created", async () => {
   const po = await agentOf("product-owner");
@@ -61,15 +69,15 @@ test("PLA-I82-35 #1: a Ready, unowned code ticket a PO run creates queues a Tall
   const ctx = await liveRun(po.id, "product-owner");
   const key = await ticket(ctx, "Columna nueva en la tabla", { work_type: "code" });
   assert.deepEqual(await queued(key), [taller.slug]);
-  const wake = await raw.find("events", { taskKey: key, type: "wake.queued" });
+  const wake = (await raw.query(`select payload from events where task_key = $1 and type = 'wake.queued'`, [key])).rows;
   assert.equal(wake.length, 1);
-  // PLA-I3-5: the loop queued it (rule ready-taller), nudged by the write that created it.
-  assert.equal(wake[0]!.payload.from_event, "loop");
-  assert.equal(wake[0]!.payload.rule, "ready-taller");
+  // PLA-I85-1: the loop queued it (rule ready-taller), nudged by the write that created it.
+  assert.equal(wake[0].payload.from_event, "loop");
+  assert.equal(wake[0].payload.rule, "ready-taller");
 });
 
-// PLA-I3-5: rewritten against the loop. The wake table woke Taller on creation only for a PO run's ticket; the loop's
-// ready-taller rule reads the state, which does not say who created it (docs/loop.md rule 15, the difference shadow
+// PLA-I85-1: rewritten against the loop. The wake table woke Taller on creation only for a PO run's ticket; the loop's
+// ready-taller rule reads the state, which does not say who created it (docs/loop.md, the difference shadow
 // predicted): a person's unowned code ticket in Ready gets Taller too, instead of waiting for the watchdog.
 test("PLA-I82-35 #2: the same ticket made by a person (not a PO run) gets Taller as well (the loop reads the state)", async () => {
   const taller = await agentOf("taller");
@@ -77,8 +85,8 @@ test("PLA-I82-35 #2: the same ticket made by a person (not a PO run) gets Taller
   assert.deepEqual(await queued(key), [taller.slug]);
 });
 
-// PLA-I3-5: ops is Taller work for the loop (rule 1, as the old move-to-Ready rule had it); a ticket behind a blocker
-// still waits.
+// PLA-I85-1: ops is Taller work for the loop (as the old move-to-Ready rule had it); a ticket behind a blocker still
+// waits.
 test("PLA-I82-35 #3: a PO run's unowned ops ticket gets Taller; one behind a blocker does not", async () => {
   const po = await agentOf("product-owner");
   const taller = await agentOf("taller");

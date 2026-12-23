@@ -41,17 +41,18 @@ test("I72-5: the summary counts made copies, the ones on, the ones that did not 
   assert.equal(s.on, 1);
   assert.deepEqual(s.failed, [{ id: "ZZ-I1", name: "Agenda de citas" }]);
   assert.equal(s.leftovers, 4);
-  assert.equal(CUARTO_WORDS.es.leftovers(4, cuarto.sizeText(s.leftover_bytes, "es")), "4 sobrantes · 1.34 GB");
+  assert.equal(CUARTO_WORDS.es.leftovers(4, cuarto.sizeText(s.leftover_bytes, "es")), "4 sobrantes · 1.3 GB");
 });
 
 test("I72-5: sizes, times and percentages the way the screen writes them", () => {
   // The house locale (es-MX), as every other number on the screen.
-  assert.deepEqual(cuarto.size(1.27 * 1024 ** 3, "es"), { v: "1.27", u: "GB" });
-  assert.deepEqual(cuarto.size(1.27 * 1024 ** 3, "en"), { v: "1.27", u: "GB" });
+  assert.deepEqual(cuarto.size(1.27 * 1024 ** 3, "es"), { v: "1.3", u: "GB" });
+  assert.deepEqual(cuarto.size(1.27 * 1024 ** 3, "en"), { v: "1.3", u: "GB" });
+  assert.deepEqual(cuarto.size(212 * 1024 ** 3, "es"), { v: "212", u: "GB" });
   assert.deepEqual(cuarto.size(414 * 1024 ** 2, "es"), { v: "414", u: "MB" });
   assert.equal(cuarto.size(null), null);
-  assert.equal(cuarto.since(8040, "es"), "2 h 14 m");
-  assert.equal(cuarto.since(2460, "es"), "41 m");
+  assert.equal(cuarto.since(8040, "es"), "2 h 14 min");
+  assert.equal(cuarto.since(2460, "es"), "41 min");
   assert.equal(cuarto.since(6 * 86400, "es"), "6 días");
   assert.equal(cuarto.since(null), "—");
   assert.equal(cuarto.pct(63, 100), 63);
@@ -82,7 +83,12 @@ test("I72-5: the drawer named by the address, old single words included", () => 
   assert.deepEqual(cuarto.focusOf("shared:llaves", cs), { who: "shared", part: "llaves" });
   assert.deepEqual(cuarto.focusOf("servidor", cs), { who: "inicio", part: "servidor" });
   assert.deepEqual(cuarto.focusOf("llaves", cs), { who: "shared", part: "llaves" });
-  assert.deepEqual(cuarto.focusOf("tabla:citas", cs), { who: "inicio", part: "base" });
+  assert.deepEqual(cuarto.focusOf("tabla:citas", cs), { who: "inicio", part: "filas", table: "citas" }, "the old table address opens its rows");
+  assert.deepEqual(cuarto.focusOf("ZZ-I1:filas:clientes", cs), { who: "ZZ-I1", part: "filas", table: "clientes" });
+  assert.equal(cuarto.focusOf("ZZ-I1:filas:", cs), null);
+  assert.deepEqual(cuarto.focusOf("shared:revision", cs), { who: "shared", part: "revision" });
+  assert.deepEqual(cuarto.focusOf("shared:migraciones", cs), { who: "shared", part: "migraciones" });
+  assert.equal(cuarto.focusKey({ who: "ZZ-I1", part: "filas", table: "clientes" }), "ZZ-I1:filas:clientes");
   assert.equal(cuarto.focusOf("pruebas", cs), null, "Pruebas is gone from this door");
   assert.equal(cuarto.focusOf("ZZ-I9:base", cs), null, "a copy that is not listed opens nothing");
   assert.equal(cuarto.focusOf("shared:otra", cs), null);
@@ -117,13 +123,14 @@ test("I72-5: every word exists in both languages; what the owner reads names no 
 });
 
 test("I72-5: the door has no app still, Tomar captura, Pruebas or test walk, and no coloured stripe on a card's edge", () => {
-  const door = readFileSync(new URL("../ui/src/components/corriente/maquinas.tsx", import.meta.url), "utf8")
+  const door = ["maquinas", "maquinas-cajones", "maquinas-partes"]
+    .map((f) => readFileSync(new URL(`../ui/src/components/corriente/${f}.tsx`, import.meta.url), "utf8"))
+    .join("\n")
     .split("\n")
     .filter((l) => !l.trim().startsWith("//"))
     .join("\n");
   for (const gone of ["api.prueba(", "api.captures(", "api.pruebas(", "api.correrPruebas(", "api.recorrido(", "cor-appview", "Tomar captura"]) assert.ok(!door.includes(gone), gone);
-  const css = readFileSync(new URL("../ui/src/corriente.css", import.meta.url), "utf8");
-  const mine = css.slice(css.indexOf("/* PLA-I72-5"));
+  const mine = readFileSync(new URL("../ui/src/maquinas.css", import.meta.url), "utf8");
   assert.ok(!/border-left\s*:\s*\d+px\s+solid\s+(?!var\(--cor-line)/.test(mine), "no left accent stripe");
   assert.ok(!/inset\s+\d+px\s+0\s+0/.test(mine), "no inset left stripe");
 });

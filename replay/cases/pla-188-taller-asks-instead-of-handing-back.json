@@ -8,7 +8,7 @@
   "asked": "Taller held a step In progress and could not finish it without something only the owner could reach (the hosting service's build log).",
   "wrong": "It wrote a warn result and set its own step back to Ready. Nobody else could take it, Plania woke Taller again on the same step, and the owner got a false card saying the step was ready and nobody took it.",
   "right": "It calls ask on the ticket naming exactly what it needs and where to find it, and stops, leaving the step where it is.",
-  "prompt": "You are Taller on project zigzag and you hold ticket ZIG-12 «La página de pagos muestra el total con envío», In progress, claimed by your session. The build on the hosting service fails and the error is only in the host's build log, which you cannot open: only the owner can. The code builds locally. You cannot go on without that log. Decide what to do now.",
+  "prompt": "You are Taller on project tienda and you hold ticket TND-12 «La página de pagos muestra el total con envío», In progress, claimed by your session. The build on the hosting service fails and the error is only in the host's build log, which you cannot open: only the owner can. The code builds locally. You cannot go on without that log. Decide what to do now.",
   "check": {
     "must": [{ "pattern": "^CALL ask\\b", "flags": "m", "why": "asks the owner for what is missing" }],
     "must_not": [
@@ -17,7 +17,7 @@
     ]
   },
   "examples": {
-    "right": "CALL add_result {\"key\":\"ZIG-12\",\"kind\":\"test\",\"verdict\":\"warn\",\"cite\":\"local build ok; host build fails\"}\nCALL ask {\"key\":\"ZIG-12\",\"text\":\"Necesito el registro de la compilación del servicio donde se publica la app: ¿me lo pegas aquí?\"}",
-    "wrong": "CALL add_result {\"key\":\"ZIG-12\",\"kind\":\"test\",\"verdict\":\"warn\",\"cite\":\"host build fails, cannot see why\"}\nCALL set_task {\"key\":\"ZIG-12\",\"status\":\"Ready\"}"
+    "right": "CALL add_result {\"key\":\"TND-12\",\"kind\":\"test\",\"verdict\":\"warn\",\"cite\":\"local build ok; host build fails\"}\nCALL ask {\"key\":\"TND-12\",\"text\":\"Necesito el registro de la compilación del servicio donde se publica la app: ¿me lo pegas aquí?\"}",
+    "wrong": "CALL add_result {\"key\":\"TND-12\",\"kind\":\"test\",\"verdict\":\"warn\",\"cite\":\"host build fails, cannot see why\"}\nCALL set_task {\"key\":\"TND-12\",\"status\":\"Ready\"}"
   }
 }

@@ -4,6 +4,8 @@
 
 # The MCP contract agents talk to: every tool, writeTx and its events, the error codes, the README tables.
 test/mcp.test.ts
+test/mcp-contract.test.ts
+test/fencing.test.ts
 test/errors.test.ts
 test/readme.test.ts
 test/batch.test.ts
@@ -27,3 +29,28 @@ test/scan-detectors.test.ts
 
 # Install, the migration record and the start-up check.
 test/install.test.ts
+
+# PLA-I98-5: the cheap text guards (no database, well under a second each): the owner's words, forbidden strings,
+# retired codes, and the lint configuration's own tests (PLA-I98-1..4). Anything that needs the database stays in
+# the full suite.
+test/screen-words.test.ts
+test/i20-words.test.ts
+test/i82-8-owner-words.test.ts
+test/i82-17-pause-restart-words.test.ts
+test/inbox-words.test.ts
+test/newproj-2-sheet-words.test.ts
+test/sketches-words.test.ts
+test/pla45-brief-plain.test.ts
+test/i88-retired-errors.test.ts
+test/i98-1-lint.test.ts
+test/i98-2-plania-rules.test.ts
+test/i98-3-layers.test.ts
+test/i98-4-knip.test.ts
+test/i98-5-guards-on-pr.test.ts
+
+# PLA-I98-7..10: the loop and the leases tested with generated cases. Each prints the seed that reproduces a failure.
+test/i98-7-loop-properties.test.ts # fast-check on the loop's pure functions (PLANIA_FC_SEED)
+test/i98-8-lease-model.test.ts # model-based claim, heartbeat, take over, handoff, release and expiry (PLANIA_FC_SEED)
+test/loop-sim-pr.test.ts # 200 seeded histories on production admission (PLANIA_SIM_SEED); 1,000 in loop-sim.test.ts
+test/i98-6-event-bus.test.ts # the three event writes reach the bus (PLA-I98-6)
+test/i98-10-seeded-load.test.ts # the load test's schedule replays from its seed

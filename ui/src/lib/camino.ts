@@ -7,15 +7,19 @@ import type { Badge, CaminoRead, ProviderId } from "./camino-types.js";
 import { COMMITS_PAGE_WORDS } from "./camino-commits-words.js";
 import { acceptableId, acceptedNow, acceptFp, detectedWhen, entornosWords, envFocus, missingFromRecord, notLiveYet, recordDisagrees, varsTable } from "./camino-entornos.js";
 import { pruebasWords } from "./camino-pruebas-words.js";
+import { refusalLine } from "./key-refusal.js";
 import { openWarnings } from "./camino-flujos.js";
 
 export type Sev = "bad" | "warn" | "info" | "ok";
 type Pair = readonly [string, string];
-export type SectionId = "resumen" | "conn" | "propuestas" | "codigo" | "commits" | "ci" | "hist" | `env:${string}`;
+export type SectionId = "resumen" | "conn" | "propuestas" | "codigo" | "commits" | "ci" | "hist" | "add-env" | `env:${string}`;
+/** Despliegue redesign: «+ Agregar entorno» opens as a stop of its own, with the form in the pane. */
+export const ADD_ENV = "add-env" as const satisfies SectionId;
 /** A fix: open a section (go), read GitHub again (recheck), or open the project's Ajustes at a section (ajustes).
  * PLA-132: no finding sends the owner to Ajustes any more; the release step and the code live here. */
 // PLA-158 (F-25): focus is the part of the section to land on (an anchor in it, e.g. an environment's database).
-export type Fix = { label: string; go?: SectionId; act?: "recheck"; ajustes?: string; focus?: string };
+// PLA-I91-2: act "create-branch" stages a create_branch change (branch from `from`) in the change set.
+export type Fix = { label: string; go?: SectionId; act?: "recheck" | "create-branch"; ajustes?: string; focus?: string; branch?: string; from?: string };
 export type Finding = { id: string; sev: Sev; sec: SectionId; title: string; detail: string; fix: Fix | null };
 
 export const SEV_ORDER: Record<Sev, number> = { bad: 0, warn: 1, info: 2, ok: 3 };
@@ -27,20 +31,20 @@ export const CAMINO_WORDS = defineWords({
     door: "Despliegue",
     toFix: (n: number) => `${n} POR RESOLVER`,
     clear: "LISTO",
-    title: (p: string) => `Despliegue de ${p}`,
+    title: (p: string) => `Camino de ${p}`,
     lead: "Cómo llega el código de este proyecto a la gente. Solo configuración: publicar, migrar y fusionar siguen en Publicar.",
-    checkedAgo: (ago: string) => `Comprobado ${ago} contra GitHub, los servicios y esta Mac`,
+    checkedAgo: (ago: string) => `Comprobado ${ago}`,
     neverChecked: "Todavía sin comprobar",
     checking: "Comprobando…",
     recheck: "Volver a comprobar",
-    ready: { bad: (n: number) => `${n} ${n === 1 ? "bloquea" : "bloquean"}`, warn: "Funciona, con avisos", ok: "Todo en orden", unread: "No se pudo comprobar", more: (n: number) => `· ${n} por mejorar` },
+    ready: { bad: (n: number) => (n === 1 ? "1 cosa bloquea" : `${n} cosas bloquean`), warn: "Funciona, con avisos", ok: "Todo en orden", unread: "No se pudo comprobar", taller: "Taller no puede empezar", more: (n: number) => `${n} por resolver` },
     sections: {
-      resumen: "Resumen",
+      resumen: "Todo el camino",
       conn: "Conexiones y llaves",
       propuestas: "Propuestas",
       codigo: "Repositorio y ramas",
       commits: "Commits",
-      ci: "Pruebas (CI)",
+      ci: "Pruebas",
       hist: "Historial",
       envs: "Entornos",
     },
@@ -57,11 +61,11 @@ export const CAMINO_WORDS = defineWords({
     resumen: {
       lead: "El camino de este proyecto y lo que Plania encontró, de lo que bloquea a lo que está bien.",
       leadSetup: "Este proyecto todavía no se publica. Lo que falta para un camino sano, en orden.",
-      attention: (n: number) => `Necesita atención · ${n}`,
+      attention: (n: number) => `Por resolver · ${n}`,
       know: (n: number) => `Para saber · ${n}`,
       bySeverity: "Ordenado por gravedad",
       good: "Bien",
-      seeAll: (n: number) => `Ver las ${n}`,
+      seeAll: (n: number) => "Ver las " + n,
       seeLess: "Ver menos",
       nothing: "Nada pide atención.",
       foot: "Solo tú cambias el camino. Los agentes lo leen y pueden proponer cambios; te llegan a Bandeja.",
@@ -76,11 +80,52 @@ export const CAMINO_WORDS = defineWords({
       already: "ya está así",
       use: "Usar lo recomendado",
       done: "Ya está así",
-      codigo: { rule: (b: string) => `Proteger ${b}: solo entra por propuesta y no se puede borrar`, merge: "Cada propuesta entra como un solo commit y su rama se borra al fusionar" },
+      // PLA-I89-3: each sentence says exactly what «Usar lo recomendado» sets on GitHub for this project's shape.
+      codigo: {
+        rule: (b: string) => `Proteger ${b}: solo entra por propuesta y no se puede borrar`,
+        mergeTrunk: (pub: string) => `Cada propuesta entra a ${pub} como un solo commit con el título de la propuesta, y su rama se borra al fusionar`,
+        mergeInteg: (integ: string, pub: string) => `Cada propuesta de ticket entra a ${integ} como un solo commit con el título de la propuesta y su rama se borra al fusionar; ${pub} sigue aceptando el commit de fusión al publicar`,
+        mergeNoRules: (integ: string) => `Plania fusiona cada propuesta de ticket en ${integ} como un solo commit con el título de la propuesta (GitHub no lo exige en este repo), y su rama se borra al fusionar`,
+        githubDiffers: "en GitHub todavía no",
+        bypass: {
+          never: (b: string) => `Nadie puede saltarse la regla de ${b}, tampoco tú: todo entra por propuesta, y publicar también.`,
+          pull_requests_only: (b: string) => `Tú puedes saltarte la regla de ${b} solo al fusionar una propuesta; empujar directo no se puede.`,
+          always: (b: string) => `Tú puedes saltarte la regla de ${b}: GitHub te deja empujar directo.`,
+          exempt: (b: string) => `La regla de ${b} no te aplica: GitHub te deja empujar directo.`,
+          unknown: (b: string) => `${b} solo acepta propuestas. No se pudo leer si tú puedes saltarte la regla: vuelve a comprobar.`,
+        },
+      },
       commits: { conv: (n: string) => `Escribir los commits con el formato ${n}`, ai: "Quitar la línea de coautor de IA antes de subir" },
       ci: { none: "Crear un flujo de pruebas con los scripts del proyecto", have: (n: number) => `Ya corren ${n} ${n === 1 ? "flujo" : "flujos"} de pruebas: revisa en Modo experto cuáles se exigen`, require: (names: string, b: string) => `Exigir ${names} para entrar a ${b}` },
       env: { sql: "Revisar el SQL antes de migrar", approve: "Pedir tu aprobación si una migración borra datos", backup: "Copia de la base antes de migrar", health: "Comprobar que abre después de publicar", when: "Migrar en su propio paso, antes de recibir visitas", pickDb: (e: string) => `Elige la base de datos de ${e}` },
     },
+    // PLA-I91-2: Resumen's live path, from the owner's work to the people who use the app.
+    live: {
+      title: "De tu trabajo a la gente",
+      work: "Tu trabajo",
+      proposal: "Propuesta",
+      tests: "Pruebas",
+      people: "La gente",
+      legend: { live: "corre", blocked: "bloqueado", idle: "sin uso" },
+      from: (b: string) => `sale de ${b}`,
+      open: (n: number) => (n ? `${n} ${n === 1 ? "abierta" : "abiertas"}` : "ninguna abierta"),
+      into: (b: string) => `entra a ${b}`,
+      flows: (n: number) => (n ? `${n} ${n === 1 ? "flujo" : "flujos"}` : "ninguna"),
+      required: "exigidas",
+      notRequired: "no exigidas",
+      protectedYes: "protegida",
+      protectedNo: "sin proteger",
+      published: "rama publicada",
+      noEnv: "sin entorno",
+      notLive: "aún no publica",
+      noAddress: "sin dirección",
+      noRepo: "sin repositorio",
+      unread: "sin leer",
+      aria: (label: string, state: string) => `${label}: ${state}. Abrir`,
+      state: { ok: "bien", warn: "con avisos", bad: "bloquea", info: "bien", off: "sin uso" },
+    },
+    sevWord: { bad: "Bloquea", warn: "Aviso", info: "Para saber", ok: "Bien" },
+    good: (n: number) => (n === 1 ? "1 cosa está bien" : `${n} cosas están bien`),
     strip: {
       code: "Código",
       tests: "Pruebas",
@@ -133,6 +178,8 @@ export const CAMINO_WORDS = defineWords({
       noteStale: ["La nota del proyecto está vieja", "Algo cambió después de escribirla. Los agentes la leen al empezar."] as Pair,
       aiTrailers: (n: number, of: number, chosen: boolean) => [`${n} de ${of} commits llevan coautor de IA`, chosen ? "Tu regla no lo permite. Plania quitará esa línea antes de subir." : "Todavía no elegiste una regla de commits, y por defecto no se permite. Plania quitará esa línea antes de subir."] as Pair,
       noConvention: ["Elige una convención de commits", "Los agentes escriben como quieren hasta que elijas una."] as Pair,
+      commitsRule: (n: number, of: number) => ["Elige cómo se escriben los commits", `Los agentes escriben como quieren, y ${n} de ${of} commits llevan coautor de IA. Plania ya quita esa línea antes de subir.`] as Pair,
+      startMissing: (b: string) => [`La rama de trabajo ${b} no existe en GitHub`, "Taller corta cada ticket desde ahí: sin ella no puede empezar. Créala o elige otra en Repositorio y ramas."] as Pair,
       ghSession: ["Plania usa tu sesión de gh, con control total de tus repos", "Más seguro: una llave solo para este repo, o la app de Plania en GitHub con los repos que elijas."] as Pair,
       keyFailed: (s: string) => [`La llave de ${s} no pasó la última prueba`, "El servicio la rechazó. Cámbiala en Conexiones y llaves."] as Pair,
       keyExpired: (s: string) => [`La llave de ${s} venció`, "Plania ya no puede usarla."] as Pair,
@@ -156,11 +203,18 @@ export const CAMINO_WORDS = defineWords({
       recheck: "Volver a leer",
       ci: "Abrir Pruebas",
       deps: "Abrir Actualizaciones",
+      alertsOn: "Encender alertas",
+      createBranch: "Crear la rama",
+      createLabel: (b: string, from: string) => "Crear la rama " + b + " desde " + from,
+      staged: "En tus cambios",
+      alertsSee: "Ver las alertas",
       env: "Abrir el entorno",
       commits: "Elegir",
       who: "Decir quién migra",
       pickDb: "Elegir la base",
       see: "Ver",
+      /** Despliegue redesign (DesReglas): the AI line finding opens Commits by name. */
+      openCommits: "Abrir Commits",
     },
     conn: {
       lead: "Cada cuenta que Plania usa para este proyecto: cómo se conectó, qué puede hacer, qué le falta y cuándo vence. Las llaves viven en el llavero de esta Mac; nunca entran a la base de Plania, a git ni a una corrida de un agente.",
@@ -198,6 +252,12 @@ export const CAMINO_WORDS = defineWords({
       works: "Responde",
       // PLA-I70-22: one Spanish sentence; the service's own words (often English) are behind «Detalle».
       rejected: (status: number | null) => `El servicio rechazó la llave${status ? ` (${status})` : ""}. No se guardó.`,
+      // PLA-I89-1: Neon asks for an organization: the key is fine.
+      orgMissing: "La llave está bien, pero Neon pide una organización y Plania no encontró ninguna que esta llave abra. No se guardó. En Neon, entra a tu organización y crea ahí la llave (Configuración de la organización › Llaves de API), y pégala aquí.",
+      orgPick: "Esta llave abre varias organizaciones de Neon. ¿Con cuál trabaja Plania?",
+      orgSave: "Guardar con esta",
+      orgChoose: "Esta llave abre varias organizaciones de Neon. Pulsa «Cambiar» y vuelve a pegarla para elegir una.",
+      org: "Organización",
       detail: "Detalle",
       invalid: "Esa llave tiene espacios, comillas o una etiqueta. Pega solo la llave.",
       storeFailed: "El llavero no la guardó. Nada cambió.",
@@ -237,6 +297,7 @@ export const CAMINO_WORDS = defineWords({
       merged: "fusionada",
       closed: "cerrada",
       none: "Ninguna propuesta en los últimos 30 días.",
+      noneSay: "Cuando tú o un agente abran una propuesta, aparece aquí con su rama, sus pruebas y si ya entró.",
       ci: { success: "pruebas ✓", failure: "pruebas ✗", pending: "pruebas corriendo", none: "sin pruebas" } as Record<string, string>,
       openOnGithub: "Abrir en GitHub",
     },
@@ -250,6 +311,7 @@ export const CAMINO_WORDS = defineWords({
       undoBtn: "Deshacer",
       undoStaged: "En el cambio: revisa y aplica",
       none: "Todavía no hay cambios.",
+      noneSay: "Cuando apliques un cambio desde Despliegue, o alguien cambie el camino fuera de Plania, aparece aquí con quién fue y cómo se deshace.",
       table: "Tabla de cambios",
       whoOwner: "Tú",
       whoOutside: "Fuera de Plania",
@@ -259,6 +321,7 @@ export const CAMINO_WORDS = defineWords({
     soon: "Esta sección llega en el siguiente paso.",
     readError: "el camino de este proyecto",
     reading: "Leyendo el camino…",
+    addEnv: "+ Agregar entorno",
     ago: { now: "hace un momento", min: (n: number) => `hace ${n} min`, h: (n: number) => `hace ${n} h`, d: (n: number) => `hace ${n} ${n === 1 ? "día" : "días"}` },
     sources: { github: "de GitHub", plania: "de Plania", mac: "de esta Mac", camino: "de tu configuración", settings: "de la configuración anterior", default: "por defecto" } as Record<string, string>,
   },
@@ -266,20 +329,20 @@ export const CAMINO_WORDS = defineWords({
     door: "Deploy",
     toFix: (n: number) => `${n} TO FIX`,
     clear: "READY",
-    title: (p: string) => `Deploy for ${p}`,
+    title: (p: string) => `${p}'s path`,
     lead: "How this project's code reaches people. Configuration only: releasing, migrating and merging stay in Release.",
-    checkedAgo: (ago: string) => `Checked ${ago} against GitHub, the services and this Mac`,
+    checkedAgo: (ago: string) => `Checked ${ago}`,
     neverChecked: "Not checked yet",
     checking: "Checking…",
     recheck: "Check again",
-    ready: { bad: (n: number) => `${n} ${n === 1 ? "blocks" : "block"}`, warn: "Works, with warnings", ok: "All in order", unread: "Could not check", more: (n: number) => `· ${n} to improve` },
+    ready: { bad: (n: number) => (n === 1 ? "1 thing blocks" : `${n} things block`), warn: "Works, with warnings", ok: "All in order", unread: "Could not check", taller: "Taller cannot start", more: (n: number) => `${n} to fix` },
     sections: {
-      resumen: "Summary",
+      resumen: "The whole path",
       conn: "Connections and keys",
       propuestas: "Pull requests",
       codigo: "Repository and branches",
       commits: "Commits",
-      ci: "Tests (CI)",
+      ci: "Tests",
       hist: "History",
       envs: "Environments",
     },
@@ -296,11 +359,11 @@ export const CAMINO_WORDS = defineWords({
     resumen: {
       lead: "This project's path and what Plania found, from what blocks to what is fine.",
       leadSetup: "This project is not released yet. What is missing for a healthy path, in order.",
-      attention: (n: number) => `Needs attention · ${n}`,
+      attention: (n: number) => `To fix · ${n}`,
       know: (n: number) => `Good to know · ${n}`,
       bySeverity: "By severity",
       good: "Fine",
-      seeAll: (n: number) => `See all ${n}`,
+      seeAll: (n: number) => "See all " + n,
       seeLess: "See less",
       nothing: "Nothing needs attention.",
       foot: "Only you change the path. Agents read it and may propose changes; they reach your Inbox.",
@@ -314,11 +377,50 @@ export const CAMINO_WORDS = defineWords({
       already: "already so",
       use: "Use the recommended",
       done: "Already like this",
-      codigo: { rule: (b: string) => `Protect ${b}: only through a PR and it cannot be deleted`, merge: "Each PR enters as a single commit and its branch is deleted on merge" },
+      codigo: {
+        rule: (b: string) => `Protect ${b}: only through a PR and it cannot be deleted`,
+        mergeTrunk: (pub: string) => `Each PR enters ${pub} as a single commit titled as the PR, and its branch is deleted on merge`,
+        mergeInteg: (integ: string, pub: string) => `Each ticket PR enters ${integ} as a single commit titled as the PR and its branch is deleted on merge; ${pub} still takes the merge commit on release`,
+        mergeNoRules: (integ: string) => `Plania merges each ticket PR into ${integ} as a single commit titled as the PR (GitHub does not enforce it in this repo), and its branch is deleted on merge`,
+        githubDiffers: "not yet on GitHub",
+        bypass: {
+          never: (b: string) => `Nobody can skip the rule on ${b}, you included: everything goes through a PR, releasing too.`,
+          pull_requests_only: (b: string) => `You can skip the rule on ${b} only when merging a PR; pushing directly is refused.`,
+          always: (b: string) => `You can skip the rule on ${b}: GitHub lets you push directly.`,
+          exempt: (b: string) => `The rule on ${b} does not apply to you: GitHub lets you push directly.`,
+          unknown: (b: string) => `${b} takes PRs only. Whether you can skip the rule could not be read: check again.`,
+        },
+      },
       commits: { conv: (n: string) => `Write commits in the ${n} format`, ai: "Strip the AI co-author line before pushing" },
       ci: { none: "Create a test workflow from the project's scripts", have: (n: number) => `${n} test ${n === 1 ? "workflow" : "workflows"} already run: see Expert mode for which ones are required`, require: (names: string, b: string) => `Require ${names} to enter ${b}` },
       env: { sql: "Review the SQL before migrating", approve: "Ask for your approval when a migration deletes data", backup: "Back up the database before migrating", health: "Check that it opens after releasing", when: "Migrate in its own step, before it takes traffic", pickDb: (e: string) => `Pick ${e}'s database` },
     },
+    live: {
+      title: "From your work to people",
+      work: "Your work",
+      proposal: "Proposal",
+      tests: "Tests",
+      people: "People",
+      legend: { live: "flows", blocked: "blocked", idle: "unused" },
+      from: (b: string) => `starts from ${b}`,
+      open: (n: number) => (n ? `${n} open` : "none open"),
+      into: (b: string) => `goes into ${b}`,
+      flows: (n: number) => (n ? `${n} ${n === 1 ? "workflow" : "workflows"}` : "none"),
+      required: "required",
+      notRequired: "not required",
+      protectedYes: "protected",
+      protectedNo: "unprotected",
+      published: "published branch",
+      noEnv: "no environment",
+      notLive: "not released yet",
+      noAddress: "no address",
+      noRepo: "no repository",
+      unread: "not read",
+      aria: (label: string, state: string) => `${label}: ${state}. Open`,
+      state: { ok: "fine", warn: "with warnings", bad: "blocks", info: "fine", off: "unused" },
+    },
+    sevWord: { bad: "Blocks", warn: "Warning", info: "Good to know", ok: "Fine" },
+    good: (n: number) => (n === 1 ? "1 thing is fine" : `${n} things are fine`),
     strip: {
       code: "Code",
       tests: "Tests",
@@ -370,6 +472,8 @@ export const CAMINO_WORDS = defineWords({
       noteStale: ["The project's note is stale", "Something changed after it was written. Agents read it when they start."] as Pair,
       aiTrailers: (n: number, of: number, chosen: boolean) => [`${n} of ${of} commits carry an AI co-author`, chosen ? "Your rule does not allow it. Plania will strip that line before pushing." : "You have not picked a commit rule yet, and by default it is not allowed. Plania will strip that line before pushing."] as Pair,
       noConvention: ["Pick a commit convention", "Agents write as they like until you pick one."] as Pair,
+      commitsRule: (n: number, of: number) => ["Pick how commits are written", `Agents write as they like, and ${n} of ${of} commits carry an AI co-author. Plania already strips that line before pushing.`] as Pair,
+      startMissing: (b: string) => [`The working branch ${b} does not exist on GitHub`, "Taller cuts every ticket from it: without it, it cannot start. Create it or pick another in Repository and branches."] as Pair,
       ghSession: ["Plania uses your gh session, with full control of your repos", "Safer: a key for this repo only, or Plania's GitHub app with the repos you pick."] as Pair,
       keyFailed: (s: string) => [`The ${s} key failed its last test`, "The service refused it. Change it in Connections and keys."] as Pair,
       keyExpired: (s: string) => [`The ${s} key expired`, "Plania can no longer use it."] as Pair,
@@ -392,12 +496,18 @@ export const CAMINO_WORDS = defineWords({
       connChange: "Change the key",
       recheck: "Read again",
       ci: "Open Tests",
+      alertsOn: "Turn on alerts",
+      createBranch: "Create the branch",
+      createLabel: (b: string, from: string) => "Create the branch " + b + " from " + from,
+      staged: "In your changes",
+      alertsSee: "See the alerts",
       deps: "Open Updates",
       env: "Open the environment",
       commits: "Pick",
       who: "Say who migrates",
       pickDb: "Pick the database",
       see: "See",
+      openCommits: "Open Commits",
     },
     conn: {
       lead: "Every account Plania uses for this project: how it was connected, what it can do, what it lacks and when it expires. Keys live in this Mac's keychain; they never enter Plania's database, git or an agent's run.",
@@ -433,6 +543,11 @@ export const CAMINO_WORDS = defineWords({
       keyEnvBad: "The variable's NAME goes here (capitals, digits and _), never the key.",
       works: "Answers",
       rejected: (status: number | null) => `The service refused the key${status ? ` (${status})` : ""}. Not saved.`,
+      orgMissing: "The key is fine, but Neon asks for an organization and Plania found none this key opens. Not saved. In Neon, open your organization and create the key there (Organization settings › API keys), then paste it here.",
+      orgPick: "This key opens several Neon organizations. Which one does Plania work in?",
+      orgSave: "Save with this one",
+      orgChoose: "This key opens several Neon organizations. Press «Change» and paste it again to pick one.",
+      org: "Organization",
       detail: "Detail",
       invalid: "That key has spaces, quotes or a label. Paste just the key.",
       storeFailed: "The keychain did not save it. Nothing changed.",
@@ -472,6 +587,7 @@ export const CAMINO_WORDS = defineWords({
       merged: "merged",
       closed: "closed",
       none: "No pull requests in the last 30 days.",
+      noneSay: "When you or an agent open a pull request, it shows here with its branch, its checks and whether it went in.",
       ci: { success: "tests ✓", failure: "tests ✗", pending: "tests running", none: "no tests" } as Record<string, string>,
       openOnGithub: "Open on GitHub",
     },
@@ -485,6 +601,7 @@ export const CAMINO_WORDS = defineWords({
       undoBtn: "Undo",
       undoStaged: "In the change: review and apply",
       none: "No changes yet.",
+      noneSay: "When you apply a change from Despliegue, or someone changes the path outside Plania, it shows here with who did it and how to undo it.",
       table: "Changes table",
       whoOwner: "You",
       whoOutside: "Outside Plania",
@@ -494,6 +611,7 @@ export const CAMINO_WORDS = defineWords({
     soon: "This section arrives in the next step.",
     readError: "this project's path",
     reading: "Reading the path…",
+    addEnv: "+ Add an environment",
     ago: { now: "just now", min: (n: number) => `${n} min ago`, h: (n: number) => `${n} h ago`, d: (n: number) => `${n} ${n === 1 ? "day" : "days"} ago` },
     sources: { github: "from GitHub", plania: "from Plania", mac: "from this Mac", camino: "from your setup", settings: "from earlier settings", default: "default" } as Record<string, string>,
   },
@@ -674,6 +792,9 @@ export function findings(r: CaminoRead, now: Date, language: Language = getLangu
     else if (!g.rules.available && g.rules.reason === "plan") add("no-rules-plan", "warn", "codigo", w.f.noRulesPlan, { label: w.fix.code, go: "codigo" });
     else if (!protectedOn(r, pub)) add(`unprotected:${pub}`, "warn", "codigo", w.f.unprotected(pub), { label: w.fix.code, go: "codigo" });
     if (integ && !names.includes(integ)) add("integ-missing", "warn", "codigo", w.f.integMissing(integ), { label: w.fix.code, go: "codigo" });
+    // PLA-I91-2: every ticket's worktree is cut from origin/<working branch> (src/runner/start-branch.ts): without it Taller cannot start.
+    const start = r.settings.no_code ? null : (r.settings.start_branch ?? r.settings.start_default ?? null);
+    if (start && !names.includes(start) && start !== integ) add("start-missing", "bad", "codigo", w.f.startMissing(start), { label: w.fix.createBranch, act: "create-branch", branch: start, from: integ && names.includes(integ) ? integ : g.repo.default_branch, go: "codigo", focus: "rama-de-trabajo" });
 
     if (!g.workflows.length) add("no-workflows", "warn", "ci", w.f.noWorkflows, { label: w.fix.ci, go: "ci" });
     const seen = new Set(g.checks.map((x) => x.name));
@@ -692,16 +813,21 @@ export function findings(r: CaminoRead, now: Date, language: Language = getLangu
       const unread = [sec.alerts, sec.fixes].find((x) => x.state === "unknown");
       const why = unread ? pruebasWords(language).deps.reason[unread.reason ?? "error"] : "";
       if (unread) add("sec-unread", "warn", "conn", w.f.secUnread(why), { label: w.fix.deps, go: "ci", focus: "ci-deps" });
-      else if (sec.alerts.state === "off" && !g.repo.private) add("alerts-off", "warn", "ci", w.f.alertsOff, { label: w.fix.deps, go: "ci", focus: "ci-deps" });
+      // PLA-I91-2: the button lands on the alerts switch itself, not on the tab.
+      else if (sec.alerts.state === "off" && !g.repo.private) add("alerts-off", "warn", "ci", w.f.alertsOff, { label: w.fix.alertsOn, go: "ci", focus: "ci-deps.alerts" });
       const o = sec.open;
       const n = o ? o.critical + o.high + o.medium + o.low : 0;
-      if (o && n) add("open-alerts", o.critical + o.high ? "warn" : "info", "ci", w.f.openAlerts(n, o.critical, o.high), { label: w.fix.deps, go: "ci", focus: "ci-deps" });
+      if (o && n) add("open-alerts", o.critical + o.high ? "warn" : "info", "ci", w.f.openAlerts(n, o.critical, o.high), { label: w.fix.alertsSee, go: "ci", focus: "ci-deps" });
     }
 
     // commits
     const ai = g.commits.filter((x) => /^co-authored-by:.*\b(claude|anthropic|copilot|chatgpt|openai|gpt|cursor|codex|gemini|devin)\b/im.test(x.message)).length;
-    if (ai && !c.commits.ai) add("ai-trailers", "warn", "commits", w.f.aiTrailers(ai, g.commits.length, c.source.commits === "camino"), { label: w.fix.see, go: "commits" });
-    if (!c.commits.convention && g.commits.length) add("no-convention", "info", "commits", w.f.noConvention, { label: w.fix.commits, go: "commits" });
+    // PLA-I91-2: no rule at all and AI trailers are one thing to do (pick the rule), so one finding.
+    if (ai && !c.commits.ai && !c.commits.convention && c.source.commits !== "camino") add("commits-rule", "warn", "commits", w.f.commitsRule(ai, g.commits.length), { label: w.fix.commits, go: "commits" });
+    else {
+      if (ai && !c.commits.ai) add("ai-trailers", "warn", "commits", w.f.aiTrailers(ai, g.commits.length, c.source.commits === "camino"), { label: w.fix.openCommits, go: "commits" });
+      if (!c.commits.convention && g.commits.length) add("no-convention", "info", "commits", w.f.noConvention, { label: w.fix.commits, go: "commits" });
+    }
 
     if (!c.connections.github && g.token.source === "gh auth token" && (g.token.scopes ?? []).includes("repo")) add("gh-session", "info", "conn", w.f.ghSession, { label: w.fix.see, go: "conn" });
     if (!g.repo.private) add("public-repo", "ok", "ci", [w.f.publicRepo, ""]);
@@ -759,7 +885,7 @@ export function findings(r: CaminoRead, now: Date, language: Language = getLangu
     // PLA-I79-8: the names the code needs (not test-only, platform or optional) against the ones ticked as set.
     if (e.kind === "produccion" && e.vars.length) {
       const miss = varsTable(e, r, e.vars).filter((x) => x.kind === "needed" && x.present === false).map((x) => x.name);
-      if (miss.length) add(`vars:${e.id}`, "info", sec, w.f.missingVars(e.name, miss.length, miss.join(", ")), fix);
+      if (miss.length) add(`vars:${e.id}`, "warn", sec, w.f.missingVars(e.name, miss.length, miss.join(", ")), fix);
     }
   }
   // PLA-132: who migrates production, read as Publicar reads it (src/mcp/release-plan.ts): the saved production
@@ -780,7 +906,8 @@ export function findings(r: CaminoRead, now: Date, language: Language = getLangu
   // keys
   for (const [id, m] of Object.entries(c.connections) as [ProviderId, NonNullable<CaminoRead["config"]["connections"][ProviderId]>][]) {
     const name = serviceName(id, language);
-    if (m.test && !m.test.ok) add(`key-failed:${id}`, "bad", "conn", w.f.keyFailed(name), { label: w.fix.connChange, go: "conn" });
+    // PLA-I92-11: the detail says the most likely cause (expired, no access to the team) when the service told it.
+    if (m.test && !m.test.ok) add(`key-failed:${id}`, "bad", "conn", m.test.cause ? [w.f.keyFailed(name)[0], refusalLine(name, m.test.cause, language)] : w.f.keyFailed(name), { label: w.fix.connChange, go: "conn" });
     else if (m.expires_at) {
       const days = Math.ceil((new Date(m.expires_at).getTime() - now.getTime()) / 86_400_000);
       if (days <= 0) add(`key-expired:${id}`, "bad", "conn", w.f.keyExpired(name), { label: w.fix.connChange, go: "conn" });
@@ -811,26 +938,30 @@ export function readyLine(F: Finding[], language: Language = getLanguage()): { d
   const warn = F.filter((f) => f.sev === "warn").length;
   // PLA-I70-3: never green when GitHub could not be read.
   if (!bad && githubUnread(F)) return { dot: "warn", text: w.ready.unread, more: warn > 1 ? w.ready.more(warn - 1) : null };
-  return { dot: bad ? "bad" : warn ? "warn" : "ok", text: bad ? w.ready.bad(bad) : warn ? w.ready.warn : w.ready.ok, more: warn ? w.ready.more(warn) : null };
+  // PLA-I91-1: one term, «por resolver», counts what blocks and what warns, as the door's word and Resumen do.
+  return { dot: bad ? "bad" : warn ? "warn" : "ok", text: bad ? w.ready.bad(bad) : warn ? w.ready.warn : w.ready.ok, more: bad + warn ? w.ready.more(bad + warn) : null };
 }
 
 // ---- sections and the path strip
-export type Section = { id: SectionId; name: string; sub: string; dot: Sev | "off" };
+/** PLA-I91-1: `n` is the section's count chip in the path menu: what blocks plus what warns there. */
+export type Section = { id: SectionId; name: string; sub: string; dot: Sev | "off"; n: number };
 export function sections(r: CaminoRead, F: Finding[], language: Language = getLanguage()): { main: Section[]; envs: Section[]; hist: Section } {
   const w = caminoWords(language);
   const g = gh(r);
   const dot = (id: SectionId): Sev => worst(F, id);
+  const count = (id: SectionId) => F.filter((f) => f.sec === id && (f.sev === "bad" || f.sev === "warn")).length;
   const open = r.proposals.filter((p) => p.state === "open").length;
   const resumenDot: Sev = F.some((f) => f.sev === "bad") ? "bad" : F.some((f) => f.sev === "warn") ? "warn" : "ok";
   const nWorkflows = g?.workflows.length ?? 0;
   const conv = r.config.commits.convention;
+  // PLA-I91-1: the menu is the path in journey order: accounts, the repo, commits, proposals, tests, then each environment.
   const main: Section[] = [
-    { id: "resumen", name: w.sections.resumen, sub: isSetup(r) ? w.sub.resumenSetup : w.sub.resumen, dot: resumenDot },
-    { id: "conn", name: w.sections.conn, sub: w.sub.conn(connectedCount(r)), dot: dot("conn") },
-    { id: "codigo", name: w.sections.codigo, sub: w.models[r.config.model], dot: dot("codigo") },
-    { id: "commits", name: w.sections.commits, sub: conv ? words(COMMITS_PAGE_WORDS, language).conventions[conv].name : w.setup.noConvention, dot: dot("commits") },
-    { id: "ci", name: w.sections.ci, sub: nWorkflows ? `${nWorkflows} ${language === "en" ? (nWorkflows === 1 ? "workflow" : "workflows") : nWorkflows === 1 ? "flujo" : "flujos"}` : w.setup.noneYet, dot: dot("ci") },
-    { id: "propuestas", name: w.sections.propuestas, sub: w.sub.propuestas(open), dot: "ok" },
+    { id: "resumen", name: w.sections.resumen, sub: isSetup(r) ? w.sub.resumenSetup : w.sub.resumen, dot: resumenDot, n: F.filter((f) => f.sev === "bad" || f.sev === "warn").length },
+    { id: "conn", name: w.sections.conn, sub: w.sub.conn(connectedCount(r)), dot: dot("conn"), n: count("conn") },
+    { id: "codigo", name: w.sections.codigo, sub: w.models[r.config.model], dot: dot("codigo"), n: count("codigo") },
+    { id: "commits", name: w.sections.commits, sub: conv ? words(COMMITS_PAGE_WORDS, language).conventions[conv].name : w.setup.noConvention, dot: dot("commits"), n: count("commits") },
+    { id: "propuestas", name: w.sections.propuestas, sub: w.sub.propuestas(open), dot: "ok", n: 0 },
+    { id: "ci", name: w.sections.ci, sub: nWorkflows ? `${nWorkflows} ${language === "en" ? (nWorkflows === 1 ? "workflow" : "workflows") : nWorkflows === 1 ? "flujo" : "flujos"}` : w.setup.noneYet, dot: dot("ci"), n: count("ci") },
   ];
   const envs: Section[] = r.config.envs.map((e) => ({
     id: `env:${e.id}` as SectionId,
@@ -838,8 +969,9 @@ export function sections(r: CaminoRead, F: Finding[], language: Language = getLa
     // PLA-I79-10: a production with no server says so instead of a branch it does not run yet.
     sub: notLiveYet(e, r.plania.envs) ? entornosWords(language).notLive : `${runsText(e.runs, language)} · ${e.server.provider ? serviceName(e.server.provider, language) : w.sub.noServer}`,
     dot: notLiveYet(e, r.plania.envs) ? "off" : dot(`env:${e.id}`),
+    n: notLiveYet(e, r.plania.envs) ? 0 : count(`env:${e.id}`),
   }));
-  return { main, envs, hist: { id: "hist", name: w.sections.hist, sub: w.sub.hist(r.history.length), dot: "off" } };
+  return { main, envs, hist: { id: "hist", name: w.sections.hist, sub: w.sub.hist(r.history.length), dot: "off", n: 0 } };
 }
 
 export function runsText(runs: CaminoRead["config"]["envs"][number]["runs"], language: Language = getLanguage()): string {
@@ -886,6 +1018,42 @@ export function strip(r: CaminoRead, F: Finding[], language: Language = getLangu
   return nodes;
 }
 
+/** PLA-I91-2: Resumen's live path, six stops from the owner's work to the people using the app, and the five
+ * segments between them: blocked (a side blocks), idle (a side is not in use yet) or live (changes flow). */
+export type LiveStop = { key: "work" | "proposal" | "tests" | "main" | "prod" | "people"; label: string; l1: string; l2: string; mono: boolean; state: Sev | "off"; go: SectionId | null };
+export type LiveSeg = "live" | "blocked" | "idle";
+export function livePath(r: CaminoRead, F: Finding[], language: Language = getLanguage()): { stops: LiveStop[]; segs: LiveSeg[] } {
+  const w = caminoWords(language);
+  const L = w.live;
+  const g = gh(r);
+  const c = r.config;
+  const pub = c.branches.published;
+  const integ = c.model === "integ" ? c.branches.integration : null;
+  const of = (ids: (id: string) => boolean): Sev => {
+    const f = F.filter((x) => ids(x.id));
+    return f.some((x) => x.sev === "bad") ? "bad" : f.some((x) => x.sev === "warn") ? "warn" : "ok";
+  };
+  const noRead = !g;
+  const open = r.proposals.filter((p) => p.state === "open").length;
+  const required = !!c.required_checks[pub]?.length || !!g?.rules.list.some((x) => x.enforcement === "active" && x.required_checks.length && ruleCovers(x.branches, pub, g.repo.default_branch));
+  const prod = c.envs.find((e) => e.kind === "produccion") ?? c.envs.find((e) => e.kind === "versiones") ?? null;
+  const prodOff = !prod || prod.runs.kind === "none" || notLiveYet(prod, r.plania.envs);
+  const work = ["start-missing", "integ-missing", "folder-missing", "folder-not-clone", "no-token", "unauthorized", "not-found", "no-repo"];
+  const stops: LiveStop[] = [
+    { key: "work", label: L.work, l1: c.branches.work_pattern || "—", l2: L.from(r.settings.start_branch ?? r.settings.start_default ?? integ ?? pub), mono: true, state: !r.settings.repo ? "off" : of((id) => work.includes(id)), go: "codigo" },
+    { key: "proposal", label: L.proposal, l1: L.open(open), l2: L.into(integ ?? pub), mono: false, state: noRead ? "off" : "ok", go: "propuestas" },
+    { key: "tests", label: L.tests, l1: noRead ? L.unread : L.flows(g.workflows.length), l2: noRead ? "" : required ? L.required : L.notRequired, mono: false, state: noRead ? "off" : worst(F, "ci"), go: "ci" },
+    { key: "main", label: pub, l1: L.published, l2: noRead ? L.unread : protectedOn(r, pub) ? L.protectedYes : L.protectedNo, mono: true, state: noRead ? "off" : of((id) => id === "pub-missing" || id === "no-rules-plan" || id === `unprotected:${pub}`), go: "codigo" },
+    { key: "prod", label: prod?.name ?? L.noEnv, l1: !prod ? L.noEnv : prodOff ? L.notLive : prod.server.provider ? serviceName(prod.server.provider, language) : w.sub.noServer, l2: prod && !prodOff ? runsText(prod.runs, language) : "", mono: false, state: prodOff ? "off" : worst(F, `env:${prod!.id}`), go: prod ? `env:${prod.id}` : null },
+    { key: "people", label: L.people, l1: prod?.url && !prodOff ? prod.url.replace(/^https?:\/\//, "").replace(/\/$/, "") : L.noAddress, l2: "", mono: !!(prod?.url && !prodOff), state: prodOff ? "off" : prod?.url ? "ok" : "warn", go: prod ? `env:${prod.id}` : null },
+  ];
+  const segs: LiveSeg[] = stops.slice(1).map((b, i) => {
+    const a = stops[i]!;
+    return a.state === "bad" || b.state === "bad" ? "blocked" : a.state === "off" || b.state === "off" ? "idle" : "live";
+  });
+  return { stops, segs };
+}
+
 /** The setup list of a project that does not publish yet: each line done (✓), missing (○) or later (—). */
 export type SetupItem = { mark: "✓" | "○" | "—"; title: string; sub: string; go: SectionId; /** PLA-I70-37: with no environment yet, «Abrir» opens the «+ Agregar entorno» form instead. */ addEnv?: boolean };
 export function setupList(r: CaminoRead, language: Language = getLanguage()): SetupItem[] {
@@ -919,4 +1087,17 @@ export function proposalGroups(r: CaminoRead): { base: string | null; items: Cam
   return [...by.entries()]
     .sort(([a], [b]) => rank(a) - rank(b) || String(a).localeCompare(String(b)))
     .map(([base, items]) => ({ base, items: [...items].sort((x, y) => Number(y.state === "open") - Number(x.state === "open") || y.updated_at.localeCompare(x.updated_at)) }));
+}
+
+// PLA-I89-1: the Neon organizations a key opens, as the server sent them with CAMINO_NEON_ORG_CHOICE, read defensively
+// (only entries with an id; the name falls back to the id) and sorted by name for the card's pick-one list.
+export type NeonOrgOption = { id: string; name: string };
+export function neonOrgOptions(raw: unknown): NeonOrgOption[] {
+  if (!Array.isArray(raw)) return [];
+  const out: NeonOrgOption[] = [];
+  for (const o of raw as { id?: unknown; name?: unknown }[]) {
+    if (!o || typeof o.id !== "string" || !o.id) continue;
+    out.push({ id: o.id, name: typeof o.name === "string" && o.name.trim() ? o.name.trim() : o.id });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
 }

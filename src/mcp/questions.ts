@@ -8,7 +8,11 @@ import { isUuidText } from "./docs.js";
 import { ToolError } from "./errors.js";
 import { TERMINAL, assertTransition } from "./lifecycle.js";
 import { deadRunOwner, findProject, liveOwner, requireTask, writeReply } from "./queries.js";
-import { WEB_ACTOR, isScreenActor, iso, writeTx, type Ctx, type Emit, type Q } from "./tx.js";
+import { runPrefixOf } from "../runner/run-session.js";
+import { say } from "../words.js";
+import { PO_QUESTION } from "../../ui/src/lib/po-question-words.js";
+import { SYSTEM_ACTOR, WEB_ACTOR, isScreenActor, iso, writeTx, type Ctx, type Emit, type Q } from "./tx.js";
+import { asksToAcceptUnseen, VISUAL_NEEDS_PHOTO_HINT } from "./visual-proof.js";
 import { ST } from "../state/status.js";
 import { TECHNICAL_HINT, answeredRepeat, operatorCard, technicalTerms } from "./ask-guard.js";
 
@@ -92,10 +96,24 @@ async function moveStatus(uow: UnitOfWork, taskId: string, status: string): Prom
   if (!moved) throw new ToolError("STALE_VERSION", { current_version: cur.version });
 }
 
+/** PLA-I86-11: an ask whose guard said no inside its own transaction; nothing was written. Not a tool error: no caller
+ * outside the server passes a guard. */
+export class AskGuarded extends Error {}
+
 export async function ask(
   db: Db,
   input: { project: string; key: string; question: string; options?: string[]; blocks?: string[]; urgency?: Urgency; human_only?: boolean } & Record<string, unknown>,
   ctx: Ctx,
+  // PLA-I86-11: runs first inside the question's own write (under the global write lock); false writes nothing and
+  // throws AskGuarded. «Pensarlo mejor» uses it so a «Parar todo» that landed first leaves no question behind.
+  // PLA-321: ownWords: the question is Plania's own wording around a step's title (the nobody-moves watchdog, the module
+  // review). The technical-words guard is for agents' questions; a title naming a tool or product made it refuse the
+  // watchdog's question every minute, so the stuck step never reached the owner.
+  // PLA-I99-7: again: Plania's own card on a step that is stuck now. The owner answered an earlier card with the same
+  // words, the step moved on and stalled again: that is a new fact, so the repeat check (PLA-I82-11, for agents that
+  // ask what was already answered) does not apply. Only the turn watchdog passes it, at most once per owner's answer.
+  // asked: a write that must land with the question, given its id («Pensarlo mejor» stores it on the use).
+  opts: { guard?: (tx: Q) => Promise<boolean>; asked?: (tx: Q, emit: Emit, questionId: string) => Promise<void>; ownWords?: boolean; again?: boolean } = {},
 ) {
   if (!input.question.trim()) throw new ToolError("INVALID_QUESTION");
   if (input.urgency !== undefined && !(URGENCIES as readonly string[]).includes(input.urgency)) throw new ToolError("INVALID_QUESTION", { field: "urgency", accepts: URGENCIES });
@@ -104,7 +122,7 @@ export async function ask(
   const ignoredLegacy = legacy !== undefined && legacy !== null;
   const p = await findProject(db, input.project);
   // PLA-I82-10: an agent's technical question never reaches the owner; it becomes the operator's card.
-  if (!ctx.human) {
+  if (!ctx.human && !(ctx.system && opts.ownWords)) {
     const terms = technicalTerms([input.question, ...(input.options ?? [])].join("\n"));
     if (terms.length) {
       const t = await requireTask(db, p.id, input.key);
@@ -113,10 +131,16 @@ export async function ask(
     }
   }
   return writeTx(db, p, ctx, async (tx, emit) => {
+    if (opts.guard && !(await opts.guard(tx))) throw new AskGuarded("the ask's guard refused it");
     const uow = uowOf(tx);
     const t = await requireTask(tx, p.id, input.key);
+    // PLA-I105-3: never a question to stand in for photos of a visual item.
+    if (!ctx.human && !ctx.system) {
+      const unseen = await asksToAcceptUnseen(tx, p, t, [input.question, ...(input.options ?? [])].join("\n"), ctx);
+      if (unseen) throw new ToolError("ASK_VISUAL_UNSEEN", { ns: unseen, hint: VISUAL_NEEDS_PHOTO_HINT });
+    }
     // PLA-I82-11: the owner answered this already on this ticket.
-    if (!ctx.human) {
+    if (!ctx.human && !(ctx.system && opts.again)) {
       const done = await answeredRepeat(tx, t, input.question);
       if (done)
         throw new ToolError("QUESTION_ALREADY_ANSWERED", {
@@ -157,6 +181,7 @@ export async function ask(
       await emit("task.status", t, { from: t.status, to: "Needs owner" });
     }
     await emit("question.asked", t, { question_id: q.id, question: q.question, options: q.options, blocks: q.blocks, urgency: q.urgency, human_only: q.humanOnly });
+    await opts.asked?.(tx, emit, q.id);
     const u = await requireTask(tx, p.id, t.key);
     // 2.13: the reply says where the wait now lives, so nobody also writes it into next_action or a note.
     const waits = u.status === "Needs owner" ? "the ticket waits in Needs owner until they answer" : "the question waits in the owner's inbox until they answer";
@@ -252,6 +277,21 @@ export async function answerInTx(
   await emit("question.answered", t, { question_id: q.id, answer: input.answer, decision_id: d?.id ?? null, ...evidence, ...(dismissed ? { dismissed: true } : {}) }, by);
   if (d) await emit("decision.added", t, { decision_id: d.id, text: d.line, tags: ["answer"] }, by);
 
+  // PLA-362: the owner's answer to a question the product owner asked him also answers the team's questions on this
+  // step that had gone to the product owner before it. Seen in a real project: Taller's question (blocking the step) went to
+  // the product owner, which asked the owner its own human-only question instead of answering; the owner answered that
+  // one, the team's stayed open and hidden, and the step never left Needs owner.
+  if ((delegation || (ctx.human && isScreenActor(ctx.actor))) && !dismissed && (await askedByProductOwner(tx, q.askedBy as Actor | null))) {
+    const { routedToPo } = await import("../asking/at-end.js");
+    const routed = await routedToPo(tx, [t.id]);
+    const stood = [...routed].filter(([id, at]) => id !== q.id && at <= q.askedAt).map(([id]) => id);
+    if (stood.length) {
+      const text = say(PO_QUESTION).answeredVia(input.answer, q.question.slice(0, 300));
+      const closed = await uow.update("questions", { id: stood, answeredAt: null }, { answer: text, answeredBy: by, answeredAt: uow.now });
+      for (const c of closed) await emit("question.answered", t, { question_id: c.id, answer: text, decision_id: null, via_question_id: q.id }, by);
+    }
+  }
+
   // Back to where it was once nothing is left open. In progress without a live lease is Ready.
   // The status to go back to is the one saved by the newest question that moved the ticket.
   const asked = await uow.find("questions", { taskId: t.id }, { orderBy: [{ column: "askedAt", desc: true }] });
@@ -283,4 +323,48 @@ export async function answerInTx(
     question: questionShape(answered!, t.key, stamp),
     decision: d ? decisionShape(d, t.key) : null,
   });
+}
+
+// PLA-I88-20: ask refuses a closed task, so an open question on a Done or Won't do task can only be stale. Closing a
+// task closes its open questions, answered by the system, and Te toca stops asking about closed work.
+export const WITHDRAWN_CLOSED_TASK = "Withdrawn: the task was closed";
+
+/** Closes this task's open questions inside the caller's transaction. Returns how many closed. */
+export async function withdrawQuestionsOfClosedTask(tx: Q, emit: Emit, task: { id: string; key: string }): Promise<number> {
+  const uow = uowOf(tx);
+  const open = await uow.update("questions", { taskId: task.id, answeredAt: null }, { answer: WITHDRAWN_CLOSED_TASK, answeredBy: SYSTEM_ACTOR, answeredAt: uow.now });
+  for (const q of open) await emit("question.answered", task, { question_id: q.id, answer: WITHDRAWN_CLOSED_TASK, withdrawn: true }, SYSTEM_ACTOR);
+  return open.length;
+}
+
+/** Heartbeat pass: closes open questions on tasks already Done or Won't do (older rows, and closes by other paths). */
+export async function sweepQuestionsOfClosedTasks(db: Db): Promise<string[]> {
+  const r = readerOf(db);
+  const ids = [...new Set((await r.find("questions", { answeredAt: null })).map((q) => q.taskId))];
+  const rows = ids.length ? await r.find("tasks", { id: ids, status: [...TERMINAL] }) : [];
+  const out: string[] = [];
+  for (const t of rows) {
+    try {
+      const p = await r.get("projects", { id: t.projectId });
+      if (!p) continue;
+      const n = await writeTx(db, p, { actor: SYSTEM_ACTOR, system: true, requestId: `closed-task-questions:${t.id}`, tool: "jobs.heartbeat" }, (tx, emit) =>
+        withdrawQuestionsOfClosedTask(tx, emit, { id: t.id, key: t.key }),
+      );
+      if (n) out.push(t.key);
+    } catch (e) {
+      console.log(`[questions] closed-task sweep ${t.key}: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`);
+    }
+  }
+  return out;
+}
+
+// PLA-362: a question the project's product owner asked, by its own seat or by a runner run of that role.
+async function askedByProductOwner(tx: Q, actor: Actor | null): Promise<boolean> {
+  if (!actor) return false;
+  const r = readerOf(tx);
+  if (await r.get("agents", { slug: actor.agent ?? "", role: "product-owner" })) return true;
+  const prefix = runPrefixOf(actor.session_id);
+  if (!prefix) return false;
+  const run = (await r.find("agentRuns", {}, { orderBy: [{ column: "queuedAt", desc: true }] })).find((x) => x.id.replace(/-/g, "").startsWith(prefix));
+  return run?.role === "product-owner";
 }

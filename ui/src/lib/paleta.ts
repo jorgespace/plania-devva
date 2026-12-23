@@ -21,6 +21,8 @@ export const PALETA_WORDS = defineWords({
     usar: "Pedir aquí",
     proyectos: "Proyectos",
     paginas: "Páginas",
+    // A page row's caption (board Paleta).
+    pagina: "Página",
     nada: "Nada con ese nombre",
     enviando: "Enviando…",
     fallo: "No se pudo enviar. Tu texto sigue aquí; inténtalo de nuevo. Si la máquina está dormida, espera a que despierte.",
@@ -42,6 +44,7 @@ export const PALETA_WORDS = defineWords({
     usar: "Ask here",
     proyectos: "Projects",
     paginas: "Pages",
+    pagina: "Page",
     nada: "Nothing by that name",
     enviando: "Sending…",
     fallo: "Could not send. Your text is still here; try again. If the machine is asleep, wait until it wakes up.",

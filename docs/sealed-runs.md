@@ -1,143 +1,114 @@
-# Sealed runs (Corridas selladas)
+# Sealed runs on the Mac («Trabajo encerrado», PLA-I83-7)
 
-PLA-I3-7. A sealed run is an agent run that El motor ([ADR 0009](adr/0009-el-motor-supervises-runs.md)) starts inside a
-container built from the product's own image. The decision and its trade-offs are in
-[ADR 0011](adr/0011-sealed-runs-are-containers-the-motor-starts.md). The code is `src/runner/sealed.ts`.
+> In this fork the data is in a devva store, not Postgres: migrations, triggers and `NOTIFY` below have the counterparts listed in [devva-fork.md](devva-fork.md).
 
-## What is sealed
+A sealed run is an agent run that the Mac itself walls in: its shell cannot read Plania's own checkout (where Plania's `.env` keeps Plania's keys), and Claude's own Read and Edit tools are refused
+the same paths. It is a per-project setting the owner turns on in Ajustes › Avanzado › «Trabajo encerrado».
 
-Per project, `settings.sealed.runs`:
+The wall is the one measured in PLA-I83-2 (Plania doc «Muro en la Mac: resultados» on that ticket): Claude Code's own
+sandbox (Seatbelt on macOS) written into the `--settings` file every run already gets, plus permission deny rules.
+Nothing is installed; there are no containers and no Docker.
 
-| Value | What goes into a container |
+## The setting
+
+`settings.sealed.runs`, owner-only (an agent's `set_project` is refused):
+
+| Value | What is sealed |
 |---|---|
-| `off` (default, or the key unset) | Nothing. Every run starts as before. |
-| `verifiers` | The QA lane's review run (role `qa`). |
-| `all` | The QA lane's review run, and every other run of the work lane (Taller, the PO, Artist and the rest). |
+| `off` (default) | Nothing. Every run is byte for byte what it was before this setting existed. |
+| `verifiers` | The QA lane's review runs (role `qa`), as **verifiers**. |
+| `all` | The QA review runs as verifiers, and every other run of the project's work lane (Taller, PO, Artist…) as **workers**. |
 
-A question from Preguntar and a skill trial are never sealed: one reads a copy of the owner's checkout, the other a
-throwaway copy, and neither gets the product's secrets.
+A question from Preguntar and a skill trial are never sealed: they read the owner's checkout or a throwaway copy and
+hold no product secret.
 
-"Verifier" means the QA lane in `src/runner/qa.ts` today: the review run that the lane queues once the verify list and
-the pictures are done. The verify list itself (`settings.qa.verify`) is Plania's own code and runs on the machine, as
-before. Plania 2's later verifier steps take this same seat.
+## What a sealed run gets
 
-The setting is owner-only: an agent's `set_project` gets `INVALID_FILTER` for it, like `runner` or `auto_accept`. The
-owner sets it in Ajustes, «Avanzado», «Trabajo encerrado en contenedor», as JSON:
+- **Worker and verifier** get the same wall (PLA-I93-5: the hidden scenarios folder a verifier could read went with
+  El mundo). The sandbox denies reading Plania's checkout; deny rules refuse `Read`/`Edit` of it (`Read` also covers
+  Grep and Glob).
+- **Every other Plania place** (PLA-257):
+  - What is denied: `~/.config/plania` (GitHub token file, kept test passwords), `~/.plania`, and the folder of every
+    other Plania install the Mac records. Those installs are found from the launchd service's `WorkingDirectory` and
+    the root in the last-good start record, both the default one and this server's own.
+  - Where it is denied: in `denyRead` and in the Read/Edit rules (`planiaPlaces` in src/runner/sealed.ts).
+  - Why: a second server on the same Mac, such as a guided test's throwaway, used to wall only its own checkout, so
+    its runs could read the first install's `.env`.
+  - Never denied: the home folder, a folder that holds it, or one that holds the runner's worktrees folder.
+- Both: the live-database deny group (`selfDenyRules`, until now only for runs of Plania itself) and the start check
+  that refuses a run whose environment or folder points at the live database.
+- Both: no Conexiones (MCP servers run outside the sandbox), never resumed (a session started unsealed must not go on
+  sealed with what it read), subscription sign-in only (an API key, Bedrock, Vertex or Foundry is refused before any
+  process starts; a `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` is a subscription).
+- One `run.sealed` event per run, payload `{run_id, kind}`.
+
+The runner refuses to start a sealed run, before any process, when the run's folder is inside Plania's checkout, or
+when run isolation is `bare` (not measured).
+
+### The settings block
+
+`src/runner/sealed.ts` `macWall()` writes it. For a worker of project `tienda` (paths shortened):
 
 ```json
-{ "runs": "verifiers", "image": "plania-run-tienda:latest", "scenarios_volume": "plania-scenarios-tienda" }
+{
+  "permissions": { "deny": [
+    "…every run's rules…", "…live-database rules…",
+    "Read(//<plania checkout>/**)", "Edit(//<plania checkout>/**)" ] },
+  "sandbox": {
+    "enabled": true, "failIfUnavailable": true, "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "denyRead": ["<plania checkout>", "…every other Plania place…"],
+      "allowRead": ["<plania checkout>/src/runner/heavy-shim.mjs"],
+      "allowWrite": ["<worktrees>/.plania-heavy/slots", "~/.npm", "~/Library/pnpm", "~/Library/Caches/pnpm", "~/.cache"] },
+    "network": {
+      "allowLocalBinding": true,
+      "allowedDomains": ["github.com", "api.github.com", "codeload.github.com", "registry.npmjs.org"] } }
+}
 ```
 
-`image` defaults to `plania-run-<slug>:latest`, `scenarios_volume` to `plania-scenarios-<slug>`. `network` names a
-docker network (default: docker's own).
+- The heavy-work shim (every npm/pnpm/npx/yarn of a Taller run goes through it) is the one file of the checkout the
+  run may read; its slots folder and the package caches are writable (npm failed on `~/.npm` without it in A2).
+- A run of Plania itself also reads and writes the checkout's `.git`, which its worktrees share.
+- `allowLocalBinding` stays on: app copies are reached over TCP on the same Postgres. The sandbox therefore does not
+  separate databases; see the password rule below.
+- No `excludedCommands`. `gh` does not work inside the sandbox (its login is in the keychain); runs open PRs with the
+  `open_pr` MCP tool. Never add `gh` to `excludedCommands`: it would run unsandboxed and could read hidden files.
+- A project whose work needs another domain (another registry, a CDN) fails that step with a network error under
+  `all`; turn the setting back to `verifiers` or `off` for it until the list grows.
 
-## What a sealed run sees
+## The scenarios folder (removed)
 
-| Inside | From the machine | Mode |
-|---|---|---|
-| `/work` | The run's worktree (the ticket's branch) | read-write |
-| `/plania/run` | The run's folder: settings, MCP config, role prompt, kit plugin, references | read-only |
-| `/plania/hooks` | Plania's hook scripts (`scripts/*-hook.mjs`): the secret check before a push, Camino's commit rules | read-only |
-| `/scenarios` | The scenarios volume. **Verifier containers only.** | read-only |
+El mundo kept hidden scenarios in `~/.plania/scenarios/<slug>/`. PLA-I93 removed El mundo; the runner no longer makes
+or names that folder, and an old one is left on disk for the owner to delete.
 
-Nothing else of the machine: no home folder, no Claude login, no Plania checkout, no store. The container reaches
-Plania's MCP server at `host.docker.internal` (the run's `PLANIA_MCP_URL` with a loopback host is rewritten).
+## What the wall does not cover
 
-Inside, the deny rules (`src/runner/deny.ts`) stay as policy, and Claude Code's own sandbox is switched on in the run's
-settings (`"sandbox": {"enabled": true}`). The container is the wall: the deny rules say what a run should not do, the
-container decides what it can reach.
+- **Hooks and MCP servers** run outside the sandbox. Plania's own hooks are trusted code; a project's
+  `qa.after_edit` command runs as a hook, so it is not walled.
+- **Loopback ports** are reachable (the live Plania HTTP port answers 401 without a token).
+- **The macOS keychain** answers `git credential-osxkeychain`. The GitHub credential is not walled
+  (`sandbox.credentials` would be a later ticket).
+- **Other secrets of the user** (`~/.ssh`, other projects) are not in `denyRead`; the wall is about Plania's keys.
+- It rests on measured, not documented, behaviour. **Re-run PLA-I83-2's `r2` and `r4c` after any major Claude Code
+  update.**
 
-A worker never mounts the scenarios volume. `sealedContainer` builds the mounts, and `assertWall` refuses a worker
-spec that names the volume or `/scenarios`. `test/sealed-runs.test.ts` checks it in a real container: a worker reads its
-worktree, fails to read `/scenarios`, and finds no scenario text anywhere it can reach. A verifier reads it and cannot
-write to it.
+## The owner's optional password rule for the `plania` database
 
-What a sealed run does not get yet:
+The sandbox cannot keep a run away from the live `plania` database over TCP. The deny rules refuse the usual commands
+by name; the real wall is a password that only Plania's `.env` holds (and that file is inside the denied checkout).
+This is done by the owner, never by an agent:
 
-- **A seat's connections (Conexiones).** Their key launchers and Plania's key proxy live on the machine, so a sealed
-  run carries none. The run's events do not list them as skipped.
-- **A resumed session.** The Claude session lives in the container and goes with it, so a sealed run always starts
-  fresh. QA never resumed anyway.
+1. Set a password for the role Plania connects as: `psql postgres -c "ALTER ROLE <role> PASSWORD '<new password>'"`.
+2. Put it in Plania's `.env` only: `DATABASE_URL=postgres://<role>:<new password>@localhost:5432/plania`.
+3. Add these three lines **first** in `pg_hba.conf` (`psql postgres -c 'show hba_file'` says where):
 
-## The sign-in
-
-A container cannot use the plan login Claude Code keeps on the machine. A sealed run signs in with a variable:
-
-1. On the machine, run `claude setup-token` and keep the token it prints.
-2. Put it in Plania's `.env` as `CLAUDE_CODE_OAUTH_TOKEN=...`. `.env` stays out of git, and Claude Code's own variables
-   reach runs as before (`src/runner/run-env.ts`). Any other sign-in Claude Code reads from its environment (an API
-   key, Bedrock, Vertex, Foundry) works the same way.
-3. Restart Plania's service yourself so it reads the new value.
-
-The motor passes the variable to `docker run` as `-e CLAUDE_CODE_OAUTH_TOKEN`: docker reads the value from its own
-environment, so the value is never on a command line, and the motor's trace records variable names only. A sealed run
-with no sign-in does not start (`fail: sealed run has no sign-in`). `test/sealed-runs.test.ts` scans every log, trace,
-exit file, run folder, row and console line this side writes for an invented value, and `motor/tests/motor.rs` scans
-the motor's log, trace, exit file and docker calls.
-
-Variables that only mean something on the machine (PATH, HOME, the Windows folders, the ssh agent, `CLAUDE_CONFIG_DIR`)
-are left out of the container's environment.
-
-## The product image
-
-`deploy/sealed/Dockerfile` is the template: a Node base, Claude Code at a pinned version, bubblewrap and socat for
-Claude Code's sandbox, git, and the product's dependencies fetched from its lockfile so an install in `/work` is
-quick. Build it from the product's repo:
-
-```bash
-docker build -f <plania>/deploy/sealed/Dockerfile --build-arg CLAUDE_CODE_VERSION=<version> -t plania-run-<slug>:latest .
-```
-
-Rebuild it when the lockfile or the Claude Code version changes.
-
-## The scenarios volume
-
-Hidden scenarios are what QA checks a delivery against and the builder must never see. Keep them in a docker volume:
-
-```bash
-docker volume create plania-scenarios-<slug>
-docker run --rm -v plania-scenarios-<slug>:/scenarios -v "$PWD/escenarios:/in:ro" <any local image with a shell> sh -c 'cp -r /in/. /scenarios/'
-```
-
-Only verifier containers mount it, read-only.
-
-## Moving a product repo into WSL2
-
-On Windows, a Windows folder mounted into a Linux container is slow: every file read crosses the VM boundary. Keep the
-product's repo, and Plania's worktrees for it, inside the WSL2 distribution instead. Plania does not move anything by
-itself; these are the owner's steps, one product at a time, with no run of that product live:
-
-1. In the WSL2 distribution (for example Ubuntu), clone the repo fresh, rather than copying the Windows folder (that
-   keeps CRLF and permission noise out):
-   ```bash
-   mkdir -p ~/repos && cd ~/repos && git clone <the repo's remote> <slug>
    ```
-   Bring over any branch that exists only on the machine with `git push` from the old checkout first.
-2. Copy the app's env file (`.env.local` or the one Máquinas names) from the old checkout into the new one by hand.
-3. In Plania, Despliegue › Repositorio y ramas: point the project at the new folder as Windows sees it,
-   `\\wsl.localhost\Ubuntu\home\<user>\repos\<slug>`. Plania mounts such a folder by its Linux path
-   (`/home/<user>/repos/<slug>`), which is right when docker runs inside that distribution.
-4. Set `PLANIA_WORKTREES_ROOT` (if you use one) to a folder in the same distribution, so new worktrees are made there.
-5. Run the motor from inside the distribution, so the docker client it runs resolves Linux paths there.
-6. Rebuild the product image from the new folder.
-7. Once a run has gone through, remove the old Windows checkout and its worktrees (`git worktree prune`).
+   local   plania   all                  scram-sha-256
+   host    plania   all   127.0.0.1/32   scram-sha-256
+   host    plania   all   ::1/128        scram-sha-256
+   ```
 
-## Stopping
+4. `brew services restart postgresql@14` (or the installed version), then `pnpm server:restart`.
 
-Plania's own stop (the screen's Detener, a time limit) goes through the motor, which asks the container to stop and
-removes it. A container stopped from outside Plania (`docker stop`, or a TERM or INT sent to it) ends the run as
-**stopped**, not failed: the motor sees the docker client end with 143 or 130 (or by that signal) when it did not ask,
-writes `stopped_by: "container"`, and the runner ends the run as `stopped: container`. A KILL (137) still reads as a
-failure, because the out-of-memory killer ends a container the same way.
-
-## Not exercised on this machine
-
-- The product image has not been built, and no real `claude` has run inside a container: the tests use a fake motor
-  (Node side) and a fake docker (the motor's tests), plus one real container from the local `rust:1-slim-bookworm`
-  image for the scenarios wall.
-- Claude Code's sandbox inside the container (bubblewrap inside docker can need extra capabilities depending on the
-  host's seccomp profile) has not been tried.
-- `host.docker.internal` reaching a server bound to 127.0.0.1 holds on Docker Desktop. On a Linux docker engine the
-  container needs `--add-host host.docker.internal:host-gateway` and Plania listening where the bridge can reach it;
-  the motor does not pass that flag yet.
-- The `\\wsl.localhost` path rule assumes the motor runs docker inside that distribution.
+Other databases (the apps' copies, `plania_test_*`) keep their rules. A2 proved that with these lines `psql` and node
+`pg` fail without the password, sealed or not.

@@ -14,7 +14,6 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Db } from "../db/client.js";
 import type { Agent } from "../db/schema.js";
-import type { Q } from "../mcp/tx.js";
 import { readerOf } from "../store/port.js";
 import { roleOf, writeVia } from "./limits.js";
 import { ALLOWED_BASE, defaultGit, type GitFn } from "./worktree.js";
@@ -65,7 +64,7 @@ export function whenOf(markdown: string): string | null {
 }
 
 // Every pack doc in the prompts project, by name. Docs without a `Cuándo:` line are left out.
-export async function listPacks(db: Db | Q, env: NodeJS.ProcessEnv = process.env): Promise<Pack[]> {
+export async function listPacks(db: Db, env: NodeJS.ProcessEnv = process.env): Promise<Pack[]> {
   const r = readerOf(db);
   const p = await r.get("projects", { slug: promptsProject(env) });
   const rows = p ? (await r.find("docs", { projectId: p.id, taskId: null }, { orderBy: [{ column: "title" }] })).filter((d) => d.title.startsWith(PACK_TITLE_PREFIX)) : [];
@@ -86,7 +85,7 @@ export const packRef = ({ markdown: _m, dir: _d, ...ref }: Pack): PackRef => ref
 
 // The packs one role carries, in the order stored; slugs whose doc is gone are skipped. With role given, a seat
 // that lists none carries that role's default kit (kit/kits.json).
-export async function packsOf(db: Db | Q, agent: { skillPacks?: string[] | null }, env: NodeJS.ProcessEnv = process.env, role?: string | null): Promise<Pack[]> {
+export async function packsOf(db: Db, agent: { skillPacks?: string[] | null }, env: NodeJS.ProcessEnv = process.env, role?: string | null): Promise<Pack[]> {
   if ((agent.skillPacks ?? []).includes(NO_SKILLS)) return [];
   const own = ownList(agent.skillPacks);
   const wanted = own.length === 0 && role && env.PLANIA_DEFAULT_KITS !== "0" ? defaultSkills(role, env) : own;
@@ -100,7 +99,7 @@ export async function packsOf(db: Db | Q, agent: { skillPacks?: string[] | null 
 export type RolePacks = { project: string; agent: string; packs: PackRef[]; own: boolean };
 export type RolePacksError = { error: "PROJECT_NOT_FOUND" | "AGENT_NOT_FOUND" | "UNKNOWN_PACK" | "TOO_MANY_PACKS"; status: 400 | 404; hint: string; packs?: string[] };
 
-async function memberOf(db: Db | Q, project: string, agent: string): Promise<{ agent: Agent } | RolePacksError> {
+async function memberOf(db: Db, project: string, agent: string): Promise<{ agent: Agent } | RolePacksError> {
   const r = readerOf(db);
   const p = await r.get("projects", { slug: project });
   if (!p) return { error: "PROJECT_NOT_FOUND", status: 404, hint: "no such project" };
@@ -109,7 +108,7 @@ async function memberOf(db: Db | Q, project: string, agent: string): Promise<{ a
   return { agent: a };
 }
 
-export async function rolePacks(db: Db | Q, project: string, agent: string, env: NodeJS.ProcessEnv = process.env): Promise<RolePacks | RolePacksError> {
+export async function rolePacks(db: Db, project: string, agent: string, env: NodeJS.ProcessEnv = process.env): Promise<RolePacks | RolePacksError> {
   const m = await memberOf(db, project, agent);
   if ("error" in m) return m;
   return { project, agent, packs: (await packsOf(db, m.agent, env, roleOf(m.agent))).map(packRef), own: (m.agent.skillPacks ?? []).length > 0 };
@@ -117,7 +116,7 @@ export async function rolePacks(db: Db | Q, project: string, agent: string, env:
 
 // Replaces the role's list (deduplicated, order kept). Every slug must name an existing pack. An empty list puts the
 // seat back on its role's default kit, unless opts.own: then the seat carries none (PLA-I67-1, La estantería).
-export async function setRolePacks(db: Db | Q, project: string, agent: string, slugs: string[], env: NodeJS.ProcessEnv = process.env, opts: { own?: boolean } = {}): Promise<RolePacks | RolePacksError> {
+export async function setRolePacks(db: Db, project: string, agent: string, slugs: string[], env: NodeJS.ProcessEnv = process.env, opts: { own?: boolean } = {}): Promise<RolePacks | RolePacksError> {
   const m = await memberOf(db, project, agent);
   if ("error" in m) return m;
   const list = [...new Set(slugs.map((s) => s.trim()))];

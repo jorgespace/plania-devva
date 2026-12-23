@@ -22,6 +22,12 @@ export const TETOCA_WORDS = defineWords({
     answers: "Respuestas a tus preguntas",
     noAnswers: "Ninguna nueva. Lo que preguntes desde Pedir llega aquí cuando el PO termine de leer el código.",
     ask: "Hacer una pregunta",
+    // PLA-I88-3: a live project with a PO and no goal: its PO does not start until there is one.
+    goalTitle: (project: string) => `Fijar la meta de ${project}`,
+    goalWhy: "El PO no empieza sin una meta. Una frase basta.",
+    goalLabel: "Fijar meta",
+    goalsAria: "Proyectos sin meta",
+    thingsAria: "Cosas listas para ti",
   },
   en: {
     numbers: ["Nothing", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"],
@@ -42,5 +48,10 @@ export const TETOCA_WORDS = defineWords({
     answers: "Answers to your questions",
     noAnswers: "None new. What you ask from Pedir arrives here when the PO finishes reading the code.",
     ask: "Ask a question",
+    goalTitle: (project: string) => `Set the goal of ${project}`,
+    goalWhy: "The PO does not start without a goal. One sentence is enough.",
+    goalLabel: "Set goal",
+    goalsAria: "Projects without a goal",
+    thingsAria: "Things ready for you",
   },
 });

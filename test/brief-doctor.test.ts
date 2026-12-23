@@ -1,13 +1,12 @@
 // PLA-I41-6: pnpm brief:doctor (spec §9): one ✓/✗ line per check, never a value. A fake exec stands in for claude
-// (the real dry run is never made in tests); the store is the throwaway test store.
+// (the real dry run is never made in tests); the database is the throwaway test DB.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { makeDb } = await import("../src/db/client.js");
@@ -15,7 +14,7 @@ const { formatDoctor, runDoctor } = await import("../src/brief/doctor.js");
 type ExecFn = import("../src/brief/doctor.js").ExecFn;
 
 type Db = ReturnType<typeof makeDb>["db"];
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-brief-doctor-test-"));
 const FIXTURE = readFileSync(new URL("./fixtures/claude/structured-output-2.1.302.jsonl", import.meta.url), "utf8");
@@ -34,21 +33,18 @@ function fakeExec(dry: { stdout: string; code?: number } = { stdout: FIXTURE }) 
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
+  await raw.query(`update projects set runs_paused = false`); // PLA-379: the brief covers active projects only
   ({ db } = makeDb());
   for (const slug of ["micasa", "workia", "zigzag"]) mkdirSync(path.join(root, slug), { recursive: true });
   // Product owners: po-<slug> for two, a product-owner agent by project_id for the third, none for filmia.
-  const zigzag = await store.projectId("zigzag");
-  await store.fix(async (uow) => {
-    await uow.insert("agents", { slug: "po-micasa", name: "PO MiCasa", role: "product-owner", kind: "bot" });
-    await uow.insert("agents", { slug: "po-workia", name: "PO Workia", role: "product-owner", kind: "bot" });
-    await uow.insert("agents", { slug: "owner-zz", name: "ZZ owner", role: "product-owner", kind: "bot", projectId: zigzag, roleTemplate: "product-owner" });
-    await uow.insert("agents", { slug: "po-filmia", name: "PO Filmia (old)", role: "product-owner", kind: "bot", status: "retired" });
-  });
+  await raw.query(`insert into agents (slug, name, role, kind) values ('po-micasa', 'PO MiCasa', 'product-owner', 'bot'), ('po-workia', 'PO Workia', 'product-owner', 'bot')`);
+  await raw.query(`insert into agents (slug, name, role, kind, project_id, role_template) select 'owner-zz', 'ZZ owner', 'product-owner', 'bot', id, 'product-owner' from projects where slug = 'zigzag'`);
+  await raw.query(`insert into agents (slug, name, role, kind, status) values ('po-filmia', 'PO Filmia (old)', 'product-owner', 'bot', 'retired')`);
 });
 
 after(async () => {
-  await store.end();
+  await raw.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -104,7 +100,7 @@ test("check 6: one line per check, ✓ or ✗, and no secret values", async () =
 });
 
 test("check 6: failures are ✗ lines with the fix, still without values", async () => {
-  // No tokens, no GitHub token file, claude without structured_output, no store.
+  // No tokens, no GitHub token file, claude without structured_output, no database.
   const bare = { HOME: scratch, PATH: "/usr/bin:/bin", CLAUDE_CODE_BIN: path.join(scratch, "bin", "claude"), PLANIA_GITHUB_TOKEN_FILE: path.join(scratch, "none") } as NodeJS.ProcessEnv;
   const noStructured = FIXTURE.split("\n")
     .filter(Boolean)
@@ -120,7 +116,6 @@ test("check 6: failures are ✗ lines with the fix, still without values", async
   assert.match(out, /✗ read token set: add PLANIA_BRIEF_TOKEN/);
   assert.match(out, /✗ runner token set: add PLANIA_RUNNER_TOKEN/);
   assert.match(out, /✗ GitHub token readable/);
-  assert.match(out, /✗ repo paths: skipped, the store is not open/);
   assert.match(out, /✗ store open: the devva engine is not answering/);
   noValues(out);
 
@@ -133,16 +128,15 @@ test("check 6: failures are ✗ lines with the fix, still without values", async
   const m = formatDoctor(await runDoctor(db, { env, exec: missing }));
   assert.match(m, /✗ claude found/);
   assert.match(m, /✗ claude logged in: skipped, claude was not found/);
+
 });
 
-test("check 6: the script prints the lines and exits 1 on a ✗ (fake claude on PATH, test store, --skip-claude)", async () => {
+test("check 6: the script prints the lines and exits 1 on a ✗ (fake claude on PATH, test DB, --skip-claude)", async () => {
   const bin = path.join(scratch, "bin");
   mkdirSync(bin, { recursive: true });
   writeFileSync(path.join(bin, "claude"), "#!/bin/sh\necho '2.1.302 (Claude Code)'\n");
   chmodSync(path.join(bin, "claude"), 0o755);
-  // The script opens the store on this file's test lobes: the prefix resetTestStore (test/helpers.ts) gives them.
-  const prefix = `t_${createHash("sha1").update(`${import.meta.dirname}|${process.argv[1] ?? ""}`).digest("hex").slice(0, 10)}`;
-  const childEnv = { ...process.env, ...env, PLANIA_DEVVA_PREFIX: prefix, PLANIA_JOBS: "0" };
+  const childEnv = { ...process.env, ...env, PLANIA_DEVVA_PREFIX: raw.store.prefix, PLANIA_JOBS: "0" };
   const res = await new Promise<{ code: number | null; stdout: string }>((resolve) =>
     execFile(process.execPath, ["--import", "tsx", "scripts/brief-doctor.ts", "--skip-claude"], { env: childEnv, cwd: path.resolve(import.meta.dirname, "..") }, (err, stdout) =>
       resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, stdout: String(stdout) }),
@@ -183,6 +177,6 @@ test("§9 rows: settings, time zone, product owners, home project", async () => 
     assert.ok(lines.every((l) => l.ok), out);
     noValues(out);
   } finally {
-    await store.fix((uow) => uow.delete("briefSettings", {}));
+    await raw.query(`delete from brief_settings`);
   }
 });

@@ -19,6 +19,7 @@ import { addHistory, caminoDeps, caminoRow, githubFor, saveCaminoConfig, type Ca
 import type { GhApi } from "./github.js";
 import { RISK_REASONS, type BranchRule, type CaminoConfig, type CaminoEnv } from "./types.js";
 import { prodEnvOf, prodMigrationsFromEnv } from "./prod.js";
+import { effectiveConfig } from "./config.js";
 import { caminoSay } from "./words.js";
 
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
@@ -73,6 +74,8 @@ export const ChangeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("repo_merge"), label, squash: z.boolean(), promo_merge: z.boolean(), delete_on_merge: z.boolean(), suggest_update: z.boolean() }).strict(),
   // GitHub: delete a branch that nobody uses, or a ruleset (by id) that blocks merges for nothing.
   z.object({ kind: z.literal("delete_branch"), label, branch: z.string().regex(BRANCH) }).strict(),
+  // GitHub (PLA-I91-2): create a branch that is missing (the working branch Taller cuts tickets from) from another one.
+  z.object({ kind: z.literal("create_branch"), label, branch: z.string().regex(BRANCH), from: z.string().regex(BRANCH) }).strict(),
   z.object({ kind: z.literal("delete_ruleset"), label, id: z.number().int().positive(), name: z.string().min(1).max(200) }).strict(),
   // GitHub (PLA-I68-5): turn a workflow on or off; the screen shows what a rule loses first.
   z.object({ kind: z.literal("workflow_state"), label, id: z.number().int().positive(), name: z.string().min(1).max(200), enable: z.boolean() }).strict(),
@@ -120,11 +123,31 @@ async function ghCall(api: GhApi, method: string, path: string, step: string, bo
 }
 const enc = (s: string) => s.split("/").map(encodeURIComponent).join("/");
 
+/** PLA-I89-3: the branch a promotion comes from (Publicar merges it into the published branch with a merge commit):
+ * the integration branch in the integration model, else the release step's from when the project still has one. */
+export function promotionFrom(cfg: { model: string; branches: { integration: string | null; published?: string } }, release: { from?: string } | null | undefined): string | null {
+  const from = cfg.model === "integ" && cfg.branches.integration ? cfg.branches.integration : (release?.from ?? null);
+  // PLA-I89-3: a release from the published branch into itself (trunk, release main → main) promotes nothing.
+  return from && from !== cfg.branches.published ? from : null;
+}
+
+/** PLA-I89-3: how a pull request into a branch may merge (GitHub's allowed_merge_methods), once ticket PRs squash.
+ * The branch ticket PRs go into takes only squash (one commit per ticket); the published branch keeps merge when a
+ * promotion lands there (integration → published is a merge commit). null: no limit (GitHub's default, all three). */
+export function mergeMethodsFor(branch: string, cfg: { model: string; branches: { published: string; integration: string | null }; merge: { squash: boolean } }, release: { from?: string } | null | undefined): string[] | null {
+  if (!cfg.merge.squash) return null;
+  const from = promotionFrom(cfg, release);
+  if (from && branch === from) return ["squash"];
+  if (branch === cfg.branches.published) return from ? ["merge", "squash"] : ["squash"];
+  return null;
+}
+
 /** The body of Plania's ruleset for a branch: PR only, no delete or force-push, required checks; nobody bypasses it
- * unless the owner lets agents (then repository admins may, which is also the owner's own token). */
-export function rulesetBody(branch: string, rule: BranchRule, checks: string[]) {
+ * unless the owner lets agents (then repository admins may, which is also the owner's own token).
+ * PLA-I89-3: methods limits how a PR into it may merge (mergeMethodsFor); null leaves GitHub's default. */
+export function rulesetBody(branch: string, rule: BranchRule, checks: string[], methods: string[] | null = null) {
   const rules: unknown[] = [];
-  if (rule.pr) rules.push({ type: "pull_request", parameters: { required_approving_review_count: 0, dismiss_stale_reviews_on_push: false, require_code_owner_review: false, require_last_push_approval: false, required_review_thread_resolution: false } });
+  if (rule.pr) rules.push({ type: "pull_request", parameters: { required_approving_review_count: 0, dismiss_stale_reviews_on_push: false, require_code_owner_review: false, require_last_push_approval: false, required_review_thread_resolution: false, ...(methods ? { allowed_merge_methods: methods } : {}) } });
   if (rule.nodel) rules.push({ type: "deletion" }, { type: "non_fast_forward" });
   if (checks.length) rules.push({ type: "required_status_checks", parameters: { strict_required_status_checks_policy: false, required_status_checks: checks.map((context) => ({ context })) } });
   return {
@@ -187,6 +210,30 @@ const needGithub = (x: Ctx): { api: GhApi; repo: string } => {
   if (!repo || !x.api) throw new ToolError("CAMINO_NO_GITHUB", { repo: !!repo, token: !!x.api });
   return { api: x.api, repo };
 };
+
+/** PLA-I89-3: the body of Plania's ruleset for a branch as the project stands now (after the change set's Plania
+ * changes): its required checks and the merge methods its role allows. */
+async function planiaRulesetBody(x: Ctx, branch: string, rule: BranchRule) {
+  const fresh = await findProject(x.db, x.p.slug);
+  const row = await caminoRow(x.db, x.p.id);
+  const e = effectiveConfig(fresh.settings, row.config, null);
+  return rulesetBody(branch, rule, row.config.required_checks?.[branch] ?? [], mergeMethodsFor(branch, e, fresh.settings.release));
+}
+
+/** PLA-I89-3: rewrites Plania's own rulesets (plania-<branch>) on the role branches, so their merge methods follow
+ * the merge choice. A rule that is off or not on GitHub yet is left alone. */
+async function syncRulesets(x: Ctx, api: GhApi, repo: string) {
+  const fresh = await findProject(x.db, x.p.slug);
+  const e = effectiveConfig(fresh.settings, (await caminoRow(x.db, x.p.id)).config, null);
+  const roleBranches = [...new Set([e.branches.published, promotionFrom(e, fresh.settings.release)].filter((b): b is string => !!b))];
+  const on = roleBranches.filter((b) => e.rules[b]?.on);
+  if (!on.length) return;
+  const list = ((await ghCall(api, "GET", `/repos/${enc(repo)}/rulesets?per_page=100`, "list")) ?? []) as { id: number; name: string }[];
+  for (const b of on) {
+    const mine = list.find((r) => r.name === `plania-${b}`.slice(0, 100));
+    if (mine) await ghCall(api, "PUT", `/repos/${enc(repo)}/rulesets/${mine.id}`, "update", await planiaRulesetBody(x, b, e.rules[b]!));
+  }
+}
 
 /** Applies one change. Returns its undo sentence (for Historial) and an optional note for the screen. */
 async function applyOne(x: Ctx, c: Change): Promise<{ undo: string | null; note?: string; pr?: { number: number; url: string }; revert?: Change }> {
@@ -306,8 +353,7 @@ async function applyOne(x: Ctx, c: Change): Promise<{ undo: string | null; note?
         if (mine) await ghCall(api, "DELETE", `/repos/${enc(repo)}/rulesets/${mine.id}`, "delete");
         return { undo: w.undoRuleOff(c.branch) };
       }
-      const row = await caminoRow(db, p.id);
-      const body = rulesetBody(c.branch, c.rule, row.config.required_checks?.[c.branch] ?? []);
+      const body = await planiaRulesetBody(x, c.branch, c.rule);
       if (mine) await ghCall(api, "PUT", `/repos/${enc(repo)}/rulesets/${mine.id}`, "update", body);
       else await ghCall(api, "POST", `/repos/${enc(repo)}/rulesets`, "create", body);
       return { undo: w.undoRule(c.branch) };
@@ -315,8 +361,22 @@ async function applyOne(x: Ctx, c: Change): Promise<{ undo: string | null; note?
     case "repo_merge": {
       const { api, repo } = needGithub(x);
       // Ticket PRs squash; a promotion (integration → published) keeps a merge commit, so both stay allowed then.
-      await ghCall(api, "PATCH", `/repos/${enc(repo)}`, "merge", { allow_squash_merge: true, allow_merge_commit: c.promo_merge || !c.squash, delete_branch_on_merge: c.delete_on_merge, allow_update_branch: c.suggest_update });
+      // PLA-I89-3: with squash on, rebase (one commit per commit) is off and the squash commit is the PR's title and
+      // body, so «un solo commit con el título de la propuesta» is what GitHub does. A project with no promotion
+      // (trunk, no release step) allows only squash. Which branch takes which method is the rulesets' job (below).
+      const fresh = await findProject(db, p.slug);
+      const promo = !!promotionFrom(effectiveConfig(fresh.settings, (await caminoRow(db, p.id)).config, null), fresh.settings.release);
+      await ghCall(api, "PATCH", `/repos/${enc(repo)}`, "merge", {
+        allow_squash_merge: true,
+        allow_merge_commit: !c.squash || (c.promo_merge && promo),
+        allow_rebase_merge: !c.squash,
+        ...(c.squash ? { squash_merge_commit_title: "PR_TITLE", squash_merge_commit_message: "PR_BODY" } : {}),
+        delete_branch_on_merge: c.delete_on_merge,
+        allow_update_branch: c.suggest_update,
+      });
       await patchConfig(db, p, (cfg) => ({ ...cfg, merge: { squash: c.squash, promo_merge: c.promo_merge, delete_on_merge: c.delete_on_merge, suggest_update: c.suggest_update } }));
+      // PLA-I89-3: Plania's rulesets on the role branches follow the new squash choice (their allowed merge methods).
+      if (x.rulesAvailable) await syncRulesets(x, api, repo);
       return { undo: w.undoMerge };
     }
     case "delete_branch": {
@@ -326,6 +386,13 @@ async function applyOne(x: Ctx, c: Change): Promise<{ undo: string | null; note?
       const { api, repo } = needGithub(x);
       await ghCall(api, "DELETE", `/repos/${enc(repo)}/git/refs/heads/${enc(c.branch)}`, "delete_branch");
       return { undo: w.undoBranch(c.branch) };
+    }
+    case "create_branch": {
+      const { api, repo } = needGithub(x);
+      const R = `/repos/${enc(repo)}`;
+      const ref = await ghCall(api, "GET", `${R}/git/ref/heads/${enc(c.from)}`, "create_branch_from");
+      await ghCall(api, "POST", `${R}/git/refs`, "create_branch", { ref: `refs/heads/${c.branch}`, sha: ref?.object?.sha });
+      return { undo: w.undoCreateBranch(c.branch) };
     }
     case "file_pr": {
       const { api, repo } = needGithub(x);

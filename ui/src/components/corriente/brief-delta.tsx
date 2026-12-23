@@ -6,10 +6,11 @@
 import { useEffect, useRef, useState } from "react";
 import { CrossMark } from "@/components/plania-mark";
 import { CROSS } from "@/lib/brief";
-import { outPath, tail, type Delta, type Light } from "@/lib/brief-delta";
+import type { Delta, Geo, Light } from "@/lib/brief-delta";
 import { words } from "@/lib/i18n";
 import { BRIEF_DELTA_WORDS } from "@/lib/brief-delta-words";
 import { Logo } from "./parts";
+import { CnIcon } from "./cn-icons";
 
 /** The main area's size, measured (1440 × 650 until it is). */
 export function useStage(): [React.RefObject<HTMLDivElement | null>, { w: number; h: number }] {
@@ -28,15 +29,18 @@ export function useStage(): [React.RefObject<HTMLDivElement | null>, { w: number
   return [ref, size];
 }
 
-function LightButton({ l, sel, settled, onPick, arrive, flow }: { l: Light; sel: boolean; settled?: boolean; onPick: (id: string) => void; arrive?: boolean; flow?: boolean }) {
+function LightButton({ l, sel, settled, onPick, arrive, flow, at }: { l: Light; sel: boolean; settled?: boolean; onPick: (id: string) => void; arrive?: boolean; flow?: boolean; at?: { x: number; y: number } }) {
   const w = words(BRIEF_DELTA_WORDS);
   const label = `${settled ? w.settled : w.kind[l.kind]}: ${l.title}`;
-  const off = settled ? 8 : l.kind === "idea" ? 14 : l.kind === "next" ? 12 : 16;
+  // Where the marker's centre sits: the button starts this far to its left (its padding and half the marker).
+  const off = settled ? 8 : l.kind === "idea" ? 19 : l.kind === "next" ? 11 : 12;
+  const x = at?.x ?? l.x;
+  const y = at?.y ?? l.y;
   return (
     <button
       type="button"
       className={`cor-bf-lt${flow ? " flow" : ""}${sel ? " sel" : ""}${settled ? " done" : ""}${arrive ? " arrive" : ""}`}
-      style={flow ? undefined : { left: l.x - off, top: l.y }}
+      style={flow ? undefined : { left: x - off, top: y }}
       aria-label={label}
       title={label}
       aria-pressed={sel}
@@ -47,7 +51,9 @@ function LightButton({ l, sel, settled, onPick, arrive, flow }: { l: Light; sel:
       {settled ? (
         <span className="cor-bf-gone" aria-hidden />
       ) : l.kind === "idea" ? (
-        <span className="cor-bf-spark" aria-hidden />
+        <span className="cor-bf-spark" aria-hidden>
+          <CnIcon name="bolt" size={13} />
+        </span>
       ) : l.kind === "next" ? (
         <>
           <span className="cor-bf-dot" aria-hidden />
@@ -81,82 +87,111 @@ export type DeltaProps = {
   stageRef?: React.Ref<HTMLDivElement>;
 };
 
+// The canvas «Compañía redesign» (board Brief): one straight row per project, 124 px tall when there is room (64 at
+// the least, then the stage scrolls), its name in a glass chip at the page's edge, the run from 196 px on into a
+// collector line that meets «Tú», and Resuelto as a green row under them. The model still places each light along
+// its run (lib/brief-delta.ts); here the run is moved right of the name chip and the rows take the board's height.
+const EDGE = 40;
+const RUN = EDGE + 196;
+const BANDS_TOP = 158;
+const BANDS_H = 28;
+const ROW_MAX = 124;
+const ROW_MIN = 64;
+
+export function stageOf(g: Geo, n: number) {
+  const cardLeft = g.w - EDGE - (g.w <= 1100 ? 360 : 400);
+  const col = Math.max(RUN + 380, cardLeft - 80);
+  const top = BANDS_TOP + BANDS_H;
+  const room = g.h - top - 72;
+  const row = n ? Math.max(ROW_MIN, Math.min(ROW_MAX, Math.floor(room / n))) : ROW_MAX;
+  const rowsH = row * n;
+  const river = top + rowsH + 28;
+  const h = Math.max(g.h, river + 30);
+  // The model's runs start at x0; ours start at RUN, with the first light 84 px in as on the board.
+  const dx = RUN + 56 - g.x0;
+  return { col, top, row, rowsH, river, h, dx, mid: top + rowsH / 2, y: (i: number) => top + i * row + row / 2, scroll: h > g.h };
+}
+
 export function BriefDelta({ delta, selected, onPick, inHand, arrived, quiet, stageRef }: DeltaProps) {
   const g = delta.geo;
   const c = delta.counts;
-  const out = outPath(g);
+  const st = stageOf(g, delta.streams.length);
   const sel = delta.streams.flatMap((s) => s.lights).find((l) => l.id === selected);
   const selStream = sel ? delta.streams.find((s) => s.lights.includes(sel)) : undefined;
+  const selRow = selStream ? delta.streams.indexOf(selStream) : -1;
   const free = c.toca === 0;
   const w = words(BRIEF_DELTA_WORDS);
+  const at = (l: Light, i: number) => ({ x: l.x + st.dx, y: st.y(i) });
+  const damX = (dam: number) => dam + st.dx - 22;
+  const riverX = (k: number) => RUN + 64 + k * 22;
   return (
-    <div className={`cor-bf-delta${g.scroll ? " scroll" : ""}`} ref={stageRef} role="group" aria-label={w.label} data-brief="delta">
-      <div className="cor-bf-stage" style={{ width: g.w, height: g.h }}>
-        <svg className="cor-bf-svg" width={g.w} height={g.h} viewBox={`0 0 ${g.w} ${g.h}`} aria-hidden>
+    <div className={`cor-bf-delta${st.scroll ? " scroll" : ""}`} ref={stageRef} role="group" aria-label={w.label} data-brief="delta">
+      <div className="cor-bf-stage" style={{ width: g.w, height: st.h }}>
+        <svg className="cor-bf-svg" width={g.w} height={st.h} viewBox={`0 0 ${g.w} ${st.h}`} aria-hidden>
           <defs>
-            <linearGradient id="cor-bf-gv" gradientUnits="userSpaceOnUse" x1={g.x0} y1="0" x2={g.gx} y2="0">
-              <stop offset="0" stopColor="#8b5cf6" stopOpacity=".22" />
-              <stop offset="1" stopColor="#c4b5fd" stopOpacity=".9" />
+            <linearGradient id="cn-bf-run" gradientUnits="userSpaceOnUse" x1={RUN} y1="0" x2={st.col} y2="0">
+              <stop offset="0" stopColor="#a78bfa" stopOpacity=".15" />
+              <stop offset="1" stopColor="#8fd0ff" stopOpacity=".55" />
             </linearGradient>
-            <linearGradient id="cor-bf-go" gradientUnits="userSpaceOnUse" x1={g.gx} y1="0" x2={g.w} y2="0">
-              <stop offset="0" stopColor="#c4b5fd" stopOpacity=".8" />
-              <stop offset=".35" stopColor="#6ee7a0" stopOpacity=".75" />
-              <stop offset="1" stopColor="#6ee7a0" stopOpacity=".25" />
+            <linearGradient id="cn-bf-col" gradientUnits="userSpaceOnUse" x1="0" y1={st.top + 8} x2="0" y2={st.top + st.rowsH - 8}>
+              <stop offset="0" stopColor="#8fd0ff" stopOpacity="0" />
+              <stop offset=".5" stopColor="#8fd0ff" stopOpacity=".6" />
+              <stop offset="1" stopColor="#8fd0ff" stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id="cn-bf-river" gradientUnits="userSpaceOnUse" x1={RUN} y1="0" x2={st.col} y2="0">
+              <stop offset="0" stopColor="#7fe0a8" stopOpacity=".1" />
+              <stop offset="1" stopColor="#7fe0a8" stopOpacity=".6" />
             </linearGradient>
           </defs>
-          <g className="cor-bf-glow" fill="none" strokeLinecap="round">
-            {delta.streams.map((s) =>
-              s.dam !== null ? (
+          <g fill="none">
+            {delta.streams.map((s, i) => {
+              const y = st.y(i);
+              return s.dam !== null ? (
                 <g key={s.slug} data-stream={s.slug} data-dam="">
-                  <path d={`M ${g.x0} ${s.y} L ${s.dam} ${s.y}`} stroke="url(#cor-bf-gv)" strokeWidth={s.width} />
-                  <path d={`M ${s.dam} ${s.y} ${tail(g, s.y)}`} stroke="rgba(255,255,255,.16)" strokeWidth="1" strokeDasharray="2 7" />
+                  <path d={`M ${RUN} ${y} L ${damX(s.dam)} ${y}`} stroke="url(#cn-bf-run)" strokeWidth="2" />
+                  <path d={`M ${damX(s.dam) + 8} ${y} L ${st.col} ${y}`} stroke="rgba(255,255,255,.2)" strokeWidth="2" strokeDasharray="2 4" strokeLinecap="round" />
                 </g>
               ) : (
-                <path key={s.slug} data-stream={s.slug} d={`M ${g.x0} ${s.y} ${tail(g, s.y)}`} stroke="url(#cor-bf-gv)" strokeWidth={s.width} opacity={s.open ? 1 : 0.45} />
-              ),
-            )}
-            {delta.streams.map((s) => (
-              <circle key={`src-${s.slug}`} cx={g.x0} cy={s.y} r="2.5" fill="#7c6ad6" stroke="none" />
-            ))}
-            <path d={`M ${g.gx + 13} ${g.gy} L ${g.card} ${g.gy}`} stroke={inHand ? "#ede9fe" : "rgba(255,255,255,.14)"} strokeWidth={inHand ? 2 : 1} data-brief="tu-link" />
-          </g>
-          <g className="cor-bf-gout" fill="none" strokeLinecap="round">
-            <path d={out} stroke="url(#cor-bf-go)" strokeWidth={c.done ? Math.min(9, 1.5 + c.done * 0.55) : 1} opacity={c.done ? 1 : 0.35} />
+                <path key={s.slug} data-stream={s.slug} d={`M ${RUN} ${y} L ${st.col} ${y}`} stroke="url(#cn-bf-run)" strokeWidth="2" opacity={s.open ? 1 : 0.55} />
+              );
+            })}
+            {delta.streams.length > 0 && <path d={`M ${st.col} ${st.top + 8} L ${st.col} ${st.top + st.rowsH - 8}`} stroke="url(#cn-bf-col)" strokeWidth="2" data-brief="tu-link" opacity={inHand ? 1 : 0.7} />}
+            <path d={`M ${RUN} ${st.river} L ${st.col} ${st.river}`} stroke="url(#cn-bf-river)" strokeWidth="2" />
           </g>
         </svg>
 
-        {/* Particles: up to three per stream, stopping at a dam; up to four on the river. */}
+        {/* Particles: up to three per row, stopping at a dam; the picked light runs to Tú. */}
         <div className="cor-bf-pts" aria-hidden>
           {delta.streams.flatMap((s, i) => {
-            const d = s.dam !== null ? `M ${g.x0} ${s.y} L ${s.dam - 8} ${s.y}` : `M ${g.x0} ${s.y} ${tail(g, s.y)}`;
+            const y = st.y(i);
+            const d = `M ${RUN} ${y} L ${s.dam !== null ? damX(s.dam) - 8 : st.col} ${y}`;
             return Array.from({ length: Math.min(3, s.open) }, (_, k) => (
               <span key={`${s.slug}-${k}`} className="cor-bf-pt" style={{ offsetPath: `path('${d}')`, animationDuration: `${(s.dam !== null ? 4 : 6) + i * 0.7 + k * 1.3}s`, animationDelay: `-${(i * 1.7 + k * 2.3) % 6}s` }} />
             ));
           })}
-          {Array.from({ length: Math.min(4, c.done) }, (_, k) => (
-            <span key={`o-${k}`} className="cor-bf-pt o" style={{ offsetPath: `path('${out}')`, animationDuration: `${6 + k * 1.6}s`, animationDelay: `-${k * 1.9}s` }} />
-          ))}
           {sel && selStream && inHand && !(selStream.dam !== null && sel.x < selStream.dam) && (
-            <span key={`hp-${sel.id}`} className="cor-bf-hp" style={{ offsetPath: `path('M ${sel.x} ${sel.y} ${sel.x < g.xc ? tail(g, sel.y) : `L ${g.gx} ${g.gy}`} L ${g.card} ${g.gy}')` }} />
+            <span key={`hp-${sel.id}`} className="cor-bf-hp" style={{ offsetPath: `path('M ${sel.x + st.dx} ${st.y(selRow)} L ${st.col} ${st.y(selRow)} L ${st.col} ${st.mid}')` }} />
           )}
         </div>
 
-        <span className="cor-bf-band" style={{ left: g.x0 + 16, top: g.y0 - 42 }}>
-          {w.bands.ideas}<b>{c.ideas}</b>
-        </span>
-        <span className="cor-bf-band" style={{ left: g.x0 + 106, top: g.y0 - 42 }}>
-          {w.bands.next}<b>{c.next}</b>
-        </span>
-        <span className={`cor-bf-band${c.toca ? " a" : ""}`} style={{ left: g.x0 + 214, top: g.y0 - 42 }}>
-          {w.bands.toca}<b>{c.toca}</b>
-        </span>
+        <p className="cn-bf-bands" style={{ left: RUN, top: BANDS_TOP }}>
+          <span className="cor-bf-band">
+            {w.bands.ideas}<b>{c.ideas}</b>
+          </span>
+          <span className="cor-bf-band">
+            {w.bands.next}<b>{c.next}</b>
+          </span>
+          <span className={`cor-bf-band${c.toca ? " a" : ""}`}>
+            {w.bands.toca}<b>{c.toca}</b>
+          </span>
+        </p>
 
-        {delta.streams.map((s) => (
+        {delta.streams.map((s, i) => (
           <button
             key={s.slug}
             type="button"
             className={`cor-bf-who${selStream?.slug === s.slug ? " cur" : ""}`}
-            style={{ top: s.y }}
+            style={{ left: EDGE, top: st.y(i) }}
             aria-label={`${s.name}: ${quiet ? w.noBrief : s.sub}`}
             onClick={() => {
               const first = [...s.lights].sort((a, b) => (a.kind === "block" ? -1 : b.kind === "block" ? 1 : a.kind === "toca" ? -1 : b.kind === "toca" ? 1 : 0))[0];
@@ -168,42 +203,46 @@ export function BriefDelta({ delta, selected, onPick, inHand, arrived, quiet, st
             {s.slug === CROSS ? <CrossMark className="cor-logo" /> : <Logo slug={s.slug} title={s.name} />}
             <span className="cor-bf-who-t">
               <span className="cor-bf-nm">{s.name}</span>
-              <span className={`cor-bf-sub${s.amber && !quiet ? " a" : ""}`}>{quiet ? w.noBrief : s.sub}</span>
+              <span className={`cor-bf-sub${s.amber && !quiet ? (s.dam !== null ? " r" : " a") : ""}`}>{quiet ? w.noBrief : s.sub}</span>
             </span>
           </button>
         ))}
 
-        {delta.streams.map((s) => s.dam !== null && <span key={`dam-${s.slug}`} className="cor-bf-dam" style={{ left: s.dam, top: s.y }} aria-hidden data-dam={s.slug} />)}
+        {delta.streams.map((s, i) => s.dam !== null && <span key={`dam-${s.slug}`} className="cor-bf-dam" style={{ left: damX(s.dam), top: st.y(i), height: Math.max(40, st.row - 52) }} aria-hidden data-dam={s.slug} />)}
 
-        {delta.streams.flatMap((s) => s.lights.map((l) => <LightButton key={l.id} l={l} sel={l.id === selected} onPick={onPick} />))}
+        {delta.streams.flatMap((s, i) => s.lights.map((l) => <LightButton key={l.id} l={l} at={at(l, i)} sel={l.id === selected} onPick={onPick} />))}
 
         {delta.streams.map(
-          (s) =>
+          (s, i) =>
             s.more && (
-              <button key={`more-${s.slug}`} type="button" className="cor-bf-more" style={{ left: s.more.x - 6, top: s.y }} onClick={() => onPick(s.more!.first)} aria-label={w.more(s.more.n, s.name)} data-more={s.slug}>
+              <button key={`more-${s.slug}`} type="button" className="cor-bf-more" style={{ left: s.more.x + st.dx - 6, top: st.y(i) }} onClick={() => onPick(s.more!.first)} aria-label={w.more(s.more.n, s.name)} data-more={s.slug}>
                 +{s.more.n}
               </button>
             ),
         )}
 
-        <span className={`cor-bf-tu${free ? " free" : ""}`} style={{ left: g.gx, top: g.gy }} aria-hidden data-brief="tu" />
-        <span className={`cor-bf-gl${free ? " free" : ""}`} style={{ left: g.gx, top: g.gy - 34 }}>
-          {w.bands.you}
-        </span>
+        {delta.streams.length > 0 && (
+          <>
+            <span className={`cor-bf-tu${free ? " free" : ""}`} style={{ left: st.col, top: st.mid }} aria-hidden data-brief="tu" />
+            <span className={`cor-bf-gl${free ? " free" : ""}`} style={{ left: st.col, top: st.mid }}>
+              {w.bands.you}
+            </span>
+          </>
+        )}
 
-        <span className="cor-bf-band g" style={{ left: g.riverX, top: g.oy - 7 }} data-brief="resuelto">
+        <span className="cor-bf-band g" style={{ left: EDGE, top: st.river }} data-brief="resuelto">
           {w.bands.settled}<b>
             {c.done} / {c.total}
           </b>
         </span>
+        {delta.river.map((l, k) => (
+          <LightButton key={l.id} l={l} at={{ x: riverX(k), y: st.river }} sel={l.id === selected} settled onPick={onPick} arrive={l.id === arrived} />
+        ))}
         {delta.riverMore > 0 && (
-          <span className="cor-bf-band g" style={{ left: g.riverX + 156, top: g.oy - 7 }}>
+          <span className="cor-bf-band g more" style={{ left: riverX(delta.river.length) + 4, top: st.river }}>
             +{delta.riverMore}
           </span>
         )}
-        {delta.river.map((l) => (
-          <LightButton key={l.id} l={l} sel={l.id === selected} settled onPick={onPick} arrive={l.id === arrived} />
-        ))}
       </div>
     </div>
   );

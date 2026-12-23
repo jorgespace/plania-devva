@@ -71,7 +71,7 @@ export async function auditProject(db: Q, p: Project): Promise<Finding[]> {
   const env = p.settings.release_target ?? "prod";
   const envs = await store.find("envStates", { projectId: p.id });
   const target = envs.find((e) => e.env === env);
-  const openChecks = ids.length ? await store.find("checks", { taskId: ids, done: false, waivedAt: null }) : [];
+  const openChecks = ids.length ? await store.find("checks", { taskId: ids, done: false, waivedAt: null, waitingPhotosAt: null }) : [];
   // Every typed blocker of the project's tasks, read once for the findings below that look at them.
   const typedBlockers = ids.length ? await store.find("blockers", { taskId: ids }) : [];
   const openOf = (t: Task) => openChecks.filter((c) => c.taskId === t.id).map((c) => c.n);

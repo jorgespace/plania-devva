@@ -1,17 +1,14 @@
-// PLA-I60: many agents at once. Throwaway store, fake values only.
-//   T1  one active run per (agent, project, work key); meaning in columns, not in summary; 16-hex run sessions.
+// PLA-I60: many agents at once. Throwaway DB, fake values only.
+//   T1  one active run per (agent, project, work key) in SQL; meaning in columns, not in summary; 16-hex run sessions.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import type { NewRow, UnitOfWork, Where } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb, sqlDb, inTx } from "./helpers.js";
 
 useTestEnv();
 process.env.PLANIA_EVENT_WAKES = "1";
-// PLA-I3-5: these tests build the queue by hand to test admission (caps, locks, the plan, the worker); the loop's own
-// wants on the tickets they create would join it. The loop is off here, for writes and for admission; I60-4 runs its
-// passes with an env of its own.
+// PLA-I85-1: this file drives the wake rules by hand; the loop stays off so it queues nothing of its own.
 process.env.PLANIA_LOOP = "off";
 const { makeDb } = await import("../src/db/client.js");
 const { seedOrg } = await import("../scripts/seed-org.js");
@@ -19,84 +16,83 @@ const queue = await import("../src/runner/queue.js");
 const events = await import("../src/runner/events.js");
 const sessions = await import("../src/runner/run-session.js");
 const consultas = await import("../src/pedidos/consultas.js");
+const { agents } = await import("../src/db/schema.js");
+const { eq } = await import("drizzle-orm");
 
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
-const agentRow = async (slug: string) => (await store.get("agents", { slug }))!;
-const agentId = async (slug: string) => (await agentRow(slug)).id;
-const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000);
-
-// Every run and what pointed at one (run_locks went with its run through the foreign key on Postgres).
-const deleteRuns = (uow: UnitOfWork) => uow.delete("runLocks", {}).then(() => uow.delete("agentRuns", {}));
-const runsWhere = (where: Where<"agentRuns"> = {}) => store.find("agentRuns", where);
+const id = async (table: string, slug: string) => (await raw.query(`select id from ${table} where slug = $1`, [slug])).rows[0].id as string;
+const agentRow = async (slug: string) => (await sqlDb().select().from(agents).where(eq(agents.slug, slug)).limit(1))[0]!;
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db } = makeDb());
   await seedOrg(db);
 });
 
 beforeEach(async () => {
-  await store.fix(async (uow) => {
-    await deleteRuns(uow);
-    await uow.delete("consultas", {});
-    await uow.update("runnerSettings", { id: 1 }, { companyPaused: false });
-    await uow.update("projects", {}, { runsPaused: false });
-  });
+  await raw.query(`delete from agent_runs`);
+  await raw.query(`delete from consultas`);
+  await raw.query(`update runner_settings set company_paused = false`);
+  await raw.query(`update projects set runs_paused = false`);
+});
+
+after(async () => {
+  await raw?.end();
 });
 
 // ---- T1
 
 test("I60-1 #1: two parallel inserts for one (agent, project, work key) leave one row; the other coalesces", async () => {
   const po = await agentRow("po-micasa");
-  const project = { id: await store.projectId("micasa") };
+  const project = { id: await id("projects", "micasa") };
   const base = { agent: po, project, role: "product-owner", taskKey: "MIC-7", trigger: "event" as const, summary: "queued: event x" };
-  const outs = await Promise.all(Array.from({ length: 6 }, (_, i) => queue.insertRun(db, { ...base, reason: `reason ${i}` })));
+  const outs = await Promise.all(
+    Array.from({ length: 6 }, (_, i) => inTx((tx) => queue.insertRun(tx, { ...base, reason: `reason ${i}` }))),
+  );
   assert.equal(outs.filter((o) => o.kind === "queued").length, 1, JSON.stringify(outs.map((o) => o.kind)));
   assert.equal(outs.filter((o) => o.kind === "coalesced").length, 5);
-  const rows = await runsWhere();
+  const rows = (await raw.query(`select work_key, trigger, lane, reason from agent_runs`)).rows;
   assert.equal(rows.length, 1);
-  assert.equal(rows[0]!.workKey, "task:MIC-7");
-  assert.equal(rows[0]!.trigger, "event");
-  assert.equal(rows[0]!.lane, "work");
+  assert.equal(rows[0].work_key, "task:MIC-7");
+  assert.equal(rows[0].trigger, "event");
+  assert.equal(rows[0].lane, "work");
   // The coalesced wakes added their reasons to the queued run, once each.
-  for (let i = 0; i < 6; i++) assert.ok(rows[0]!.reason!.includes(`reason ${i}`), rows[0]!.reason!);
+  for (let i = 0; i < 6; i++) assert.ok(rows[0].reason.includes(`reason ${i}`), rows[0].reason);
   // Different work keys: two more rows for the same agent.
   await queue.insertRun(db, { ...base, taskKey: "MIC-8" });
   await queue.insertRun(db, { ...base, taskKey: null });
-  const keys = (await store.find("agentRuns", {}, { orderBy: [{ column: "workKey" }] })).map((r) => r.workKey);
+  const keys = (await raw.query(`select work_key from agent_runs order by work_key`)).rows.map((r) => r.work_key);
   assert.deepEqual(keys, ["general", "task:MIC-7", "task:MIC-8"]);
 });
 
 test("I60-1 #1b: a wake for a live run is kept as absorbed; once the run ends the key is free again", async () => {
   const po = await agentRow("po-micasa");
-  const project = { id: await store.projectId("micasa") };
+  const project = { id: await id("projects", "micasa") };
   const base = { agent: po, project, role: "product-owner", taskKey: "MIC-9", trigger: "event" as const, summary: "s" };
   const first = await queue.insertRun(db, { ...base, reason: "first" });
   assert.equal(first.kind, "queued");
-  await store.fix((uow) => uow.update("agentRuns", {}, { status: "running" }));
+  await raw.query(`update agent_runs set status = 'running'`);
   const second = await queue.insertRun(db, { ...base, reason: "while you worked" });
   assert.equal(second.kind, "coalesced");
-  const [row] = await runsWhere();
-  assert.equal(row!.reason, "first");
-  assert.equal(row!.absorbed, "while you worked");
-  await store.fix((uow) => uow.update("agentRuns", {}, { status: "ok", endedAt: uow.now }));
+  const row = (await raw.query(`select reason, absorbed from agent_runs`)).rows[0];
+  assert.equal(row.reason, "first");
+  assert.equal(row.absorbed, "while you worked");
+  await raw.query(`update agent_runs set status = 'ok', ended_at = now()`);
   assert.equal((await queue.insertRun(db, { ...base, reason: "again" })).kind, "queued");
 });
 
 test("I60-1 #1c: enqueueWake for a question uses its own work key and lane", async () => {
   const po = await agentRow("po-micasa");
-  const project = { id: await store.projectId("micasa"), slug: "micasa" };
-  const c = (await store.fix((uow) => uow.insert("consultas", { projectId: project.id, agentId: po.id, text: "¿Hay forma de exportar a Excel?" }))).id;
+  const project = { id: await id("projects", "micasa"), slug: "micasa" };
+  const c = (await raw.query(`insert into consultas (project_id, agent_id, text) values ($1, $2, '¿Hay forma de exportar a Excel?') returning id`, [project.id, po.id])).rows[0].id as string;
   const busy = await events.enqueueWake(db, { agent: po, project, taskKey: null, reason: "general work" });
   assert.equal(busy.kind, "queued");
   const q = await events.enqueueWake(db, { agent: po, project, taskKey: null, reason: consultas.consultaReason(c), trigger: "consulta", consultaId: c });
   assert.equal(q.kind, "queued", "a question does not coalesce into the PO's other work");
-  const row = (await store.get("agentRuns", { id: (q as { runId: string }).runId }))!;
-  assert.deepEqual({ work_key: row.workKey, lane: row.lane, trigger: row.trigger }, { work_key: `consulta:${c}`, lane: "consulta", trigger: "consulta" });
+  const row = (await raw.query(`select work_key, lane, trigger from agent_runs where id = $1`, [(q as { runId: string }).runId])).rows[0];
+  assert.deepEqual(row, { work_key: `consulta:${c}`, lane: "consulta", trigger: "consulta" });
 });
-
-// I60-1 #2 checked migration 0060's backfill SQL; the store has no migrations, so it is gone.
 
 test("I60-1 #3: nothing reads a run's meaning from its summary", () => {
   const root = path.join(import.meta.dirname, "../src");
@@ -122,20 +118,17 @@ test("I60-1 #3: nothing reads a run's meaning from its summary", () => {
 test("I60-1 #4: run sessions are 16 hex; two runs sharing their first 8 hex map to the right agent and run", async () => {
   const po = await agentRow("po-micasa");
   const taller = await agentRow("taller-micasa");
-  const project = await store.projectId("micasa");
+  const project = await id("projects", "micasa");
   const a = "abcdef12-0000-4000-8000-000000000001";
   const b = "abcdef12-1111-4000-8000-000000000002";
-  await store.fix(async (uow) => {
-    await uow.insert("agentRuns", { id: a, agentId: po.id, projectId: project, role: "product-owner", status: "ok", summary: "s", queuedAt: minutesAgo(60), workKey: "general" });
-    await uow.insert("agentRuns", { id: b, agentId: taller.id, projectId: project, role: "taller", status: "ok", summary: "s", queuedAt: minutesAgo(120), workKey: "general" });
-  });
+  await raw.query(`insert into agent_runs (id, agent_id, project_id, role, status, summary, queued_at, work_key) values ($1, $2, $3, 'product-owner', 'ok', 's', now() - interval '1 hour', 'general'), ($4, $5, $3, 'taller', 'ok', 's', now() - interval '2 hours', 'general')`, [a, po.id, project, b, taller.id]);
   assert.equal(sessions.runSession(a), "run-abcdef1200004000");
   assert.ok(sessions.isRunSession(sessions.runSession(b)));
   assert.ok(sessions.isRunSession("run-abcdef12"), "the old 8-hex form still reads");
   assert.equal((await events.agentOfActor(db, { agent: "x", session_id: sessions.runSession(a) }))?.slug, "po-micasa");
   assert.equal((await events.agentOfActor(db, { agent: "x", session_id: sessions.runSession(b) }))?.slug, "taller-micasa");
   // answer_consulta: only the question's own run (either spelling) may answer for the PO.
-  const c = (await store.fix((uow) => uow.insert("consultas", { projectId: project, agentId: po.id, text: "¿Quién puede ver el panel?", runId: a }))).id;
+  const c = (await raw.query(`insert into consultas (project_id, agent_id, text, run_id) values ($1, $2, '¿Quién puede ver el panel?', $3) returning id`, [project, po.id, a])).rows[0].id as string;
   const answer = { project: "micasa", id: c, short: "Sí." };
   await assert.rejects(consultas.answerConsulta(db, answer, { agent: "Claude Code", session_id: sessions.runSession(b) }), (e: { code?: string }) => e.code === "CONSULTA_FORBIDDEN");
   const ok = await consultas.answerConsulta(db, answer, { agent: "Claude Code", session_id: sessions.runSession(a) });
@@ -161,7 +154,11 @@ class FakeChild extends EventEmitter {
   constructor(readonly pid: number) {
     super();
   }
+  private done = false;
+  /** Ends the fake run; a second call does nothing (finishAll may meet a child it already finished). */
   finish(): void {
+    if (this.done) return;
+    this.done = true;
     const result = { type: "result", subtype: "success", is_error: false, num_turns: 1, session_id: "sess-i60", result: "OK", modelUsage: { "claude-opus-5-5": { inputTokens: 1, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } } };
     this.stdout.write(`${JSON.stringify(result)}\n`);
     this.stdout.end();
@@ -196,72 +193,55 @@ function fakes(gitCalls: string[][] = []) {
   return { deps, spawned };
 }
 
+const projectId = async (slug: string) => id("projects", slug);
 const ticketIn = async (project: string, title: string, extra: Record<string, unknown> = {}) =>
   ((await writes.createTask(db, { project, title, scope: "s", checks: ["c"], status: "Ready", ...extra } as never, ACT)) as { key: string }).key;
-// A queued run of the agent (role: its template, else its role), on a ticket or a question.
-const queueRun = async (agent: string, project: string, key: string | null, lane: "work" | "consulta" = "work") => {
-  const a = await agentRow(agent);
-  const projectId = await store.projectId(project);
-  const workKey = lane === "consulta" ? `consulta:${crypto.randomUUID()}` : key ? `task:${key}` : "general";
-  return (
-    await store.fix((uow) =>
-      uow.insert("agentRuns", { agentId: a.id, projectId, role: a.roleTemplate ?? a.role, status: "queued", summary: "queued: event x", taskKey: key, workKey, trigger: "event", lane }),
+const queueRun = async (agent: string, project: string, key: string | null, lane: "work" | "consulta" = "work") =>
+  (
+    await raw.query(
+      `insert into agent_runs (agent_id, project_id, role, status, summary, task_key, work_key, trigger, lane) values ($1, $2, (select coalesce(role_template, role) from agents where slug = $3), 'queued', 'queued: event x', $4, $5, 'event', $6) returning id`,
+      [await id("agents", agent), await projectId(project), agent, key, lane === "consulta" ? `consulta:${crypto.randomUUID()}` : key ? `task:${key}` : "general", lane],
     )
-  ).id;
-};
-const liveRun = async (agent: string, project: string, key: string) => {
-  const [a, projectId] = [await agentId(agent), await store.projectId(project)];
-  await store.fix((uow) =>
-    uow.insert("agentRuns", { agentId: a, projectId, role: "taller", status: "running", summary: "running", taskKey: key, workKey: `task:${key}`, trigger: "event", startedAt: minutesAgo(10), workerId: "other:main" }),
+  ).rows[0].id as string;
+const liveRun = async (agent: string, project: string, key: string) =>
+  raw.query(
+    `insert into agent_runs (agent_id, project_id, role, status, summary, task_key, work_key, trigger, started_at, worker_id) values ($1, $2, 'taller', 'running', 'running', $3, 'task:' || $3, 'event', now() - interval '10 minutes', 'other:main')`,
+    [await id("agents", agent), await projectId(project), key],
   );
-};
-const statusOf = async (runId: string) => {
-  const r = (await store.get("agentRuns", { id: runId }))!;
-  return { status: r.status, held_code: r.heldCode };
-};
-const settingsOf = async (slug: string) => (await store.get("projects", { slug }))!.settings;
-const setRunner = async (slug: string, runner: Record<string, unknown>) => {
-  const settings = await settingsOf(slug);
-  await store.fix((uow) => uow.update("projects", { slug }, { settings: { ...settings, runner } }));
-};
-const setSettings = (patch: Partial<NewRow<"runnerSettings">>) => store.fix((uow) => uow.update("runnerSettings", { id: 1 }, patch));
-const reading = (pct: number, at = new Date()) =>
-  store.fix(async (uow) => {
-    await uow.delete("planReadings", {});
-    await uow.insert("planReadings", { at, source: "stream", status: "allowed", fiveHourPct: pct, fiveHourResetsAt: new Date(Date.now() + 3 * 3_600_000) });
-  });
+const statusOf = async (runId: string) => (await raw.query(`select status, held_code from agent_runs where id = $1`, [runId])).rows[0] as { status: string; held_code: string | null };
+const setRunner = (slug: string, runner: Record<string, unknown>) =>
+  raw.query(`update projects set settings = coalesce(settings, '{}'::jsonb) || jsonb_build_object('runner', $2::jsonb) where slug = $1`, [slug, JSON.stringify(runner)]);
 
+// PLA-252: a fake child no test finished keeps its run in the runner's live map, and beforeEach deletes the run's row,
+// so nothing shows it: every later waitForAllRuns waited until the 300 s test timeout. Fail fast and say why instead.
 const t2Reset = async () => {
-  await runner.waitForAllRuns();
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    runner.waitForAllRuns(),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("a run started by an earlier test is still live: its fake child was never finished")), 10_000);
+    }),
+  ]).finally(() => clearTimeout(timer));
   runner.resetRunnerForTests();
-  await store.fix(async (uow) => {
-    await deleteRuns(uow);
-    await uow.delete("runnerReservations", {});
-    await uow.update("runnerSettings", { id: 1 }, { maxConcurrent: 10, cooldownMinutes: 0, maxStartsPerMinute: 100 });
-    for (const p of await uow.find("projects")) {
-      const { runner: _, ...settings } = p.settings;
-      await uow.update("projects", { id: p.id }, { settings });
-    }
-  });
-  await reading(10);
+  await raw.query(`delete from agent_runs`);
+  await raw.query(`delete from run_locks`);
+  await raw.query(`delete from runner_reservations`);
+  await raw.query(`update runner_settings set max_concurrent = 10, cooldown_minutes = 0, max_starts_per_minute = 100`);
+  await raw.query(`update projects set settings = settings - 'runner'`);
+  await raw.query(`delete from plan_readings`);
+  await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, five_hour_resets_at) values (now(), 'stream', 'allowed', 10, now() + interval '3 hours')`);
   for (const slug of ["micasa", "workia"]) {
     const repo = path.join(scratch, `repo-${slug}`);
     mkdirSync(repo, { recursive: true });
-    const projectId = await store.projectId(slug);
-    await store.fix(async (uow) => {
-      const p = (await uow.get("projects", { id: projectId }))!;
-      await uow.update("projects", { id: projectId }, { settings: { ...p.settings, local: { repo_path: repo } } });
-      for (const title of ["Prompt: Taller", "Prompt: Research"]) {
-        if (!(await uow.get("docs", { projectId, title }))) await uow.insert("docs", { projectId, title, markdown: `# ${title}`, actor: { agent: "test", session_id: "s" } });
-      }
-    });
+    await raw.query(`update projects set settings = coalesce(settings, '{}'::jsonb) || $2::jsonb where slug = $1`, [slug, JSON.stringify({ local: { repo_path: repo } })]);
+    const actor = JSON.stringify({ agent: "test", session_id: "s" });
+    await raw.query(`insert into docs (project_id, title, markdown, actor) select $1, t.title, '# ' || t.title, $2 from (values ('Prompt: Taller'), ('Prompt: Research')) t(title) where not exists (select 1 from docs where project_id = $1 and title = t.title)`, [await projectId(slug), actor]);
   }
 };
 const finishAll = async (f: ReturnType<typeof fakes>) => {
   for (const c of f.spawned) c.finish();
   await runner.waitForAllRuns();
 };
-const allRuns = async () => JSON.stringify((await runsWhere()).map((r) => ({ status: r.status, held_code: r.heldCode, summary: r.summary })));
 
 test("I60-2 #1: a full project waits (project_cap) while another project starts; its question still starts", async () => {
   await t2Reset();
@@ -279,6 +259,114 @@ test("I60-2 #1: a full project waits (project_cap) while another project starts;
   await finishAll(f);
 });
 
+// PLA-292: a question waited up to 14 minutes on the memory floor while a work run was live on the worker. A question
+// skips the floor now (owner's call, 2026-12-17); the hard limits still hold it, and a run keeps what held it.
+const liveHere = async (agent: string, project: string, key: string) =>
+  raw.query(
+    `insert into agent_runs (agent_id, project_id, role, status, summary, task_key, work_key, trigger, started_at, worker_id) values ($1, $2, 'taller', 'running', 'running', $3, 'task:' || $3, 'event', now() - interval '10 minutes', 'test:main')`,
+    [await id("agents", agent), await projectId(project), key],
+  );
+const heldDetailOf = async (runId: string) => (await raw.query(`select held_detail from agent_runs where id = $1`, [runId])).rows[0].held_detail as Record<string, unknown> | null;
+// The question's seat needs its prompt doc, as a real project has.
+const poPrompt = async () =>
+  raw.query(`insert into docs (project_id, title, markdown, actor) select $1, 'Prompt: Product owner', '# PO', $2 where not exists (select 1 from docs where project_id = $1 and title = 'Prompt: Product owner')`, [await projectId("micasa"), JSON.stringify({ agent: "test", session_id: "s" })]);
+// Under the 1500 MB floor once one more run takes its share: no work run fits, by the floor alone.
+const tight = { freeMb: 1700, freeDiskGb: 999, runMb: 600 };
+
+test("PLA-292 #1: with the project's work cap full and the memory floor short, a question starts on the kick; work waits (machine)", async () => {
+  await t2Reset();
+  await poPrompt();
+  await setRunner("micasa", { max_concurrent: 1 });
+  await liveHere("taller-micasa", "micasa", await ticketIn("micasa", "Uno"));
+  const work = await queueRun("taller-workia", "workia", await ticketIn("workia", "Dos"));
+  const question = await queueRun("po-micasa", "micasa", null, "consulta");
+  // Round-robin puts workia's work run ahead of micasa's question: the floor hold of a work run must not stop the
+  // question behind it.
+  await raw.query(`insert into machine_state (key, value) values ('runner.rr', '{"project":"micasa"}') on conflict (key) do update set value = excluded.value`);
+  const f = fakes();
+  f.deps.machine = () => tight;
+  const r = await runner.drainQueue(db, new Date(), f.deps as never);
+  assert.equal(r.started, 1);
+  assert.equal((await statusOf(question)).status, "running");
+  assert.deepEqual(await statusOf(work), { status: "queued", held_code: "machine" });
+  await finishAll(f);
+});
+
+test("PLA-292 #2: a question still waits on the hard limits: an overloaded machine, the disk floor, the worker's capacity", async () => {
+  for (const [label, machine, env] of [
+    ["overload", { freeMb: 1700, freeDiskGb: 999, runMb: 600, pressure: "critical" as const }, {}],
+    ["disk", { freeMb: 99_999, freeDiskGb: 1 }, {}],
+    ["capacity", { freeMb: 99_999, freeDiskGb: 999 }, { PLANIA_WORKER_MAX_RUNS: "1" }],
+  ] as const) {
+    await t2Reset();
+  await poPrompt();
+    await poPrompt();
+    await liveHere("taller-micasa", "micasa", await ticketIn("micasa", `Vivo ${label}`));
+    const question = await queueRun("po-micasa", "micasa", null, "consulta");
+    const f = fakes();
+    f.deps.machine = () => machine;
+    Object.assign(f.deps.env, env);
+    const r = await runner.drainQueue(db, new Date(), f.deps as never);
+    assert.equal(r.started, 0, label);
+    assert.deepEqual(await statusOf(question), { status: "queued", held_code: "machine" }, label);
+    await finishAll(f);
+  }
+});
+
+test("PLA-292 #3: a run that waited keeps what held it once it has started", async () => {
+  await t2Reset();
+  await poPrompt();
+  await liveHere("taller-micasa", "micasa", await ticketIn("micasa", "Vivo"));
+  const question = await queueRun("po-micasa", "micasa", null, "consulta");
+  const f = fakes();
+  f.deps.machine = () => ({ freeMb: 99_999, freeDiskGb: 1 });
+  await runner.drainQueue(db, new Date(), f.deps as never);
+  assert.equal((await statusOf(question)).held_code, "machine");
+  f.deps.machine = () => ({ freeMb: 99_999, freeDiskGb: 999 });
+  const r = await runner.drainQueue(db, new Date(), f.deps as never);
+  assert.equal(r.started, 1);
+  assert.deepEqual(await statusOf(question), { status: "running", held_code: "machine" });
+  assert.equal((await heldDetailOf(question))?.free_disk_gb, 1);
+  // A run that never waited has none.
+  const fresh = await queueRun("taller-workia", "workia", await ticketIn("workia", "Nuevo"));
+  await runner.drainQueue(db, new Date(), f.deps as never);
+  assert.deepEqual(await statusOf(fresh), { status: "running", held_code: null });
+  await finishAll(f);
+});
+
+test("PLA-291: one admit starts every run in passes of its batch, each pass its own transaction; drainQueue the same", async () => {
+  await t2Reset();
+  await poPrompt();
+  await setRunner("micasa", { max_concurrent: 5, max_per_agent: 5 });
+  await setRunner("workia", { max_concurrent: 5, max_per_agent: 5 });
+  const runs = [
+    await queueRun("taller-micasa", "micasa", await ticketIn("micasa", "Lote uno")),
+    await queueRun("taller-workia", "workia", await ticketIn("workia", "Lote dos")),
+    await queueRun("po-micasa", "micasa", null, "consulta"),
+  ];
+  const f = fakes();
+  Object.assign(f.deps.env, { PLANIA_ADMIT_BATCH: "2" });
+  const first = await runner.admit(db, new Date(), f.deps as never);
+  assert.deepEqual([first.started, first.passes, first.more ?? false], [3, 2, false]);
+  for (const id of runs) assert.equal((await statusOf(id)).status, "running");
+  await finishAll(f);
+  // The same three from one drain: two passes, every run started.
+  await t2Reset();
+  await poPrompt();
+  await setRunner("micasa", { max_concurrent: 5, max_per_agent: 5 });
+  await setRunner("workia", { max_concurrent: 5, max_per_agent: 5 });
+  const again = [
+    await queueRun("taller-micasa", "micasa", await ticketIn("micasa", "Lote tres")),
+    await queueRun("taller-workia", "workia", await ticketIn("workia", "Lote cuatro")),
+    await queueRun("po-micasa", "micasa", null, "consulta"),
+  ];
+  const g = fakes();
+  Object.assign(g.deps.env, { PLANIA_ADMIT_BATCH: "2" });
+  assert.equal((await runner.drainQueue(db, new Date(), g.deps as never)).started, 3);
+  for (const id of again) assert.equal((await statusOf(id)).status, "running");
+  await finishAll(g);
+});
+
 test("I60-2 #2: per-agent cap: the agent's next run waits (agent_cap) while another agent of the project starts", async () => {
   await t2Reset();
   await setRunner("micasa", { max_concurrent: 5, max_per_agent: 2 });
@@ -287,7 +375,7 @@ test("I60-2 #2: per-agent cap: the agent's next run waits (agent_cap) while anot
   for (const t of ["A", "B", "C"]) runs.push(await queueRun("taller-micasa", "micasa", await ticketIn("micasa", `Ticket ${t}`)));
   const po = await queueRun("research-micasa", "micasa", await ticketIn("micasa", "Investigar"));
   const r = await runner.drainQueue(db, new Date(), f.deps as never);
-  assert.equal(r.started, 3, await allRuns());
+  assert.equal(r.started, 3, JSON.stringify((await raw.query(`select status, held_code, summary from agent_runs`)).rows));
   const states = await Promise.all(runs.map(statusOf));
   assert.deepEqual(states.map((s) => s.status).sort(), ["queued", "running", "running"]);
   assert.equal(states.find((s) => s.status === "queued")!.held_code, "agent_cap");
@@ -297,9 +385,9 @@ test("I60-2 #2: per-agent cap: the agent's next run waits (agent_cap) while anot
 
 test("I60-2 #3: the ceiling minus a reservation holds everything else (ceiling)", async () => {
   await t2Reset();
-  await setSettings({ maxConcurrent: 3 });
+  await raw.query(`update runner_settings set max_concurrent = 3`);
   await setRunner("micasa", { max_concurrent: 5, max_per_agent: 5 });
-  await store.fix((uow) => uow.insert("runnerReservations", { label: "brief", slots: 1, holder: "other", expiresAt: new Date(Date.now() + 3_600_000) }));
+  await raw.query(`insert into runner_reservations (label, slots, holder, expires_at) values ('brief', 1, 'other', now() + interval '1 hour')`);
   const ids = [];
   for (const t of ["A", "B", "C"]) ids.push(await queueRun("taller-micasa", "micasa", await ticketIn("micasa", `Techo ${t}`)));
   const f = fakes();
@@ -314,7 +402,7 @@ test("I60-2 #4: two tickets on one branch: the second waits (lock) and starts wh
   await setRunner("micasa", { max_concurrent: 5, max_per_agent: 5 });
   const k1 = await ticketIn("micasa", "Fase uno");
   const k2 = await ticketIn("micasa", "Fase dos");
-  await store.fix((uow) => uow.update("tasks", { key: [k1, k2] }, { branch: "jl/shared-branch" }));
+  await raw.query(`update tasks set branch = 'jl/shared-branch' where key in ($1, $2)`, [k1, k2]);
   const r1 = await queueRun("taller-micasa", "micasa", k1);
   const r2 = await queueRun("taller-micasa", "micasa", k2);
   const f = fakes();
@@ -322,7 +410,7 @@ test("I60-2 #4: two tickets on one branch: the second waits (lock) and starts wh
   assert.equal((await statusOf(r1)).status, "running");
   assert.deepEqual(await statusOf(r2), { status: "queued", held_code: "lock" });
   await finishAll(f);
-  assert.equal(await store.count("runLocks"), 0, "a finished run frees its keys");
+  assert.equal(Number((await raw.query(`select count(*) from run_locks`)).rows[0].count), 0, "a finished run frees its keys");
   assert.equal((await runner.drainQueue(db, new Date(), f.deps as never)).started, 1);
   assert.equal((await statusOf(r2)).status, "running");
   await finishAll(f);
@@ -331,15 +419,16 @@ test("I60-2 #4: two tickets on one branch: the second waits (lock) and starts wh
 test("I60-2 #5: plan projection: at 60% with a 70% guard and 3% per Opus run, at most 3 start; the rest wait (plan)", async () => {
   await t2Reset();
   await setRunner("micasa", { max_concurrent: 10, max_per_agent: 10 });
-  await setSettings({ defaultModel: "opus", defaultEffort: "medium", estPctPerRun: 3 });
-  await reading(60, minutesAgo(1));
+  await raw.query(`update runner_settings set default_model = 'opus', default_effort = 'medium', est_pct_per_run = 3`);
+  await raw.query(`delete from plan_readings`);
+  await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, five_hour_resets_at) values (now() - interval '1 minute', 'stream', 'allowed', 60, now() + interval '3 hours')`);
   const ids = [];
   for (const t of ["A", "B", "C", "D", "E"]) ids.push(await queueRun("taller-micasa", "micasa", await ticketIn("micasa", `Plan ${t}`)));
   const f = fakes();
   const r = await runner.drainQueue(db, new Date(), f.deps as never);
   assert.equal(r.started, 3);
   assert.equal((await Promise.all(ids.map(statusOf))).filter((s) => s.held_code === "plan").length, 2);
-  await setSettings({ defaultModel: null, defaultEffort: null });
+  await raw.query(`update runner_settings set default_model = null, default_effort = null`);
   await finishAll(f);
 });
 
@@ -400,7 +489,7 @@ test("I60-3 #2: a restart in the middle of a run: queued rows stay, the live run
   const key = await ticketIn("micasa", "Sobrevive al reinicio");
   const runId = await queueRun("taller-micasa", "micasa", key);
   const waiting = await queueRun("taller-micasa", "micasa", await ticketIn("micasa", "Espera en la cola"));
-  await store.fix((uow) => uow.update("agents", { slug: "taller-micasa" }, { maxParallel: 1 }));
+  await raw.query(`update agents set max_parallel = 1 where slug = 'taller-micasa'`);
   try {
     const r = await runner.drainQueue(db, new Date(), deps as never);
     assert.equal(r.started, 1);
@@ -411,31 +500,30 @@ test("I60-3 #2: a restart in the middle of a run: queued rows stay, the live run
     assert.equal((await statusOf(waiting)).status, "queued", "a restart leaves queued runs queued");
     await runner.waitForAllRuns();
     await new Promise((r2) => setTimeout(r2, 300));
-    assert.equal((await store.get("agentRuns", { id: runId }))!.status, "ok");
-    assert.equal(await store.count("heartbeatRuns", { taskKey: key }), 1, "finished exactly once though two followers saw it end");
-    assert.equal(await store.count("runLocks", { runId }), 0);
+    const row = (await raw.query(`select status, turns from agent_runs where id = $1`, [runId])).rows[0];
+    assert.equal(row.status, "ok");
+    const hb = Number((await raw.query(`select count(*) from heartbeat_runs where task_key = $1`, [key])).rows[0].count);
+    assert.equal(hb, 1, "finished exactly once though two followers saw it end");
+    assert.equal(Number((await raw.query(`select count(*) from run_locks where run_id = $1`, [runId])).rows[0].count), 0);
   } finally {
-    await store.fix((uow) => uow.update("agents", { slug: "taller-micasa" }, { maxParallel: null }));
+    await raw.query(`update agents set max_parallel = null where slug = 'taller-micasa'`);
   }
 });
 
 test("I60-3 #3: a worker whose lease ran out has its runs ended (worker lost) and their keys freed", async () => {
   await t2Reset();
   const k = await ticketIn("micasa", "Trabajador perdido");
-  const [a, projectId] = [await agentId("taller-micasa"), await store.projectId("micasa")];
   const rid = (
-    await store.fix(async (uow) => {
-      const run = await uow.insert("agentRuns", {
-        agentId: a, projectId, role: "taller", status: "running", summary: "running", taskKey: k, workKey: `task:${k}`, trigger: "event", startedAt: minutesAgo(20), workerId: "gone:main", leaseUntil: minutesAgo(5),
-      });
-      await uow.insert("runLocks", { lockKey: `task:x:${k}`, runId: run.id });
-      return run;
-    })
-  ).id;
+    await raw.query(
+      `insert into agent_runs (agent_id, project_id, role, status, summary, task_key, work_key, trigger, started_at, worker_id, lease_until) values ($1, $2, 'taller', 'running', 'running', $3, 'task:' || $3, 'event', now() - interval '20 minutes', 'gone:main', now() - interval '5 minutes') returning id`,
+      [await id("agents", "taller-micasa"), await projectId("micasa"), k],
+    )
+  ).rows[0].id;
+  await raw.query(`insert into run_locks (lock_key, run_id) values ('task:x:${k}', $1)`, [rid]);
   await runner.drainQueue(db, new Date(), fakes().deps as never);
-  const row = (await store.get("agentRuns", { id: rid }))!;
-  assert.deepEqual({ status: row.status, summary: row.summary }, { status: "fail", summary: "fail: worker lost" });
-  assert.equal(await store.count("runLocks"), 0);
+  const row = (await raw.query(`select status, summary from agent_runs where id = $1`, [rid])).rows[0];
+  assert.deepEqual(row, { status: "fail", summary: "fail: worker lost" });
+  assert.equal(Number((await raw.query(`select count(*) from run_locks`)).rows[0].count), 0);
 });
 
 test("I60-3 #4: a stop asked from any process reaches the run's own worker; a wake while it runs gets one retry after", async () => {
@@ -450,10 +538,9 @@ test("I60-3 #4: a stop asked from any process reaches the run's own worker; a wa
   assert.equal((await statusOf(rid)).status, "running");
   // A wake for the same work while it runs is absorbed.
   const taller = await agentRow("taller-micasa");
-  const micasa = { id: await store.projectId("micasa"), slug: "micasa" };
-  const w = await events.enqueueWake(db, { agent: taller, project: micasa, taskKey: key, reason: "ci red" });
+  const w = await events.enqueueWake(db, { agent: taller, project: { id: await projectId("micasa"), slug: "micasa" }, taskKey: key, reason: "ci red" });
   assert.equal(w.kind, "none");
-  await store.fix((uow) => uow.update("agentRuns", { id: rid }, { stopRequested: "detenido desde el teléfono" }));
+  await raw.query(`update agent_runs set stop_requested = 'detenido desde el teléfono' where id = $1`, [rid]);
   assert.equal(await runner.actOnStopRequests(db), 1);
   assert.deepEqual(killed.slice(0, 1), ["SIGINT"]);
   f.spawned[0]!.finish();
@@ -461,47 +548,41 @@ test("I60-3 #4: a stop asked from any process reaches the run's own worker; a wa
   // Stopped runs do not retry what they absorbed; an ok one does.
   const rid2 = await queueRun("taller-micasa", "micasa", await ticketIn("micasa", "Otro"));
   await runner.drainQueue(db, new Date(), f.deps as never);
-  const k2 = (await store.get("agentRuns", { id: rid2 }))!.taskKey!;
-  await events.enqueueWake(db, { agent: taller, project: micasa, taskKey: k2, reason: "review" });
+  const k2 = (await raw.query(`select task_key from agent_runs where id = $1`, [rid2])).rows[0].task_key;
+  await events.enqueueWake(db, { agent: taller, project: { id: await projectId("micasa"), slug: "micasa" }, taskKey: k2, reason: "review" });
   f.spawned[1]!.finish();
   await runner.waitForAllRuns();
-  const retry = await runsWhere({ workKey: `task:${k2}`, status: "queued" });
+  const retry = (await raw.query(`select trigger, reason from agent_runs where work_key = 'task:' || $1 and status = 'queued'`, [k2])).rows;
   assert.equal(retry.length, 1);
-  assert.equal(retry[0]!.trigger, "retry");
-  assert.match(retry[0]!.reason!, /review/);
+  assert.equal(retry[0].trigger, "retry");
+  assert.match(retry[0].reason, /review/);
 });
 
 // ---- T4: the idea pipeline
 
-// PLA-I3-5: the stage sweep (sweepStalledIdeas) is gone; the loop's idea-stage rule replaced it.
 const { loopPass } = await import("../src/runner/loop/act.js");
 
 const ideaIn = async (title: string, stage: string) => {
   const key = ((await writes.createTask(db, { project: "micasa", kind: "idea", title, scope: "s" } as never, ACT)) as { key: string }).key;
-  if (stage !== "idea") await store.fix((uow) => uow.update("tasks", { key }, { stage }));
+  if (stage !== "idea") await raw.query(`update tasks set stage = $2 where key = $1`, [key, stage]);
   return key;
 };
-const runsOn = async (key: string) => {
-  const slugs = new Map((await store.find("agents")).map((a) => [a.id, a.slug]));
-  return (await store.find("agentRuns", { taskKey: key }, { orderBy: [{ column: "queuedAt" }] }))
-    .filter((r) => slugs.has(r.agentId))
-    .map((r) => ({ slug: slugs.get(r.agentId)!, status: r.status, trigger: r.trigger }));
-};
+const runsOn = async (key: string) => (await raw.query(`select a.slug, r.status, r.trigger from agent_runs r join agents a on a.id = r.agent_id where r.task_key = $1 order by r.queued_at`, [key])).rows as { slug: string; status: string; trigger: string }[];
 
 test("I60-4 #1: an idea moved to planning wakes the PO on it (before, nothing did)", async () => {
   await t2Reset();
-  await store.fix((uow) => uow.update("projects", { slug: "micasa" }, { runsPaused: false }));
+  await raw.query(`update projects set runs_paused = false where slug = 'micasa'`);
   const key = await ideaIn("Usar shadcn en toda la app", "design");
-  await store.fix(deleteRuns);
-  const v = (await store.get("tasks", { key }))!.version;
+  await raw.query(`delete from agent_runs`);
+  const v = (await raw.query(`select version from tasks where key = $1`, [key])).rows[0].version;
   // The stage move as an agent makes it (no doc requirement is checked for an event's target).
   await writes.setTask(db, { project: "micasa", key, stage: "planning", version: v } as never, ACT).catch(async () => {
-    // Without the Design doc the move is refused; write the stage and its event straight, then one loop pass
-    // (PLA-I3-5: the loop reads the stage, not the event).
-    const t = (await store.fix(async (uow) => (await uow.update("tasks", { key }, { stage: "planning" }))[0]))!;
-    await store.fix((uow) => uow.insert("events", { projectId: t.projectId, taskId: t.id, taskKey: key, type: "task.updated", actor: { agent: "test", session_id: "i60-4" }, payload: { changes: { stage: ["design", "planning"] } } }));
+    // Without the Design doc the move is refused; write the event the hook reads instead.
+    await raw.query(`update tasks set stage = 'planning' where key = $1`, [key]);
+    const t = (await raw.query(`select id from tasks where key = $1`, [key])).rows[0];
+    await raw.query(`insert into events (project_id, task_id, task_key, type, actor, payload) values ($1, $2, $3, 'task.updated', '{"agent":"po-micasa","session_id":"s"}', '{"changes":{"stage":["design","planning"]}}')`, [await projectId("micasa"), t.id, key]);
   });
-  // The loop is off for this file's writes: one pass with wakes on, the way the timer or the next write would run it.
+  // PLA-I85-1: the loop queues the wake (this file keeps it off, so the pass is called by hand with its own env).
   await loopPass(db, new Date(), { env: { PLANIA_EVENT_WAKES: "1" } as never, source: "test" });
   const runs = await runsOn(key);
   assert.equal(runs.length, 1, JSON.stringify(runs));
@@ -509,21 +590,18 @@ test("I60-4 #1: an idea moved to planning wakes the PO on it (before, nothing di
   assert.equal(runs[0]!.status, "queued");
 });
 
-test("I60-4 #2: an idea left in a stage with no run of its owner gets one run from the loop; a second pass queues nothing", async () => {
+test("I60-4 #2: an idea left in a stage with no run of its owner gets one wake from the loop; a second pass queues nothing", async () => {
   await t2Reset();
-  await store.fix((uow) => uow.update("projects", { slug: "micasa" }, { runsPaused: false }));
+  await raw.query(`update projects set runs_paused = false where slug = 'micasa'`);
   const key = await ideaIn("Panel de usuarios", "planning");
-  await store.fix(deleteRuns);
+  await raw.query(`delete from agent_runs`);
   // Only the Artist ran on it (before it reached planning).
-  const [artist, projectId] = [await agentId("artist-micasa"), await store.projectId("micasa")];
-  const t = (await store.get("tasks", { key }))!;
-  const twoDaysAgo = minutesAgo(2 * 24 * 60);
-  await store.fix(async (uow) => {
-    await uow.insert("agentRuns", { agentId: artist, projectId, role: "artist", status: "ok", summary: "ok", taskKey: key, workKey: `task:${key}`, trigger: "event", queuedAt: twoDaysAgo, endedAt: twoDaysAgo });
-    await uow.insert("events", { projectId, taskId: t.id, taskKey: key, type: "task.updated", actor: { agent: "artist-micasa", session_id: "s" }, payload: { changes: { stage: ["design", "planning"] } } });
-  });
+  await raw.query(`insert into agent_runs (agent_id, project_id, role, status, summary, task_key, work_key, trigger, queued_at, ended_at) values ($1, $2, 'artist', 'ok', 'ok', $3, 'task:' || $3, 'event', now() - interval '2 days', now() - interval '2 days')`, [await id("agents", "artist-micasa"), await projectId("micasa"), key]);
+  const t = (await raw.query(`select id from tasks where key = $1`, [key])).rows[0];
+  await raw.query(`insert into events (project_id, task_id, task_key, type, actor, payload) values ($1, $2, $3, 'task.updated', '{"agent":"artist-micasa","session_id":"s"}', '{"changes":{"stage":["design","planning"]}}')`, [await projectId("micasa"), t.id, key]);
   const env = { PLANIA_EVENT_WAKES: "1" } as NodeJS.ProcessEnv;
-  assert.ok((await loopPass(db, new Date(), { env, source: "test" })).queued.some((q) => q.taskKey === key && q.rule === "idea-stage"));
+  const pass = await loopPass(db, new Date(), { env, source: "test" });
+  assert.ok(pass.queued.some((q) => q.taskKey === key && q.rule === "idea-stage"), JSON.stringify(pass.queued));
   const runs = (await runsOn(key)).filter((r) => r.status === "queued");
   assert.deepEqual(runs.map((r) => [r.slug, r.trigger]), [["po-micasa", "event"]]);
   assert.equal((await runsOn(key)).filter((r) => r.status === "queued").length, 1);
@@ -533,46 +611,37 @@ test("I60-4 #2: an idea left in a stage with no run of its owner gets one run fr
 
 test("I60-4 #3: a question run does not start the PO's rest; an event run starts at once; a cadence run waits", async () => {
   await t2Reset();
-  await setSettings({ cooldownMinutes: 30 });
+  await raw.query(`update runner_settings set cooldown_minutes = 30`);
   await setRunner("micasa", { max_concurrent: 5, max_per_agent: 5 });
-  const micasa = await store.projectId("micasa");
-  await store.fix(async (uow) => {
-    if (!(await uow.get("goals", { projectId: micasa }))) await uow.insert("goals", { projectId: micasa, title: "Meta" });
-  });
-  const po = await agentId("po-micasa");
+  await raw.query(`insert into goals (project_id, title) select $1, 'Meta' where not exists (select 1 from goals where project_id = $1)`, [await projectId("micasa")]);
+  const po = await id("agents", "po-micasa");
   // The PO just answered a question.
-  await store.fix((uow) =>
-    uow.insert("agentRuns", {
-      agentId: po, projectId: micasa, role: "product-owner", status: "ok", summary: "ok", workKey: "consulta:00000000-0000-4000-8000-000000000001", trigger: "consulta", lane: "consulta", startedAt: minutesAgo(3), endedAt: minutesAgo(1),
-    }),
-  );
+  await raw.query(`insert into agent_runs (agent_id, project_id, role, status, summary, work_key, trigger, lane, started_at, ended_at) values ($1, $2, 'product-owner', 'ok', 'ok', 'consulta:00000000-0000-4000-8000-000000000001', 'consulta', 'consulta', now() - interval '3 minutes', now() - interval '1 minute')`, [po, await projectId("micasa")]);
   // A Ready ticket owned by the PO: the event hook queues the PO's run on it.
   const owned = await ticketIn("micasa", "Pedido del dueño", { owner_agent: "po-micasa" });
-  const ev = (await store.get("agentRuns", { workKey: `task:${owned}`, status: "queued" }))?.id ?? (await queueRun("po-micasa", "micasa", owned));
-  await store.fix(async (uow) => {
-    if (!(await uow.get("docs", { projectId: micasa, title: "Prompt: Product owner" }))) {
-      await uow.insert("docs", { projectId: micasa, title: "Prompt: Product owner", markdown: "# PO", actor: { agent: "t", session_id: "s" } });
-    }
-  });
+  const ev = (await raw.query(`select id from agent_runs where work_key = 'task:' || $1 and status = 'queued'`, [owned])).rows[0]?.id ?? (await queueRun("po-micasa", "micasa", owned));
+  await raw.query(`insert into docs (project_id, title, markdown, actor) select $1, 'Prompt: Product owner', '# PO', '{"agent":"t","session_id":"s"}' where not exists (select 1 from docs where project_id = $1 and title = 'Prompt: Product owner')`, [await projectId("micasa")]);
   const f = fakes();
   await runner.drainQueue(db, new Date(), f.deps as never);
   assert.equal((await statusOf(ev)).status, "running", "the question did not start a rest");
   await finishAll(f);
   // A cadence run of the PO after a cadence run that just ended waits its rest.
-  const cad = (
-    await store.fix(async (uow) => {
-      await uow.insert("agentRuns", { agentId: po, projectId: micasa, role: "product-owner", status: "ok", summary: "ok", workKey: "task:OLD", trigger: "cadence", startedAt: minutesAgo(3), endedAt: minutesAgo(1) });
-      return uow.insert("agentRuns", { agentId: po, projectId: micasa, role: "product-owner", status: "queued", summary: "queued", workKey: "general", trigger: "cadence" });
-    })
-  ).id;
+  await raw.query(`insert into agent_runs (agent_id, project_id, role, status, summary, work_key, trigger, started_at, ended_at) values ($1, $2, 'product-owner', 'ok', 'ok', 'task:OLD', 'cadence', now() - interval '3 minutes', now() - interval '1 minute')`, [po, await projectId("micasa")]);
+  const cad = (await raw.query(`insert into agent_runs (agent_id, project_id, role, status, summary, work_key, trigger) values ($1, $2, 'product-owner', 'queued', 'queued', 'general', 'cadence') returning id`, [po, await projectId("micasa")])).rows[0].id;
   await runner.drainQueue(db, new Date(), f.deps as never);
   assert.deepEqual(await statusOf(cad), { status: "queued", held_code: "rest" });
-  await setSettings({ cooldownMinutes: 0 });
+  // PLA-252: the Ready ticket also woke its Taller ("ticket ready"), and this second drain started that run; end it,
+  // or it stays live after beforeEach deletes its row and the next waitForAllRuns never returns.
+  await finishAll(f);
+  await raw.query(`update runner_settings set cooldown_minutes = 0`);
 });
 
 // ---- T5: the screen's preview of admission
 
 const alv = await import("../ui/src/lib/a-la-vez.js");
+
+
+
 test("I60-5 #1: the preview says what Guardar would start and offers the number that unblocks the rest", () => {
   const team = [{ agent: "po-x", role: "product-owner" }, { agent: "taller-x", role: "taller" }] as never;
   const r = {
@@ -616,11 +685,8 @@ test("I60-5 #1: the preview says what Guardar would start and offers the number 
 
 const touchedMod = await import("../src/runner/touched.js");
 const { writeFileSync } = await import("node:fs");
-const areasOf = async (key: string) => (await store.get("tasks", { key }))!.areas;
-const heldOf = async (runId: string) => {
-  const r = (await store.get("agentRuns", { id: runId }))!;
-  return { status: r.status, held_code: r.heldCode, held_detail: r.heldDetail };
-};
+const areasOf = async (key: string) => (await raw.query(`select areas from tasks where key = $1`, [key])).rows[0].areas as string[];
+const heldOf = async (runId: string) => (await raw.query(`select status, held_code, held_detail from agent_runs where id = $1`, [runId])).rows[0] as { status: string; held_code: string | null; held_detail: Record<string, unknown> | null };
 
 test("PLA-58 #1: a live Taller run's changed files outside its areas join them on the next tick; covered files add nothing", async () => {
   await t2Reset();
@@ -628,9 +694,10 @@ test("PLA-58 #1: a live Taller run's changed files outside its areas join them o
   const wt = path.join(scratch, "wt-touched");
   mkdirSync(wt, { recursive: true });
   writeFileSync(path.join(wt, ".git"), "gitdir: /nowhere\n");
-  const [taller, micasa] = [await agentId("taller-micasa"), await store.projectId("micasa")];
-  await store.fix((uow) =>
-    uow.insert("agentRuns", { agentId: taller, projectId: micasa, role: "taller", status: "running", summary: "running", taskKey: key, workKey: `task:${key}`, trigger: "event", startedAt: uow.now, workerId: "other:main", worktreePath: wt, lane: "work" }),
+  await raw.query(
+    `insert into agent_runs (agent_id, project_id, role, status, summary, task_key, work_key, trigger, started_at, worker_id, worktree_path, lane)
+     values ($1, $2, 'taller', 'running', 'running', $3, 'task:' || $3, 'event', now(), 'other:main', $4, 'work')`,
+    [await id("agents", "taller-micasa"), await projectId("micasa"), key, wt],
   );
   const out: Record<string, string> = {
     diff3: "src/app/registro/formulario.tsx\nsrc/components/ui/native-select.tsx\n",
@@ -638,20 +705,20 @@ test("PLA-58 #1: a live Taller run's changed files outside its areas join them o
     others: "src/app/registro/nuevo.tsx\n",
   };
   const git = async (args: string[]) => ({ code: 0, stderr: "", stdout: args[0] === "ls-files" ? out.others! : args[2] === "HEAD" ? out.diffHead! : out.diff3! });
-  const { version } = (await store.get("tasks", { key }))!;
+  const { version } = (await raw.query(`select version from tasks where key = $1`, [key])).rows[0];
 
   assert.deepEqual(await touchedMod.sweepTouched(db, { git }), { grown: 1 });
   assert.deepEqual(await areasOf(key), ["src/app/registro/**", "src/components/ui/native-select.tsx"]);
-  const ev = await store.find("events", { taskKey: key, type: "task.areas_touched" });
+  const ev = (await raw.query(`select actor, payload from events where task_key = $1 and type = 'task.areas_touched'`, [key])).rows;
   assert.deepEqual(ev.map((e) => [e.actor.session_id, e.payload.files]), [["system", ["src/components/ui/native-select.tsx"]]]);
-  assert.equal((await store.get("tasks", { key }))!.version, version, "derived, not an edit: the run's own writes are not refused");
+  assert.equal((await raw.query(`select version from tasks where key = $1`, [key])).rows[0].version, version, "derived, not an edit: the run's own writes are not refused");
   assert.deepEqual(await touchedMod.sweepTouched(db, { git }), { grown: 0 }, "covered now");
 
   // Many new files in one folder become the folder.
   out.diff3 = Array.from({ length: 14 }, (_, i) => `src/lib/gen/f${i}.ts`).join("\n");
   assert.deepEqual(await touchedMod.sweepTouched(db, { git }), { grown: 1 });
   assert.ok((await areasOf(key)).includes("src/lib/gen/**"));
-  await store.fix(deleteRuns);
+  await raw.query(`delete from agent_runs`);
 });
 
 test("PLA-58 #2: shared paths keep code runs apart and the hold names the ticket and the files", async () => {
@@ -698,41 +765,35 @@ test("PLA-58 #3: no shared or overlapping path starts side by side; a ticket tha
 
 // ---- PLA-118: logo marks are the owner's own ask, with no ticket
 
-// The Artist prompt doc in the project, unless it is there already.
-const artistPrompt = (projectId: string) =>
-  store.fix(async (uow) => {
-    if (!(await uow.get("docs", { projectId, title: "Prompt: Artist" }))) await uow.insert("docs", { projectId, title: "Prompt: Artist", markdown: "# Artist", actor: { agent: "test", session_id: "s" } });
-  });
-
 test("PLA-118 #1 #2: a queued Artist run for a drawing marks request starts with no ticket; one with no marker is still skipped", async () => {
   await t2Reset();
   process.env.PLANIA_CAPTURES_DIR = path.join(scratch, "captures");
   const marks = await import("../src/brand/marks.js");
   const { ensureMember } = await import("../src/runner/team.js");
-  const p = (await store.get("projects", { slug: "micasa" }))!;
-  const project = { id: p.id, slug: p.slug, title: p.title };
+  const project = (await raw.query(`select id, slug, title from projects where slug = 'micasa'`)).rows[0] as { id: string; slug: string; title: string };
   await ensureMember(db, project as never, "artist", { note: "test" } as never);
-  const artistRow = (await store.find("agents", { projectId: project.id, roleTemplate: "artist" }))[0]!;
-  await artistPrompt(project.id);
+  const artist = (await raw.query(`select slug from agents where project_id = $1 and role_template = 'artist'`, [project.id])).rows[0].slug as string;
+  const actor = JSON.stringify({ agent: "test", session_id: "s" });
+  await raw.query(`insert into docs (project_id, title, markdown, actor) select $1, 'Prompt: Artist', '# Artist', $2 where not exists (select 1 from docs where project_id = $1 and title = 'Prompt: Artist')`, [project.id, actor]);
   // The request as the screen makes it; the wake is the queue row below.
   // A wake that says it queued (since PLA-120 a request with no run fails at once); the queue row is made below.
   const req = await marks.requestMarks(db, project, { about: "Una tienda de barrio" }, { wake: async () => ({ runId: crypto.randomUUID() }) });
   assert.equal(req.status, "drawing");
   const queueArtist = async (reason: string) =>
     (
-      await store.fix((uow) =>
-        uow.insert("agentRuns", { agentId: artistRow.id, projectId: project.id, role: "artist", status: "queued", summary: "queued: event x", taskKey: null, workKey: `general:${crypto.randomUUID()}`, trigger: "event", lane: "work", reason }),
+      await raw.query(
+        `insert into agent_runs (agent_id, project_id, role, status, summary, task_key, work_key, trigger, lane, reason) values ((select id from agents where slug = $1), $2, 'artist', 'queued', 'queued: event x', null, $3, 'event', 'work', $4) returning id`,
+        [artist, project.id, `general:${crypto.randomUUID()}`, reason],
       )
-    ).id;
+    ).rows[0].id as string;
   const plain = await queueArtist("look around");
   const f = fakes();
   await runner.drainQueue(db, new Date(), f.deps as never);
-  const plainRow = (await store.get("agentRuns", { id: plain }))!;
+  const plainRow = (await raw.query(`select status, summary from agent_runs where id = $1`, [plain])).rows[0];
   assert.deepEqual([plainRow.status, plainRow.summary], ["skipped", "no ready work"], "an Artist with no ticket and no marks marker has nothing to do");
   const drawing = await queueArtist(`${marks.MARKS_MARK} ${req.id}] Draw logo marks for ${project.title}; answer with deliver_marks`);
   await runner.drainQueue(db, new Date(), f.deps as never);
-  const drawingRow = (await store.get("agentRuns", { id: drawing }))!;
-  assert.equal((await statusOf(drawing)).status, "running", JSON.stringify({ status: drawingRow.status, summary: drawingRow.summary }));
+  assert.equal((await statusOf(drawing)).status, "running", JSON.stringify((await raw.query(`select status, summary from agent_runs where id = $1`, [drawing])).rows[0]));
   await finishAll(f);
 });
 
@@ -744,11 +805,11 @@ test("PLA-127: a marks request goes request → queue → running → deliver_ma
   const marks = await import("../src/brand/marks.js");
   const { ensureMember } = await import("../src/runner/team.js");
   const sessions2 = await import("../src/runner/run-session.js");
-  await store.fix((uow) => uow.update("projects", { slug: "micasa" }, { runsPaused: false }));
-  const p = (await store.get("projects", { slug: "micasa" }))!;
-  const project = { id: p.id, slug: p.slug, title: p.title };
+  await raw.query(`update projects set runs_paused = false where slug = 'micasa'`);
+  const project = (await raw.query(`select id, slug, title from projects where slug = 'micasa'`)).rows[0] as { id: string; slug: string; title: string };
   await ensureMember(db, project as never, "artist", { note: "test" } as never);
-  await artistPrompt(project.id);
+  const actor = JSON.stringify({ agent: "test", session_id: "s" });
+  await raw.query(`insert into docs (project_id, title, markdown, actor) select $1, 'Prompt: Artist', '# Artist', $2 where not exists (select 1 from docs where project_id = $1 and title = 'Prompt: Artist')`, [project.id, actor]);
   // The real wake (no injected one): what the screen's «Generar 6 marcas» does.
   const req = await marks.requestMarks(db, project, { about: "Una tienda de barrio" });
   assert.equal(req.status, "drawing");
@@ -763,20 +824,11 @@ test("PLA-127: a marks request goes request → queue → running → deliver_ma
   await finishAll(f);
 });
 
-// The project's settings without the named keys (settings - 'runner' - 'velocidad').
-const dropSettings = (slug: string, ...keys: string[]) =>
-  store.fix(async (uow) => {
-    const p = (await uow.get("projects", { slug }))!;
-    const settings: Record<string, unknown> = { ...p.settings };
-    for (const k of keys) delete settings[k];
-    await uow.update("projects", { id: p.id }, { settings: settings as typeof p.settings });
-  });
-
 // PLA-I73-5: lanes. With no caps set by hand, a project runs settings.velocidad.carriles Taller steps at once (2 by
 // default), never two whose areas overlap.
 test("PLA-I73-5: two Taller steps with separate files start together, a third waits; carriles 1 or shared files keep one", async () => {
   await t2Reset();
-  await dropSettings("micasa", "runner", "velocidad");
+  await raw.query(`update projects set settings = settings - 'runner' - 'velocidad' where slug = 'micasa'`);
   const f = fakes();
   const a = await queueRun("taller-micasa", "micasa", await ticketIn("micasa", "Panel", { areas: ["src/app/panel/**"] }));
   const b = await queueRun("taller-micasa", "micasa", await ticketIn("micasa", "Revista", { areas: ["src/app/catalogo/**"] }));
@@ -795,10 +847,7 @@ test("PLA-I73-5: two Taller steps with separate files start together, a third wa
   await finishAll(g);
 
   await t2Reset();
-  await store.fix(async (uow) => {
-    const p = (await uow.get("projects", { slug: "micasa" }))!;
-    await uow.update("projects", { id: p.id }, { settings: { ...p.settings, velocidad: { carriles: 1 } } });
-  });
+  await raw.query(`update projects set settings = settings || '{"velocidad": {"carriles": 1}}'::jsonb where slug = 'micasa'`);
   const h = fakes();
   const x = await queueRun("taller-micasa", "micasa", await ticketIn("micasa", "Uno solo", { areas: ["src/a/**"] }));
   const y = await queueRun("taller-micasa", "micasa", await ticketIn("micasa", "Otro", { areas: ["src/b/**"] }));
@@ -806,5 +855,5 @@ test("PLA-I73-5: two Taller steps with separate files start together, a third wa
   assert.equal((await statusOf(x)).status, "running");
   assert.equal((await statusOf(y)).status, "queued");
   await finishAll(h);
-  await dropSettings("micasa", "velocidad");
+  await raw.query(`update projects set settings = settings - 'velocidad' where slug = 'micasa'`);
 });

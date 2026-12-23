@@ -123,8 +123,6 @@ test("PLA-135: the pure parts: doc addresses, seats, search, wires, the notes' s
   assert.ok(lib.docMatches({ title: "Guía de marca", first: "" }, "guia"));
   assert.ok(lib.docMatches({ title: "Reglas", first: "Nada se publica" }, "PUBLICA"));
   assert.ok(!lib.docMatches({ title: "Reglas", first: "" }, "marca"));
-  assert.deepEqual(lib.centres(3, 112, 12, 360), [56, 180, 304]);
-  assert.deepEqual(lib.centres(2, 56, 12, 360), [146, 214]);
   assert.equal(lib.notaEstado({ doc_id: null, markdown: "" }, "", "es"), "NO EXISTE TODAVÍA");
   assert.equal(lib.notaEstado({ doc_id: "d", markdown: "  " }, "", "es"), "VACÍA: NADIE LA LEE");
   assert.equal(lib.notaEstado({ doc_id: "d", markdown: "a\nb" }, "19 nov", "es"), "2 LÍNEAS · 19 NOV");
@@ -151,7 +149,7 @@ test("PLA-135: the band draws the notes, the team's seats with their wires, and 
   assert.match(out, /NO EXISTE TODAVÍA/);
   assert.equal((out.match(/data-asiento=/g) ?? []).length, 2, "one seat per role");
   assert.match(out, />Product owner</);
-  assert.match(out, /class="fl"/, "the notes' wires flow");
+  assert.match(out, /class="s"/, "the notes' wire to the team is solid");
   assert.match(out, /class="d"/, "the library's wire is dashed");
   assert.match(out, /<a [^>]*data-doc="r1" href="\/d\/r1"/);
   assert.match(out, /Nada se publica sin probar\./);
@@ -160,5 +158,5 @@ test("PLA-135: the band draws the notes, the team's seats with their wires, and 
   const empty = renderToStaticMarkup(h(QueryClientProvider, { client: new QueryClient() }, h(MemoryRouter, {}, h(comp.DocsProyecto, { a: { ...a, library: [] }, p: { ...p, team: [] }, docTo: (id: string) => `/d/${id}` }))));
   assert.match(empty, /La biblioteca está vacía/);
   assert.match(empty, /Todavía no hay nadie en el equipo/);
-  assert.ok(!/class="fl"/.test(empty), "no wires without a team");
+  assert.ok(!/class="aj-wire"/.test(empty), "no wires without a team");
 });

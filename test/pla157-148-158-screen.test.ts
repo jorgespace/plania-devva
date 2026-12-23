@@ -96,10 +96,11 @@ test("PLA-148 (F-6): a request's name is its first sentence, at most 48 characte
 });
 
 test("PLA-158 (F-30): the Publicar sheet lists the changes by title, without ticket keys", () => {
-  const h = src("components/corriente/hojas.tsx");
-  const list = h.slice(h.indexOf("data-publish-list"), h.indexOf("andMore(n - 4)"));
+  // Publicar's big sheet (publicar-hoja.tsx) lists the steps and the outside changes by title.
+  const list = src("components/corriente/publicar-hoja.tsx");
   assert.ok(!list.includes("<Key>"), "no key beside a change");
-  assert.match(list, /\{x\.title\}/);
+  assert.match(list, /<b>\{s\.title\}<\/b>/);
+  assert.match(list, /<b>\{o\.title\}<\/b>/);
 });
 
 test("PLA-158 (F-11): secret-looking parts of an old question are covered", () => {

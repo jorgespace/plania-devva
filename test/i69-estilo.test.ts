@@ -6,8 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import type { NewRow } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv } from "./helpers.js";
 
 useTestEnv();
 const STORE = mkdtempSync(path.join(tmpdir(), "plania-i69e-"));
@@ -18,15 +17,6 @@ const uiColor = await import("../ui/src/lib/color.js");
 const style = await import("../src/brand/style.js");
 const { stageUpload, useUpload } = await import("../src/brand/upload.js");
 const { makeDb } = await import("../src/db/client.js");
-const { deleteProject } = await import("../src/mcp/project.js");
-// A fresh «tienda» project and no logo anywhere. The store has no cascade: deleteProject takes every row under the old one.
-const freshTienda = (store: TestStore, extra: Partial<NewRow<"projects">> = {}) =>
-  store.fix(async (uow) => {
-    const old = await uow.get("projects", { slug: "tienda" });
-    if (old) await deleteProject(uow, old.id);
-    await uow.delete("projectLogos", {});
-    return uow.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND", ...extra });
-  });
 
 const C1 = "1".repeat(40);
 const GLOBALS = `@import "tailwindcss";\n:root { --primary: oklch(0.55 0.2 25); --radius: 0.75rem; }\n`;
@@ -56,22 +46,27 @@ const view = () => ({ paths: new Map(Object.entries(files).map(([k, v]) => [k, v
 const ACTOR = { agent: "test", session_id: "s-i69e" } as never;
 const tile = (fill: string) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="${fill}"/><circle cx="50" cy="50" r="22" fill="#ffffff"/></svg>`), { density: 600 }).resize(1024, 1024).png().toBuffer();
 
-let store: TestStore;
+let raw: Awaited<ReturnType<typeof resetTestDb>>;
 let db: ReturnType<typeof makeDb>["db"];
 let project: import("../src/db/schema.js").Project;
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   db = makeDb().db;
 });
 after(async () => {
-  await store.end();
+  await raw.end();
   rmSync(STORE, { recursive: true, force: true });
 });
 beforeEach(async () => {
   reset();
   style.forgetStyle();
   rmSync(path.join(STORE, "_marca", "tienda"), { recursive: true, force: true });
-  project = await freshTienda(store);
+  await raw.query("delete from project_logos");
+  await raw.query("delete from tasks where project_id in (select id from projects where slug = 'tienda')");
+  await raw.query("delete from agents where project_id in (select id from projects where slug = 'tienda')");
+  await raw.query("delete from projects where slug = 'tienda'");
+  await raw.query("insert into projects (slug, title, key_prefix) values ('tienda', 'Tienda', 'TND')");
+  project = (await raw.query("select * from projects where slug = 'tienda'")).rows[0];
   project.settings ??= {};
 });
 
@@ -166,11 +161,11 @@ test("#6 the request: files written as the repo will hold them, old colours list
   assert.ok(existsSync(path.join(made.dir, "src/app/brand.css")));
   assert.ok(existsSync(path.join(made.dir, "brand/tokens.json")));
   assert.match(readFileSync(path.join(made.dir, "src/app/brand.css"), "utf8"), /--font-sans: var\(--font-dm-sans\)/, "next/font hashes family names: brand.css uses its variable");
-  const t = (await store.get("tasks", { key: made.key }))!;
-  assert.match(t.scope!, /<!-- plania:marca-estilo set=[0-9a-f]{16} -->/);
-  assert.match(t.scope!, /src\/app\/globals\.css/);
-  assert.match(t.scope!, /«DM Sans» con variable: "--font-dm-sans"/);
-  assert.match(t.scope!, /src\/components\/boton\.tsx`: #8c2f39 \(2\)/);
+  const t = (await raw.query("select scope, status from tasks where key = $1", [made.key])).rows[0];
+  assert.match(t.scope, /<!-- plania:marca-estilo set=[0-9a-f]{16} -->/);
+  assert.match(t.scope, /src\/app\/globals\.css/);
+  assert.match(t.scope, /«DM Sans» con variable: "--font-dm-sans"/);
+  assert.match(t.scope, /src\/components\/boton\.tsx`: #8c2f39 \(2\)/);
   assert.equal(t.status, "Ready");
   assert.equal(((await style.styleRead(db, "tienda", { git }))!).pedido?.key, made.key);
   await assert.rejects(style.requestStyle(db, project, { git }), /Taller ya trabaja en el estilo/);

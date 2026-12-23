@@ -27,8 +27,13 @@ const { app } = await import("../src/app.js");
 const { createSession, SESSION_COOKIE } = await import("../src/auth/session.js");
 const { tableNames, columnsOf } = await import("../src/store/meta.js");
 const { storeOf } = await import("../src/store/port.js");
+const { completeStored } = await import("../src/store/defaults.js");
 
 type Json = Record<string, any>;
+// A row main wrote lacks the columns added since; the store fills them when it reads the row (completeStored), so the
+// fixture's rows are compared with them filled in.
+const completed = (rows: Record<string, string>) =>
+  Object.fromEntries(Object.entries(rows).map(([pk, row]) => [pk, JSON.stringify(completeStored(pk.slice(0, pk.indexOf(":")) as Parameters<typeof completeStored>[0], JSON.parse(row)))]));
 const FIXTURE = path.resolve(import.meta.dirname, "fixtures", "plania1-store.jsonl");
 const STATE = path.resolve(import.meta.dirname, "fixtures", "plania1-store.state.json");
 const text = readFileSync(FIXTURE, "utf8");
@@ -95,7 +100,7 @@ describe("Plania 2 on a store written by Plania 1", () => {
     assert.equal(store.commits, want.commits, "no commit was added at boot");
     assert.equal(store.recovered.replayed, want.commits);
     assert.equal(store.recovered.fromSnapshot, null);
-    assert.deepEqual(Object.fromEntries(await store.fingerprint()), want.rows, "the same rows, byte for byte");
+    assert.deepEqual(Object.fromEntries(await store.fingerprint()), completed(want.rows), "the same rows, byte for byte");
     assert.equal(await store.dump(), text, "the log is main's, unchanged");
     assert.equal(await store.verify(), 0, "the projection was rebuilt level");
   });
@@ -103,8 +108,8 @@ describe("Plania 2 on a store written by Plania 1", () => {
   test("the new columns and tables read as their defaults", async () => {
     const r = (fn: (rd: any) => Promise<any>) => storeOf(makeDb().db).read(fn);
     const before = new Set(Object.keys(want.rows).map(tableOfKey));
-    // The store fills a column's default when a row is written, never when an old row is read: a row Plania 1 wrote
-    // has no value for a column Plania 2 added. Every column with a default that some stored row lacks:
+    // A row Plania 1 wrote has no value for a column added since: the store fills its literal default, else null, when
+    // it reads the row. No row lacks one:
     const lacking = new Set<string>();
     for (const t of tableNames()) {
       const rows = (await r((rd) => rd.find(t))) as Json[];
@@ -115,15 +120,12 @@ describe("Plania 2 on a store written by Plania 1", () => {
         if (rows.some((row) => row[prop] === undefined)) lacking.add(`${t}.${prop}`);
       }
     }
-    // Only Plania 2's own column with a default, and its readers treat a missing value as the default
-    // (tasks.fence ?? 0 in src/mcp/tx.ts and src/mcp/writes.ts). The two new nullable columns, agent_runs.function
-    // and owner_profile.screen, read as missing, which their readers take as "a run of the ten roles" and "the old
-    // screen" (src/world/records.ts, src/runner/deliberate/use.ts, src/screen/setting.ts).
-    assert.deepEqual([...lacking], ["tasks.fence"]);
+    assert.deepEqual([...lacking], []);
     const tasks = (await r((rd) => rd.find("tasks"))) as Json[];
     assert.equal(tasks.length, 10);
+    assert.ok(tasks.every((t) => t.fence === 0), "tasks.fence reads as 0");
     for (const run of (await r((rd) => rd.find("agentRuns"))) as Json[]) assert.equal(run.function ?? null, null, "agent_runs.function reads as none");
-    assert.equal(((await r((rd) => rd.get("ownerProfile", { id: 1 }))) as Json).screen ?? null, null, "owner_profile.screen reads as none (the old screen)");
+    assert.equal(((await r((rd) => rd.get("ownerProfile", { id: 1 }))) as Json).screen ?? null, null, "owner_profile.screen reads as none (the new screen, PLA-374)");
     assert.equal(await r((rd) => rd.count("domainEvents")), 0, "no domain event is derived for the past");
     // The statuses Plania 1 left, as stored.
     const status = Object.fromEntries(tasks.map((t) => [t.key, t.status]));
@@ -133,7 +135,7 @@ describe("Plania 2 on a store written by Plania 1", () => {
     );
   });
 
-  test("the old screen's reads work, and the screen setting reads as the old screen", async () => {
+  test("the screen's reads work, and the screen setting reads as the new screen", async () => {
     const projects = await get("/api/projects");
     assert.equal(projects.status, 200);
     assert.ok(JSON.stringify(await projects.json()).includes(P));
@@ -147,7 +149,7 @@ describe("Plania 2 on a store written by Plania 1", () => {
     assert.ok(JSON.stringify(await inbox.json()).includes("impuestos"), "the open question is in the inbox");
     const setting = await get("/api/screen/setting");
     assert.equal(setting.status, 200);
-    assert.deepEqual(await setting.json(), { screen: "compania" });
+    assert.deepEqual(await setting.json(), { screen: "nueva" });
   });
 
   test("MCP reads: get_resume, get_task, list_tasks, get_memory, list_events", async () => {
@@ -189,7 +191,7 @@ describe("Plania 2 on a store written by Plania 1", () => {
     const now = Object.fromEntries(await store.fingerprint());
     for (const k of Object.keys(want.rows)) assert.ok(k in now, `${k} is still there`);
     const untouched = new Set(["events", "decisions", "docs", "questions", "tokenUsage", "agentRuns", "agents", "puestos", "machineState", "ownerProfile", "results", "taskComments", "threads", "threadMessages", "taskBlockers"]);
-    for (const [k, v] of Object.entries(want.rows)) if (untouched.has(tableOfKey(k))) assert.equal(now[k], v, `${k} unchanged`);
+    for (const [k, v] of Object.entries(completed(want.rows))) if (untouched.has(tableOfKey(k))) assert.equal(now[k], v, `${k} unchanged`);
     const log = (await store.dump()).split("\n");
     assert.deepEqual(log.slice(1, want.commits + 1), text.trim().split("\n").slice(1), "main's commits open the log, unchanged");
     assert.ok(store.commits > want.commits);

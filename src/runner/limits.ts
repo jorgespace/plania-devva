@@ -1,9 +1,12 @@
 // PLA-I29-6/7/8: the limits a run must pass before it starts.
 // - No token budgets (PLA-21): the week's usage is shown, never checked.
 // - PLA-25: guard_override (a screen switch) lets runs go on past the guard; only status "rejected" still stops.
-// - The plan guard: no new run when the last reading is allowed_warning/rejected, or the 5-hour
-//   window is at or over the guard (default 70%). No reading, or a stale one, is unknown = stop.
+// - The plan guard: no new run when the last reading is rejected, or the 5-hour window is at or over the guard
+//   (default 70%). No reading, or a stale one, is unknown = stop. PLA-264: an allowed_warning stops only when the window
+//   it warns about is at or over the guard, or a unified window is not «allowed»; a reading that does not say which
+//   window warned (older rows, older CLI) stops as before.
 // - Company and project switches (runs_paused). Only the owner's screen session writes any of these.
+import { sumTokens, totalOf } from "../lib/run-tokens.js";
 import type { Db } from "../db/client.js";
 import type { AgentRun, PlanReading, RunnerSettings } from "../db/schema.js";
 import type { Q } from "../mcp/tx.js";
@@ -49,15 +52,41 @@ export const PROMPT_DOCS: Record<RunnerRole, string> = {
   data: "Prompt: Data",
 };
 
+// PLA-I95-3: the built-in tools each role is offered (--tools). The default offers 24, and in 392 runs 18 were never
+// called; an empty isolated run starts at about 15.6k tokens with a role's list against 31.9k with the default. Each
+// list is what that role called in the last 30 days of run logs (scripts/run-tools.ts checks it), plus Grep and Glob
+// for the roles that read code. Agent is the subagent tool (the init event names it Task). WebFetch sits behind
+// ToolSearch when the list is long; it is still offered. MCP tools (Plania's, a connection's) are not affected.
+const BASE_TOOLS = ["Bash", "Read", "Write", "Edit", "ToolSearch", "Skill"] as const;
+const WEB_TOOLS = ["WebFetch", "WebSearch"] as const;
+const SEARCH_TOOLS = ["Grep", "Glob"] as const;
+export const ROLE_TOOLS: Record<RunnerRole, readonly string[]> = {
+  "product-owner": [...BASE_TOOLS],
+  taller: [...BASE_TOOLS, ...SEARCH_TOOLS, "Monitor", "TaskStop", "Agent", ...WEB_TOOLS],
+  research: [...BASE_TOOLS, ...SEARCH_TOOLS, "Agent", ...WEB_TOOLS],
+  artist: [...BASE_TOOLS, "Monitor", "TaskStop", "Agent", ...WEB_TOOLS],
+  asistente: [...BASE_TOOLS],
+  qa: [...BASE_TOOLS, ...SEARCH_TOOLS],
+  copy: [...BASE_TOOLS, ...SEARCH_TOOLS, ...WEB_TOOLS],
+  seguridad: [...BASE_TOOLS, ...SEARCH_TOOLS, ...WEB_TOOLS],
+  marketing: [...BASE_TOOLS, ...SEARCH_TOOLS, ...WEB_TOOLS],
+  data: [...BASE_TOOLS, ...SEARCH_TOOLS, ...WEB_TOOLS],
+};
+
 const ROLE_SET = new Set<string>(RUNNER_ROLES);
 export const isRunnerRole = (v: string | null | undefined): v is RunnerRole => !!v && ROLE_SET.has(v);
 
 // PLA-I32-2: role_template first (every team member has one); the older slug and capability rules
 // stay for rows made before 0041.
+/** PLA-I86-1: a function seat (planner, worker, verifier, tender). Its roleOf is the role it runs as, so a picker that
+ *  wants one of the ten roles' own seats (the project's PO above all) leaves it out: a project switched back to the
+ *  ten roles must find its PO, never the planner whose slug sorts first. */
+export const isFunctionSeat = (agent: { roleTemplate?: string | null; role_template?: string | null }): boolean => !!functionDef(agent.roleTemplate ?? agent.role_template ?? null);
+
 export function roleOf(agent: { slug: string; role: string; capabilities: string[]; roleTemplate?: string | null; role_template?: string | null }): RunnerRole | null {
   const template = agent.roleTemplate ?? agent.role_template ?? null;
   if (isRunnerRole(template)) return template;
-  // PLA-I3-12: a function seat runs with the mechanics of the role kit/functions/functions.json names (runs_as).
+  // PLA-I3-12 (PLA-I86-1): a function seat runs with the mechanics of the role kit/functions/functions.json names (runs_as).
   const fn = functionDef(template);
   if (fn) return isRunnerRole(fn.runs_as) ? fn.runs_as : null;
   const caps = new Set(agent.capabilities);
@@ -118,8 +147,8 @@ export async function weekBounds(_db: Q, now: Date, tz = screenTz()): Promise<{ 
 
 // A project's usage is its team's; Asistente's runs (role asistente) count apart.
 export type UsageScope = { kind: "project"; projectId: string } | { kind: "asistente" } | { kind: "all" };
-// PLA-I46-5: used is input + output, the work the models did. Cache reads and cache writes are counted apart: a
-// resumed session re-reads its whole context each turn, so they can be 99% of the total and say little.
+// PLA-I96-1: used is every kind of token (src/lib/run-tokens.ts), the run's own figure; the four kinds stay apart so
+// a screen can say how much of it was the prompt cache (PLA-I46-5 counted input + output only).
 export type WeekUsage = { used: number; input: number; output: number; cache_read: number; cache_create: number };
 // PLA-23: a card shows last week next to this week, so the number has something to compare with.
 export type CardUsage = { used: number; last_week: number };
@@ -136,19 +165,12 @@ const COUNTED = ["running", "ok", "fail", "stopped"];
 export async function weekUsage(db: Q, scope: UsageScope, weekStart: Date, weekEnd?: Date): Promise<WeekUsage> {
   const where = scope.kind === "asistente" ? { role: "asistente", status: COUNTED } : scope.kind === "all" ? { status: COUNTED } : { projectId: scope.projectId, status: COUNTED };
   const runs = await readerOf(db).find("agentRuns", where);
-  let input = 0;
-  let output = 0;
-  let cacheRead = 0;
-  let cacheCreate = 0;
-  for (const r of runs) {
+  const counted = runs.filter((r) => {
     const at = (r.startedAt ?? r.queuedAt).getTime();
-    if (!inScope(scope, r) || at < weekStart.getTime() || (weekEnd && at >= weekEnd.getTime())) continue;
-    input += Number(r.inputTokens);
-    output += Number(r.outputTokens);
-    cacheRead += Number(r.cacheReadTokens);
-    cacheCreate += Number(r.cacheCreateTokens);
-  }
-  return { used: input + output, input, output, cache_read: cacheRead, cache_create: cacheCreate };
+    return inScope(scope, r) && at >= weekStart.getTime() && !(weekEnd && at >= weekEnd.getTime());
+  });
+  const { input, output, cacheRead, cacheCreate } = sumTokens(counted.map((r) => ({ input: Number(r.inputTokens), output: Number(r.outputTokens), cacheRead: Number(r.cacheReadTokens), cacheCreate: Number(r.cacheCreateTokens) })));
+  return { used: totalOf({ input, output, cacheRead, cacheCreate }), input, output, cache_read: cacheRead, cache_create: cacheCreate };
 }
 
 // ---- Plan guard
@@ -168,6 +190,10 @@ export type PlanView = {
   source: string | null;
   // PLA-25: the owner's screen switch. While on, the percentage, a warning and an unknown reading do not stop a wake.
   override: boolean;
+  // PLA-264: the window an allowed_warning is about, and when the window that stops runs resets (a seven-day warning
+  // holds until the week's reset, not the five-hour one). hold_until is null while nothing stops.
+  warning_window: string | null;
+  hold_until: string | null;
 };
 
 export async function lastReading(db: Q): Promise<PlanReading | null> {
@@ -198,28 +224,45 @@ export function planView(reading: PlanReading | null, guardPct: number, now: Dat
     read_at: reading?.at.toISOString() ?? null,
     source: reading?.source ?? null,
     override,
+    warning_window: reading?.warningWindow ?? null,
+    hold_until: null as string | null,
   };
+  const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
+  const fiveReset = iso(reading?.fiveHourResetsAt);
+  const stop = (until: string | null) => ({ ...base, state: "stopped" as const, hold_until: until });
   // PLA-25: with the switch on only a real "rejected" stops (the run would fail anyway).
   // PLA-56: and only while it is still true: its five-hour reset is ahead, or (with no reset time) it is fresh.
   // An old "rejected" stopped every run for hours after its reset, and with no run no new reading ever came.
-  if (override) return { ...base, state: reading?.status === "rejected" && rejectedStillHolds(reading, now) ? "stopped" : "ok" };
+  if (override) return reading?.status === "rejected" && rejectedStillHolds(reading, now) ? stop(fiveReset) : { ...base, state: "ok" };
   if (!reading || stale) return { ...base, state: "unknown" };
-  if (reading.status === "allowed_warning" || reading.status === "rejected") return { ...base, state: "stopped" };
+  if (reading.status === "rejected") return stop(fiveReset);
+  if (reading.status === "allowed_warning") {
+    const warned = warnedWindow(reading);
+    if (reading.windowsAllowed === false || !warned || warned.pct == null || warned.pct >= guardPct) return stop(iso(warned?.resets) ?? fiveReset);
+  }
   if (reading.fiveHourPct == null) return { ...base, state: "unknown" };
-  if (reading.fiveHourPct >= guardPct) return { ...base, state: "stopped" };
+  if (reading.fiveHourPct >= guardPct) return stop(fiveReset);
   if (reading.fiveHourPct >= guardPct - 10) return { ...base, state: "warn" };
   return { ...base, state: "ok" };
 }
 
+// PLA-264: the window an allowed_warning names, with its figure and reset; null when the reading does not say.
+function warnedWindow(r: PlanReading): { pct: number | null; resets: Date | null } | null {
+  if (r.warningWindow === "five_hour") return { pct: r.fiveHourPct, resets: r.fiveHourResetsAt };
+  if (r.warningWindow === "seven_day") return { pct: r.sevenDayPct, resets: r.sevenDayResetsAt };
+  return null;
+}
+
 export function planGuardSummary(view: PlanView): string {
-  const resets = view.resets_at ? `, resetsAt ${view.resets_at}` : "";
+  const until = view.hold_until ?? view.resets_at;
+  const resets = until ? `, resetsAt ${until}` : "";
   if (view.state === "unknown") return "skipped: plan guard (usage unknown)";
-  if (view.status === "allowed_warning" || view.status === "rejected") return `skipped: plan guard (status ${view.status}${resets})`;
+  if (view.status === "allowed_warning" || view.status === "rejected") return `skipped: plan guard (status ${view.status}${view.warning_window ? ` ${view.warning_window}` : ""}${resets})`;
   return `skipped: plan guard (five_hour ${view.five_hour_pct}% >= ${view.guard_pct}%${resets})`;
 }
 
 export async function recordReading(
-  db: Db | Q,
+  db: Db,
   reading: {
     source: "stream" | "usage_probe";
     status: string | null;
@@ -228,6 +271,8 @@ export async function recordReading(
     fiveHourResetsAt: Date | null;
     sevenDayResetsAt: Date | null;
     overageStatus: string | null;
+    warningWindow?: string | null;
+    windowsAllowed?: boolean | null;
     runId?: string | null;
     at?: Date;
   },
@@ -242,6 +287,8 @@ export async function recordReading(
       fiveHourResetsAt: reading.fiveHourResetsAt,
       sevenDayResetsAt: reading.sevenDayResetsAt,
       overageStatus: reading.overageStatus,
+      warningWindow: reading.warningWindow ?? null,
+      windowsAllowed: reading.windowsAllowed ?? null,
       runId: reading.runId ?? null,
     }),
   );

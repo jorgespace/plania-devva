@@ -10,8 +10,6 @@ import { ago } from "./time";
 /** you: waits on the owner (amber); live: someone works it (violet); bad: stuck; calm: nobody does; done: finished. */
 export type PasoTone = "you" | "live" | "bad" | "calm" | "done";
 export type StationCell = { id: StationId; name: string; who: string; state: "done" | "here" | "todo" };
-export type PasoTab = "hecho" | "evidencia" | "pr" | "historia" | "pide";
-export const PASO_TABS: PasoTab[] = ["pide", "hecho", "evidencia", "pr", "historia"];
 
 const LIVE: ReadonlySet<EtapaId> = new Set(["construyendo", "en_qa", "en_revision", "devuelto"]);
 
@@ -56,9 +54,16 @@ export function stationsView(e: Etapa | null, now: number, language: Language = 
   return { at, cells };
 }
 
-/** «Ahora»: one label and one sentence on where the step stands and whose turn it is. */
-export function ahoraOf(e: Etapa | null, opts: { status?: string; delivery: boolean; now: number }, language: Language = getLanguage()): { tone: PasoTone; label: string; text: string; detail: string } {
+// PLA-297: the server's own «needs your decision» reason, in both languages: under «Espera tu decisión.» it said the
+// same thing twice.
+const SAYS_DECIDE = new Set([PASO_FICHA_WORDS.es.serverDecide, PASO_FICHA_WORDS.en.serverDecide]);
+
+/** «Ahora»: one label and one sentence on where the step stands and whose turn it is. waiting: the sentence of what
+ *  waits on the owner on this step (lib/aqui.ts waitLine), the same one the initiative's bar points to. */
+export function ahoraOf(e: Etapa | null, opts: { status?: string; delivery: boolean; now: number; waiting?: string | null; planWaits?: boolean; pr?: boolean }, language: Language = getLanguage()): { tone: PasoTone; label: string; text: string; detail: string } {
   const w = words(PASO_FICHA_WORDS, language);
+  // PLA-301: its initiative waits for the owner's go: the owner's turn, whatever the board's «Lista» says.
+  if (opts.planWaits && opts.status !== "Won't do") return { tone: "you", label: w.label.you, text: w.planWaits, detail: "" };
   const tone = toneOf(e, opts.status);
   const label = w.label[tone];
   if (opts.status === "Won't do") return { tone, label, text: w.dropped, detail: "" };
@@ -67,7 +72,8 @@ export function ahoraOf(e: Etapa | null, opts: { status?: string; delivery: bool
   const reason = e.reason ?? "";
   switch (tone) {
     case "you":
-      return { tone, label, text: opts.delivery ? w.youDelivery : w.youDecide, detail: reason };
+      if (opts.waiting) return { tone, label, text: opts.waiting, detail: "" };
+      return { tone, label, text: opts.delivery ? w.youDelivery : w.youDecide, detail: SAYS_DECIDE.has(reason) ? "" : reason };
     case "bad":
       return { tone, label, text: e.etapa === "sin_dueno" ? w.noOwner : w.blocked, detail: reason };
     case "done":
@@ -77,20 +83,6 @@ export function ahoraOf(e: Etapa | null, opts: { status?: string; delivery: bool
       return { tone, label, text: e.since ? w.worksSince(who, ago(e.since, opts.now, language)) : w.works(who), detail: stage };
     }
     default:
-      return { tone, label, text: `${stage}.`, detail: e.etapa === "en_qa" ? w.queued : reason || w.nobody };
+      return { tone, label, text: `${stage}.`, detail: e.etapa === "en_qa" ? w.queued : reason || (e.etapa === "en_revision" ? (opts.pr ? w.deliveredPr : w.delivered) : w.nobody) };
   }
-}
-
-/** The part that opens first: the evidence when a delivery waits to be looked at, else what it must do. */
-export function firstTab(e: Etapa | null, t: { checks: unknown[]; results: unknown[] }): PasoTab {
-  if (e && (e.etapa === "te_toca" || e.etapa === "en_revision") && t.results.length > 0) return "evidencia";
-  if (t.checks.length > 0) return "hecho";
-  return "pide";
-}
-
-/** «Paso 2 de 3 de MIC-I15»: the step's place in its initiative, from the board. */
-export function placeOf(key: string, parent: { tickets: { key: string }[] } | null): { n: number; total: number } | null {
-  if (!parent) return null;
-  const i = parent.tickets.findIndex((t) => t.key === key);
-  return i < 0 ? null : { n: i + 1, total: parent.tickets.length };
 }

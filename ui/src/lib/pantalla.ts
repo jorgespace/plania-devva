@@ -1,4 +1,4 @@
-// PLA-I3-17: the owner's new screen as pure data (docs/screen.md). GET /api/screen sends the facts (header, cards); these
+// PLA-I86-11 (fork PLA-I3-17): the owner's new screen as pure data (docs/screen.md). GET /api/screen sends the facts (header, cards); these
 // builders turn them into what the page shows, every word from lib/pantalla-words.ts. The server imports the shared
 // rules too (the delete code, the stop lines, the nav), so both sides say and check the same thing.
 // Never a ticket key, branch name or command in an output: titles pass through ownerLine, and the builders never read
@@ -7,27 +7,22 @@
 import { getLanguage, words, type Language } from "./i18n.js";
 import { FALLBACK_LOCALES } from "./locale.js";
 import { PANTALLA_WORDS, type FixedKindWord } from "./pantalla-words.js";
-import { PENSARLO_WORDS, type PensarloOption } from "./pensarlo.js";
 import { sketchTitle, whatHappensSections, type RoundRead, type WhatHappensRead } from "./borradores.js";
-
 const W = (language: Language = getLanguage()) => words(PANTALLA_WORDS, language);
 
-// ---- the setting and the nav
+// ---- the nav
 
-export type Screen = "compania" | "nueva";
-export const isNewScreen = (s: Screen | null | undefined): boolean => s === "nueva";
-
-/** The paths of the new screen. The home stays Inicio (the logo); Te toca has a page of its own. Producto's page is step 18's (see ProductoPlace). */
-export const SCREEN_PATHS = { teToca: "/te-toca", pedir: "/pedir", producto: "/producto", compania: "/ceo" } as const;
+/** The paths of the screen. The home stays Inicio (the logo); Te toca has a page of its own. */
+// PLA-373: pedir is kept only so its old address redirects (App.tsx); the page is gone.
+export const SCREEN_PATHS = { teToca: "/te-toca", pedir: "/pedir", compania: "/ceo" } as const;
 
 /**
- * The nav for a setting: null with Compañía (the shell keeps its own nav, untouched), else the three places and
- * Compañía one click away.
+ * The header's nav: Proyectos, then Te toca (PLA-372: the projects first, Compañía named Proyectos; PLA-373: no Pedir page since
+ * Proyectos has its own Pedir, and no switch: this is the only screen).
  */
-export function screenNav(screen: Screen | null | undefined, language?: Language): { to: string; label: string; place: "teToca" | "pedir" | "producto" | "compania" }[] | null {
-  if (!isNewScreen(screen)) return null;
+export function screenNav(language?: Language): { to: string; label: string; place: "teToca" | "compania" }[] {
   const w = W(language);
-  return (["teToca", "pedir", "producto", "compania"] as const).map((place) => ({ to: SCREEN_PATHS[place], label: w.nav[place], place }));
+  return (["compania", "teToca"] as const).map((place) => ({ to: SCREEN_PATHS[place], label: w.nav[place], place }));
 }
 
 // ---- the owner's words, clean
@@ -108,21 +103,18 @@ export function stoppedLine(s: StoppedFacts | null | undefined, language: Langua
 
 export type StoppedItem =
   | { kind: "run" | "queued"; who: string | null; what: string | null; project: string }
-  | { kind: "container"; name: string }
-  | { kind: "mission"; what: string; project: string }
-  | { kind: "finishing"; what: string; project: string };
+  // A «Pensarlo mejor» use (PLA-I86-5, its question as «what»), stopped.
+  | { kind: "thinking"; what: string; project: string };
 export type StopResult = { paused: true; stopped: StoppedItem[]; already: boolean };
 
 /** What «Parar todo» stopped, one plain sentence each: who was working on what, never a key or a branch. */
 export function stopLines(r: Pick<StopResult, "stopped">, language?: Language): string[] {
   const w = W(language);
   const people = r.stopped.filter((x): x is Extract<StoppedItem, { kind: "run" | "queued" }> => x.kind === "run" || x.kind === "queued");
-  const containers = r.stopped.filter((x) => x.kind === "container").length;
-  const finishing = r.stopped.filter((x): x is Extract<StoppedItem, { kind: "finishing" }> => x.kind === "finishing");
-  const missions = r.stopped.filter((x): x is Extract<StoppedItem, { kind: "mission" }> => x.kind === "mission");
-  const counted = people.length + containers + missions.length;
-  if (counted === 0 && finishing.length === 0) return [w.stopNothing];
-  const lines = counted ? [w.stopDone(counted)] : [];
+  const thinking = r.stopped.filter((x): x is Extract<StoppedItem, { kind: "thinking" }> => x.kind === "thinking");
+  const counted = people.length + thinking.length;
+  if (counted === 0) return [w.stopNothing];
+  const lines = [w.stopDone(counted)];
   for (const x of people) {
     const who = ownerLine(x.who) || w.someone;
     const what = ownerLine(x.what);
@@ -130,27 +122,46 @@ export function stopLines(r: Pick<StopResult, "stopped">, language?: Language): 
     if (x.kind === "run") lines.push(what ? w.stopRun(who, what, project) : w.stopRunNoTask(who, project));
     else lines.push(what ? w.stopQueued(who, what, project) : w.stopQueuedNoTask(who, project));
   }
-  for (const m of missions) lines.push(w.stopMission(ownerLine(m.what), ownerLine(m.project)));
-  if (containers) lines.push(w.stopContainer(containers));
-  for (const f of finishing) lines.push(w.stopFinishing(ownerLine(f.what), ownerLine(f.project)));
+  for (const f of thinking) lines.push(w.stopThinking(ownerLine(f.what), ownerLine(f.project)));
   return lines;
 }
 
 // ---- Te toca: the facts the server sends
 
-export type BehaviourFacts = { id: string; text: string; state: "proposed" | "approved" | "retired" };
 export type UndoFacts = { data_changes: number; service: string | null; manual_rollback: boolean; env: string | null };
+// PLA-270, PLA-271: the delivery's test counts, the same record Compañía's card reads (null when none were counted).
+export type TestCounts = { pass: number | null; fail: number | null };
 export type CardFacts =
-  | { kind: "antes"; id: string; project: string; project_title: string; key: string; title: string; behaviours: BehaviourFacts[]; more: number; what_happens: WhatHappensRead | null; round: RoundRead | null }
-  | { kind: "listo"; id: string; project: string; project_title: string; key: string; title: string; actions: string[]; preview_url: string | null; branch?: string | null }
-  | { kind: "siempre"; id: string; project: string; project_title: string; key: string; title: string; fixed: FixedKindWord[]; actions: string[]; branch?: string | null }
+  | { kind: "antes"; id: string; project: string; project_title: string; key: string; title: string; what_happens: WhatHappensRead | null; round: RoundRead }
+  | { kind: "listo"; id: string; project: string; project_title: string; key: string; title: string; actions: string[]; preview_url: string | null; branch?: string | null; tests?: TestCounts | null }
+  | { kind: "siempre"; id: string; project: string; project_title: string; key: string; title: string; fixed: FixedKindWord[]; actions: string[]; branch?: string | null; tests?: TestCounts | null }
   | { kind: "publicar"; id: string; project: string; project_title: string; steps: number; undo: UndoFacts; from?: string; into?: string; env_name?: string }
   | { kind: "deshacer"; id: string; project: string; project_title: string; at: string; undo: UndoFacts }
-  | { kind: "pensarlo"; id: string; project: string; project_title: string; key: string; question: string; options: PensarloOption[]; pick: number; why: string }
-  | { kind: "pregunta"; id: string; project: string; project_title: string; key: string; question: string; options: { n: number; label: string }[] };
+  | { kind: "pregunta"; id: string; project: string; project_title: string; key: string; question: string; options: { n: number; label: string }[] }
+  // PLA-I87-22: a plan the PO proposed for a request that waits for «Empezar» (it was only counted, so never seen).
+  | { kind: "plan"; id: string; project: string; project_title: string; key: string; title: string; understood: string; steps: { title: string; done_when: string }[]; cost: string };
 
 export type Place = "antes" | "listo" | "siempre";
-export const placeOf = (c: CardFacts): Place => (c.kind === "antes" ? "antes" : c.kind === "listo" ? "listo" : "siempre");
+export const placeOf = (c: CardFacts): Place => (c.kind === "antes" || c.kind === "plan" ? "antes" : c.kind === "listo" ? "listo" : "siempre");
+
+export type PlanView = { title: string; project: string; lead: string; understood: string | null; steps: { title: string; doneWhen: string }[]; cost: string | null; start: string; no: string };
+
+/** PLA-I87-22: the plan card: what the PO understood, its steps with what done means, the cost, Empezar and Así no. */
+export function planCard(c: Extract<CardFacts, { kind: "plan" }>, language?: Language): PlanView {
+  const w = W(language);
+  // ownerLine pulls a «·» onto the word before it (its clean-up after a key is cut out); a plan's own «a · b» keeps its space.
+  const line = (x: string) => ownerLine(x).replace(/(\S)·/g, "$1 ·");
+  return {
+    title: ownerLine(c.title),
+    project: ownerLine(c.project_title),
+    lead: w.planLead,
+    understood: c.understood.trim() ? w.planUnderstood(line(c.understood)) : null,
+    steps: c.steps.map((x) => ({ title: line(x.title), doneWhen: w.planDoneWhen(line(x.done_when)) })),
+    cost: c.cost.trim() ? line(c.cost) : null,
+    start: w.planStart,
+    no: w.planNo,
+  };
+}
 
 /** The three kinds of card in their order, each with its title; empty kinds left out. */
 export function teTocaGroups(cards: CardFacts[], language?: Language): { place: Place; title: string; cards: CardFacts[] }[] {
@@ -165,44 +176,20 @@ export function teTocaHead(cards: CardFacts[], language?: Language): string {
 
 // ---- «Antes de empezar»
 
-/** The most behaviours one card shows: the planner's rule (kit/functions/planner.md), kept by the screen too. */
-export const BEHAVIOURS_PER_CARD = 3;
-
-export type AntesControl = { behaviour: string; action: "approve" | "send_back"; label: string };
 export type AntesView = {
   title: string;
   project: string;
-  lead: string;
-  behaviours: { id: string; text: string; state: BehaviourFacts["state"]; status: string | null }[];
-  more: string | null;
-  controls: AntesControl[];
   whatHappens: { title: string; sections: { title: string; text: string }[] } | null;
   borradores: { title: string; sketches: { id: string; title: string; summary: string; keep: string | null }[] } | null;
 };
 
-/**
- * One card of behaviours for a change. At most three are shown (what the server sent beyond that, or more proposed
- * later, is a count); each proposed one gets its own «Sí, así» and «Así no»: there is no control that approves more than
- * one behaviour, on this card or anywhere on the screen.
- */
+/** One card for a change that waits on the owner before it starts: an open sketch round, and what happens next. */
 export function antesCard(c: Extract<CardFacts, { kind: "antes" }>, language?: Language): AntesView {
   const w = W(language);
-  const shown = c.behaviours.filter((b) => b.state !== "retired").slice(0, BEHAVIOURS_PER_CARD);
-  const extra = Math.max(0, c.behaviours.filter((b) => b.state !== "retired").length - shown.length) + Math.max(0, c.more);
-  const controls: AntesControl[] = shown
-    .filter((b) => b.state === "proposed")
-    .flatMap((b) => [
-      { behaviour: b.id, action: "approve" as const, label: w.approve },
-      { behaviour: b.id, action: "send_back" as const, label: w.sendBack },
-    ]);
-  const round = c.round && c.round.status === "open" ? c.round : null;
+  const round = c.round.status === "open" ? c.round : null;
   return {
     title: ownerLine(c.title),
     project: ownerLine(c.project_title),
-    lead: w.antesLead,
-    behaviours: shown.map((b) => ({ id: b.id, text: ownerLine(b.text), state: b.state, status: b.state === "approved" ? w.approved : null })),
-    more: extra ? w.moreProposed(extra) : null,
-    controls,
     whatHappens: c.what_happens ? { title: w.whatHappens, sections: whatHappensSections(c.what_happens, language).map((s) => ({ title: s.title, text: ownerLine(s.text) })) } : null,
     borradores: round
       ? {
@@ -218,16 +205,22 @@ export function antesCard(c: Extract<CardFacts, { kind: "antes" }>, language?: L
 // ---- «Listo para ver»
 
 export type Act = { action: "aceptar" | "fusionar" | "cambios"; label: string };
-export type ListoView = { title: string; project: string; lead: string; acts: Act[]; previewLabel: string | null };
+export type ListoView = { title: string; project: string; lead: string; acts: Act[]; previewLabel: string | null; tests: string | null };
 
 /** The accept act this card offers: the decision's own (fusionar for a PR, aceptar otherwise), never both. */
 const acceptOf = (actions: string[]): "aceptar" | "fusionar" | null => (actions.includes("fusionar") ? "fusionar" : actions.includes("aceptar") ? "aceptar" : null);
+
+/** PLA-270: «617 pasan · 0 fallan» when the delivery's record counted its tests; null otherwise. */
+export function testsLine(t: TestCounts | null | undefined, language?: Language): string | null {
+  if (!t || (t.pass == null && t.fail == null)) return null;
+  return W(language).tests(t.pass ?? 0, t.fail ?? 0);
+}
 
 export function listoCard(c: Extract<CardFacts, { kind: "listo" }>, language?: Language): ListoView {
   const w = W(language);
   const accept = acceptOf(c.actions);
   const acts: Act[] = [...(accept ? [{ action: accept, label: w.accept }] : []), ...(c.actions.includes("cambios") ? [{ action: "cambios" as const, label: w.askChanges }] : [])];
-  return { title: ownerLine(c.title), project: ownerLine(c.project_title), lead: w.listoLead, acts, previewLabel: c.preview_url ? w.seeIt : null };
+  return { title: ownerLine(c.title), project: ownerLine(c.project_title), lead: w.listoLead, acts, previewLabel: c.preview_url ? w.seeIt : null, tests: testsLine(c.tests, language) };
 }
 
 // ---- «Siempre me pregunta»
@@ -276,7 +269,7 @@ const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/
 export const deleteConfirmed = (typed: { name: string; code: string }, name: string, id: string): boolean =>
   fold(typed.name) !== "" && fold(typed.name) === fold(name) && typed.code.trim().toUpperCase() === deleteCode(id);
 
-export type SiempreView = { title: string; project: string; why: string[]; acts: Act[]; borrar: { name: string; code: string; ask: string; act: string } | null };
+export type SiempreView = { title: string; project: string; why: string[]; acts: Act[]; borrar: { name: string; code: string; ask: string; act: string } | null; tests: string | null };
 /**
  * A change of one of the four fixed kinds. Deleting data asks for the name and the code before its Borrar; the others
  * keep Aceptar. Pedir cambios stays on every one.
@@ -290,60 +283,43 @@ export function siempreCard(c: Extract<CardFacts, { kind: "siempre" }>, language
   return {
     title: name,
     project: ownerLine(c.project_title),
-    why: c.fixed.map((k) => w.fixedWhy[k]),
+    // PLA-271: Aceptar on a delivery takes it into the test copy; it never publishes, so a delivery is never told it does.
+    why: c.fixed.map((k) => (k === "releases" ? w.deliveryReleases : w.fixedWhy[k])),
     acts: deletes || !accept ? changes : [{ action: accept, label: w.accept }, ...changes],
     borrar: deletes && accept ? { name, code: deleteCode(c.id), ask: w.borrarAsk(name, deleteCode(c.id)), act: w.borrar } : null,
+    tests: testsLine(c.tests, language),
   };
 }
 
-/** Pensarlo mejor's question: its options (two at most) with their worst case and way back, and the judge's pick. */
-export function pensarloCard(c: Extract<CardFacts, { kind: "pensarlo" }>, language?: Language): { title: string; lead: string; question: string; options: { n: number; title: string; lines: string[]; act: string; picked: boolean }[]; pick: string } {
-  const w = W(language);
-  const p = words(PENSARLO_WORDS, language);
-  return {
-    title: p.title,
-    lead: w.pensarloLead,
-    question: ownerLine(c.question),
-    options: c.options.slice(0, 2).map((o, i) => ({
-      n: i + 1,
-      title: p.option(i + 1, ownerLine(o.title)),
-      lines: [ownerLine(o.what), p.worst(ownerLine(o.worst_case)), o.can_undo ? p.undo(ownerLine(o.undo)) : p.noUndo(ownerLine(o.undo))],
-      act: w.pick(i + 1),
-      picked: i === c.pick,
-    })),
-    pick: p.pick(c.pick + 1, ownerLine(c.why)),
-  };
-}
-
-/** Any other question that waits for him (a night mission that failed raises one): its options, or his own words. */
+/** Any other question that waits for him: its options, or his own words. */
 export function preguntaCard(c: Extract<CardFacts, { kind: "pregunta" }>, language?: Language): { title: string; project: string; options: { n: number; label: string }[]; placeholder: string; send: string } {
   const w = W(language);
   return { title: ownerLine(c.question), project: ownerLine(c.project_title), options: c.options.map((o) => ({ n: o.n, label: ownerLine(o.label) })), placeholder: w.sendBackPlaceholder, send: w.sendBackSave };
 }
 
-// ---- Pedir: pins on a screenshot
+// ---- a pile's peek row (mockup pass 1: the top card is open, the rest are one line each)
 
-export const PINS_MAX = 6;
-export const PIN_NOTE_MAX = 140;
-export type Pin = { x: number; y: number; note: string };
-
-/** A tap on the picture as a pin: its place in whole percent of the picture, inside it. */
-export function pinAt(clientX: number, clientY: number, box: { left: number; top: number; width: number; height: number }): { x: number; y: number } {
-  const clamp = (v: number) => Math.min(100, Math.max(0, Math.round(v)));
-  return { x: clamp(((clientX - box.left) / Math.max(1, box.width)) * 100), y: clamp(((clientY - box.top) / Math.max(1, box.height)) * 100) };
-}
-
-/** The pins as lines that travel in the request's own words, so whoever reads it sees each mark and its note. */
-export function pinsText(pins: Pin[], language?: Language): string {
-  if (!pins.length) return "";
+/** The title a closed card shows in its pile, and the short tag at its right. */
+export function peekOf(c: CardFacts, language?: Language): { title: string; project: string; tag: string | null } {
   const w = W(language);
-  return [w.pinsHead, ...pins.slice(0, PINS_MAX).map((p, i) => w.pinLine(i + 1, p.x, p.y, p.note.trim().slice(0, PIN_NOTE_MAX) || w.pinNoNote))].join("\n");
+  const project = ownerLine(c.project_title);
+  switch (c.kind) {
+    case "antes": {
+      const sketches = c.round.status === "open" ? c.round.sketches.filter((x) => x.status === "done").length : 0;
+      return { title: ownerLine(c.title), project, tag: sketches ? w.tagSketches(sketches) : c.what_happens ? w.tagWhatHappens : null };
+    }
+    case "listo":
+      return { title: ownerLine(c.title), project, tag: c.preview_url ? w.tagPreview : null };
+    case "siempre":
+      return { title: ownerLine(c.title), project, tag: c.fixed.length ? (c.fixed[0] === "releases" ? w.tagDeliveryReleases : w.tagFixed[c.fixed[0]!]) : null };
+    case "publicar":
+      return { title: w.publicarTitle(project), project, tag: w.tagPublicar };
+    case "deshacer":
+      return { title: w.deshacerTitle(project), project, tag: w.tagDeshacer };
+    case "pregunta":
+      return { title: ownerLine(c.question), project, tag: w.tagPregunta };
+    case "plan":
+      return { title: ownerLine(c.title), project, tag: w.tagPlan(c.steps.length) };
+  }
 }
 
-/** The request as it is sent: the owner's words, then the pins, within the ask limit (the words are cut, never the pins). */
-export function requestWithPins(text: string, pins: Pin[], max: number, language?: Language): string {
-  const block = pinsText(pins, language);
-  if (!block) return text.slice(0, max);
-  const room = Math.max(0, max - block.length - 2);
-  return `${text.trim().slice(0, room)}\n\n${block}`;
-}

@@ -1,7 +1,7 @@
 // PLA-I3-6: El motor, Plania's run supervisor. It owns the processes (and containers) of runs, keeps each run's input
 // and output open, writes one JSONL trace per run, enforces budgets of turns, time and plan, and stops a run cleanly
 // (ask, then kill the tree). It is a process of its own, so a restart of the Node server does not touch a run.
-// The protocol is newline-delimited JSON over a loopback TCP socket: docs/adr/0009-el-motor-supervises-runs.md.
+// The protocol is newline-delimited JSON over a loopback TCP socket: docs/adr/0901-el-motor-supervises-runs.md.
 pub mod container;
 pub mod json;
 pub mod run;

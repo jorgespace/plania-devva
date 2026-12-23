@@ -1,5 +1,6 @@
-// PLA-180: «Agregar un proyecto», the form's state and its calls, drawn by Compañía's sheet
-// (components/corriente/hojas.tsx, La corriente's look). Rules and words in lib/nuevo-proyecto.ts.
+// PLA-180: «Agregar un proyecto», the form's state and its calls, shared by the two places that draw it. Compañía's sheet
+// (components/corriente/hojas.tsx, La corriente's look) and step 2 of the first-delivery wizard on Inicio
+// (components/home/guia-wizard.tsx, the app's look). Rules and words in lib/nuevo-proyecto.ts.
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api } from "@/lib/api";

@@ -63,7 +63,19 @@ export const ListoSecciones = ({ r, resumen, ajustes }: { r: Listo; resumen: Rea
   const grupos = listoGrupos(r.items);
   const falta = grupos.find((g) => g.key === "falta");
   const hechos = grupos.filter((g) => g.key !== "falta").flatMap((g) => g.lineas);
-  const label = (s: ListoSeccion) => (s === "falta" ? `${w.secciones.falta} · ${c.falta}` : s === "listo" ? `${w.secciones.listo} · ${c.listo}` : w.secciones.resumen);
+  // Night look: the count stands apart in its own <b>, so each sheet can colour it.
+  const label = (s: ListoSeccion) =>
+    s === "falta" ? (
+      <>
+        {w.secciones.falta} <b>{c.falta}</b>
+      </>
+    ) : s === "listo" ? (
+      <>
+        {w.secciones.listo} <b>{c.listo}</b>
+      </>
+    ) : (
+      w.secciones.resumen
+    );
   return (
     <div className="cor-listo cor-listo-secciones" data-listo={r.blocking} data-listo-seccion={seccion}>
       <div className="cor-listo-tabs" role="tablist" aria-label={w.secciones.resumen}>

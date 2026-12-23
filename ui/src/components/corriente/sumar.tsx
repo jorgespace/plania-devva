@@ -1,6 +1,6 @@
 // PLA-I71-3: Sumar (PLA-IDEA34 board Sumar). The PO's proposal on top (Sí / No por ahora), the role catalog as cards
 // (free, already in, proposed, the owner's own) and «Un puesto nuevo» (two lines on a base role); on the right, who
-// joins: who it reports to, its motor, the skills it brings, and that it arrives paused. At most eight seats.
+// joins: who it reports to, its motor, the skills it brings, and that it arrives paused. No seat cap (PLA-I88-12).
 import { useState } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,6 +13,7 @@ import { suggestedPacks } from "@/lib/sumar";
 import { SUMAR_PAGE_WORDS } from "@/lib/sumar-page-words";
 import { ROLE_LINE } from "./equipo-roles";
 import { Btn, Label, ReadError, useOnce } from "./parts";
+import { BackIcon, RingMark } from "./organigrama";
 
 const NEW = "__nuevo";
 const BASES = ["research", "artist", "taller", "qa", "copy", "seguridad", "marketing", "data"];
@@ -78,52 +79,37 @@ export const SumarPage = ({ p, back }: { p: OrgProject; back: string }) => {
       refresh();
     },
   });
-  const full = p.team.length >= 8;
   const card = (x: PuestoView) => {
     const prop = proposals.find((pr) => pr.role === x.slug);
     const tag = prop ? w.proposed : x.taken ? w.taken : x.origin === "owner" ? w.yours : w.free;
+    const title = roleTitle(x);
     return (
       <li key={x.slug}>
         <button type="button" className={`sum-card ${role === x.slug ? "sel" : ""}`} aria-pressed={role === x.slug} disabled={x.taken} onClick={() => setPicked(x.slug)} data-puesto={x.slug}>
-          <span className="sum-card-top">
-            <b>{roleTitle(x)}</b>
-            <span className={`org-tag ${prop ? "am" : ""}`}>{tag}</span>
+          <RingMark d={44} glyph={title.slice(0, 2)} tone={prop ? "prop" : "libre"} />
+          <span className="sum-card-text">
+            <span className="sum-card-top">
+              <b>{title}</b>
+              <span className={`sum-tag ${prop ? "am" : x.taken ? "" : x.origin === "owner" ? "vi" : "ok"}`}>{tag}</span>
+            </span>
+            <span className="sum-card-line">{x.origin === "owner" ? x.line : (ROLE_LINE[x.slug] ?? "")}</span>
           </span>
-          <span className="sum-card-line">{x.origin === "owner" ? x.line : (ROLE_LINE[x.slug] ?? "")}</span>
         </button>
       </li>
     );
   };
+  const chosenTitle = chosen ? roleTitle(chosen) : "";
+  const chosenProp = chosen ? proposals.some((pr) => pr.role === chosen.slug) : false;
   return (
-    <div className="sum" data-sumar>
+    <div className="sum eqn nv-page" data-sumar>
       <div className="sum-head">
         <Link to={back} className="cor-strip-back" data-control="volver-organigrama">
-          ‹ {w.back}
+          <BackIcon />
+          {w.back}
         </Link>
-        <h2 className="eq-title">{w.title(p.title)}</h2>
-        <p className="cor-cap sum-hint">{w.hint}</p>
+        <h2 className="eq-h">{w.title(p.title)}</h2>
+        <p className="eq-sub sum-hint">{w.hint}</p>
       </div>
-      {proposals.map((pr) => {
-        const named = (q.data?.puestos ?? []).find((x) => x.slug === pr.role);
-        const title = named ? roleTitle(named) : pr.title;
-        return (
-        <section key={pr.id} className="sum-prop" aria-label={w.proposes(pr.title)} data-proposal={pr.id}>
-          <i className="org-dot espera" aria-hidden />
-          <span className="sum-prop-text">
-            <b>{w.proposes(title)}</b>
-            <span>
-              {w.quoted(pr.reason)} {w.proposalNote}
-            </span>
-          </span>
-          <Btn kind="secondary" className="sum-prop-yes" disabled={decide.isPending || full} onClick={() => onceDecide(() => decide.mutateAsync({ id: pr.id, accept: true }))} data-control="propuesta-si">
-            {w.yes(title)}
-          </Btn>
-          <Btn kind="quiet" disabled={decide.isPending} onClick={() => onceDecide(() => decide.mutateAsync({ id: pr.id, accept: false }))} data-control="propuesta-no">
-            {w.notNow}
-          </Btn>
-        </section>
-        );
-      })}
       {q.isError ? (
         <ReadError what={w.roles} onRetry={() => void q.refetch()} />
       ) : (
@@ -133,19 +119,49 @@ export const SumarPage = ({ p, back }: { p: OrgProject; back: string }) => {
               {list.map(card)}
               <li>
                 <button type="button" className={`sum-card new ${role === NEW ? "sel" : ""}`} aria-pressed={role === NEW} onClick={() => setPicked(NEW)} data-puesto={NEW}>
-                  <span className="sum-card-top">
-                    <b>{w.newOne}</b>
-                    <span className="org-tag">{w.yours}</span>
+                  <RingMark d={44} glyph="+" tone="ghost" />
+                  <span className="sum-card-text">
+                    <span className="sum-card-top">
+                      <b>{w.newOne}</b>
+                    </span>
+                    <span className="sum-card-line">{w.newLine}</span>
                   </span>
-                  <span className="sum-card-line">{w.newLine}</span>
                 </button>
               </li>
             </ul>
-            <p className="cor-cap">{w.already(p.team.map((m) => m.puesto ?? seatName(m.role)).join(", "))}</p>
+            {proposals.map((pr) => {
+              const named = (q.data?.puestos ?? []).find((x) => x.slug === pr.role);
+              const title = named ? roleTitle(named) : pr.title;
+              return (
+                <section key={pr.id} className="eq-amber sum-prop" aria-label={w.proposes(pr.title)} data-proposal={pr.id}>
+                  <span className="sum-prop-text">
+                    <b>{w.proposes(title)}</b>
+                    <span>
+                      {w.quoted(pr.reason)} {w.proposalNote}
+                    </span>
+                  </span>
+                  <Btn kind="primary" className="sum-prop-yes" disabled={decide.isPending} onClick={() => onceDecide(() => decide.mutateAsync({ id: pr.id, accept: true }))} data-control="propuesta-si">
+                    {w.yes(title)}
+                  </Btn>
+                  <Btn kind="quiet" disabled={decide.isPending} onClick={() => onceDecide(() => decide.mutateAsync({ id: pr.id, accept: false }))} data-control="propuesta-no">
+                    {w.notNow}
+                  </Btn>
+                </section>
+              );
+            })}
+            <p className="eq-note">{w.already(p.team.map((m) => m.puesto ?? seatName(m.role)).join(", "))}</p>
             {(decide.error || create.error) && <p className="cor-state bad">{errText(decide.error ?? create.error)}</p>}
           </div>
-          <aside className="cor-card eq-side sum-side" aria-label={w.whoArrives}>
-            <Label as="h3">{w.whoArrives}</Label>
+          <aside className="eq-drawer sum-side" aria-label={w.whoArrives}>
+            <header className="eq-drawer-head">
+              <RingMark d={40} glyph={role === NEW ? "+" : chosenTitle.slice(0, 2)} tone={role === NEW ? "ghost" : chosenProp ? "prop" : "libre"} />
+              <span className="eq-drawer-who">
+                <Label as="h3">{w.whoArrives}</Label>
+                <b className="sum-who">{role === NEW ? w.newOne : chosenTitle}</b>
+              </span>
+              {(role === NEW || chosen?.origin === "owner") && <span className="sum-tag vi">{w.yours}</span>}
+            </header>
+            <div className="eq-drawer-body">
             {role === NEW ? (
               <form
                 className="sum-own"
@@ -154,96 +170,99 @@ export const SumarPage = ({ p, back }: { p: OrgProject; back: string }) => {
                   if (own.title.trim()) onceCreate(() => create.mutateAsync());
                 }}
               >
-                <label className="cor-label" htmlFor="sum-own-title">
-                  {w.ownTitle}
+                <label className="sum-fld" htmlFor="sum-own-title">
+                  <span>{w.ownTitle}</span>
+                  <input id="sum-own-title" className="cor-input" maxLength={60} value={own.title} onChange={(e) => setOwn({ ...own, title: e.target.value })} data-control="puesto-nombre" />
                 </label>
-                <input id="sum-own-title" className="cor-input" maxLength={60} value={own.title} onChange={(e) => setOwn({ ...own, title: e.target.value })} data-control="puesto-nombre" />
-                <label className="cor-label" htmlFor="sum-own-line">
-                  {w.ownLine}
+                <label className="sum-fld" htmlFor="sum-own-line">
+                  <span>{w.ownLine}</span>
+                  <input id="sum-own-line" className="cor-input" maxLength={200} value={own.line} onChange={(e) => setOwn({ ...own, line: e.target.value })} data-control="puesto-linea" />
                 </label>
-                <input id="sum-own-line" className="cor-input" maxLength={200} value={own.line} onChange={(e) => setOwn({ ...own, line: e.target.value })} data-control="puesto-linea" />
-                <label className="cor-label" htmlFor="sum-own-base">
-                  {w.ownBase}
+                <label className="sum-fld" htmlFor="sum-own-base">
+                  <span>{w.ownBase}</span>
+                  <select id="sum-own-base" className="cor-select" value={own.base} onChange={(e) => setOwn({ ...own, base: e.target.value })} data-control="puesto-base">
+                    {BASES.map((b) => (
+                      <option key={b} value={b}>
+                        {seatName(b)}
+                      </option>
+                    ))}
+                  </select>
+                  <span>{w.ownHint}</span>
                 </label>
-                <select id="sum-own-base" className="cor-select" value={own.base} onChange={(e) => setOwn({ ...own, base: e.target.value })} data-control="puesto-base">
-                  {BASES.map((b) => (
-                    <option key={b} value={b}>
-                      {seatName(b)}
-                    </option>
-                  ))}
-                </select>
-                <p className="cor-cap">{w.ownHint}</p>
-                <Btn kind="primary" type="submit" disabled={!own.title.trim() || create.isPending} data-control="crear-puesto">
-                  {create.isPending ? w.creating : w.ownCreate}
-                </Btn>
+                <div className="eq-row">
+                  <Btn kind="primary" type="submit" disabled={!own.title.trim() || create.isPending} data-control="crear-puesto">
+                    {create.isPending ? w.creating : w.ownCreate}
+                  </Btn>
+                </div>
               </form>
             ) : chosen ? (
               <>
-                <span className="eq-side-head">
-                  <span className="org-glyph" aria-hidden>
-                    {roleTitle(chosen).slice(0, 2)}
-                  </span>
-                  <span className="org-who">
-                    <b className="eq-side-name">{roleTitle(chosen)}</b>
-                    <span className="org-line">{chosen.origin === "owner" ? chosen.line : ROLE_LINE[chosen.slug]}</span>
-                  </span>
-                </span>
-                <div className="agt-kv">
-                  <label htmlFor="sum-boss">{w.reportsTo}</label>
-                  <select id="sum-boss" className="cor-select" value={boss || (po?.agent ?? "__owner")} onChange={(e) => setBoss(e.target.value)} data-control="sumar-jefe">
-                    <option value="__owner">{w.you}</option>
-                    {p.team.map((m) => (
-                      <option key={m.agent} value={m.agent}>
-                        {m.puesto ?? seatName(m.role)}
-                      </option>
-                    ))}
-                  </select>
+                <p className="sum-line">{chosen.origin === "owner" ? chosen.line : ROLE_LINE[chosen.slug]}</p>
+                <div className="sum-rows">
+                  <label className="sum-row" htmlFor="sum-boss">
+                    <span>{w.reportsTo}</span>
+                    <select id="sum-boss" className="cor-select" value={boss || (po?.agent ?? "__owner")} onChange={(e) => setBoss(e.target.value)} data-control="sumar-jefe">
+                      <option value="__owner">{w.you}</option>
+                      {p.team.map((m) => (
+                        <option key={m.agent} value={m.agent}>
+                          {m.puesto ?? seatName(m.role)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="sum-row" htmlFor="sum-motor">
+                    <span>{w.motor}</span>
+                    <select id="sum-motor" className="cor-select" value={model ?? ""} onChange={(e) => setModel((e.target.value || null) as ModelId | null)} data-control="sumar-modelo">
+                      <option value="">{w.companyMotor}</option>
+                      {MODELS.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
-                <div className="agt-kv">
-                  <label htmlFor="sum-motor">{w.motor}</label>
-                  <select id="sum-motor" className="cor-select" value={model ?? ""} onChange={(e) => setModel((e.target.value || null) as ModelId | null)} data-control="sumar-modelo">
-                    <option value="">{w.companyMotor}</option>
-                    {MODELS.map((x) => (
-                      <option key={x.id} value={x.id}>
-                        {x.name}
-                      </option>
+                <div className="sum-brings-box">
+                  <span className="sum-brings-h">{w.brings(pk.length)}</span>
+                  <span className="sum-brings">
+                    {pk.map((s) => (
+                      <span key={s} className="sum-chip">
+                        {skillName(s)}
+                      </span>
                     ))}
-                  </select>
+                  </span>
                 </div>
-                <Label as="p">{w.brings(pk.length)}</Label>
-                <span className="org-tags sum-brings">
-                  {pk.map((s) => (
-                    <span key={s} className="org-tag vi">
-                      {skillName(s)}
-                    </span>
-                  ))}
-                </span>
-                <p className="cor-cap">{w.arrivesPaused}</p>
-                <p className="cor-cap" role="status">
-                  {add.isError ? <span className="cor-state bad">{errText(add.error)}</span> : done ? w.added(done) : full ? w.full : ""}
+                <p className="eq-note">{w.arrivesPaused}</p>
+                <p className="cor-state ok" role="status">
+                  {add.isError ? <span className="cor-state bad">{errText(add.error)}</span> : done ? w.added(done) : ""}
                 </p>
-                <Btn kind="primary" disabled={full || chosen.taken || add.isPending} onClick={() => onceAdd(() => add.mutateAsync())} data-control="sumar-rol">
-                  {add.isPending ? w.adding : w.add(roleTitle(chosen))}
-                </Btn>
+                <div className="eq-row">
+                  <Btn kind="primary" disabled={chosen.taken || add.isPending} onClick={() => onceAdd(() => add.mutateAsync())} data-control="sumar-rol">
+                    {add.isPending ? w.adding : w.add(chosenTitle)}
+                  </Btn>
+                </div>
                 {chosen.origin === "owner" &&
                   (asking ? (
-                    <div className="agt-retire" role="group" aria-label={w.removePuesto}>
-                      <p className="cor-text">{w.removeAsk(roleTitle(chosen))}</p>
-                      <Btn kind="secondary" disabled={remove.isPending} onClick={() => onceRemove(() => remove.mutateAsync(chosen.slug))} data-control="borrar-puesto-si">
-                        {w.removeYes}
-                      </Btn>
-                      <Btn kind="quiet" onClick={() => setAsking(false)} data-control="borrar-puesto-no">
-                        {w.removeNo}
-                      </Btn>
+                    <div className="eq-danger agt-retire" role="alertdialog" aria-label={w.removePuesto}>
+                      <p className="cor-text">{w.removeAsk(chosenTitle)}</p>
+                      <div className="eq-row">
+                        <Btn kind="danger" disabled={remove.isPending} onClick={() => onceRemove(() => remove.mutateAsync(chosen.slug))} data-control="borrar-puesto-si">
+                          {w.removeYes}
+                        </Btn>
+                        <Btn kind="quiet" onClick={() => setAsking(false)} data-control="borrar-puesto-no">
+                          {w.removeNo}
+                        </Btn>
+                      </div>
+                      {remove.isError && <p className="cor-state bad">{errText(remove.error)}</p>}
                     </div>
                   ) : (
-                    <Btn kind="link" onClick={() => (remove.reset(), setAsking(true))} data-control="borrar-puesto">
+                    <Btn kind="link" className="sum-remove" onClick={() => (remove.reset(), setAsking(true))} data-control="borrar-puesto">
                       {w.removePuesto}
                     </Btn>
                   ))}
-                {remove.isError && <p className="cor-cap cor-state bad">{errText(remove.error)}</p>}
               </>
             ) : null}
+            </div>
           </aside>
         </div>
       )}

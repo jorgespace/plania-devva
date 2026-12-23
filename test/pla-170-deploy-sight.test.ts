@@ -4,7 +4,7 @@
 // for the fix of a merged step whose build failed (standalone or not), and the fix still works once the step left Merged.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { makeDb } = await import("../src/db/client.js");
@@ -26,7 +26,7 @@ const ON = { PLANIA_JOBS: "1" } as NodeJS.ProcessEnv;
 const MIN = 60_000;
 const MERGE = "c0ffee1234567890c0ffee1234567890c0ffee12";
 const T0 = Date.parse("2026-11-22T12:00:00Z");
-let ts: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 const store = new keys.MemoryCaminoKeyStore();
@@ -53,7 +53,7 @@ const ghDeps = (fetch: unknown) => ({ fetch: fetch as never, env: { GITHUB_TOKEN
 
 async function project(slug: string, settings: Record<string, unknown>): Promise<string> {
   const prefix = slug.replace(/[^a-z]/g, "").slice(0, 3).toUpperCase();
-  const id = (await ts.fix((u) => u.insert("projects", { slug, title: slug, keyPrefix: prefix, settings: settings as never, runsPaused: false }))).id;
+  const id = (await raw.query(`insert into projects (slug, title, key_prefix, settings, runs_paused) values ($1, $1, $2, $3, false) returning id`, [slug, prefix, JSON.stringify(settings)])).rows[0].id as string;
   await seedOrg(db);
   return id;
 }
@@ -62,25 +62,26 @@ async function mergedStep(slug: string, parent?: string): Promise<string> {
   const p = await findProject(db, slug);
   const step = (await createTask(db, { project: slug, title: "Lista de clientes", scope: "s", checks: ["c"], status: "Ready", ...(parent ? { parent_key: parent } : {}) } as never, ctx)) as { key: string };
   const t = (await findTask(db, p.id, step.key))!;
-  await ts.fix(async (u) => {
-    await u.update("tasks", { id: t.id }, { status: "Merged", statusChangedAt: new Date(T0) });
-    await u.insert("pullRequests", { projectId: p.id, repo: "o/r", number: Math.floor(Math.random() * 1e6), url: "https://github.com/o/r/pull/1", taskId: t.id, state: "merged", mergedAt: new Date(T0), mergeSha: MERGE });
-  });
+  await raw.query("update tasks set status = 'Merged', status_changed_at = $2 where id = $1", [t.id, new Date(T0)]);
+  await raw.query(
+    "insert into pull_requests (project_id, repo, number, url, task_id, state, merged_at, merge_sha) values ($1, 'o/r', $2, 'https://github.com/o/r/pull/1', $3, 'merged', $4, $5)",
+    [p.id, Math.floor(Math.random() * 1e6), t.id, new Date(T0), MERGE],
+  );
   return step.key;
 }
-const status = async (key: string) => (await ts.get("tasks", { key }))!.status;
-const setStatus = (key: string, status: string) => ts.fix((u) => u.update("tasks", { key }, { status }));
+const status = async (key: string) => (await raw.query("select status from tasks where key = $1", [key])).rows[0].status as string;
 
 before(async () => {
-  ts = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
   keys.useCaminoKeyStore(store);
   // Only the projects a test makes run: the four seeded ones stay paused and out of the watchdog's way.
-  await ts.fix((u) => u.update("projects", {}, { runsPaused: true }));
+  await raw.query("update projects set runs_paused = true");
 });
 after(async () => {
   keys.useCaminoKeyStore(null);
   await closeDb();
+  await raw.end();
 });
 
 describe("a project with no deploy setting at all", () => {
@@ -102,14 +103,14 @@ describe("a project with no deploy setting at all", () => {
   test("the watchdog asks Taller for the fix (a standalone step with the host's words), with no owner card; the step then waits on it", async () => {
     resetTurnWatchForTests();
     const p = await findProject(db, "tienda-sin-ajuste");
-    const step = (await ts.find("tasks", { projectId: p.id, status: "Merged" }))[0]!.key;
+    const [{ key: step }] = (await raw.query("select key from tasks where project_id = $1 and status = 'Merged'", [p.id])).rows;
     const before = (await projectEtapas(db, p)).byTicket.get(step)!.turn!;
     assert.deepEqual([before.turn, (before as { why?: string }).why], ["nobody", "deploy_failed"], "not «waiting on the deploy»: the build failed");
     const t0 = new Date();
     await sweepTurns(db, t0, ON);
     const s = await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON);
     assert.equal(s.healed, 1);
-    const healed = ((await ts.find("events", { type: "turn.healed", taskKey: step })) as { payload: Record<string, any> }[])[0]!;
+    const [healed] = (await raw.query("select payload from events where type = 'turn.healed' and task_key = $1", [step])).rows;
     assert.equal(healed.payload.heal, "deploy_fix");
     const fixKey = healed.payload.fix_key as string;
     const fix = (await findTask(db, p.id, fixKey))!;
@@ -123,14 +124,14 @@ describe("a project with no deploy setting at all", () => {
     assert.deepEqual([after.turn, (after as { reason?: string }).reason], ["agent_queued", "waits_step"]);
     // No vague card later: the step is no longer nobody's.
     await sweepTurns(db, new Date(t0.getTime() + 90 * MIN), ON);
-    assert.equal(await ts.count("questions", { taskId: (await ts.get("tasks", { key: step }))!.id }), 0);
+    assert.equal((await raw.query("select count(*)::int as n from questions where task_id = (select id from tasks where key = $1)", [step])).rows[0].n, 0);
   });
 
   test("«Pedir arreglo» still answers once the step left Merged (Needs owner): the same fix, not a refusal", async () => {
     const p = await findProject(db, "tienda-sin-ajuste");
-    const step = (await ts.find("tasks", { projectId: p.id, status: "Merged", title: "Lista de clientes" }))[0]!.key;
+    const [{ key: step }] = (await raw.query("select key from tasks where project_id = $1 and status = 'Merged' and title = 'Lista de clientes'", [p.id])).rows;
     const fixKey = (await readDeployTruth(db, p.id))!.fix_key;
-    await setStatus(step, "Needs owner");
+    await raw.query("update tasks set status = 'Needs owner' where key = $1", [step]);
     assert.deepEqual(await arregloDePaso(db, "tienda-sin-ajuste", step), { key: fixKey, existing: true });
   });
 
@@ -140,14 +141,14 @@ describe("a project with no deploy setting at all", () => {
     const init = (await createTask(db, { project: p.slug, kind: "initiative", title: "Catálogo", scope: "s" } as never, ctx)) as { key: string };
     const step = await mergedStep(p.slug, init.key);
     await pollGithubProject(db, p, ghDeps(net(github("o/ini", "failure")).fetch));
-    await setStatus(step, "Needs owner");
+    await raw.query("update tasks set status = 'Needs owner' where key = $1", [step]);
     const { builtOf } = await import("../src/api/company-idea.js");
     const card = (await builtOf(db, p.slug, (await findTask(db, p.id, init.key))!)).deploy;
     assert.equal(card?.state, "error", "the red card is still on the ficha");
     const made = (await arregloDePaso(db, p.slug, step)) as { key: string; existing: boolean };
     assert.equal(made.existing, false);
     const fix = (await findTask(db, p.id, made.key))!;
-    const parent = (await ts.get("tasks", { id: fix.parentId! }))!.key;
+    const [{ key: parent }] = (await raw.query("select key from tasks where id = $1", [fix.parentId])).rows;
     assert.equal(parent, init.key);
   });
 });
@@ -157,7 +158,7 @@ describe("the Vercel reader takes what the screen saved", () => {
 
   test("Camino's production server picks the Vercel project; the key saved in Conexiones is used before the env var", async () => {
     const pid = await project("tienda-camino", { github: { repo: "o/cam" } });
-    await ts.fix((u) => u.insert("camino", { projectId: pid, config: { envs: [{ id: "prod", name: "Producción", kind: "produccion", record: "prod", server: { provider: "vercel", project: "prj_camino", note: null } }] } as never, version: 1 }));
+    await raw.query(`insert into camino (project_id, config, version) values ($1, $2, 1)`, [pid, JSON.stringify({ envs: [{ id: "prod", name: "Producción", kind: "produccion", record: "prod", server: { provider: "vercel", project: "prj_camino", note: null } }] })]);
     await store.set("tienda-camino", "vercel", "vc_saved_key");
     const p = await findProject(db, "tienda-camino");
     assert.deepEqual(await vercelTargetOf(db, p), { project_id: "prj_camino", from: "camino" });
@@ -173,10 +174,7 @@ describe("the Vercel reader takes what the screen saved", () => {
     await store.delete("tienda-camino", "vercel");
     assert.deepEqual(await vercelTokenOf(p, {}, { env: { VERCEL_TOKEN: "vc_env" } }), { token: "vc_env", source: "env" });
     // settings.vercel still wins over Camino when the owner set it.
-    await ts.fix(async (u) => {
-      const row = (await u.get("projects", { id: pid }))!;
-      await u.update("projects", { id: pid }, { settings: { ...(row.settings ?? {}), vercel: { project_id: "prj_own" } } as never });
-    });
+    await raw.query(`update projects set settings = settings || '{"vercel": {"project_id": "prj_own"}}' where id = $1`, [pid]);
     assert.equal((await vercelTargetOf(db, await findProject(db, "tienda-camino")))!.project_id, "prj_own");
   });
 
@@ -185,7 +183,7 @@ describe("the Vercel reader takes what the screen saved", () => {
     await store.set("tienda-llave-mala", "vercel", "vc_refused_key");
     const p = await findProject(db, "tienda-llave-mala");
     const review = (await createTask(db, { project: p.slug, title: "En revisión", scope: "s", checks: ["c"], status: "Ready" } as never, ctx)) as { key: string };
-    await setStatus(review.key, "In review");
+    await raw.query("update tasks set status = 'In review' where key = $1", [review.key]);
     const { fetch } = net({ "https://api.vercel.com/": { status: 403, body: { error: { code: "forbidden" } } }, ...github("o/bad", "failure") });
     await assert.rejects(pollVercelProject(db, p, { fetch: fetch as never, env: {} }), /Vercel 403/);
     const unread = await loadReadiness(db, p);
@@ -201,12 +199,34 @@ describe("the Vercel reader takes what the screen saved", () => {
     await project("tienda-sin-llave", { github: { repo: "o/none" }, vercel: { project_id: "prj_none" } });
     const p = await findProject(db, "tienda-sin-llave");
     const review = (await createTask(db, { project: p.slug, title: "En revisión", scope: "s", checks: ["c"], status: "Ready" } as never, ctx)) as { key: string };
-    await setStatus(review.key, "In review");
+    await raw.query("update tasks set status = 'In review' where key = $1", [review.key]);
     await pollVercelProject(db, p, { fetch: net({}).fetch as never, env: {} });
-    const { error } = (await ts.get("pollState", { projectId: p.id, source: "vercel" }))!;
-    assert.match(error ?? "", /^no token/);
+    const [{ error }] = (await raw.query("select error from poll_state where project_id = $1 and source = 'vercel'", [p.id])).rows;
+    assert.match(error, /^no token/);
     const r = await loadReadiness(db, p);
     assert.ok(!r.reasons.some((x) => x.code === "DEPLOY_BLOCKED"), JSON.stringify(r.reasons));
     assert.notEqual(r.state, "blocked");
+  });
+
+  test("PLA-I87-15: a project whose latest check-up failed the photo step reads caution with that reason; a later good one clears it", async () => {
+    await project("tienda-foto", {});
+    const p = await findProject(db, "tienda-foto");
+    await createTask(db, { project: p.slug, title: "Siguiente", scope: "s", checks: ["c"], status: "Ready" } as never, ctx);
+    const pass = (foto: string, detalle: string, at: string) =>
+      raw.query(`insert into events (project_id, type, actor, payload, created_at) values ($1, 'revision.pass', '{"agent":"plania"}'::jsonb, $2::jsonb, $3)`, [
+        p.id,
+        JSON.stringify({ trigger: "test", ok: foto !== "fallo", steps: [{ id: "arranque", estado: "ok", detalle: "arrancó", ms: 1 }, { id: "foto", estado: foto, detalle, ms: 1 }] }),
+        at,
+      ]);
+    assert.ok(!(await loadReadiness(db, p)).reasons.some((r) => r.code === "PHOTO_FAILED"), "no check-up yet: nothing said");
+    await pass("fallo", "la página pidió iniciar sesión", "2026-12-05T10:00:00Z");
+    const r = await loadReadiness(db, p);
+    assert.notEqual(r.state, "ready");
+    const why = r.reasons.find((x) => x.code === "PHOTO_FAILED");
+    assert.ok(why, JSON.stringify(r.reasons));
+    assert.equal(why.severity, "caution");
+    assert.match(why.text, /no pudo tomar la foto: la página pidió iniciar sesión|could not take the photo/);
+    await pass("ok", "/clientes", "2026-12-05T11:00:00Z");
+    assert.ok(!(await loadReadiness(db, p)).reasons.some((x) => x.code === "PHOTO_FAILED"), "the newest check-up counts");
   });
 });

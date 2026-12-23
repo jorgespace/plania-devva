@@ -55,9 +55,15 @@ test("PLA-I82-8: the step's header names the initiative by title and the step by
     assert.doesNotMatch(w.ficha(KEY, "Cobrar en dos partes"), KEYLIKE);
     assert.match(w.stepOfAria("Pagos"), /Pagos/);
   }
+  // PLA-I106-5: a step of an initiative no longer has a sheet of its own to name its initiative in: it opens inside
+  // the initiative's ficha, whose head is the initiative's title. The loose step's frame names no initiative, and
+  // its key sits in the head's quiet slot, as on every ficha.
   const src = readFileSync(new URL("../ui/src/components/corriente/paso-ficha.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /<Key>\{k\}<\/Key>/, "the step's own key is not printed");
-  assert.match(src, /\{parent\?\.title \?\? parentKey\}/, "the initiative link shows its title");
+  assert.doesNotMatch(src, /<Key>\{k\}<\/Key>/, "the step's key is not a chip of its own");
+  assert.match(src, /<h2 className="fi-title">\{t\.title\}<\/h2>/, "the head is the step's title");
+  assert.doesNotMatch(src, /parent_key|parentKey/, "the loose step names no initiative");
+  const inIni = readFileSync(new URL("../ui/src/components/corriente/ficha-paso.tsx", import.meta.url), "utf8");
+  assert.match(inIni, /if \(parent\) return <Navigate replace to=\{to\(parent\)\} \/>;/, "a step with an initiative opens inside it");
 });
 
 test("PLA-I82-8: the pause sheet lists who and where, not the ticket", () => {

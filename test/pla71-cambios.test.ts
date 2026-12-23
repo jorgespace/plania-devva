@@ -45,3 +45,19 @@ test("PLA-71 #2: the prompt quotes his words and says to answer them, not just r
   assert.match(p, /re-running the checks alone does not answer them/);
   assert.doesNotMatch(runner.userPrompt(base), /sent your last delivery/);
 });
+
+test("PLA-316: Plania's conflict note rides in the next prompt until the next delivery, with fetch and merge spelled out", async () => {
+  await ev("task.status", { from: "In progress", to: "In review" });
+  assert.equal(await runner.conflictBackOf(db, project, "PX-1"), null);
+  await ev("note", { text: "El PR #12 choca con la rama de trabajo.", kind: "merge_conflict" });
+  await ev("note", { text: "Una nota cualquiera" });
+  assert.equal(await runner.conflictBackOf(db, project, "PX-1"), "El PR #12 choca con la rama de trabajo.");
+  const base = { agent: "Taller", role: "taller", project: { slug: "micasa", title: "MiCasa", startBranch: "sandbox" }, goal: null, task: { key: "PX-1", title: "Algo" }, workspace: null, sessionId: "run-1", reason: "ticket ready" };
+  const p = runner.userPrompt({ ...base, conflict: "El PR #12 choca con la rama de trabajo." });
+  assert.match(p, /because its PR no longer merges: «El PR #12 choca/);
+  assert.match(p, /git fetch origin sandbox/);
+  assert.match(p, /merge origin\/sandbox into your branch/);
+  assert.doesNotMatch(runner.userPrompt(base), /no longer merges/);
+  await ev("task.status", { from: "In progress", to: "In review" });
+  assert.equal(await runner.conflictBackOf(db, project, "PX-1"), null, "answered by the next delivery");
+});

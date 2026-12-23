@@ -2,15 +2,17 @@
 // its windows are its tickets, lit from the ground up as they close. A crane means agents are on
 // it, a red beacon that it is shipping, scaffolding that it is still being planned, and a
 // searchlight that it waits on the owner. Tapping a tower opens the initiative on its project page.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
-import { ProjectMark } from "@/components/plania-mark";
 import { accentInk, projectAccent } from "@/components/plan/visuals";
 import { towerLabel, type District, type Tower, type WindowTone } from "@/lib/city";
 import type { Headline } from "@/lib/home";
 import type { InboxItem } from "@/lib/types";
+import { Ico } from "@/components/noche-ico";
 import { words } from "@/lib/i18n";
 import { HOME_CITY } from "@/lib/home-pieces-words";
+import { HOME_PAGE } from "@/lib/home-words";
+import { cn } from "@/lib/utils";
 
 
 // Fixed so the sky doesn't reshuffle on every render: [left %, top %, delay s].
@@ -31,10 +33,52 @@ function useWide() {
   return wide;
 }
 
-/** Floors from the top down, each `cols` wide; the top floor is padded so the grid fills bottom-left first. */
-function floorsOf(windows: WindowTone[], cols: number): (WindowTone | null)[] {
-  const list: (WindowTone | null)[] = windows.length > 0 ? [...windows] : Array.from({ length: cols }, () => "dark" as const);
-  const floors: (WindowTone | null)[][] = [];
+/**
+ * While the city is off screen or the tab is hidden, its loops hold still (`data-quiet`, index.css): the stars, the
+ * beams, the cranes and the flicker of work in progress cost nothing on a page left open all day.
+ */
+function useQuiet(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let seen = true;
+    const set = () => el.toggleAttribute("data-quiet", !seen || document.hidden);
+    const io = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(([e]) => {
+      seen = !!e?.isIntersecting;
+      set();
+    });
+    io?.observe(el);
+    document.addEventListener("visibilitychange", set);
+    return () => {
+      io?.disconnect();
+      document.removeEventListener("visibilitychange", set);
+    };
+  }, [ref]);
+}
+
+// The city lights up (index.css) once per app load, the first time each city is drawn: each tower builds from the
+// street after the one before it, then its windows switch on from the ground up. Coming back to Inicio later, the city
+// is just there. The stagger stops growing after eight towers and twelve windows, so a big city lights in about a
+// second and a half and never holds anything up: the towers are links from the first frame.
+const encendida = { inicio: false, oficina: false };
+function useEnciende(cual: keyof typeof encendida): boolean {
+  const [enciende] = useState(() => !encendida[cual]);
+  useEffect(() => {
+    encendida[cual] = true;
+  }, [cual]);
+  return enciende;
+}
+const towerDelay = (index: number) => 120 + Math.min(index, 8) * 70;
+const windowDelay = (td: number, n: number) => td + 300 + Math.min(n, 12) * 32;
+
+/**
+ * Floors from the top down, each `cols` wide; the top floor is padded so the grid fills bottom-left first. Each cell
+ * keeps `n`, its window's place counted from the ground (the ticket's order), so it is keyed by its ticket and not by
+ * where it sits on the grid: a new ticket adds one window instead of redrawing the tower.
+ */
+function floorsOf(windows: WindowTone[], cols: number): ({ tone: WindowTone; n: number } | null)[] {
+  const list = (windows.length > 0 ? windows : Array.from({ length: cols }, () => "dark" as const)).map((tone, n) => ({ tone, n }));
+  const floors: ({ tone: WindowTone; n: number } | null)[][] = [];
   for (let i = 0; i < list.length; i += cols) floors.push(list.slice(i, i + cols));
   const top = floors[floors.length - 1]!;
   while (top.length < cols) top.push(null);
@@ -59,10 +103,37 @@ function Crane({ lights }: { lights: number }) {
   );
 }
 
-function TowerView({ t, projectTitle, index }: { t: Tower; projectTitle: string; index: number }) {
+function TowerView({ t, projectTitle, index, enciende }: { t: Tower; projectTitle: string; index: number; enciende: boolean }) {
   const [accent] = projectAccent(t.slug);
   const cells = floorsOf(t.windows, t.columns);
   const searchlight = t.waits && !t.awaitsGo && t.agents.length === 0;
+  // The entrance is fixed when the tower mounts: a re-render while it plays (a query landing) never changes its delays
+  // or cuts it short, and once it has played the same values leave the finished animations alone.
+  const [entra] = useState(enciende);
+  const td = entra ? towerDelay(index) : 0;
+  const bld = useRef<HTMLSpanElement>(null);
+  // After that, a window whose ticket changed state (a ticket closes, work starts) relights once, alone, with the same
+  // glow in its new colour. Through the Web Animations API, so it needs no attribute to toggle, and on filter, which
+  // the window's own 300ms colour ease does not use.
+  const antes = useRef<Map<number, WindowTone> | null>(null);
+  const tonos = t.windows.join(",");
+  useEffect(() => {
+    const prev = antes.current;
+    antes.current = new Map(t.windows.map((tone, n) => [n, tone]));
+    if (!prev || !bld.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    t.windows.forEach((tone, n) => {
+      if (tone === "dark" || !prev.has(n) || prev.get(n) === tone) return;
+      const el = bld.current!.querySelector<HTMLElement>(`[data-n="${n}"]`);
+      const color = el ? getComputedStyle(el).getPropertyValue("--tone").trim() : "";
+      if (!el || !color || typeof el.animate !== "function") return;
+      el.animate(
+        [{ filter: "drop-shadow(0 0 0 transparent)" }, { filter: `drop-shadow(0 0 9px ${color})`, offset: 0.45 }, { filter: "drop-shadow(0 0 0 transparent)" }],
+        { duration: 460, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+      );
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tonos]);
+  const sweep = `${-(index * 1.7) % 7}s`;
   return (
     <Link
       to={`/p/${t.slug}?task=${encodeURIComponent(t.key)}`}
@@ -70,10 +141,10 @@ function TowerView({ t, projectTitle, index }: { t: Tower; projectTitle: string;
       data-stage={t.stage}
       data-paused={t.stage === "paused" || undefined}
       aria-label={towerLabel(t, projectTitle)}
-      className="city-tower animate-rise"
-      style={{ "--cols": t.columns, animationDelay: `${120 + index * 70}ms` } as CSSProperties}
+      className="city-tower"
+      style={{ "--cols": t.columns, "--td": `${td}ms` } as CSSProperties}
     >
-      {searchlight && <span className="city-beam" aria-hidden style={{ animationDelay: `${-(index * 1.7) % 7}s` }} />}
+      {searchlight && <span className="city-beam" aria-hidden style={{ animationDelay: entra ? `${td + 420}ms, ${sweep}` : sweep }} />}
       {t.agents.length > 0 && (
         <span className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-status-now/15 px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap text-ink-now">
           <span className="city-dot" aria-hidden />
@@ -85,8 +156,21 @@ function TowerView({ t, projectTitle, index }: { t: Tower; projectTitle: string;
         <span className="mb-2 rounded-full border border-dashed border-status-owner/55 px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap text-ink-owner">{words(HOME_CITY).awaitsGo}</span>
       )}
       {t.stage === "shipping" && t.agents.length === 0 && <span className="city-beacon" aria-hidden />}
-      <span className="city-bld" aria-hidden>
-        {cells.map((w, i) => (w ? <span key={i} className="city-win" data-tone={w} /> : <span key={i} />))}
+      <span ref={bld} className="city-bld" aria-hidden>
+        {cells.map((c, i) =>
+          c ? (
+            <span
+              key={c.n}
+              className="city-win"
+              data-n={c.n}
+              data-tone={c.tone}
+              data-switch={entra || undefined}
+              style={entra ? ({ "--wd": `${windowDelay(td, c.n)}ms` } as CSSProperties) : undefined}
+            />
+          ) : (
+            <span key={`pad-${i}`} />
+          ),
+        )}
         <span className="city-door" />
       </span>
       <span className="city-lbl grid h-[60px] w-full content-start justify-items-center gap-0.5 px-1 pt-2 text-center" aria-hidden>
@@ -94,28 +178,6 @@ function TowerView({ t, projectTitle, index }: { t: Tower; projectTitle: string;
         <span className="line-clamp-2 text-[11px] leading-tight text-foreground/75 md:text-xs">{t.title}</span>
       </span>
     </Link>
-  );
-}
-
-function DistrictView({ d, envLine, offset }: { d: District; envLine: string; offset: number }) {
-  const [accent] = projectAccent(d.slug);
-  return (
-    <div className="relative z-[1] flex flex-col">
-      <div className="flex items-end justify-center gap-1 px-1 md:gap-1.5">
-        {d.towers.map((t, i) => <TowerView key={t.key} t={t} projectTitle={d.title} index={offset + i} />)}
-      </div>
-      <Link
-        to={`/p/${d.slug}`}
-        className="flex min-w-[190px] items-center gap-2.5 px-3 transition hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        style={{ height: "var(--street-h)", background: `linear-gradient(to bottom, color-mix(in oklab, ${accent} 17%, transparent), transparent 75%)` }}
-      >
-        <ProjectMark slug={d.slug} className="size-5 md:size-[22px]" />
-        <span className="grid min-w-0">
-          <span className="font-display text-[15px] leading-tight font-extrabold tracking-tight md:text-lg" style={{ color: accentInk(accent) }}>{d.title}</span>
-          <span className="truncate text-[10.5px] text-muted-foreground md:text-[11.5px]">{envLine}</span>
-        </span>
-      </Link>
-    </div>
   );
 }
 
@@ -137,8 +199,8 @@ function Legend() {
   );
 }
 
-// PLA-31, PLA-I77-2: the legend opens from an «i» in the sky's top-right corner; Esc, a second click or a click
-// outside closes it and focus goes back to the «i». Inicio and Compañía's Oficina share it.
+// PLA-31, PLA-I77-2: the legend opens from an «i» in the sky's top-right corner; Esc or a second click closes it and
+// focus goes back to the «i». Inicio and Compañía's Oficina share it.
 function LegendButton({ id }: { id: string }) {
   const w = words(HOME_CITY);
   const [open, setOpen] = useState(false);
@@ -185,57 +247,112 @@ function LegendButton({ id }: { id: string }) {
   );
 }
 
-// Inicio's city: no headline over it (Hoy, under it, says what waits); the sky holds only the pile of loose
-// decisions and the «i» for the legend, in its top right corner. It follows the app's theme (data-day): night in
-// dark, day in light.
-export function Ciudad({ districts, loose, envLines }: {
-  districts: District[];
-  loose: InboxItem[];
-  envLines: Record<string, string>;
-}) {
+// Inicio's city in the night look (board Inicio): one tower per initiative standing in the skyline, one floor per step
+// coloured by where the step stands (done at the bottom, backlog on top), a crane over the towers agents work on and an
+// amber beam over the ones that wait on the owner. Each tower opens its initiative on the project's page.
+const FLOOR_TONE: Record<WindowTone, string> = { lit: "hecho", review: "revision", now: "curso", owner: "toca", blocked: "parado", ready: "lista", dark: "backlog" };
+
+function TorreNoche({ t, projectTitle, index, enciende }: { t: Tower; projectTitle: string; index: number; enciende: boolean }) {
   const w = words(HOME_CITY);
-  const wide = useWide();
-  let offset = 0;
+  // The entrance is fixed when the tower mounts (as TowerView's): a query landing mid-entrance never restarts it.
+  const [entra] = useState(enciende);
+  const td = entra ? towerDelay(index) : 0;
+  const floors = t.windows.length > 0 ? t.windows.map((tone, n) => ({ tone, n })) : [{ tone: "dark" as WindowTone, n: 0 }];
+  const beam = t.waits && t.agents.length === 0;
   return (
-    <div className="grid gap-3">
-      <section
-        aria-label={w.cityLabel}
-        data-day
-        className="city relative overflow-hidden rounded-[22px] border border-foreground/[0.08] text-foreground md:rounded-[26px]"
-      >
-        {STARS.map(([x, y, d], i) => <span key={i} aria-hidden className="city-star" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${d}s` }} />)}
+    <Link
+      to={`/p/${t.slug}?task=${encodeURIComponent(t.key)}`}
+      data-key={t.key}
+      data-stage={t.stage}
+      data-paused={t.stage === "paused" || undefined}
+      aria-label={towerLabel(t, projectTitle)}
+      className="in-torre"
+      style={{ "--td": `${td}ms` } as CSSProperties}
+    >
+      {t.agents.length > 0 ? (
+        <span className="in-grua" aria-hidden>
+          <Ico name="bolt" size={12} />
+          {w.agents(t.agents.length)}
+        </span>
+      ) : beam ? (
+        <span className="in-haz" aria-hidden />
+      ) : null}
+      <span className="in-pisos" aria-hidden>
+        {/* Top floor first: the list is bottom-up, so it is drawn reversed. Keyed by the step's place from the ground. */}
+        {[...floors].reverse().map((f) => (
+          <span key={f.n} className="in-piso" data-tone={FLOOR_TONE[f.tone]} data-switch={entra || undefined} style={entra ? ({ "--wd": `${windowDelay(td, f.n)}ms` } as CSSProperties) : undefined} />
+        ))}
+      </span>
+      <b className="in-torre-nombre" aria-hidden>{t.title}</b>
+      <span className={cn("in-torre-pie", t.awaitsGo && "toca")} aria-hidden>
+        {projectTitle} · {t.awaitsGo ? w.awaitsGo : w.ofTotal(t.closed, t.total)}
+      </span>
+    </Link>
+  );
+}
 
-        <div className="relative z-[3] flex items-center justify-end gap-3 px-5 pt-5 md:px-8 md:pt-6">
-          {loose.length > 0 && (
-            <Link
-              to="/inbox"
-              className="inline-flex min-h-9 items-center gap-2 rounded-full border border-status-owner/45 bg-status-owner/12 px-3 text-xs font-semibold text-ink-owner transition-[background-color,scale] active:scale-[0.97] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-status-owner/20 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
-              {w.loose(loose.length)}
-            </Link>
-          )}
-          <LegendButton id="home-city-legend" />
-        </div>
+function LeyendaNoche() {
+  const w = words(HOME_CITY);
+  const tone = (t: string) => <span className="in-ley-piso" data-tone={t} aria-hidden />;
+  return (
+    <ul className="in-leyenda" aria-label={w.legend}>
+      <li>{tone("hecho")}{w.done}</li>
+      <li>{tone("curso")}{w.now}</li>
+      <li>{tone("revision")}{w.review}</li>
+      <li>{tone("lista")}{w.ready}</li>
+      <li>{tone("backlog")}{w.backlog}</li>
+      <li><span className="in-ley-grua" aria-hidden><Ico name="bolt" size={12} /></span>{w.crane}</li>
+      <li><span className="in-ley-haz" aria-hidden />{w.beam}</li>
+    </ul>
+  );
+}
 
-        <div className="relative -mt-8 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <div className="relative flex w-max min-w-full items-end justify-between gap-4 px-3 pt-24 md:gap-8 md:px-8 md:pt-28">
-            <div aria-hidden className="absolute inset-x-0 bottom-0 border-t border-foreground/10" style={{ height: "var(--street-h)", background: "var(--street)" }} />
-            {districts.length === 0 ? (
-              <p className="relative z-[1] w-full pb-32 text-center font-voice text-2xl text-foreground/70 italic">{w.asleep}</p>
-            ) : (
-              districts.map((d) => {
-                const view = <DistrictView key={d.slug} d={d} envLine={envLines[d.slug] ?? ""} offset={offset} />;
-                offset += d.towers.length;
-                return view;
-              })
-            )}
-          </div>
-        </div>
-
-        {/* On a phone the skyline scrolls sideways: a fade on the right says there is more city. */}
-        {!wide && <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 z-[2] w-10 bg-gradient-to-l from-[var(--night-2)] to-transparent" />}
+export function Ciudad({ districts, loose, onPedir }: { districts: District[]; loose: InboxItem[]; onPedir?: () => void }) {
+  const w = words(HOME_CITY);
+  const sky = useRef<HTMLElement>(null);
+  useQuiet(sky);
+  const enciende = useEnciende("inicio");
+  const towers = districts.flatMap((d) => d.towers.map((t) => ({ t, title: d.title })));
+  if (towers.length === 0) {
+    // Asleep (board InicioDuerme): the sun, the line and the way to ask for something.
+    return (
+      <section ref={sky} aria-label={w.cityLabel} className="in-card in-duerme" data-ciudad="duerme">
+        <span className="in-sol" aria-hidden>
+          <Ico name="sun" size={24} />
+        </span>
+        <h2>{w.asleep}</h2>
+        <p>{w.asleepHint}</p>
+        {loose.length > 0 ? (
+          <Link to="/inbox" className="in-suelta">
+            {w.loose(loose.length)}
+          </Link>
+        ) : null}
+        {/* The palette's Pedir, from here too (it exists once there is a project to ask). */}
+        {onPedir ? (
+          <button type="button" className="in-b primary" onClick={onPedir} data-control="ciudad-pedir">
+            <Ico name="pedir" size={15} />
+            {words(HOME_PAGE).ask}
+          </button>
+        ) : null}
       </section>
-    </div>
+    );
+  }
+  return (
+    <section ref={sky} data-enciende={enciende || undefined} aria-labelledby="ciudad-titulo" className="in-card in-ciudad" data-ciudad="noche">
+      <div className="in-card-cabeza">
+        <h2 id="ciudad-titulo" className="in-h3">{w.officeLabel}</h2>
+        <span className="flex-1" />
+        {loose.length > 0 ? (
+          <Link to="/inbox" className="in-suelta">
+            {w.loose(loose.length)}
+          </Link>
+        ) : null}
+      </div>
+      <div className="in-skyline" role="group" aria-label={w.cityLabel}>
+        {towers.map(({ t, title }, i) => <TorreNoche key={t.key} t={t} projectTitle={title} index={i} enciende={enciende} />)}
+      </div>
+      <LeyendaNoche />
+    </section>
   );
 }
 
@@ -253,10 +370,13 @@ export function CiudadOficina({ districts, pre, headline, links, plateFor, under
 }) {
   const w = words(HOME_CITY);
   const wide = useWide();
+  const sky = useRef<HTMLElement>(null);
+  useQuiet(sky);
+  const enciende = useEnciende("oficina");
   let offset = 0;
   return (
     <div className="city-of" data-city-oficina={districts.length}>
-      <section aria-label={w.officeLabel} className="city dark relative flex min-h-0 flex-col overflow-hidden rounded-t-[22px] border border-b-0 border-white/[0.07] text-foreground">
+      <section ref={sky} data-enciende={enciende || undefined} aria-label={w.officeLabel} className="city dark relative flex min-h-0 flex-col overflow-hidden rounded-t-[22px] border border-b-0 border-white/[0.07] text-foreground">
         {STARS.map(([x, y, d], i) => <span key={i} aria-hidden className="city-star" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${d}s` }} />)}
 
         <header className="relative z-[3] flex items-start justify-between gap-4 px-5 pt-4 md:px-7 md:pt-5">
@@ -274,16 +394,16 @@ export function CiudadOficina({ districts, pre, headline, links, plateFor, under
         </header>
 
         <div className="relative min-h-0 flex-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <div className="relative flex h-full min-h-[260px] w-max min-w-full items-end justify-evenly gap-4 px-3 pt-16 md:gap-6 md:px-6">
+          <div className={cn("relative flex h-full min-h-[260px] min-w-full items-end justify-evenly gap-4 px-3 pt-16 md:gap-6 md:px-6", districts.length === 0 ? "w-full" : "w-max")}>
             <div aria-hidden className="absolute inset-x-0 bottom-0 border-t border-white/10" style={{ height: "var(--street-h)", background: "var(--street)" }} />
             {districts.length === 0 ? (
-              <p className="relative z-[1] w-full pb-28 text-center font-voice text-2xl text-foreground/70 italic">{w.asleep}</p>
+              <p className="relative z-[1] w-full pb-28 text-center font-voice text-2xl text-balance text-foreground/70 italic">{w.asleep}</p>
             ) : (
               districts.map((d) => {
                 const view = (
                   <div key={d.slug} className="relative z-[1] flex flex-col" data-district={d.slug}>
                     <div className="flex items-end justify-center gap-1 px-1 md:gap-1.5">
-                      {d.towers.map((t, i) => <TowerView key={t.key} t={t} projectTitle={d.title} index={offset + i} />)}
+                      {d.towers.map((t, i) => <TowerView key={t.key} t={t} projectTitle={d.title} index={offset + i} enciende={enciende} />)}
                     </div>
                     {plateFor(d)}
                   </div>

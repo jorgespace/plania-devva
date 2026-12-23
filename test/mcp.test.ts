@@ -1,10 +1,10 @@
-// Integration tests for the MCP tools (v2 contract) against a throwaway store.
-// Run: pnpm test  (needs a running devva engine: deploy/devva/README.md)
+// Integration tests for the MCP tools (v2 contract) against a throwaway local database.
+// Run: pnpm test  (needs a local Postgres; rebuilds this checkout's plania_test_<hash> database from the migrations each run)
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { TEST_BEARER, resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { TEST_BEARER, resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { makeDb } = await import("../src/db/client.js");
@@ -15,25 +15,8 @@ const { webCtx } = await import("../src/mcp/tx.js");
 const { setTask } = await import("../src/mcp/writes.js");
 
 let client: Client;
-let store: TestStore;
+let raw: TestDb;
 let closeDb: () => Promise<void>;
-
-const minutesAgo = (n: number): Date => new Date(Date.now() - n * 60_000);
-
-// The task a project's slug and key name (key only, not an alias), or undefined.
-// An undefined filter value matches anything in the store, so a missing slug or key matches nothing here.
-async function taskOf(project: string | undefined, key: string | undefined) {
-  if (project === undefined || key === undefined) return undefined;
-  const p = await store.get("projects", { slug: project });
-  if (!p) return undefined;
-  return store.get("tasks", { projectId: p.id, key });
-}
-
-// Ticks every open check of a task (not the waived ones), as the tests do before a move that needs them closed.
-async function tickChecks(project: string, key: string): Promise<void> {
-  const t = await taskOf(project, key);
-  if (t) await store.fix((uow) => uow.update("checks", { taskId: t.id, done: false, waivedAt: null }, { done: true }));
-}
 
 type Json = Record<string, any>;
 
@@ -44,13 +27,12 @@ const READ_TOOLS = new Set(["get_resume", "get_project", "list_tasks", "get_task
 // set_task needs the version the caller read. Tests that are not about versions get the current one
 // filled in; version: "none" sends the call without one.
 async function currentVersion(project: string, key: string): Promise<number | undefined> {
-  if (project === undefined || key === undefined) return undefined;
-  const p = await store.get("projects", { slug: project });
-  if (!p) return undefined;
-  const byKey = await store.get("tasks", { projectId: p.id, key });
-  if (byKey) return byKey.version;
-  const alias = await store.get("taskAliases", { projectId: p.id, alias: key });
-  return alias ? (await store.get("tasks", { projectId: p.id, id: alias.taskId }))?.version : undefined;
+  const { rows } = await raw.query(
+    `select t.version from tasks t join projects p on p.id = t.project_id
+     where p.slug = $1 and (t.key = $2 or t.id = (select a.task_id from task_aliases a where a.project_id = p.id and a.alias = $2))`,
+    [project, key],
+  );
+  return rows[0]?.version;
 }
 
 // Tickets must follow the template (scope, and checks for code/ops). Tests that are not about it get a
@@ -84,7 +66,11 @@ async function call(name: string, args: Json): Promise<Json> {
   // In review and Done need every check closed (2.1). Tests that are not about that get them ticked;
   // open_checks: true leaves them as they are.
   if (name === "set_task" && (args.status === "In review" || args.status === "Done") && args.open_checks !== true) {
-    await tickChecks(args.project, args.key);
+    await raw.query(
+      `update checks set done = true where done = false and waived_at is null and task_id = (
+         select t.id from tasks t join projects p on p.id = t.project_id where p.slug = $1 and t.key = $2)`,
+      [args.project, args.key],
+    );
   }
   if (args.open_checks !== undefined) {
     const { open_checks: _, ...rest } = args;
@@ -112,7 +98,8 @@ async function expectError(name: string, args: Json, code: string, status: numbe
 }
 
 async function eventCount(): Promise<number> {
-  return store.count("events");
+  const { rows } = await raw.query("select count(*)::int as n from events");
+  return rows[0].n;
 }
 
 const lastLog = async (project: string, key: string): Promise<Json> => (await logOf(project, key)).at(-1)!;
@@ -122,7 +109,11 @@ const MOVE = { reason: "él lo pidió", delegated_by_owner: { message_id: "msg-o
 // A move from the screen, as Jorge: any status. Checks still apply to Done, so they get ticked.
 // Won't do and reopening need a reason; the screen session is the evidence.
 async function asJorge(project: string, key: string, status: string): Promise<void> {
-  await tickChecks(project, key);
+  await raw.query(
+    `update checks set done = true where done = false and waived_at is null and task_id = (
+       select t.id from tasks t join projects p on p.id = t.project_id where p.slug = $1 and t.key = $2)`,
+    [project, key],
+  );
   const { db, close } = makeDb();
   try {
     const reason = status === "Won't do" || status === "Done" ? "en pantalla" : undefined;
@@ -133,12 +124,12 @@ async function asJorge(project: string, key: string, status: string): Promise<vo
 }
 
 async function resolvedAt(key: string): Promise<Date | null> {
-  const t = await store.get("tasks", { key });
-  return t!.resolvedAt;
+  const { rows } = await raw.query("select resolved_at from tasks where key = $1", [key]);
+  return rows[0].resolved_at;
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
 
   const { db, close } = makeDb();
   closeDb = close;
@@ -151,19 +142,15 @@ before(async () => {
 after(async () => {
   await client?.close();
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
 });
 
 // The full tool surface. Update with the contract.
 const TOOLS = [
-  // PLA-I3-8, PLA-I3-9, PLA-I3-10: El mundo, the walks and the proof clip added nine tools.
-  // PLA-I3-19: record_simulated_result, a simulated user's walk records its result.
-  "add_decision", "add_result", "answer", "answer_consulta", "answer_delegated", "ask", "assign", "attach_doc", "attach_frames", "audit", "batch", "check_in", "claim", "close_world", "comment",
-  "consume", "create_company_project", "create_task", "deliberate", "deliver_marks", "deliver_stage", "finish", "get_context", "get_digest", "get_doc", "get_inbox", "get_memory", "get_next", "get_project",
-  "get_resume", "get_running", "get_task", "handoff", "lease_resource", "list_agents", "list_behaviours", "list_events", "list_goals", "list_heartbeat_runs", "list_projects", "list_routine_runs",
-  "list_tasks", "open_pr", "open_world", "propose", "propose_behaviour", "propose_seat", "record_clip", "record_routine_run", "record_scenario_result", "record_simulated_result", "record_walk_replay", "register_footprint",
-  "release_footprint", "release_resource", "repair_walk_step", "report_tokens", "request_connection", "reserve_sequence", "retire_decision", "search", "set_agent", "set_check", "set_env", "set_goal",
-  "set_metric", "set_project", "set_task", "start", "thread_post", "thread_read", "usage_summary", "waive_check", "wake_agent", "write_scenario",
+  "add_decision", "add_result", "answer", "answer_consulta", "answer_delegated", "app_map", "ask", "assign", "attach_doc", "attach_frames", "audit", "batch", "catch_not_useful", "check_in", "claim", "comment", "consume", "create_company_project", "create_task", "deliberate", "deliver_marks", "deliver_stage", "explain_steps", "finish",
+  "get_context", "get_digest", "get_doc", "get_inbox", "get_memory", "get_next", "get_project", "get_resume", "get_running", "get_task", "handoff", "lease_resource",
+  "list_agents", "list_events", "list_goals", "list_heartbeat_runs", "list_projects", "list_routine_runs", "list_tasks", "look", "name_map_parts", "open_pr", "post_finding", "propose", "propose_check", "propose_seat", "record_routine_run", "register_footprint", "release_footprint", "release_resource", "report_tokens", "request_connection", "reserve_sequence", "retire_decision", "search", "set_agent", "set_check", "set_env",
+  "set_goal", "set_metric", "set_project", "set_task", "start", "thread_post", "thread_read", "usage_summary", "waive_check", "wake_agent",
 ];
 
 test("exposes exactly the contract tools", async () => {
@@ -503,12 +490,12 @@ describe("v2 A2: versions", () => {
     const r = await call("set_task", { project: "zigzag", key: "ZIG-B-01", summary: "second", version });
     assert.equal(r.__error, "STALE_VERSION");
     assert.equal(r.__status, 409);
-    const row = (await store.get("tasks", { key: "ZIG-B-01" }))!;
-    assert.equal(row.summary, "first");
+    const { rows } = await raw.query("select summary, version from tasks where key = 'ZIG-B-01'");
+    assert.equal(rows[0].summary, "first");
     const text = ((await client.callTool({
       name: "set_task", arguments: { project: "zigzag", key: "ZIG-B-01", summary: "second", version, actor: A },
     })) as { content: { text: string }[] }).content[0]!.text;
-    assert.equal(JSON.parse(text).current_version, row.version);
+    assert.equal(JSON.parse(text).current_version, rows[0].version);
   });
 });
 
@@ -568,7 +555,7 @@ describe("v2 A3: leases", () => {
   });
 
   test("an expired lease is free: get_next offers it and the next write logs claim.expired", async () => {
-    await store.fix((uow) => uow.update("tasks", { key: "WRK-L-01" }, { leaseUntil: minutesAgo(1) }));
+    await raw.query("update tasks set lease_until = now() - interval '1 minute' where key = 'WRK-L-01'");
     const stale = await call("get_task", { ...P, key: "WRK-L-01" });
     assert.equal(stale.claim.live, false);
     const next = await call("get_next", P);
@@ -585,7 +572,7 @@ describe("v2 A3: leases", () => {
   });
 
   test("heartbeat after expiry is LEASE_EXPIRED", async () => {
-    await store.fix((uow) => uow.update("tasks", { key: "WRK-L-01" }, { leaseUntil: minutesAgo(1) }));
+    await raw.query("update tasks set lease_until = now() - interval '1 minute' where key = 'WRK-L-01'");
     await expectError("claim", { ...P, key: "WRK-L-01", action: "heartbeat", actor: B }, "LEASE_EXPIRED", 409);
   });
 
@@ -610,7 +597,10 @@ describe("v2 A3: leases", () => {
       ]) as Json[];
       const outcomes = results.map((r) => (r.isError ? JSON.parse(r.content[0].text).error : "ok")).sort();
       assert.deepEqual(outcomes, ["CLAIM_HELD", "ok"]);
-      assert.equal(await store.count("events", { taskKey: "WRK-L-02", type: "claim.acquired" }), 1);
+      const { rows } = await raw.query(
+        "select count(*)::int as n from events where task_key = 'WRK-L-02' and type = 'claim.acquired'",
+      );
+      assert.equal(rows[0].n, 1);
     } finally {
       await other.close();
     }
@@ -680,10 +670,10 @@ describe("v2 A5: sequences", () => {
   test("a specific value held by a live ticket is SEQUENCE_TAKEN; a Won't do holder gives it up", async () => {
     const r = await call("reserve_sequence", { ...P, name: "migration", task_key: "WRK-S-02", value: 9 });
     assert.equal(r.__error, "SEQUENCE_TAKEN");
-    await store.fix((uow) => uow.update("tasks", { key: "WRK-S-01" }, { status: "Won't do" }));
+    await raw.query("update tasks set status = 'Won''t do' where key = 'WRK-S-01'");
     const taken = await call("reserve_sequence", { ...P, name: "migration", task_key: "WRK-S-02", value: 9 });
     assert.equal(taken.value, "0009");
-    await store.fix((uow) => uow.update("tasks", { key: "WRK-S-01" }, { status: "Backlog" }));
+    await raw.query("update tasks set status = 'Backlog' where key = 'WRK-S-01'");
     await expectError("reserve_sequence", { ...P, name: "Bad Name", task_key: "WRK-S-02" }, "INVALID_SEQUENCE", 400);
     await expectError("reserve_sequence", { ...P, name: "migration", task_key: "NOPE" }, "TASK_NOT_FOUND", 404);
   });
@@ -741,7 +731,8 @@ describe("v2 A6: idempotency and limits", () => {
     const text = ((await client.callTool({
       name: "create_task", arguments: { ...P, key: "ZIG-I-02", title: "t", blocked_by: Array(51).fill("K"), actor: A },
     })) as Json).content[0].text;
-    assert.deepEqual(JSON.parse(text), { error: "TOO_LARGE", status: 400, field: "blocked_by", max: 50 });
+    // PLA-I97-2: it also says what was sent and the fix.
+    assert.deepEqual(JSON.parse(text), { error: "TOO_LARGE", status: 400, field: "blocked_by", max: 50, sent: 51, fix: "send 50 items or fewer" });
   });
 
   test("get_next with an unknown initiative is INITIATIVE_NOT_FOUND", async () => {
@@ -883,9 +874,8 @@ describe("v2 B3: evidence", () => {
 
   test("evidence from an earlier claim does not count after rework", async () => {
     await call("claim", { ...P, key: "WRK-E-01" });
-    const task = (await store.get("tasks", { key: "WRK-E-01" }))!;
-    await store.fix((uow) => uow.update("results", { taskId: task.id }, { createdAt: minutesAgo(60) }));
-    await store.fix((uow) => uow.update("tasks", { key: "WRK-E-01" }, { claimedAt: minutesAgo(1) }));
+    await raw.query("update results set created_at = now() - interval '1 hour' where task_id = (select id from tasks where key = 'WRK-E-01')");
+    await raw.query("update tasks set claimed_at = now() - interval '1 minute' where key = 'WRK-E-01'");
     await expectError("set_task", { ...P, key: "WRK-E-01", status: "In review", open_checks: true }, "EVIDENCE_REQUIRED", 409);
   });
 
@@ -1009,7 +999,8 @@ describe("v2 B6: environments", () => {
     let t = await call("get_task", { ...P, key: "WRK-V-01" });
     assert.deepEqual(t.blocked_by, [{ type: "env", env: "prod", condition: "migration_gte", value: "9", current: null, satisfied: false }]);
     await expectError("claim", { ...P, key: "WRK-V-01" }, "NOT_CLAIMABLE", 409);
-    assert.equal((await store.get("tasks", { key: "WRK-V-01" }))!.status, "Backlog");
+    const { rows } = await raw.query("select status from tasks where key = 'WRK-V-01'");
+    assert.equal(rows[0].status, "Backlog");
 
     const { env } = await call("set_env", { ...P, env: "prod", commit: "abc1234", branch: "main", migrations_applied: 9, deployed: { provider: "manual", deployment_id: "d-0" } });
     assert.equal(env.migrations_applied, 9);
@@ -1092,7 +1083,7 @@ describe("v2 C1: questions", () => {
 
   test("In progress whose lease ran out comes back as Ready", async () => {
     const { question } = await call("ask", { ...P, key: "MIC-Q-01", question: "Name the importer?" });
-    await store.fix((uow) => uow.update("tasks", { key: "MIC-Q-01" }, { leaseUntil: minutesAgo(1) }));
+    await raw.query("update tasks set lease_until = now() - interval '1 minute' where key = 'MIC-Q-01'");
     const r = await call("answer", { ...P, question_id: question.id, answer: "Importador" });
     assert.equal(r.task.status, "Ready");
     assert.equal(r.task.claim, null);
@@ -1152,9 +1143,22 @@ describe("v2 C2: list_events", () => {
 });
 
 describe("v2 C4: protocol and project text", () => {
-  test("the protocol comes with initialize, versioned", async () => {
-    const text = client.getInstructions() ?? "";
-    assert.match(text, /^Plania protocol 2\.29\./);
+  test("PLA-I95-1: initialize serves the short form under Claude Code's 4,096-character cut; get_memory serves the whole text", async () => {
+    const short = client.getInstructions() ?? "";
+    assert.match(short, /^Plania protocol 2\.40 \(short\)\./);
+    assert.ok(short.length < 4096, `${short.length} characters`);
+    // The longest owner name the screen takes still fits, and so does the read-only line.
+    const { instructions } = await import("../src/mcp/protocol.js");
+    for (const ro of [false, true]) assert.ok(instructions(ro).replace(/\bthe owner\b/gi, "x".repeat(60)).length < 4096);
+    assert.match(short, /get_memory \{project, protocol: true\}/);
+    assert.match(short, /finish \{key, result, pr_url, branch, muestra\}/);
+    assert.match(short, /Never merge a PR/);
+    const mem = await call("get_memory", { project: "zigzag", protocol: true, view: "summary" });
+    const text: string = mem.protocol;
+    assert.match(text, /^Plania protocol 2\.40\./);
+    assert.match(text, /14\. Leave the initiative current/);
+    assert.match(text, /409 means the state moved/);
+    assert.equal((await call("get_memory", { project: "zigzag", view: "summary" })).protocol, undefined);
     assert.match(text, /A human_only question is answered on the owner's screen/);
     assert.equal(/\bgates?\b/i.test(text.replaceAll("merge-gate", "")), false, "2.17: the protocol names no gate");
     assert.match(text, /answer_delegated/);
@@ -1162,9 +1166,9 @@ describe("v2 C4: protocol and project text", () => {
     assert.match(text, /set_task Done once it is Merged or Released/);
     assert.match(text, /Won't do and reopening a closed task need a reason/);
     assert.match(text, /Unknown or missing data is caution, never ready/);
-    assert.equal(client.getServerVersion()?.version, "2.29.0");
+    assert.equal(client.getServerVersion()?.version, "2.40.0");
     const p = await call("get_project", { project: "zigzag" });
-    assert.equal(p.protocol_version, "2.29");
+    assert.equal(p.protocol_version, "2.40");
   });
 
   test("set_project edits body and rules with the version; rules_version follows the rules", async () => {
@@ -1203,9 +1207,6 @@ describe("v2 D1: reading in fewer calls", () => {
     assert.deepEqual(await keys({ search: "100%_" }), []);
     const now = new Date().toISOString();
     assert.deepEqual(await keys({ updated_since: now }), []);
-    // updated_since is exclusive and times are kept to the millisecond: on a store fast enough to answer
-    // within the same millisecond (devva reads from memory), the write below would carry exactly `now`.
-    await new Promise((r) => setTimeout(r, 2));
     await call("set_task", { ...P, key: "FIL-09-F1", note: "touched", version: "none" });
     assert.deepEqual(await keys({ updated_since: now }), ["FIL-09-F1"]);
     assert.deepEqual(await keys({ work_type: "ops", parent_key: "FIL-09" }), []);

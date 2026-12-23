@@ -83,8 +83,6 @@ export const firstOpen = (ts: readonly Pick<Tramo, "tono">[]): number => Math.ma
 export const tramosHechos = (ts: readonly Pick<Tramo, "tono">[]): number => ts.filter((t) => t.tono === "hecho").length;
 /** The control's count: «3 de 8». */
 export const tramosCuenta = (ts: readonly Pick<Tramo, "tono">[], language: Language = getLanguage()): string => words(TRAMO_WORDS, language).cuenta(tramosHechos(ts), ts.length);
-/** The sheet's caps line after the key: «3 DE 8 PASOS». */
-export const tramosPos = (ts: readonly Pick<Tramo, "tono">[], language: Language = getLanguage()): string => words(TRAMO_WORDS, language).pasos(tramosCuenta(ts, language), ts.length).toUpperCase();
 /** The control's accessible name: «Ver los pasos de «Pagos»: 3 de 8 hechos.» */
 export const tramosAria = (title: string, ts: readonly Pick<Tramo, "tono">[], language: Language = getLanguage()): string =>
   words(TRAMO_WORDS, language).tramosAria(title, tramosCuenta(ts, language), ts.length);

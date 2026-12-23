@@ -74,15 +74,17 @@ test("PLA-209: «Ahora» says where it stands in one sentence", () => {
   assert.equal(pf.ahoraOf(etapa("lista"), { delivery: false, now: NOW }, "en").label, "On the board");
 });
 
-test("PLA-209: the part that opens first, and the step's place in its initiative", () => {
-  assert.equal(pf.firstTab(etapa("te_toca"), { checks: [1], results: [1] }), "evidencia");
-  assert.equal(pf.firstTab(etapa("te_toca"), { checks: [1], results: [] }), "hecho");
-  assert.equal(pf.firstTab(etapa("lista"), { checks: [1], results: [1] }), "hecho");
-  assert.equal(pf.firstTab(etapa("lista"), { checks: [], results: [] }), "pide");
-  const ini = { tickets: [{ key: "A-1" }, { key: "A-2" }, { key: "A-3" }] };
-  assert.deepEqual(pf.placeOf("A-2", ini), { n: 2, total: 3 });
-  assert.equal(pf.placeOf("A-9", ini), null);
-  assert.equal(pf.placeOf("A-2", null), null);
+// PLA-I106-5: the sheet's tabs are gone (no part «opens first»: what it must do, its checks and its evidence are all
+// on the step's page), and a step of an initiative is placed by the initiative's own ficha. What an address can still
+// ask for is one of the frame's pages.
+test("PLA-209: the page an address opens: the step itself, its history or its PR and docs", async () => {
+  const fu = await load("lib/ficha-suelto.ts");
+  assert.deepEqual(fu.SUELTO_PAGES, ["paso", "historial", "docs"]);
+  assert.equal(fu.sueltoPage(null), "paso");
+  assert.equal(fu.sueltoPage("evidencia"), "paso", "an old tab's name opens the page that now holds it");
+  assert.equal(fu.sueltoPage("historial"), "historial");
+  assert.equal(pf.firstTab, undefined);
+  assert.equal(pf.placeOf, undefined);
 });
 
 const task = (over: Record<string, unknown> = {}) => ({
@@ -122,51 +124,56 @@ const draw = (t: any, p: any, extra: Record<string, unknown> = {}) => {
 };
 const tk = (key: string, e: any) => ({ key, title: `Paso ${key}`, status: "Ready", phase: 1, parent_key: "FIL-I1", etapa: e });
 
-test("PLA-209 #1/#2: the step opens in the ficha frame with its place, its rail and «Ahora»", () => {
-  const p = project([tk("FIL-1", etapa("hecho")), tk("FIL-2", etapa("lista")), tk("FIL-3", etapa("despues"))]);
-  const out = draw(task(), p);
-  // PLA-I82-8: the head names the initiative by its title and no longer shows the step's key.
-  const order = ['class="cor-ficha cor-pficha', "Paso 2 de 3 de", 'href="/ini/FIL-I1"', "Pure helper to group rows", "cor-pf-rail", "Por hacer", "Hecho cuando", "cor-pf-panel", "Rows group by lender", "cor-ficha-ahora calm", "En el tablero", "Lista para empezar."];
+// PLA-I106-5: the step's sheet (its six-station strip, its tabs, the «Ahora» bar) became the ficha's frame: the same
+// things, in the head, a rail on the left and cards on one page. A step of an initiative never reaches this view (it
+// opens inside its initiative, PasoEnSuIniciativa), so what is drawn here is a loose step.
+const loose = (e: any) => ({ ...project([]), tablero: { initiatives: [], loose: [{ ...tk("FIL-2", e), parent_key: null, phase: null }], loose_done: 0 } });
+
+test("PLA-209 #1/#2: the step opens in the ficha frame with its rail, its checks and where it stands", () => {
+  const out = draw(task({ parent_key: null }), loose(etapa("lista")));
+  const order = ['class="fi fu-ficha"', "Pure helper to group rows", "Paso suelto", 'class="fi-rail fu-rail"', "Por hacer", 'class="fi-main"', "En el tablero", "Lista para empezar.", "Listo cuando", "Rows group by lender"];
   let at = -1;
   for (const s of order) {
     const i = out.indexOf(s, at + 1);
     assert.ok(i > at, `${s} comes after the one before it`);
     at = i;
   }
-  assert.match(out, /<li class="cor-pf-st here" aria-current="step" data-station="por">/);
-  assert.match(out, /aria-selected="true"[^>]*data-control="paso-parte-hecho"/, "a step with checks opens on Hecho cuando");
-  assert.match(out, /data-control="paso-parte-hecho">Hecho cuando<span class="cor-pf-count">1 de 2<\/span>/);
+  assert.match(out, /<li class="fi-ri fu-ri two on" aria-current="step" data-station="por" data-icon="here">/);
+  assert.match(out, /data-tone="calm"/);
+  assert.match(out, /<span class="fs-count">1 de 2 comprobados<\/span>/, "the count the tab carried is on the card");
+  assert.ok(!/role="tab"|data-control="paso-parte-/.test(out), "no tabs: every part is on the page or one click away in the rail");
   assert.ok(!out.includes("Historia · lo más reciente"), "the old step page is gone");
+  assert.ok(!/Paso \d de/.test(out), "a loose step names no initiative");
 });
 
-test("PLA-209 #2: the owner's turn is amber and opens on the evidence, with the delivery to see", () => {
-  const p = project([tk("FIL-2", etapa("te_toca"))]);
+test("PLA-209 #2: the owner's turn is amber, with the evidence on the page and the delivery to see", () => {
   const decisions = [{ id: "d1", state: null, actions: ["aceptar"], ref: "FIL-2", links: [], title: "Entrega" }];
-  const out = draw(task({ status: "In review" }), p, { decisions });
-  assert.match(out, /class="cor-ficha cor-pficha you"/);
-  assert.match(out, /cor-ficha-ahora you/);
-  assert.match(out, /aria-selected="true"[^>]*data-control="paso-parte-evidencia"/);
-  assert.match(out, /pnpm test: 12 pass/);
+  const out = draw(task({ status: "In review", parent_key: null }), loose(etapa("te_toca")), { decisions });
+  assert.match(out, /class="fi fu-ficha"[^>]*data-tone="you"/);
+  assert.match(out, /<span class="fi-chip big you" data-estado="you">/);
+  assert.match(out, /data-station="toca" data-icon="you"/);
+  assert.match(out, /pnpm test: 12 pass/, "the evidence needs no tab to be opened");
   assert.match(out, /data-control="paso-ver-entrega" href="\/e\/d1"[^>]*>Ver la entrega/);
-  assert.match(out, /<span class="cor-ficha-who amber">Tú<\/span>/);
+  assert.match(out, /<span class="fi-ri-meta you">Tú<\/span>/);
 });
 
 test("PLA-209 #3: a closed step can be reopened from the head; an initiative opens in its own ficha", () => {
-  const p = project([]);
-  const done = draw(task({ status: "Done", parent_key: null }), p);
+  const done = draw(task({ status: "Done", parent_key: null }), loose(etapa("hecho")));
   assert.match(done, /data-control="paso-reabrir-abrir">Reabrir/);
-  assert.match(done, /class="cor-ficha-ahora done"/);
-  assert.match(done, /<li class="cor-pf-st done" aria-current="step" data-station="hecho">/);
+  assert.match(done, /data-tone="done"/);
+  assert.match(done, /<li class="fi-ri fu-ri[^"]* on" aria-current="step" data-station="hecho" data-icon="ok">/);
   assert.ok(!/Paso \d de/.test(done), "a loose step names no initiative");
-  const other = draw(task({ kind: "initiative" }), p, { other: () => h("div", { "data-other": true }) });
+  const other = draw(task({ kind: "initiative" }), project([]), { other: () => h("div", { "data-other": true }) });
   assert.match(other, /data-other="true"/);
 });
 
-test("PLA-209: the old step page's styles are gone and the rail has its own", () => {
+test("PLA-209: the old step page's styles are gone, and so are the sheet's (PLA-I106-5)", () => {
   const css = readFileSync(new URL("../ui/src/corriente.css", import.meta.url), "utf8");
   assert.ok(!css.includes(".cor-paso { display: flex; gap: 40px; }"), "the old page's .cor-paso no longer collides with the thread's step segments");
   assert.ok(!css.includes(".cor-initcard"));
-  assert.match(css, /\.cor-pf-stations \{[^}]*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\);/);
+  assert.ok(!/cor-pf-|cor-pficha/.test(css), "the sheet's strip and tabs left with it");
+  // The six stations are the rail's rows now, one under the other.
+  assert.match(readFileSync(new URL("../ui/src/ficha-suelto.css", import.meta.url), "utf8"), /\.fi \.fu-road \{/);
   const page = readFileSync(new URL("../ui/src/pages/corriente.tsx", import.meta.url), "utf8");
   assert.match(page, /<PasoFicha /);
   assert.ok(!/<Paso /.test(page));

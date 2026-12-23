@@ -18,14 +18,9 @@ export const LIVE_STATUSES = ["starting", "running"] as const;
 const REASON_MAX = 2000;
 
 // PLA-I67-6: trial:<id> is a skill trial (src/runner/trial.ts); it has no task key.
-// PLA-I3-13: sketch:<id> is a «Borrador» of a sketch round (src/sketches/); it has no task key either.
-// PLA-I3-19: simuser:<id> is a simulated user's walk of the test copy (src/runner/night/people.ts); no task key either.
-export const workKeyOf = (taskKey: string | null | undefined, consultaId?: string | null, trialId?: string | null, sketchId?: string | null, simulatedUserId?: string | null): string =>
-  simulatedUserId ? `${SIMULATED_PREFIX}${simulatedUserId}` : sketchId ? `sketch:${sketchId}` : trialId ? `trial:${trialId}` : consultaId ? `consulta:${consultaId}` : taskKey ? `task:${taskKey}` : "general";
-
-export const SIMULATED_PREFIX = "simuser:";
-/** PLA-I3-19: the simulated user a run walks for, or null when it is not such a run. */
-export const simulatedUserOfRun = (run: Pick<AgentRun, "workKey">): string | null => (run.workKey.startsWith(SIMULATED_PREFIX) ? run.workKey.slice(SIMULATED_PREFIX.length) : null);
+// PLA-I86-3 (fork PLA-I3-13): sketch:<id> is a «Borrador» of a sketch round (src/sketches/); it has no task key either.
+export const workKeyOf = (taskKey: string | null | undefined, consultaId?: string | null, trialId?: string | null, sketchId?: string | null): string =>
+  sketchId ? `sketch:${sketchId}` : trialId ? `trial:${trialId}` : consultaId ? `consulta:${consultaId}` : taskKey ? `task:${taskKey}` : "general";
 
 export const sketchIdOfRun = (run: Pick<AgentRun, "workKey">): string | null => (run.workKey.startsWith("sketch:") ? run.workKey.slice("sketch:".length) : null);
 
@@ -38,10 +33,8 @@ export type RunInsert = {
   taskKey: string | null;
   consultaId?: string | null;
   trialId?: string | null;
-  // PLA-I3-13: a sketch's run: lane sketch, work key sketch:<id>.
+  // PLA-I86-3: a sketch's run: lane sketch, work key sketch:<id>.
   sketchId?: string | null;
-  // PLA-I3-19: a simulated user's walk: lane work, work key simuser:<id>.
-  simulatedUserId?: string | null;
   trigger: RunTrigger;
   reason?: string | null;
   // Display text for the queued row (the screen shows it); never read for meaning.
@@ -65,22 +58,22 @@ const lastChars = (s: string): string => {
 // one; otherwise a write of its own under the run's project.
 export async function insertRun(tx: Q, input: RunInsert): Promise<RunInserted> {
   const lane: RunLane = input.sketchId ? "sketch" : input.consultaId ? "consulta" : "work";
-  const workKey = workKeyOf(input.taskKey, input.consultaId, input.trialId, input.sketchId, input.simulatedUserId);
+  const workKey = workKeyOf(input.taskKey, input.consultaId, input.trialId, input.sketchId);
   const reason = input.reason?.trim() ? input.reason.trim().slice(0, REASON_MAX) : null;
   const out = await writeVia(
     tx,
     async (uow): Promise<RunInserted> => {
-      // PLA-I3-12: in a project on the four functions, work queued for one of the ten roles' seats goes to the function
+      // PLA-I3-12 (PLA-I86-1): in a project on the four functions, work queued for one of the ten roles' seats goes to the function
       // that replaces it (the screen's buttons, the brief, consultas and the QA lane alike), so no run of the ten roles
       // is queued there. A seat's cadence wake is upkeep and goes to the tender. A skill trial stays on the seat it tries.
-      // On the ten roles nothing changes.
+      // On the ten roles nothing changes: the seat is the agent given, and a run of a role seat has no function.
       let agentId = input.agent.id;
       let role = input.role;
       let fn: string | null = null;
       const row = await uow.get("agents", { id: input.agent.id });
       if (row) {
         const project = input.trialId ? null : await uow.get("projects", { id: input.project.id });
-        const seat = project ? await crewSeatFor(uow, row, project, input.trigger === "cadence") : row;
+        const seat = project ? await crewSeatFor(uow.sql, row, project, input.trigger === "cadence") : row;
         if (seat.id !== row.id) {
           agentId = seat.id;
           role = roleOf(seat) ?? role;
@@ -149,7 +142,6 @@ export const kickQueue = (): void => {
 // between processes: it kicks this process's admission loop, which waits a moment (debounced) and then takes a write
 // of its own, so it runs after the write that queued (writes are serialized). The heartbeat drains every minute as
 // the fallback, as before.
-export const QUEUE_CHANNEL = "plania_runs";
 export async function notifyQueue(_tx: Q): Promise<void> {
   kickQueue();
 }

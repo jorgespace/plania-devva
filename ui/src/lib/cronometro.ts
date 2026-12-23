@@ -2,15 +2,16 @@
 // owner's words. Pure, tested without a browser (test/i73-cronometro.test.ts).
 import { defineWords, words } from "./i18n.js";
 
-export type Tramo = "construye" | "rehace" | "fotos" | "verifica" | "dueno" | "detenido";
-export const TRAMOS: Tramo[] = ["construye", "rehace", "fotos", "verifica", "dueno", "detenido"];
+// PLA-I101-5: turno, waiting while a sibling step was built (the runner builds overlapping steps one at a time).
+export type Tramo = "construye" | "rehace" | "fotos" | "verifica" | "dueno" | "turno" | "detenido";
+export const TRAMOS: Tramo[] = ["construye", "rehace", "fotos", "verifica", "dueno", "turno", "detenido"];
 export type CronoStep = { key: string; title: string; start: string | null; end: string | null; ms: number; totals: Record<Tramo, number> };
 export type Cronometro = { start: string | null; end: string | null; ms: number; before_ms: number | null; totals: Record<Tramo, number>; steps: CronoStep[]; open: boolean };
 
 export const CRONO_WORDS = defineWords({
   es: {
     title: "Dónde se fue el tiempo",
-    tramo: { construye: "Taller construye", rehace: "Taller rehace", fotos: "Fotos", verifica: "Plania verifica", dueno: "Esperando tu revisión", detenido: "Detenido" } as Record<Tramo, string>,
+    tramo: { construye: "Taller construye", rehace: "Taller rehace", fotos: "Fotos", verifica: "Plania verifica", dueno: "Esperando tu revisión", turno: "Esperando turno: otro paso tocaba lo mismo", detenido: "Detenido" } as Record<Tramo, string>,
     total: (t: string) => `${t} de construcción`,
     running: (t: string) => `${t} hasta ahora`,
     before: (t: string) => `${t} antes, de la idea a «Constrúyelo»`,
@@ -19,7 +20,7 @@ export const CRONO_WORDS = defineWords({
   },
   en: {
     title: "Where the time went",
-    tramo: { construye: "Taller builds", rehace: "Taller redoes", fotos: "Photos", verifica: "Plania checks", dueno: "Waiting for your review", detenido: "Stalled" } as Record<Tramo, string>,
+    tramo: { construye: "Taller builds", rehace: "Taller redoes", fotos: "Photos", verifica: "Plania checks", dueno: "Waiting for your review", turno: "Waiting its turn: another step touched the same files", detenido: "Stalled" } as Record<Tramo, string>,
     total: (t: string) => `${t} of building`,
     running: (t: string) => `${t} so far`,
     before: (t: string) => `${t} before, from the idea to «Build it»`,

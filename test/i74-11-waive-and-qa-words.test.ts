@@ -7,7 +7,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { makeDb } = await import("../src/db/client.js");
@@ -23,7 +23,7 @@ const waiver = await load("lib/waiver.ts");
 const pasoFicha = await load("components/corriente/paso-ficha.tsx");
 const h = React.createElement;
 
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let close: () => Promise<void>;
 const builder = { actor: { agent: "Claude Code", session_id: "s-builder", machine: "mac" } };
@@ -42,21 +42,19 @@ async function code(p: Promise<unknown>): Promise<string | null> {
   }
 }
 async function seatRun(slug: string, template: string): Promise<string> {
-  const pid = await store.projectId("zigzag");
-  const { id } = await store.fix(async (uow) => {
-    const agent = (await uow.get("agents", { slug })) ?? (await uow.insert("agents", { slug, name: slug, role: template, kind: "bot", adapter: "claude_code", projectId: pid, roleTemplate: template }));
-    return uow.insert("agentRuns", { agentId: agent.id, projectId: agent.projectId!, role: agent.roleTemplate!, status: "running", summary: "" });
-  });
+  const [{ id: pid }] = (await raw.query("select id from projects where slug = 'zigzag'")).rows;
+  await raw.query("insert into agents (slug, name, role, kind, adapter, project_id, role_template) values ($1, $1, $2, 'bot', 'claude_code', $3, $2) on conflict (slug) do nothing", [slug, template, pid]);
+  const [{ id }] = (await raw.query("insert into agent_runs (agent_id, project_id, role, status, summary) select id, project_id, role_template, 'running', '' from agents where slug = $1 returning id", [slug])).rows;
   return runSession(id);
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close } = makeDb());
 });
 after(async () => {
   await close();
-  await store.end();
+  await raw.end();
 });
 
 describe("waive rights (check 1)", () => {
@@ -65,8 +63,7 @@ describe("waive rights (check 1)", () => {
     assert.equal(await code(waiveCheck(db, { project: "zigzag", key, n: 1, reason }, builder)), "WAIVE_VISUAL_FORBIDDEN");
     assert.equal(await code(waiveCheck(db, { project: "zigzag", key, n: 3, reason }, builder)), "WAIVE_VISUAL_FORBIDDEN");
     assert.equal(await code(waiveCheck(db, { project: "zigzag", key, n: 2, reason: "Lo cubre otro ticket" }, builder)), null);
-    const taskId = (await store.get("tasks", { key }))!.id;
-    const rows = (await store.find("checks", { taskId }, { orderBy: [{ column: "n" }] })).map((c) => ({ n: c.n, waived: c.waivedAt !== null }));
+    const { rows } = await raw.query("select n, waived_at is not null as waived from checks where task_id = (select id from tasks where key = $1) order by n", [key]);
     assert.deepEqual(rows, [{ n: 1, waived: false }, { n: 2, waived: true }, { n: 3, waived: false }]);
     // A Taller run is the builder too; an actor that only calls itself qa is not a QA seat.
     const taller = await seatRun("taller-zig", "taller");
@@ -103,7 +100,7 @@ describe("QA words from the result (check 2)", () => {
   });
   test("fail: failed tests say so", () => {
     const s = qaSummary({ ...base, pass: false, attempt: 2, verify: [bad("test"), ok("build")], review: null, checksOnly: false }, "es");
-    assert.equal(s, "QA falla (intento 2) · pruebas 12 de 14 · sin revisión (fallaron las pruebas) · sin check list · sin capturas");
+    assert.equal(s, "QA falla (intento 2) · pruebas 12 de 14 · sin revisión (fallaron las pruebas) · sin check list");
   });
   test("skipped: no tests and no review are said as such; checks with no counts are counted as checks", () => {
     assert.match(qaSummary({ ...base, pass: true, verify: [], review: null, checksOnly: false }, "es"), /· sin pruebas · sin revisión ·/);
@@ -123,18 +120,43 @@ describe("a waived check shows who and why (check 3)", () => {
   test("the step's card shows it, with no bare «No aplica»", async () => {
     const key = await ticket();
     await waiveCheck(db, { project: "zigzag", key, n: 1, reason: "No hay versión móvil" }, webCtx);
-    const taskId = (await store.get("tasks", { key }))!.id;
-    const checks = (await store.find("checks", { taskId }, { orderBy: [{ column: "n" }] })).map((c) => ({
+    const checks = (await raw.query("select n, text, done, waived_at, waived_by, waive_reason from checks where task_id = (select id from tasks where key = $1) order by n", [key])).rows.map((c) => ({
       n: c.n,
       text: c.text,
       done: c.done,
-      waived: c.waivedAt ? { at: c.waivedAt.toISOString(), by: c.waivedBy, reason: c.waiveReason, approval_id: null } : null,
+      waived: c.waived_at ? { at: c.waived_at.toISOString(), by: c.waived_by, reason: c.waive_reason, approval_id: null } : null,
     }));
     const qc = new QueryClient();
     qc.setQueryData(["task", "zigzag", key], { key, kind: "ticket", title: "Lista", status: "Ready", version: 1, scope: "s", checks, results: [], docs: [], log: [], log_total: 0, parent_key: null, questions: [] });
     const proj = { slug: "zigzag", title: "Zigzag", team: [], orders: [], tablero: { initiatives: [], loose: [] } };
     const html = renderToStaticMarkup(h(QueryClientProvider, { client: qc }, h(MemoryRouter, null, h(pasoFicha.PasoFicha, { p: proj, k: key, now: Date.now(), links: { iniciativa: (k: string) => `/i/${k}`, entrega: () => "/e", doc: (id: string) => `/d/${id}` }, onClose: () => {} }))));
-    assert.match(html, /Eximido<\/span>[\s\S]*La lista se ve bien a 375px[\s\S]*data-waived-by[^>]*> · Eximido por ti: No hay versión móvil/);
+    // PLA-I106-5: the step's card is the ficha's «Listo cuando»: a waived check is drawn as not checked (never as
+    // done), and the line under it says who let it go and why.
+    assert.match(html, /data-waived=""[^>]*>[\s\S]*La lista se ve bien a 375px<\/span><span class="fs-waived">Sin comprobar<\/span><span class="fs-waived" data-waived-by="true">Eximido por ti: No hay versión móvil</);
     assert.ok(!/No aplica/.test(html));
+  });
+});
+
+describe("PLA-320: the owner's answer on the ticket, quoted", () => {
+  test("a builder waives a visual check by quoting the owner's screen answer; a paraphrase or a bot answer does not", async () => {
+    const key = await ticket();
+    const answer = "Dar por válida la comprobación y entregar; reviso las fotos";
+    const ask = async (by: object) =>
+      raw.query(
+        "insert into questions (project_id, task_id, question, asked_by, answer, answered_by, answered_at) select project_id, id, '¿La damos por buena?', $2, $3, $4, now() from tasks where key = $1",
+        [key, JSON.stringify(builder.actor), answer, JSON.stringify(by)],
+      );
+    // A bot's answer is not the owner's.
+    await ask({ agent: "Claude Code", session_id: "s-other" });
+    assert.equal(await code(waiveCheck(db, { project: "zigzag", key, n: 1, reason: `El dueño dijo: «${answer}»` }, builder)), "WAIVE_VISUAL_FORBIDDEN");
+    await ask({ agent: "owner", session_id: "web", machine: "screen" });
+    assert.equal(await code(waiveCheck(db, { project: "zigzag", key, n: 1, reason: "Jorge dijo que sí" }, builder)), "WAIVE_VISUAL_FORBIDDEN", "a paraphrase is not the owner's word");
+    assert.equal(await code(waiveCheck(db, { project: "zigzag", key, n: 1, reason: `Respondió en el ticket: «${answer}». No hubo navegador.` }, builder)), null);
+    const { rows } = await raw.query("select waived_at is not null as waived from checks where task_id = (select id from tasks where key = $1) and n = 1", [key]);
+    assert.equal(rows[0].waived, true);
+  });
+
+  test("the refusal tells the builder how, so it stops retrying", () => {
+    assert.match(ERRORS.WAIVE_VISUAL_FORBIDDEN[1], /word for word|do not retry/);
   });
 });

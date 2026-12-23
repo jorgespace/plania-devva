@@ -2,7 +2,8 @@
 // PLA-I68-4: Plania checks a run's commits (and its PR title) before they leave the machine. A Claude Code hook in the
 // run's own settings file (never in the product repo) calls this script with the rules the owner chose in Camino
 // (written by src/camino/commits.ts into the run's temp folder):
-//   PreToolUse  on `git push` and `gh pr create|edit`: every commit since the base branch, and the PR title.
+//   PreToolUse  on `git push` and `gh pr create|edit`: every commit since the base branch that is not on the remote
+//               yet (PLA-337), and the PR title.
 //   PostToolUse on `git commit`, when the owner picked «Revisión al hacer commit»: the commit just made.
 // A commit that breaks a rule blocks the call (exit 2) and the agent reads why and how to rewrite it. The rules are
 // plain data (pattern, flags, must), applied here exactly as ui/src/lib/camino-commits.ts lint() applies them.
@@ -67,10 +68,13 @@ function words(cmd) {
 }
 
 const git = (args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 8 * 1024 * 1024 });
-function commitsSince(base) {
+// PLA-337: on a push or a PR, only the commits the remote does not have yet. A commit already pushed cannot be
+// rewritten by a run (it may never force push), so judging it again held every later push of the branch for good.
+function commitsSince(base, unpushed = false) {
+  const not = unpushed ? ["--not", "--remotes=origin"] : [];
   for (const range of [`origin/${base}..HEAD`, "@{upstream}..HEAD", "HEAD~1..HEAD"]) {
     try {
-      const raw = git(["log", "--format=%h%x1f%B%x1e", range]);
+      const raw = git(["log", "--format=%h%x1f%B%x1e", range, ...not]);
       return raw
         .split("\x1e")
         .map((x) => x.trim())
@@ -98,7 +102,7 @@ if (event === "PostToolUse" && isCommit && cfg.on_commit) {
     if (p.length) problems.push(`- ${last.sha} «${subjectOf(last.message)}»: ${p.join(" ")}`);
   }
 } else if (event === "PreToolUse" && (isPush || isPr)) {
-  for (const c of commitsSince(cfg.base)) {
+  for (const c of commitsSince(cfg.base, true)) {
     const p = lint(c.message, cfg.rules, "commit");
     if (p.length) problems.push(`- ${c.sha} «${subjectOf(c.message)}»: ${p.join(" ")}`);
   }
@@ -118,7 +122,7 @@ if (problems.length) {
     [
       cfg.words?.head ?? "Plania: these do not follow the project's commit rules (Camino › Commits). Rewrite them before pushing:",
       ...problems,
-      cfg.words?.how?.replace("{base}", cfg.base) ?? `How: for the last commit, git commit --amend; for several, git reset --soft origin/${cfg.base} and commit again. Do not push until they pass.`,
+      cfg.words?.how?.replace("{base}", cfg.base) ?? `How: none of these is pushed yet. For the last commit, git commit --amend; for several, git reset --soft origin/${cfg.base} when nothing of the branch is pushed, else to the branch's pushed tip, and commit again. Never rewrite a pushed commit. Do not push until they pass.`,
     ].join("\n") + "\n",
   );
   process.exit(2);

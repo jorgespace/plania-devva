@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ne, resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 const kit = path.join(mkdtempSync(path.join(tmpdir(), "plania-i71-teams-")), "kit");
 for (const s of ["tdd", "pr"]) {
@@ -24,10 +24,9 @@ const { app } = await import("../src/app.js");
 const { createSession, SESSION_COOKIE } = await import("../src/auth/session.js");
 const { ensureTeam } = await import("../src/runner/team.js");
 const pkg = await import("../src/runner/company-package.js");
-const { deleteProject } = await import("../src/mcp/project.js");
 
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 const owner = () => ({ Cookie: `${SESSION_COOKIE}=${createSession()}`, "Content-Type": "application/json" });
@@ -35,45 +34,38 @@ const call = async (method: string, url: string, body?: unknown) => {
   const res = await app.request(url, { method, headers: owner(), ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return { status: res.status, json: (await res.json().catch(() => ({}))) as Json };
 };
-// A project's live seats by role template: its manager's template, its own list, motor and whether it is paused.
-const seats = async (project: string) => {
-  const p = await store.get("projects", { slug: project });
-  if (!p) return [] as Json[];
-  const all = await store.find("agents");
-  const byId = new Map(all.map((a) => [a.id, a]));
-  const key = (a: { roleTemplate: string | null }) => a.roleTemplate ?? "\uffff";
-  return all
-    .filter((a) => a.projectId === p.id && a.status !== "retired")
-    .sort((x, y) => (key(x) < key(y) ? -1 : key(x) > key(y) ? 1 : 0))
-    .map((a) => ({ t: a.roleTemplate, role: a.role, boss: a.reportsTo ? (byId.get(a.reportsTo)?.roleTemplate ?? null) : null, packs: a.skillPacks, model: a.motorModel, effort: a.motorEffort, paused: a.pausedAt !== null })) as Json[];
-};
-const project = async (slug: string, title: string) => (await store.fix((uow) => uow.insert("projects", { slug, title, keyPrefix: slug.slice(0, 3).toUpperCase() }))).id;
+const seats = async (project: string) =>
+  (
+    await raw.query(
+      `select a.role_template as t, a.role, b.role_template as boss, a.skill_packs as packs, a.motor_model as model, a.motor_effort as effort, a.paused_at is not null as paused
+         from agents a join projects p on p.id = a.project_id left join agents b on b.id = a.reports_to
+        where p.slug = $1 and a.status <> 'retired' order by a.role_template`,
+      [project],
+    )
+  ).rows as Json[];
+const project = async (slug: string, title: string) => (await raw.query(`insert into projects (slug, title, key_prefix) values ($1, $2, $3) returning id`, [slug, title, slug.slice(0, 3).toUpperCase()])).rows[0].id as string;
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
-  await store.fix((uow) => uow.insert("agents", { slug: "ceo", name: "CEO", role: "ceo", kind: "human" }));
+  await raw.query(`insert into agents (slug, name, role, kind) values ('ceo', 'CEO', 'ceo', 'human')`);
   const pid = await project("tienda", "Tienda");
-  await store.fix(async (uow) => {
-    for (const t of ["Product owner", "Taller", "Research", "Artist", "QA", "Copy", "Seguridad", "Marketing", "Data"]) await uow.insert("docs", { projectId: pid, title: `Prompt: ${t}`, markdown: `# ${t}`, actor: { agent: "t", session_id: "s" } });
-  });
+  for (const t of ["Product owner", "Taller", "Research", "Artist", "QA", "Copy", "Seguridad", "Marketing", "Data"])
+    await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, $2, $3, '{"agent":"t","session_id":"s"}'::jsonb)`, [pid, `Prompt: ${t}`, `# ${t}`]);
   await ensureTeam(db, { id: pid, slug: "tienda", title: "Tienda" });
   // Tienda's team as the owner shaped it: QA under Taller, own lists, motors, a manner with a path and a secret.
   await call("POST", "/api/company/projects/tienda/team", { template: "qa" });
   await call("PUT", "/api/company/projects/tienda/team/qa-tienda/manager", { reports_to: "taller-tienda" });
-  await store.fix(async (uow) => {
-    await uow.update("agents", { slug: "taller-tienda" }, { skillPacks: ["tdd", "pr"], motorModel: "opus", motorEffort: "high", manner: "Commits cortos. Mira /Users/someone/secret/app y usa API_KEY=sk-live-abcdefghijklmnop123456" });
-    await uow.update("agents", { slug: "research-tienda" }, { motorModel: "sonnet", motorEffort: "medium" });
-    await uow.update("agents", { slug: "po-tienda" }, { adapterConfig: { command_env: "CLAUDE_CODE_BIN", token_env: "TIENDA_DEPLOY_TOKEN" } as never });
-  });
+  await raw.query(`update agents set skill_packs = '{tdd,pr}', motor_model = 'opus', motor_effort = 'high', manner = 'Commits cortos. Mira /Users/someone/secret/app y usa API_KEY=sk-live-abcdefghijklmnop123456' where slug = 'taller-tienda'`);
+  await raw.query(`update agents set motor_model = 'sonnet', motor_effort = 'medium' where slug = 'research-tienda'`);
+  await raw.query(`update agents set adapter_config = '{"command_env":"CLAUDE_CODE_BIN","token_env":"TIENDA_DEPLOY_TOKEN"}'::jsonb where slug = 'po-tienda'`);
   await call("POST", "/api/company/projects/tienda/team/po-tienda/skills", { name: "Tono de la marca", description: "Cómo habla este proyecto.", body: "# Tono\n\nCercano y claro.", scope: "project" });
-  const taller = (await store.get("agents", { slug: "taller-tienda" }))!;
-  await store.fix((uow) => uow.insert("tasks", { projectId: pid, key: "TND-1", title: "Arreglar el carrito secreto", kind: "ticket", status: "Ready", scope: "s" })).catch(() => undefined);
-  await store.fix((uow) => uow.insert("lessons", { projectId: pid, agentId: taller.id, scope: "agent", text: "Nunca toques la rama principal.", state: "active", proposedBy: "owner" }));
+  await raw.query(`insert into tasks (project_id, key, title, kind, status, scope) values ($1, 'TND-1', 'Arreglar el carrito secreto', 'ticket', 'Ready', 's')`, [pid]).catch(() => undefined);
+  await raw.query(`insert into lessons (project_id, agent_id, scope, text, state, proposed_by) select $1, id, 'agent', 'Nunca toques la rama principal.', 'active', 'owner' from agents where slug = 'taller-tienda'`, [pid]);
 });
 after(async () => {
   await closeDb();
-  await store.end();
+  await raw.end();
 });
 
 test("I71-6: the catalog lists the factory teams from the kit", async () => {
@@ -87,12 +79,12 @@ test("I71-6 #2 #3: saving a team and adopting it elsewhere yields the same seats
   assert.equal(saved.json.origin, "owner");
   assert.ok(saved.json.spec.lessons.some((l: Json) => l.role === "taller"));
   await project("cine", "Cine");
-  const before = await store.count("agents");
+  const before = (await raw.query(`select count(*)::int as n from agents`)).rows[0].n;
   const pv = await call("GET", `/api/company/projects/cine/teams/${saved.json.slug}/adopt?mode=keep`);
   assert.equal(pv.status, 200, JSON.stringify(pv.json));
   assert.deepEqual(pv.json.arrives.map((x: Json) => x.role).sort(), ["artist", "product-owner", "qa", "research", "taller"]);
-  assert.equal(await store.count("agents"), before, "the preview wrote no seat");
-  assert.equal(await store.count("teamAdoptions"), 0, "nor an adoption");
+  assert.equal((await raw.query(`select count(*)::int as n from agents`)).rows[0].n, before, "the preview wrote no seat");
+  assert.equal((await raw.query(`select count(*)::int as n from team_adoptions`)).rows[0].n, 0, "nor an adoption");
   const done = await call("POST", `/api/company/projects/cine/teams/${saved.json.slug}/adopt`, { mode: "keep" });
   assert.equal(done.status, 200, JSON.stringify(done.json));
   const a = await seats("tienda");
@@ -103,8 +95,8 @@ test("I71-6 #2 #3: saving a team and adopting it elsewhere yields the same seats
   );
   assert.deepEqual(b.find((x) => x.t === "taller")!.packs, ["tdd", "pr"], "the skills it carried came by name");
   assert.ok(b.every((x) => x.paused), "every new seat arrives paused");
-  assert.equal(await store.count("teamAdoptions"), 1);
-  assert.equal(await store.count("lessons", { agentId: (await store.get("agents", { slug: "taller-cine" }))!.id }), 1, "the ticked lessons came");
+  assert.equal((await raw.query(`select count(*)::int as n from team_adoptions`)).rows[0].n, 1);
+  assert.equal((await raw.query(`select count(*)::int as n from lessons l join agents a on a.id = l.agent_id where a.slug = 'taller-cine'`)).rows[0].n, 1, "the ticked lessons came");
 });
 
 test("I71-6 #4: an exported company holds no secret value, task, usage figure or machine path", async () => {
@@ -129,18 +121,11 @@ test("I71-6 #5: export then import into an emptied database reproduces teams, ma
   const files = (await call("GET", "/api/company/export")).json.files as { path: string; content: string }[];
   const tarB64 = pkg.tarOf(files).toString("base64");
   const expect = { tienda: await seats("tienda"), cine: await seats("cine") };
-  // An emptied database: what the foreign keys took with each project goes with it (deleteProject follows them).
-  await store.fix(async (uow) => {
-    for (const t of ["teamAdoptions", "lessons", "skillVersions", "skills"] as const) await uow.delete(t, {});
-    await uow.delete("puestos", { origin: "owner" });
-    await uow.delete("agents", { slug: ne("ceo") });
-    await uow.delete("tasks", {});
-    for (const p of await uow.find("projects")) await deleteProject(uow, p.id);
-  });
+  await raw.query(`delete from team_adoptions; delete from lessons; delete from skill_versions; delete from skills; delete from puestos where origin = 'owner'; delete from agents where slug <> 'ceo'; delete from tasks; delete from projects`);
   const pv = await call("POST", "/api/company/import/preview", { source: { tar: tarB64 } });
   assert.equal(pv.status, 200, JSON.stringify(pv.json));
   assert.deepEqual(pv.json.items.filter((i: Json) => i.kind === "team").map((i: Json) => [i.key, i.action]), [["team:cine", "create"], ["team:tienda", "create"]]);
-  assert.equal(await store.count("projects"), 0, "the preview wrote nothing");
+  assert.equal((await raw.query(`select count(*)::int as n from projects`)).rows[0].n, 0, "the preview wrote nothing");
   const done = await call("POST", "/api/company/import", { source: { tar: tarB64 } });
   assert.equal(done.status, 200, JSON.stringify(done.json));
   for (const p of ["tienda", "cine"] as const) {
@@ -148,8 +133,7 @@ test("I71-6 #5: export then import into an emptied database reproduces teams, ma
     assert.deepEqual(got.map((x) => [x.t, x.boss, x.model, x.effort]), expect[p].map((x) => [x.t, x.boss, x.model, x.effort]), p);
     assert.ok(got.every((x) => x.paused), `${p}: everyone arrives paused`);
   }
-  const tonoRow = (await store.get("skills", { slug: "tono-de-la-marca" }))!;
-  const tono = { state: tonoRow.state, body: (await store.get("skillVersions", { skillId: tonoRow.id }))!.body };
+  const tono = (await raw.query(`select s.state, v.body from skills s join skill_versions v on v.skill_id = s.id where s.slug = 'tono-de-la-marca'`)).rows[0];
   assert.deepEqual({ state: tono.state, body: tono.body.trim() }, { state: "off", body: "# Tono\n\nCercano y claro." });
   // Again: every name is taken now, so the default is rename.
   const again = await call("POST", "/api/company/import/preview", { source: { files } });
@@ -157,7 +141,7 @@ test("I71-6 #5: export then import into an emptied database reproduces teams, ma
   const skip = await call("POST", "/api/company/import", { source: { files }, choices: { "team:cine": "skip", "skill:tono-de-la-marca": "skip" } });
   assert.deepEqual(skip.json.renamed, ["team:tienda→tienda-2"]);
   assert.ok(skip.json.skipped.includes("team:cine"));
-  assert.equal(await store.count("projects", { slug: "cine-2" }), 0);
+  assert.equal((await raw.query(`select count(*)::int as n from projects where slug = 'cine-2'`)).rows[0].n, 0);
 });
 
 test("I71-6 #6: a Paperclip-style team with adapter fields Plania does not know imports and lists what it ignored", async () => {

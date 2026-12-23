@@ -1,4 +1,4 @@
-// PLA-I3-13 (Tres borradores, docs/sketches.md): how a sketch run («Borrador») is built. The runner (runner.ts start)
+// PLA-I86-3 (fork PLA-I3-13) (Tres borradores, docs/sketches.md): how a sketch run («Borrador») is built. The runner (runner.ts start)
 // asks these for a sketch's workspace, prompt, rules and environment; the round itself is src/sketches/round.ts.
 //
 // A sketch never reaches real keys or real data, and nothing of it can land. That is enforced in how the run is built,

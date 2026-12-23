@@ -10,6 +10,7 @@
 //   POST /api/company/projects/:slug/next {key}       Cambiar lo siguiente: that Ready ticket goes first.
 //   PUT  /api/company/projects/:slug/options {plan_approval?, preview_url?}
 import { ownerName } from "../owner.js";
+import { projectGoal } from "../runner/hold.js";
 import { defineWords, say } from "../words.js";
 import { placeEn } from "./places.js";
 import type { Db } from "../db/client.js";
@@ -19,15 +20,17 @@ import { WEB_ACTOR } from "../mcp/tx.js";
 import { createTask } from "../mcp/writes.js";
 import { setProject } from "../mcp/project.js";
 import { createPoIdea } from "./company-pedidos.js";
+import { LIGHT_PLACE } from "../light/ideas.js";
 import { answerNote, askConsulta } from "../pedidos/consultas.js";
 import { eventWakesEnabled, queueWake } from "../runner/events.js";
-import { loadSettings, roleOf } from "../runner/limits.js";
+import { isFunctionSeat, loadSettings, roleOf } from "../runner/limits.js";
 import { startNow } from "../runner/runner.js";
 import { ACTIVE_STATUSES, workKeyOf } from "../runner/queue.js";
 import { teamOf } from "../runner/team.js";
 import { storeOf, readerOf } from "../store/port.js";
 import { ownerEs } from "../owner.js";
 import { ST } from "../state/status.js";
+import { markOrderNow } from "../mcp/proposals.js";
 
 export type ActionRefusal = { error: "PROJECT_NOT_FOUND" | "PROJECT_PAUSED" | "COMPANY_PAUSED" | "NO_PO"; status: 404 | 409; hint: string };
 
@@ -35,7 +38,7 @@ export type ActionRefusal = { error: "PROJECT_NOT_FOUND" | "PROJECT_PAUSED" | "C
 // template; a row from before 0041 is still found by po-<slug> or a capability naming the project.
 export async function projectPo(db: Db, project: { id: string; slug: string }): Promise<Agent | null> {
   const rows = (await readerOf(db).find("agents", { adapter: "claude_code" })).filter((a) => a.status !== "retired");
-  const pos = rows.filter((a) => roleOf(a) === "product-owner");
+  const pos = rows.filter((a) => roleOf(a) === "product-owner" && !isFunctionSeat(a)); // PLA-I86-1
   return (
     pos.find((a) => a.projectId === project.id) ??
     pos.find((a) => !a.projectId && (a.slug === `po-${project.slug}` || a.capabilities.includes(project.slug))) ??
@@ -84,6 +87,14 @@ async function guard(db: Db, slug: string): Promise<Guard | ActionRefusal> {
   return { project: { id: project.id, slug: project.slug }, po };
 }
 
+// Plania Light: «Darle forma» on an idea the owner left on Light, under the same guard as on Compañía.
+export async function shapeLightIdea(db: Db, slug: string, text: string): Promise<{ key: string } | ActionRefusal> {
+  const g = await guard(db, slug);
+  if ("error" in g) return g;
+  const made = await createPoIdea(db, g.project.slug, g.po, text, LIGHT_PLACE);
+  return { key: made.key };
+}
+
 export const firstLine = (text: string) => {
   const line = text.trim().split("\n")[0]!.trim();
   return line.length > 120 ? `${line.slice(0, 117)}…` : line;
@@ -103,8 +114,8 @@ export const ORDER_WORDS = defineWords({
         "",
         "Para el PO: escribe el alcance real y los checks de este ticket antes de empezar, y una nota `Entendí: …` con lo que entendiste en una línea.",
         approval
-          ? `Este proyecto aprueba planes: no crees tickets para Taller. Propón el plan con \`propose\` (kind plan, order: la clave de este ticket): lo que entendiste, los pasos con lo que significa hecho y el costo. Plania crea los tickets cuando alguien diga "Sí, empiecen".`
-          : "Si es trabajo de PO (docs, plan, ideas), hazlo aquí. Si hace falta código, propón el plan con `propose` (kind plan) o crea tickets Listos para Taller, y cierra este con lo que dejaste.",
+          ? `Este proyecto aprueba planes: no crees tickets para Taller. Propón el plan con \`propose\` (kind plan, order: la clave de este ticket): lo que entendiste, la forma (\`shape\`: ticket, extend con \`parent\` o initiative; tu rol, «Choose the shape», dice cuál), los pasos con lo que significa hecho y el costo. Plania crea los tickets cuando alguien diga "Sí, empiecen".`
+          : "Si es trabajo de PO (docs, plan, ideas), hazlo aquí. Si hace falta código, elige la forma (tu rol, «Choose the shape»: un ticket, sumarlo a una iniciativa abierta o una iniciativa nueva) y propón el plan con `propose` (kind plan, con `shape`) o crea tickets Listos para Taller, y cierra este con lo que dejaste.",
       ].join("\n"),
     check: "El PO reescribió alcance y checks, y lo hizo o lo partió en tickets para Taller",
   },
@@ -115,8 +126,8 @@ export const ORDER_WORDS = defineWords({
         "",
         "For the PO: write this ticket's real scope and checks before you start, and a note `Understood: …` with what you understood, in one line.",
         approval
-          ? `This project approves plans: do not create tickets for Taller. Propose the plan with \`propose\` (kind plan, order: this ticket's key): what you understood, the steps with what done means, and the cost. Plania creates the tickets when someone says "Yes, go ahead".`
-          : "If it is PO work (docs, plan, ideas), do it here. If it needs code, propose the plan with `propose` (kind plan) or create Ready tickets for Taller, and close this one with what you left.",
+          ? `This project approves plans: do not create tickets for Taller. Propose the plan with \`propose\` (kind plan, order: this ticket's key): what you understood, the shape (\`shape\`: ticket, extend with \`parent\`, or initiative; your role's «Choose the shape» says which), the steps with what done means, and the cost. Plania creates the tickets when someone says "Yes, go ahead".`
+          : "If it is PO work (docs, plan, ideas), do it here. If it needs code, choose the shape (your role's «Choose the shape»: one ticket, added to an open initiative, or a new initiative) and propose the plan with `propose` (kind plan, with `shape`) or create Ready tickets for Taller, and close this one with what you left.",
       ].join("\n"),
     check: "The PO rewrote scope and checks, and did it or split it into tickets for Taller",
   },
@@ -124,7 +135,8 @@ export const ORDER_WORDS = defineWords({
 // PLA-I54-1: mode forma makes an idea for the PO to shape (company-pedidos.ts); ya is the Ready ticket plus the wake.
 export type AskMode = "forma" | "ya" | "pregunta";
 // PLA-I57-1: mode pregunta keeps a question (consulta) and creates no task: key is "" and consulta is its id.
-export type AskResult = { key: string; title: string; po: string; mode: AskMode; wake: "queued" | "busy" | "off"; woke: WakeOutcome | null; consulta?: string };
+// hold (PLA-258): why the PO will not start on it yet, when that is already known (no_goal: the project has no goal).
+export type AskResult = { key: string; title: string; po: string; mode: AskMode; wake: "queued" | "busy" | "off"; woke: WakeOutcome | null; consulta?: string; hold?: "no_goal" };
 
 // A Ready ticket owned by the project's PO, origin owner; the event hook queues the PO's wake in the same
 // write. wake says what happened: queued (on this ticket), busy (the PO already has a run), off (no wakes).
@@ -135,10 +147,13 @@ export async function createPoTicket(
   text: string,
   from = "Compañía",
   kind: OrderKind | null = null,
+  now = false,
 ): Promise<{ key: string; title: string; wake: "queued" | "busy" | "off" }> {
   const sentence = text.trim();
   const proj = await readerOf(db).get("projects", { slug: project.slug });
-  const approval = !!proj?.settings.plan_approval;
+  // PLA-I87-21 (owner decision): «Hacerlo ya» is the go-ahead. Its order never waits for plan approval, so the PO is told
+  // to create the steps, and the order is marked (ORDER_NOW_EVENT) for propose, which makes a plan's steps at once.
+  const approval = !!proj?.settings.plan_approval && !now;
   const out = (await createTask(
     db,
     {
@@ -155,6 +170,7 @@ export async function createPoTicket(
     },
     { actor: WEB_ACTOR, human: true, tool: "company.ask" },
   )) as { key: string };
+  if (now) await markOrderNow(db, project.slug, out.key);
   // PLA-I60-1: the event hook queued a run on this ticket's work key unless the PO already had one there.
   const active = await readerOf(db).find("agentRuns", { agentId: po.id, status: [...ACTIVE_STATUSES] });
   const run = active.find((r) => r.workKey === workKeyOf(out.key)) ?? active[0];
@@ -177,11 +193,16 @@ export async function askPo(db: Db, slug: string, text: string, opts: { kind?: O
   // PLA-I57-1: «Pedirlo» from an answer: the answer travels with the request.
   const note = opts.consulta ? await answerNote(db, g.project.id, opts.consulta) : null;
   if (note) text = `${text}\n\n---\n${note}`.slice(0, 3800);
-  if (opts.mode === "forma") {
+  // PLA-258: the PO does not run while its project has no goal (src/runner/hold.ts); the answer says so instead of
+  // promising a start. The request is kept, and setting the goal wakes the PO on it (the loop, rule discharged).
+  const noGoal = !(await projectGoal(db, g.project.id));
+  // PLA-I88-18: an order of kind idea is an idea record (the same as «Darle forma»), not a ticket labelled idea.
+  if (opts.mode === "forma" || (!opts.mode && opts.kind === "idea")) {
     const made = await createPoIdea(db, g.project.slug, g.po, text);
-    return { key: made.key, title: made.title, po: g.po.slug, mode: "forma", wake: made.wake, woke: null };
+    return { key: made.key, title: made.title, po: g.po.slug, mode: "forma", wake: made.wake, woke: null, ...(noGoal ? { hold: "no_goal" as const } : {}) };
   }
-  const made = await createPoTicket(db, g.project, g.po, text, "Compañía", opts.kind ?? null);
+  const made = await createPoTicket(db, g.project, g.po, text, "Compañía", opts.kind ?? null, opts.mode === "ya" || !!opts.now);
+  if (noGoal) return { key: made.key, title: made.title, po: g.po.slug, mode: "ya", wake: made.wake, woke: opts.now || opts.mode === "ya" ? { woke: false, reason: "no_goal", ticket: made.key, summary: "" } : null, hold: "no_goal" };
   // NEWPROJ-5: the answer leaves as soon as the ticket exists. Starting the PO's run (a worktree, the prompt, the
   // process) took eleven seconds in the new-project trial, and a run that cannot start ends on its own run row, which
   // the step's row on the project page reads. The wake itself is the same call as before, only not awaited here.
@@ -274,6 +295,6 @@ export async function resendRequest(db: Db, slug: string, key: string): Promise<
   if (!t || t.origin !== "owner") return { error: "ORDER_NOT_FOUND", status: 404, hint: say(ACTION_WORDS).noOrder };
   if (t.status !== ST.ready) return { error: "NOT_READY", status: 409, hint: say(ACTION_WORDS).orderTaken };
   if (!eventWakesEnabled()) return { key, wake: "off" };
-  const out = await queueWake(db, g.project, { id: t.id, key: t.key }, { agent: g.po, taskKey: t.key, reason: "request resent" }, "screen.resend");
+  const out = await queueWake(db, g.project, { id: t.id, key: t.key }, { agent: g.po, taskKey: t.key, reason: "request resent" }, "screen.resend", "owner"); // PLA-I92-5
   return { key, wake: out.kind === "queued" ? "queued" : "busy" };
 }

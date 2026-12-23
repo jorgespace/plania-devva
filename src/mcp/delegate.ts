@@ -1,6 +1,6 @@
 import type { Db } from "../db/client.js";
 import type { Actor } from "../db/schema.js";
-import { storeOf, readerOf, uowOf } from "../store/port.js";
+import { readerOf, storeOf } from "../store/port.js";
 import type { Reader, UnitOfWork } from "../store/types.js";
 import { ToolError } from "./errors.js";
 import { findProject } from "./queries.js";
@@ -150,14 +150,15 @@ export async function markDelegatedReviewed(db: Db, ids: string[]): Promise<numb
 // record that one instruction, and only with the message id and a short quote. The server cannot
 // prove the caller is that bot or that the message exists: every bot on this machine shares the write
 // token, and the actor is a field on the request. The controls are the required evidence, the
-// audit, the Delegada badge, the rate limit and the screen kill switch.
+// audit, the Delegada badge, one answer per question and the screen kill switch. PLA-283: there is no
+// hourly cap any more; it stopped agents part-way through clean-ups the owner had ordered, and guarded
+// nothing the evidence, the audit and the switch do not.
 
 export const PLANIA_BOT = "plania-bot";
 export const QUOTE_MIN = 8;
 export const QUOTE_MAX = 280;
 export const MESSAGE_ID_MIN = 8;
 export const MESSAGE_ID_MAX = 200;
-export const DELEGATION_HOUR_MAX = 10;
 // machine_state key. Missing row means on, which is the default.
 export const DELEGATION_STATE_KEY = "delegation";
 
@@ -213,19 +214,6 @@ function assertBot(ctx: Ctx): void {
   }
 }
 
-// Answers and agent Won't do / reopen moves share one hourly budget, across every project.
-export async function assertDelegationHourlyCap(tx: Q): Promise<void> {
-  const uow = uowOf(tx);
-  const since = uow.now.getTime() - 3_600_000;
-  const answers = (await uow.find("delegatedAnswers")).filter((d) => d.createdAt.getTime() > since).length;
-  const moves = (await uow.find("events", { type: "task.delegated_move" })).filter(
-    (e) => payloadText(e.payload, "message_id") !== null && e.createdAt.getTime() > since,
-  ).length;
-  if (answers + moves >= DELEGATION_HOUR_MAX) {
-    throw new ToolError("DELEGATION_LIMIT", { reason: "hour", max: DELEGATION_HOUR_MAX });
-  }
-}
-
 export async function answerDelegated(db: Db, raw: DelegationInput, ctx: Ctx) {
   // PLA-I2-14: the old evidence field still reads, with an OLD_SPELLING warning in the reply.
   const { input, warnings: oldSpellings } = readOldSpellings(raw);
@@ -242,7 +230,6 @@ export async function answerDelegated(db: Db, raw: DelegationInput, ctx: Ctx) {
   const p = await findProject(db, input.project);
   return writeTx(db, p, ctx, async (tx, emit) => {
     if (!(await delegationEnabled(tx))) throw new ToolError("DELEGATION_OFF");
-    await assertDelegationHourlyCap(tx);
     const option = input.option ?? "";
     if (!option.trim()) throw new ToolError("INVALID_QUESTION", { field: "option" });
     const answered = await answerInTx(tx, emit, p, { question_id: questionId, answer: option }, ctx, delegation);

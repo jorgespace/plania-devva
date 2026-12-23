@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import * as React from "react";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 (globalThis as Record<string, unknown>).React = React;
@@ -16,71 +16,56 @@ const { projectEtapas } = await import("../src/api/etapa.js");
 const { sweepTurns, resetTurnWatchForTests } = await import("../src/jobs/turns.js");
 const { runSession } = await import("../src/runner/run-session.js");
 const { loopPass } = await import("../src/runner/loop/act.js");
+const { answer } = await import("../src/mcp/questions.js");
+const { webCtx } = await import("../src/mcp/tx.js");
 const { isWorking, tonoOf } = (await import(new URL("../ui/src/lib/cosas.ts", import.meta.url).href)) as Record<string, any>;
 
 const A = { actor: { agent: "test-agent", session_id: "s-turns" } };
 const ON = { PLANIA_JOBS: "1" } as NodeJS.ProcessEnv;
 const MIN = 60_000;
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 let pid = "";
 let taller = "";
 
-const questionsOf = async (key: string) => store.find("questions", { taskId: (await store.get("tasks", { key }))!.id });
 const ticket = async (title: string) => ((await writes.createTask(db, { project: "micasa", title, scope: "s", checks: ["c"], status: "Ready" } as never, A)) as { key: string }).key;
 const turnOfKey = async (key: string, now = new Date()) => (await projectEtapas(db, await findProject(db, "micasa"), now)).byTicket.get(key)!;
 // A Taller run that claimed the step and ended (ok) without freeing it: the PLA-167 hold.
 async function heldByEndedRun(key: string, runStatus = "ok"): Promise<string> {
   const id = randomUUID();
-  await store.fix(async (uow) => {
-    const ago = (min: number) => new Date(uow.now.getTime() - min * MIN);
-    await uow.insert("agentRuns", {
-      id,
-      agentId: taller,
-      projectId: pid,
-      role: "taller",
-      status: runStatus as "ok",
-      summary: "listo",
-      taskKey: key,
-      workKey: `task:${key}`,
-      trigger: "event",
-      // PLA-I3-5: queued before it claimed the step, as a real run is (the loop reads the order).
-      queuedAt: ago(6),
-      startedAt: ago(5),
-      endedAt: runStatus === "running" ? null : ago(1),
-    });
-    await uow.update("tasks", { key }, { status: "In progress", owner: { agent: "taller-micasa", session_id: runSession(id) }, claimedAt: ago(5), leaseUntil: ago(-25) });
-  });
+  await raw.query(
+    // PLA-I85-1: queued before it claimed the step, as a real run is (the loop reads the order).
+    `insert into agent_runs (id, agent_id, project_id, role, status, summary, task_key, work_key, trigger, queued_at, started_at, ended_at)
+     values ($1, $2, $3, 'taller', $4, 'listo', $5, 'task:' || $5, 'event', now() - interval '6 minutes', now() - interval '5 minutes', ${runStatus === "running" ? "null" : "now() - interval '1 minute'"})`,
+    [id, taller, pid, runStatus, key],
+  );
+  await raw.query(
+    `update tasks set status = 'In progress', owner = $2::jsonb, claimed_at = now() - interval '5 minutes', lease_until = now() + interval '25 minutes' where key = $1`,
+    [key, JSON.stringify({ agent: "taller-micasa", session_id: runSession(id) })],
+  );
   return id;
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
   await seedOrg(db);
-  await store.fix(async (uow) => {
-    await uow.update("projects", {}, { runsPaused: true });
-    await uow.update("projects", { slug: "micasa" }, { runsPaused: false });
-  });
-  pid = await store.projectId("micasa");
-  taller = (await store.get("agents", { slug: "taller-micasa" }))!.id;
+  await raw.query(`update projects set runs_paused = true`);
+  pid = (await raw.query(`update projects set runs_paused = false where slug = 'micasa' returning id`)).rows[0].id;
+  taller = (await raw.query(`select id from agents where slug = 'taller-micasa'`)).rows[0].id;
 });
 
 beforeEach(async () => {
   resetTurnWatchForTests();
-  await store.fix(async (uow) => {
-    // Every run gone; run_locks went with them through the foreign key.
-    await uow.delete("runLocks", {});
-    await uow.delete("agentRuns", {});
-    await uow.delete("questions", {});
-    await uow.update("tasks", { projectId: pid, kind: "ticket" }, { status: "Won't do", owner: null, claimedAt: null, leaseUntil: null });
-  });
+  await raw.query(`delete from agent_runs`);
+  await raw.query(`delete from questions`);
+  await raw.query(`update tasks set status = 'Won''t do', owner = null, claimed_at = null, lease_until = null where project_id = $1 and kind = 'ticket'`, [pid]);
 });
 
 after(async () => {
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
 });
 
 test("a step an ended run still holds is not worked: no live stage, nobody's turn, and the board does not say it is worked", async () => {
@@ -106,7 +91,7 @@ test("with a live run the same step is the agent's: working, and the board says 
   assert.equal(tonoOf(row, false), "vivo");
 });
 
-// PLA-I3-5: the watchdog wakes nobody any more: the loop frees the hold and queues the agent (rule held-by-ended-run).
+// PLA-I85-1: the watchdog wakes nobody any more: the loop frees the hold and queues the agent (rule held-by-ended-run).
 // The watchdog still logs the gap once (turn.healed, heal "loop") and raises one owner card when it lasts.
 test("the watchdog waits two minutes, logs the gap once (turn.healed, heal loop), the loop frees and wakes, then one owner card", async () => {
   const key = await ticket("Paso atorado");
@@ -119,57 +104,99 @@ test("the watchdog waits two minutes, logs the gap once (turn.healed, heal loop)
 
   s = await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON);
   assert.equal(s.healed, 1);
-  const healed = await store.find("events", { type: "turn.healed", taskKey: key });
+  const healed = (await raw.query(`select payload from events where type = 'turn.healed' and task_key = $1`, [key])).rows;
   assert.equal(healed.length, 1);
-  assert.equal(healed[0]!.payload.reason, "held_by_ended_run");
-  assert.equal(healed[0]!.payload.heal, "loop");
-  assert.equal(healed[0]!.payload.released, false);
-  assert.equal(healed[0]!.payload.woke, false);
-  assert.equal((await store.get("tasks", { key }))!.status, "In progress", "the watchdog releases nothing");
-  assert.equal(await store.count("agentRuns", { status: "queued" }), 0, "and wakes nobody");
+  assert.equal(healed[0].payload.reason, "held_by_ended_run");
+  assert.equal(healed[0].payload.heal, "loop");
+  assert.equal(healed[0].payload.released, false);
+  assert.equal(healed[0].payload.woke, false);
+  assert.equal((await raw.query(`select status from tasks where key = $1`, [key])).rows[0].status, "In progress", "the watchdog releases nothing");
+  assert.equal((await raw.query(`select count(*)::int as n from agent_runs where status = 'queued'`)).rows[0].n, 0, "and wakes nobody");
   // One loop pass frees the hold and queues the agent that held it.
   const pass = await loopPass(db, new Date(t0.getTime() + 3 * MIN), { env: ON, source: "test" });
   assert.deepEqual(pass.queued.map((q) => [q.taskKey, q.rule]), [[key, "held-by-ended-run"]]);
-  const t = (await store.get("tasks", { key }))!;
+  const t = (await raw.query(`select status, owner from tasks where key = $1`, [key])).rows[0];
   assert.deepEqual([t.status, t.owner], ["Ready", null]);
-  const queued = (await store.find("agentRuns", { status: "queued" })).map((r) => ({ status: r.status, task_key: r.taskKey }));
+  const queued = (await raw.query(`select status, task_key from agent_runs where status = 'queued'`)).rows;
   assert.deepEqual(queued, [{ status: "queued", task_key: key }]);
   assert.equal((await turnOfKey(key)).turn?.turn, "agent_queued", "a run is queued for it");
 
   // The woken run never comes (dropped): the step is nobody's again. No second heal inside the window.
-  await store.fix(async (uow) => {
-    const ids = (await uow.find("agentRuns", { status: "queued" })).map((r) => r.id);
-    await uow.delete("runLocks", { runId: ids });
-    await uow.delete("agentRuns", { id: ids });
-  });
+  await raw.query(`delete from agent_runs where status = 'queued'`);
   s = await sweepTurns(db, new Date(t0.getTime() + 4 * MIN), ON);
   s = await sweepTurns(db, new Date(t0.getTime() + 7 * MIN), ON);
   assert.equal(s.healed, 0);
   assert.equal(s.cards, 1);
-  assert.equal(await store.count("events", { type: "turn.healed", taskKey: key }), 1);
-  const q = await store.find("questions", { taskId: t.id });
+  assert.equal((await raw.query(`select count(*)::int as n from events where type = 'turn.healed' and task_key = $1`, [key])).rows[0].n, 1);
+  const q = (await raw.query(`select q.question, q.human_only from questions q join tasks t on t.id = q.task_id where t.key = $1`, [key])).rows;
   assert.equal(q.length, 1);
-  assert.equal(q[0]!.humanOnly, true);
-  assert.match(q[0]!.question, /^Nadie mueve «Paso atorado»: estaba listo y nadie lo tomó\. Plania lo intentó y el paso sigue quieto\./);
-  assert.doesNotMatch(q[0]!.question, /MIC-|[A-Z]{2,}-\d/, "no ticket key in the owner's words");
-  assert.equal((await store.get("tasks", { key }))!.status, "Needs owner");
+  assert.equal(q[0].human_only, true);
+  assert.match(q[0].question, /^Nadie mueve «Paso atorado»: estaba listo y nadie lo tomó\. Plania lo intentó y el paso sigue quieto\./);
+  assert.doesNotMatch(q[0].question, /MIC-|[A-Z]{2,}-\d/, "no ticket key in the owner's words");
+  assert.equal((await raw.query(`select status from tasks where key = $1`, [key])).rows[0].status, "Needs owner");
   assert.equal((await turnOfKey(key)).turn?.turn, "owner");
 
   s = await sweepTurns(db, new Date(t0.getTime() + 12 * MIN), ON);
   assert.deepEqual([s.healed, s.cards], [0, 0], "the owner's turn now: nothing more");
 });
 
+test("PLA-337: a step with an open operator card is stuck on Plania, and its card says so instead of «nobody took it»", async () => {
+  const { operatorCard } = await import("../src/mcp/ask-guard.js");
+  const key = await ticket("Paso con bloqueo");
+  const p = await findProject(db, "micasa");
+  assert.ok(await operatorCard(db, p, { key, title: "Paso con bloqueo" }, "¿Me dejas reemplazar ese cambio ya subido?", ["replacing pushed work"]));
+  await heldByEndedRun(key);
+  const t0 = new Date();
+  await sweepTurns(db, t0, ON);
+  await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON);
+  await loopPass(db, new Date(t0.getTime() + 3 * MIN), { env: ON, source: "test" });
+  await raw.query(`delete from agent_runs where status = 'queued'`);
+  await sweepTurns(db, new Date(t0.getTime() + 4 * MIN), ON);
+  await sweepTurns(db, new Date(t0.getTime() + 7 * MIN), ON);
+  const q = (await raw.query(`select q.question from questions q join tasks t on t.id = q.task_id where t.key = $1`, [key])).rows;
+  assert.equal(q.length, 1);
+  assert.match(q[0].question, /^«Paso con bloqueo» está detenido por un problema técnico de Plania, no de tu app/);
+  assert.doesNotMatch(q[0].question, /nadie lo tomó|MIC-|[A-Z]{2,}-\d/);
+  assert.equal((await raw.query(`select payload from events where type = 'turn.unhealed' and task_key = $1`, [key])).rows[0].payload.technical, true);
+});
+
+test("PLA-264: while the plan guard holds every run, a waiting step gets no «Nadie mueve» card and stays Ready", async () => {
+  const key = await ticket("Espera al plan");
+  await heldByEndedRun(key);
+  // A seven-day warning at 80 %, over the 70 % guard: every new run is held until the week's reset.
+  await raw.query(
+    `insert into plan_readings (at, source, status, five_hour_pct, seven_day_pct, five_hour_resets_at, seven_day_resets_at, warning_window, windows_allowed)
+     values (now(), 'stream', 'allowed_warning', 5, 80, now() + interval '3 hours', now() + interval '5 days', 'seven_day', true)`,
+  );
+  try {
+    const t0 = new Date();
+    await sweepTurns(db, t0, ON);
+    let s = await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON);
+    assert.equal(s.healed, 1);
+    const healed = (await raw.query(`select payload from events where type = 'turn.healed' and task_key = $1`, [key])).rows;
+    assert.equal(healed.length, 1);
+    assert.equal(healed[0].payload.reason, "plan_guard");
+    assert.ok(healed[0].payload.hold_until, "the time the hold ends");
+    s = await sweepTurns(db, new Date(t0.getTime() + 7 * MIN), ON);
+    s = await sweepTurns(db, new Date(t0.getTime() + 12 * MIN), ON);
+    assert.equal(s.cards, 0);
+    assert.equal((await raw.query(`select count(*)::int as n from questions q join tasks t on t.id = q.task_id where t.key = $1`, [key])).rows[0].n, 0, "no card blames the team");
+    assert.notEqual((await raw.query(`select status from tasks where key = $1`, [key])).rows[0].status, "Needs owner", "the step is not taken away from its run");
+  } finally {
+    await raw.query(`delete from plan_readings`);
+  }
+});
+
 test("a step with a live run, a queued run or an owner's question is never healed", async () => {
   const working = await ticket("En obra");
   await heldByEndedRun(working, "running");
   const asked = await ticket("Con pregunta");
-  const askedRow = (await store.get("tasks", { key: asked }))!;
-  await store.fix((uow) => uow.insert("questions", { projectId: askedRow.projectId, taskId: askedRow.id, question: "¿Cuál?", askedBy: { agent: "po", session_id: "s" } }));
+  await raw.query(`insert into questions (project_id, task_id, question, asked_by) select project_id, id, '¿Cuál?', '{"agent":"po","session_id":"s"}'::jsonb from tasks where key = $1`, [asked]);
   const t0 = new Date();
   await sweepTurns(db, t0, ON);
   const s = await sweepTurns(db, new Date(t0.getTime() + 5 * MIN), ON);
   assert.equal(s.healed, 0);
-  assert.equal(await store.count("events", { type: "turn.healed", taskKey: [working, asked] }), 0);
+  assert.equal((await raw.query(`select count(*)::int as n from events where type = 'turn.healed' and task_key in ($1, $2)`, [working, asked])).rows[0].n, 0);
 });
 
 test("with wakes off the watchdog does nothing", async () => {
@@ -178,38 +205,33 @@ test("with wakes off the watchdog does nothing", async () => {
   await sweepTurns(db, t0, {});
   const s = await sweepTurns(db, new Date(t0.getTime() + 5 * MIN), {});
   assert.deepEqual(s, { projects: 0, items: 0, nobody: 0, healed: 0, cards: 0 });
-  assert.equal(await store.count("events", { type: "turn.healed", taskKey: key }), 0);
+  assert.equal((await raw.query(`select count(*)::int as n from events where type = 'turn.healed' and task_key = $1`, [key])).rows[0].n, 0);
 });
 
 // PLA-188: a Taller run claimed the step, could not finish, wrote a warn result and set it back to Ready itself.
 async function handedBack(key: string, opts: { cite?: string; citeBy?: string } = {}) {
   const id = randomUUID();
   const session = runSession(id);
-  await store.fix(async (uow) => {
-    const ago = (min: number) => new Date(uow.now.getTime() - min * MIN);
-    await uow.insert("agentRuns", {
-      id, agentId: taller, projectId: pid, role: "taller", status: "ok", summary: "ok: success, 9 turns", taskKey: key, workKey: `task:${key}`, trigger: "event", startedAt: ago(10), endedAt: ago(1),
-    });
-    await uow.update("tasks", { key }, { status: "Ready", owner: null, leaseUntil: null, statusChangedAt: ago(2) });
-  });
-  await moveToReady(key, session, 2 * MIN);
-  if (opts.cite !== undefined) {
-    const cite = opts.cite;
-    await store.fix(async (uow) => {
-      const t = (await uow.get("tasks", { key }))!;
-      await uow.insert("results", { taskId: t.id, kind: "verify", verdict: "warn", cite, actor: { agent: "taller-micasa", session_id: opts.citeBy ?? session }, createdAt: new Date(uow.now.getTime() - 3 * MIN) });
-    });
-  }
+  await raw.query(
+    `insert into agent_runs (id, agent_id, project_id, role, status, summary, task_key, work_key, trigger, started_at, ended_at)
+     values ($1, $2, $3, 'taller', 'ok', 'ok: success, 9 turns', $4, 'task:' || $4, 'event', now() - interval '10 minutes', now() - interval '1 minute')`,
+    [id, taller, pid, key],
+  );
+  await raw.query(`update tasks set status = 'Ready', owner = null, lease_until = null, status_changed_at = now() - interval '2 minutes' where key = $1`, [key]);
+  await moveToReady(key, session, "2 minutes");
+  if (opts.cite !== undefined)
+    await raw.query(
+      `insert into results (task_id, kind, verdict, cite, actor, created_at) select id, 'verify', 'warn', $2, jsonb_build_object('agent', 'taller-micasa', 'session_id', $3::text), now() - interval '3 minutes' from tasks where key = $1`,
+      [key, opts.cite, opts.citeBy ?? session],
+    );
   return session;
 }
-// A task.status event moving the step to Ready, written `agoMs` before now by `session`.
-const moveToReady = (key: string, session: string, agoMs: number) =>
-  store.fix(async (uow) => {
-    const t = (await uow.get("tasks", { key }))!;
-    await uow.insert("events", {
-      projectId: t.projectId, taskId: t.id, taskKey: t.key, type: "task.status", actor: { agent: "x", session_id: session }, payload: { from: "In progress", to: "Ready" }, createdAt: new Date(uow.now.getTime() - agoMs),
-    });
-  });
+const moveToReady = (key: string, session: string, ago: string) =>
+  raw.query(
+    `insert into events (project_id, task_id, task_key, type, actor, payload, created_at)
+     select project_id, id, key, 'task.status', jsonb_build_object('agent', 'x', 'session_id', $2::text), '{"from":"In progress","to":"Ready"}'::jsonb, now() - $3::interval from tasks where key = $1`,
+    [key, session, ago],
+  );
 
 test("a step a run handed back with a reason is not «nobody took it»: no second wake, and the card quotes the run (PLA-188)", async () => {
   const key = await ticket("Arreglar la construcción");
@@ -222,17 +244,152 @@ test("a step a run handed back with a reason is not «nobody took it»: no secon
   await sweepTurns(db, t0, ON);
   let s = await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON);
   assert.equal(s.healed, 1);
-  const healed = (await store.find("events", { type: "turn.healed", taskKey: key })) as { payload: Record<string, any> }[];
-  assert.deepEqual([healed[0]!.payload.reason, healed[0]!.payload.heal, healed[0]!.payload.woke], ["handed_back", "none", false]);
-  assert.equal(await store.count("agentRuns", { status: "queued" }), 0, "the same agent is not woken again");
+  const healed = (await raw.query(`select payload from events where type = 'turn.healed' and task_key = $1`, [key])).rows;
+  assert.deepEqual([healed[0].payload.reason, healed[0].payload.heal, healed[0].payload.woke], ["handed_back", "none", false]);
+  assert.equal((await raw.query(`select count(*)::int as n from agent_runs where status = 'queued'`)).rows[0].n, 0, "the same agent is not woken again");
 
   s = await sweepTurns(db, new Date(t0.getTime() + 6 * MIN), ON);
   assert.equal(s.cards, 1);
+  const q = (await raw.query(`select q.question from questions q join tasks t on t.id = q.task_id where t.key = $1`, [key])).rows;
+  assert.equal(q.length, 1);
+  assert.match(q[0].question, /^.+ tomó «Arreglar la construcción» y lo devolvió sin terminar\. Dijo: «No pude reproducir el fallo: sin acceso al log del build del host»\. /);
+  assert.doesNotMatch(q[0].question, /nadie lo tomó|despertó/);
+  assert.doesNotMatch(q[0].question, /MIC-|[A-Z]{2,}-\d/, "no ticket key in the owner's words");
+});
+
+// PLA-321: the watchdog's question quotes the step's title. A title naming a tool made ask refuse it as technical every
+// minute (one operator card got ~4,400 identical notes), and the stuck step never reached the owner.
+test("PLA-321: a step whose title names a tool still reaches the owner; a refused question is not asked again every tick", async () => {
+  const key = await ticket("Correr npm run format:check en la tienda");
+  await handedBack(key, { cite: "No pude terminar." });
+  const t0 = new Date();
+  await sweepTurns(db, t0, ON);
+  await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON);
+  const s = await sweepTurns(db, new Date(t0.getTime() + 6 * MIN), ON);
+  assert.equal(s.cards, 1, "the owner gets the card");
+  const q = (await raw.query(`select q.id, q.question from questions q join tasks t on t.id = q.task_id where t.key = $1`, [key])).rows;
+  assert.equal(q.length, 1);
+  assert.match(q[0].question, /npm run format:check/);
+  // The owner answers; the step goes back to Ready and the card's window is over. Each time the same question comes up
+  // again it is refused (already answered): asked once, then left alone on the next ticks.
+  const answerAll = async () => {
+    await raw.query(`update questions set answer = 'Ya', answered_at = now(), answered_by = '{"agent":"owner","session_id":"web","machine":"screen"}'::jsonb where answered_at is null and task_id = (select id from tasks where key = $1)`, [key]);
+    await raw.query(`delete from events where type = 'turn.unhealed' and task_key = $1`, [key]);
+    await raw.query(`update tasks set status = 'Ready' where key = $1`, [key]);
+  };
+  await answerAll();
+  await sweepTurns(db, new Date(t0.getTime() + 7 * MIN), ON); // the step's reason is new: its own question
+  await answerAll();
+  for (const m of [10, 11, 12]) await sweepTurns(db, new Date(t0.getTime() + m * MIN), ON);
+  const refused = (await raw.query(`select payload from events where type = 'turn.refused' and task_key = $1`, [key])).rows;
+  assert.equal(refused.length, 1, "asked once, then not again on the next ticks");
+  assert.equal(refused[0].payload.error, "QUESTION_ALREADY_ANSWERED");
+  assert.equal((await raw.query(`select count(*)::int as n from questions q join tasks t on t.id = q.task_id where t.key = $1`, [key])).rows[0].n, 2, "no new question");
+});
+
+// PLA-I99-7: Taller took the step twice in a row and each run ended ok still holding it, nothing done (what finishRun
+// records as turn.ended_holding, src/runner/held-turns.ts). said: the last run's closing lines.
+async function stalledTwice(key: string, said: string): Promise<void> {
+  const id = await heldByEndedRun(key);
+  for (const text of ["Primer intento, sin poder subirlo.", said])
+    await raw.query(
+      `insert into events (project_id, task_id, task_key, type, actor, payload)
+       select project_id, id, key, 'turn.ended_holding', '{"agent":"plania","session_id":"system"}'::jsonb, $2::jsonb from tasks where key = $1`,
+      [key, JSON.stringify({ agent: "taller-micasa", agent_id: taller, run_id: id, moved: false, said: text })],
+    );
+}
+const questionsOf = async (key: string) =>
+  (await raw.query(`select q.id, q.question, q.human_only, q.answered_at from questions q join tasks t on t.id = q.task_id where t.key = $1 order by q.asked_at`, [key])).rows as { id: string; question: string; human_only: boolean; answered_at: Date | null }[];
+const count = (text: string, part: string) => text.split(part).length - 1;
+
+test("PLA-I99-7: a step its seat stalled on twice is not woken again; one card at once quotes the last run's closing lines", async () => {
+  const key = await ticket("Subir el cambio de precios");
+  await stalledTwice(key, "No pude subir el cambio: el permiso fue denegado (MIC-12).");
+  const row = await turnOfKey(key);
+  assert.deepEqual(row.turn?.turn === "nobody" && [row.turn.why, row.turn.heal.kind, row.turn.agent, row.turn.detail], ["no_progress", "none", "taller-micasa", "No pude subir el cambio: el permiso fue denegado (MIC-12)."]);
+  assert.equal(isWorking(row), false);
+  // The loop wants no third run: nothing is freed, nothing queued.
+  const t0 = new Date();
+  assert.deepEqual((await loopPass(db, t0, { env: ON, source: "test" })).queued, []);
+  assert.equal((await raw.query(`select status from tasks where key = $1`, [key])).rows[0].status, "In progress");
+
+  let s = await sweepTurns(db, t0, ON);
+  assert.deepEqual([s.nobody, s.cards], [1, 0], "not before two minutes");
+  // No heal can take (the seat already had its two runs): the card comes with the log line, not two minutes later.
+  s = await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON);
+  assert.equal(s.cards, 1);
+  const healed = (await raw.query(`select payload from events where type = 'turn.healed' and task_key = $1`, [key])).rows;
+  assert.deepEqual(healed.map((h) => [h.payload.reason, h.payload.heal, h.payload.woke]), [["no_progress", "none", false]]);
+  assert.equal((await raw.query(`select count(*)::int as n from agent_runs where status = 'queued'`)).rows[0].n, 0, "nobody is woken");
+
   const q = await questionsOf(key);
   assert.equal(q.length, 1);
-  assert.match(q[0]!.question, /^.+ tomó «Arreglar la construcción» y lo devolvió sin terminar\. Dijo: «No pude reproducir el fallo: sin acceso al log del build del host\.»/);
-  assert.doesNotMatch(q[0]!.question, /nadie lo tomó|despertó/);
-  assert.doesNotMatch(q[0]!.question, /MIC-|[A-Z]{2,}-\d/, "no ticket key in the owner's words");
+  assert.equal(q[0]!.human_only, true);
+  assert.match(
+    q[0]!.question,
+    /^.+ tomó «Subir el cambio de precios» dos veces seguidas y terminó sin moverlo\. Lo último que dijo: «No pude subir el cambio: el permiso fue denegado»\. Plania no lo vuelve a despertar hasta que algo cambie\. Dile qué hacer, o muévelo tú\.$/,
+  );
+  assert.equal(count(q[0]!.question, "Lo último que dijo"), 1, "quoted once");
+  assert.equal(count(q[0]!.question, "el permiso fue denegado"), 1, "quoted once");
+  assert.doesNotMatch(q[0]!.question, /Primer intento/, "the last run's words, not an earlier one's");
+  assert.doesNotMatch(q[0]!.question, /MIC-|[A-Z]{2,}-\d|nadie lo tomó|despertó a/, "no ticket key, and not the «nobody took it» card");
+  assert.equal((await raw.query(`select status from tasks where key = $1`, [key])).rows[0].status, "Needs owner");
+  assert.equal((await turnOfKey(key)).turn?.turn, "owner");
+  for (const m of [4, 5, 12]) {
+    s = await sweepTurns(db, new Date(t0.getTime() + m * MIN), ON);
+    assert.deepEqual([s.healed, s.cards], [0, 0], "the owner's turn now: one card, nothing more");
+  }
+});
+
+test("PLA-I99-7: a step that stalls again after the owner answered its card gets a new card, not QUESTION_ALREADY_ANSWERED", async () => {
+  const key = await ticket("Publicar la lista de precios");
+  await stalledTwice(key, "El permiso fue denegado.");
+  const t0 = new Date();
+  await sweepTurns(db, t0, ON);
+  await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON);
+  let q = await questionsOf(key);
+  assert.equal(q.length, 1);
+
+  // The owner answers on screen: the step is Ready again, the count starts again and Taller is woken once.
+  await answer(db, { project: "micasa", question_id: q[0]!.id, answer: "Continúa." }, webCtx);
+  assert.deepEqual((await raw.query(`select status, owner from tasks where key = $1`, [key])).rows[0], { status: "Ready", owner: null });
+  let pass = await loopPass(db, new Date(t0.getTime() + 4 * MIN), { env: ON, source: "test" });
+  assert.deepEqual(pass.queued.map((x) => [x.taskKey, x.rule]), [[key, "ready-taller"]]);
+  await sweepTurns(db, new Date(t0.getTime() + 4 * MIN), ON);
+
+  // The woken run and the one after it end the same way: stalled again, inside the first card's window.
+  await raw.query(`delete from agent_runs where status = 'queued'`);
+  await stalledTwice(key, "Sigue denegado el permiso.");
+  pass = await loopPass(db, new Date(t0.getTime() + 5 * MIN), { env: ON, source: "test" });
+  assert.deepEqual(pass.queued, [], "no third run this time either");
+  let s = await sweepTurns(db, new Date(t0.getTime() + 5 * MIN), ON);
+  assert.equal(s.cards, 0);
+  s = await sweepTurns(db, new Date(t0.getTime() + 8 * MIN), ON);
+  assert.equal(s.cards, 1, "a new card, though the window of the first is not over");
+  q = await questionsOf(key);
+  assert.equal(q.length, 2);
+  assert.match(q[1]!.question, /^Otra vez: .+ tomó «Publicar la lista de precios» dos veces seguidas y terminó sin moverlo\. Lo último que dijo: «Sigue denegado el permiso»\. /);
+  assert.equal((await raw.query(`select count(*)::int as n from events where type = 'turn.refused' and task_key = $1`, [key])).rows[0].n, 0, "nothing was refused");
+  assert.equal((await turnOfKey(key)).turn?.turn, "owner", "never left with nobody's turn");
+
+  // The plain «Nadie mueve» too: he answers, Taller has its run, ends without taking the step, and it is nobody's again.
+  await answer(db, { project: "micasa", question_id: q[1]!.id, answer: "Inténtalo otra vez." }, webCtx);
+  await raw.query(
+    `insert into agent_runs (agent_id, project_id, role, status, summary, task_key, work_key, trigger, queued_at, started_at, ended_at)
+     values ($1, $2, 'taller', 'ok', 'listo', $3, 'task:' || $3, 'event', now(), now(), now())`,
+    [taller, pid, key],
+  );
+  assert.deepEqual((await loopPass(db, new Date(t0.getTime() + 9 * MIN), { env: ON, source: "test" })).queued, [], "its worker had its turn");
+  await sweepTurns(db, new Date(t0.getTime() + 9 * MIN), ON);
+  s = await sweepTurns(db, new Date(t0.getTime() + 12 * MIN), ON);
+  assert.equal(s.cards, 1);
+  q = await questionsOf(key);
+  assert.equal(q.length, 3);
+  assert.match(q[2]!.question, /^Otra vez: Nadie mueve «Publicar la lista de precios»: estaba listo y nadie lo tomó\./);
+  assert.equal((await raw.query(`select count(*)::int as n from events where type = 'turn.refused' and task_key = $1`, [key])).rows[0].n, 0);
+  // While he has not answered, no card is added.
+  for (const m of [13, 14, 20]) assert.equal((await sweepTurns(db, new Date(t0.getTime() + m * MIN), ON)).cards, 0);
+  assert.equal((await questionsOf(key)).length, 3);
 });
 
 test("only the run's own move and its own result count: a later move by someone else is woken as before (PLA-188)", async () => {
@@ -244,29 +401,27 @@ test("only the run's own move and its own result count: a later move by someone 
   // The owner (or a heal) moved it to Ready after the run: the newest move is not a hand-back.
   const later = await ticket("Listo más tarde");
   await handedBack(later, { cite: "algo" });
-  await moveToReady(later, "s-owner", 30_000);
+  await moveToReady(later, "s-owner", "30 seconds");
   const t2 = (await turnOfKey(later)).turn;
   assert.equal(t2?.turn === "nobody" && t2.why, "not_woken");
   // Handed back once, taken again, and the second hold's lease ran out: the reaper's Ready is not the old hand-back.
   const reaped = await ticket("Reservado otra vez");
   await handedBack(reaped, { cite: "la primera vez" });
-  await store.fix(async (uow) => {
-    const t = (await uow.get("tasks", { key: reaped }))!;
-    await uow.update("tasks", { key: reaped }, { statusChangedAt: uow.now });
-    await uow.insert("events", { projectId: t.projectId, taskId: t.id, taskKey: t.key, type: "claim.expired", actor: { agent: "plania", session_id: "system" }, payload: { from: "In progress", to: "Ready" } });
-  });
+  await raw.query(`update tasks set status_changed_at = now() where key = $1`, [reaped]);
+  await raw.query(
+    `insert into events (project_id, task_id, task_key, type, actor, payload) select project_id, id, key, 'claim.expired', '{"agent":"plania","session_id":"system"}'::jsonb, '{"from":"In progress","to":"Ready"}'::jsonb from tasks where key = $1`,
+    [reaped],
+  );
   const t3 = (await turnOfKey(reaped)).turn;
   assert.equal(t3?.turn === "nobody" && t3.why, "not_woken");
   // A PO's run making a Taller step Ready is the PO's job, not a hand-back: Taller is still woken for it.
-  const poId = (await store.find("agents", { role: "product-owner" }, { limit: 1 }))[0]?.id;
+  const poId = (await raw.query(`select id from agents where role = 'product-owner' limit 1`)).rows[0]?.id;
   assert.ok(poId, "the seed has a product owner");
   const byPo = await ticket("Listo por el PO");
   const runId = randomUUID();
-  await store.fix(async (uow) => {
-    await uow.insert("agentRuns", { id: runId, agentId: poId!, projectId: pid, role: "product-owner", status: "ok", taskKey: byPo, workKey: `task:${byPo}`, trigger: "event", startedAt: uow.now, endedAt: uow.now });
-    await uow.update("tasks", { key: byPo }, { statusChangedAt: uow.now });
-  });
-  await moveToReady(byPo, runSession(runId), 0);
+  await raw.query(`insert into agent_runs (id, agent_id, project_id, role, status, task_key, work_key, trigger, started_at, ended_at) values ($1, $2, $3, 'product-owner', 'ok', $4, 'task:' || $4, 'event', now(), now())`, [runId, poId, pid, byPo]);
+  await raw.query(`update tasks set status_changed_at = now() where key = $1`, [byPo]);
+  await moveToReady(byPo, runSession(runId), "0 seconds");
   const t4 = (await turnOfKey(byPo)).turn;
   assert.equal(t4?.turn === "nobody" && t4.why, "not_woken");
   // With nothing said, the card still names the hand-back, with no quote and no «despertó».
@@ -274,9 +429,9 @@ test("only the run's own move and its own result count: a later move by someone 
   await sweepTurns(db, t0, ON);
   await sweepTurns(db, new Date(t0.getTime() + 3 * MIN), ON);
   await sweepTurns(db, new Date(t0.getTime() + 6 * MIN), ON);
-  const q = await questionsOf(other);
+  const q = (await raw.query(`select q.question from questions q join tasks t on t.id = q.task_id where t.key = $1`, [other])).rows;
   assert.equal(q.length, 1);
-  assert.match(q[0]!.question, /tomó «Con un aviso ajeno» y lo devolvió sin terminar\. Plania no lo vuelve/);
+  assert.match(q[0].question, /tomó «Con un aviso ajeno» y lo devolvió sin terminar\. Plania no lo vuelve/);
 });
 
 test("Taller setting its own step back to Ready does not queue a wake for Taller; another session's move does (PLA-188)", async () => {
@@ -286,21 +441,19 @@ test("Taller setting its own step back to Ready does not queue a wake for Taller
   try {
     const moveBack = async (title: string, actor: { agent: string; session_id: string }) => {
       const key = await ticket(title);
-      // PLA-I3-5: the loop queued Taller on the new Ready ticket; that wake is not the one under test.
-      await store.fix(async (uow) => {
-        await uow.delete("agentRuns", { taskKey: key, status: "queued" });
-        await uow.delete("events", { type: "wake.queued", taskKey: key });
-      });
-      const [moved] = await store.fix((uow) => uow.update("tasks", { key }, { status: "In progress", owner: actor, leaseUntil: new Date(uow.now.getTime() + 20 * MIN) }));
-      const v = moved!.version;
+      // PLA-I85-1: the loop queued Taller on the new Ready ticket; that wake is not the one under test.
+      await raw.query(`delete from agent_runs where task_key = $1 and status = 'queued'`, [key]);
+      await raw.query(`delete from events where type = 'wake.queued' and task_key = $1`, [key]);
+      const v = (await raw.query(`update tasks set status = 'In progress', owner = $2::jsonb, lease_until = now() + interval '20 minutes' where key = $1 returning version`, [key, JSON.stringify(actor)])).rows[0].version;
       await setTask(db, { project: "micasa", key, status: "Ready", version: v } as never, { actor });
       return key;
     };
-    const wakes = async (key: string) => store.count("events", { type: "wake.queued", taskKey: key });
+    const wakes = async (key: string) => (await raw.query(`select count(*)::int as n from events where type = 'wake.queued' and task_key = $1`, [key])).rows[0].n;
     // The run is over by the time its write lands (as in a run's last calls): nothing coalesces the wake away.
     const id = randomUUID();
-    await store.fix((uow) =>
-      uow.insert("agentRuns", { id, agentId: taller, projectId: pid, role: "taller", status: "ok", taskKey: "x", workKey: "task:x", trigger: "event", startedAt: uow.now, endedAt: uow.now }),
+    await raw.query(
+      `insert into agent_runs (id, agent_id, project_id, role, status, task_key, work_key, trigger, started_at, ended_at) values ($1, $2, $3, 'taller', 'ok', 'x', 'task:x', 'event', now(), now())`,
+      [id, taller, pid],
     );
     const own = await moveBack("Devuelto por su run", { agent: "taller-micasa", session_id: runSession(id) });
     assert.equal(await wakes(own), 0, "no wake for the agent that handed it back");
@@ -311,4 +464,31 @@ test("Taller setting its own step back to Ready does not queue a wake for Taller
     if (before === undefined) delete process.env.PLANIA_EVENT_WAKES;
     else process.env.PLANIA_EVENT_WAKES = before;
   }
+});
+
+// PLA-I87-14: an owner's request split into a build step sat In review with no PR while Taller rebuilt the step; the
+// watchdog read it as overdue and asked the owner «Nadie mueve … espera algo de fuera». It waits on its step now.
+test("an owner's request in review waits on the step it was split into: no heal, no owner card (PLA-I87-14)", async () => {
+  const req = await ticket("Total de clientes junto al título");
+  await raw.query(`update tasks set origin = 'owner', work_type = 'ops', status = 'In review', status_changed_at = now() - interval '2 hours' where key = $1`, [req]);
+  const step = await ticket("Clientes: total junto al título");
+  await raw.query(`insert into threads (kind, project_id) values ('project', $1) on conflict do nothing`, [pid]);
+  const thread = (await raw.query(`select id from threads where kind = 'project' and project_id = $1`, [pid])).rows[0].id;
+  await raw.query(`insert into thread_messages (thread_id, author_agent, author_role, body, proposal) values ($1, 'po-micasa', 'product-owner', 'plan', $2::jsonb)`, [
+    thread,
+    JSON.stringify({ kind: "plan", order: req, steps: [{ title: "Clientes: total junto al título" }], created: [step], needs_approval: false }),
+  ]);
+  const row = await turnOfKey(req);
+  assert.equal(row.turn?.turn, "agent_queued");
+  assert.equal(row.turn?.turn === "agent_queued" && row.turn.reason, "waits_step");
+  assert.equal(row.turn?.turn === "agent_queued" && row.turn.detail, "Clientes: total junto al título");
+  const t0 = new Date();
+  for (const m of [0, 3, 7, 40]) await sweepTurns(db, new Date(t0.getTime() + m * MIN), ON);
+  assert.equal((await raw.query(`select count(*)::int as n from questions q join tasks t on t.id = q.task_id where t.key = $1`, [req])).rows[0].n, 0);
+  assert.equal((await raw.query(`select count(*)::int as n from events where type = 'turn.healed' and task_key = $1`, [req])).rows[0].n, 0);
+
+  // Once the step is closed the request no longer waits on it: its own rule applies again.
+  await raw.query(`update tasks set status = 'Merged' where key = $1`, [step]);
+  const after = (await turnOfKey(req)).turn;
+  assert.ok(!(after?.turn === "agent_queued" && after.reason === "waits_step"));
 });

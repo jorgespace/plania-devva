@@ -1,4 +1,4 @@
-// PLA-I3-13 «Tres borradores»: the screen's words and pure logic for sketches (ui/src/lib/borradores.ts), the runner's
+// PLA-I86-3 «Tres borradores»: the screen's words and pure logic for sketches (ui/src/lib/borradores.ts), the runner's
 // queue preview for the sketch lane (ui/src/lib/a-la-vez.ts), with no browser and no store.
 import assert from "node:assert/strict";
 import { test } from "node:test";

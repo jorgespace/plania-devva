@@ -8,15 +8,17 @@
 // PLA-I3-7: on a phone (corriente.css) the bar is the mode as one chip, the input and a 44 px send button with an
 // arrow; the chip's menu holds the three modes, the picture button and «Lo pedido». Above 639 px nothing changes.
 // Words and keys: @/lib/corriente.
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router";
-import type { AskResult, OrgProject } from "@/lib/api";
+import { api, type AskResult, type OrgProject } from "@/lib/api";
 import { ASK_MAX, modesOf, nextMode, pedirChipAria, pedirError, pedirHeld, pedirKeyHint, pedirMenu, pedirPast, pedirPicture, pedirPlaceholder, pedirSendLabel, slashFocuses, type AskInput, type AskMode } from "@/lib/corriente";
 import { askedLine } from "@/lib/edificio";
 import { onItsWayLine, restoreText } from "@/lib/pedir-envio";
 import { words } from "@/lib/i18n";
 import { PEDIR } from "@/lib/pedir-words";
-import { Btn, Opt } from "./parts";
+import { firstPick, pedirPicker, pedirPickerWords, resumesOnSend } from "@/lib/pedir-picker";
+import { Btn, Logo, Opt } from "./parts";
+import { CnIcon } from "./cn-icons";
 
 // PLA-I2-10: the ask modes in the screen's language (fixed for the page load).
 const MODES = modesOf();
@@ -152,6 +154,11 @@ export const PedirBar = ({
   pedirTo,
   fixed,
   primary = true,
+  onText,
+  pickLabel,
+  slot,
+  tools,
+  offHint,
 }: {
   projects: OrgProject[];
   /** PLA-I64-5: the bar at the foot of one project: no project picker. */
@@ -163,12 +170,29 @@ export const PedirBar = ({
   onAsk: (slug: string, input: AskInput) => Promise<AskResult>;
   /** The Pedir page for this project (pictures, past questions, the answer to a question). */
   pedirTo: (slug: string) => string;
+  /** PLA-I86-11: the new screen's Pedir shows what reaches the team as it is written. */
+  onText?: (text: string) => void;
+  /** The new screen's Pedir (night look): the project picker's label shown («Para»), not only read aloud. */
+  pickLabel?: string;
+  /** The new screen's Pedir: what goes under the words inside the bar (the screenshot and its pins). */
+  slot?: ReactNode;
+  /** The new screen's Pedir: controls at the start of the bar's foot (Añadir captura). */
+  tools?: ReactNode;
+  /** PLA-I120-2: what the field says while nothing can be asked (the company is stopped). */
+  offHint?: string;
 }) => {
   const w = words(PEDIR);
-  const live = fixed ? [fixed] : projects.filter((p) => !p.paused && p.light !== "paused");
+  const pw = pedirPickerWords();
+  // PLA-I92-9: paused projects stay in the picker, marked «pausado»; one chosen sends as «Reanudar y pedir».
+  const entries = pedirPicker(fixed ? [fixed] : projects);
+  const live = entries.map((x) => x.project);
   const held = !!fixed && fixed.paused;
-  const [slug, setSlug] = useState<string>(initial && live.some((p) => p.slug === initial) ? initial : (live[0]?.slug ?? ""));
+  // PLA-I92-10 (F-5): the bar can mount before the projects arrive; an empty or vanished pick falls back to the first.
+  const [picked, setSlug] = useState<string>(() => firstPick(entries, initial));
+  const slug = entries.some((x) => x.project.slug === picked) ? picked : firstPick(entries, initial);
+  const pickedPaused = !fixed && !!entries.find((x) => x.project.slug === slug)?.paused;
   const [text, setText] = useState("");
+  useEffect(() => onText?.(text), [text, onText]);
   const [mode, setMode] = useState<AskMode>("forma");
   const [sending, setSending] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -177,6 +201,8 @@ export const PedirBar = ({
   const input = useRef<HTMLInputElement>(null);
   const project = live.find((p) => p.slug === slug) ?? null;
   const off = disabled || !project;
+  // PLA-I120-3: on a phone the mode's line does not fit the field beside the picker.
+  const short = !fixed && typeof window !== "undefined" && !!window.matchMedia?.("(max-width: 639px)").matches;
 
   // `/` moves focus to the input when no field has focus and no sheet is open.
   useEffect(() => {
@@ -211,6 +237,16 @@ export const PedirBar = ({
     // PLA-I82-15 (guided test 4): clear and confirm at once; the answer replaces the line when it arrives.
     const sentText = text.trim().slice(0, ASK_MAX);
     const sentMode = mode;
+    // PLA-I92-9: a paused project is resumed first (the screen's resume call); if that fails nothing is sent.
+    if (resumesOnSend(pickedPaused, sentMode)) {
+      try {
+        await api.setProjectPaused(project.slug, false);
+      } catch {
+        setError(pw.resumeFailed(project.title));
+        setSending(false);
+        return;
+      }
+    }
     setSaid({ text: onItsWayLine(sentText, sentMode === "pregunta"), to: null });
     setText("");
     setMode("forma");
@@ -238,19 +274,24 @@ export const PedirBar = ({
   const line = MODES.find((m) => m.id === mode)?.line ?? "";
   return (
     <form className="cor-pedir" onSubmit={(e) => void submit(e)} aria-label={fixed ? w.pedirA(fixed.title) : w.pedir} data-pedir-bar>
-      <div className={`cor-pedir-shell ${focused ? "focused" : ""}`}>
+      <div className={`cor-pedir-shell ${focused ? "focused" : ""}${text ? " writing" : ""}`}>
         {!fixed && (
           <>
-            <label className="sr-only" htmlFor="cor-pedir-p">
-              {w.project}
+            <label className={pickLabel ? "cor-pedir-picklabel" : "sr-only"} htmlFor="cor-pedir-p">
+              {pickLabel ?? w.project}
             </label>
-            <select id="cor-pedir-p" className="cor-select cor-pedir-pick" value={slug} onChange={(e) => setSlug(e.target.value)} disabled={disabled || !live.length}>
-              {live.map((p) => (
-                <option key={p.slug} value={p.slug}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
+            {/* The night look: the picked project's mark sits inside the pill, the chevron at its end. */}
+            <span className="cn-pick">
+              {project && <Logo slug={project.slug} title={project.title} />}
+              <select id="cor-pedir-p" className="cor-select cor-pedir-pick" value={slug} onChange={(e) => setSlug(e.target.value)} disabled={disabled || !live.length}>
+                {entries.map(({ project: p, paused: off }) => (
+                  <option key={p.slug} value={p.slug} data-paused={off ? "" : undefined}>
+                    {pw.option(p.title, off)}
+                  </option>
+                ))}
+              </select>
+              <CnIcon name="down" size={14} />
+            </span>
           </>
         )}
         <span className="cor-pedir-modes" role="group" aria-label={w.howShort}>
@@ -271,7 +312,7 @@ export const PedirBar = ({
             className="cor-pedir-text"
             value={text}
             maxLength={ASK_MAX}
-            placeholder={shown ? "" : pedirPlaceholder(mode)}
+            placeholder={shown ? "" : (offHint ?? (short && project ? w.placeholderFor(project.title) : pedirPlaceholder(mode)))}
             onChange={(e) => {
               setText(e.target.value);
               setSaid(null);
@@ -303,13 +344,15 @@ export const PedirBar = ({
               ))}
           </span>
         </span>
+        {slot}
+        {tools}
         <PedirLinks to={pedirTo(project?.slug ?? slug)} />
         <kbd className="cor-pedir-key" aria-hidden data-pedir-key>
           {pedirKeyHint(focused)}
         </kbd>
         {/* PLA-I3-7: a phone shows the arrow alone; the label names it. */}
-        <Btn kind={primary ? "primary" : "secondary"} type="submit" disabled={off || !text.trim() || sending} aria-label={pedirSendLabel(mode, sending)} data-pedir-send>
-          <span className="cor-pedir-send-t">{pedirSendLabel(mode, sending)}</span>
+        <Btn kind={primary ? "primary" : "secondary"} type="submit" disabled={off || !text.trim() || sending} aria-label={resumesOnSend(pickedPaused, mode) && !sending ? pw.resumeAndAsk : pedirSendLabel(mode, sending)} data-pedir-send>
+          <span className="cor-pedir-send-t">{resumesOnSend(pickedPaused, mode) && !sending ? pw.resumeAndAsk : pedirSendLabel(mode, sending)}</span>
           <Send />
         </Btn>
       </div>

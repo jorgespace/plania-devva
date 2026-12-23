@@ -6,8 +6,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import type { NewRow } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv } from "./helpers.js";
 
 useTestEnv();
 const STORE = mkdtempSync(path.join(tmpdir(), "plania-i69c-"));
@@ -18,15 +17,6 @@ const marca = await import("../src/brand/marca.js");
 const surfaces = await import("../src/brand/surfaces.js");
 const { stageUpload, useUpload } = await import("../src/brand/upload.js");
 const { makeDb } = await import("../src/db/client.js");
-const { deleteProject } = await import("../src/mcp/project.js");
-// A fresh «tienda» project and no logo anywhere. The store has no cascade: deleteProject takes every row under the old one.
-const freshTienda = (store: TestStore, extra: Partial<NewRow<"projects">> = {}) =>
-  store.fix(async (uow) => {
-    const old = await uow.get("projects", { slug: "tienda" });
-    if (old) await deleteProject(uow, old.id);
-    await uow.delete("projectLogos", {});
-    return uow.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND", ...extra });
-  });
 
 const C1 = "1".repeat(40);
 const files: Record<string, Buffer> = { "package.json": Buffer.from("{}"), "src/app/layout.tsx": Buffer.from("") };
@@ -54,21 +44,25 @@ const pixel = async (png: Buffer, x: number, y: number) => {
 };
 const read = async () => { marca.forgetMarca(); return (await marca.marcaRead(db, "tienda", { git }))!; };
 
-let store: TestStore;
+let raw: Awaited<ReturnType<typeof resetTestDb>>;
 let db: ReturnType<typeof makeDb>["db"];
 let project: import("../src/db/schema.js").Project;
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   db = makeDb().db;
 });
 after(async () => {
-  await store.end();
+  await raw.end();
   rmSync(STORE, { recursive: true, force: true });
 });
 beforeEach(async () => {
   marca.forgetMarca();
   rmSync(path.join(STORE, "_marca", "tienda"), { recursive: true, force: true });
-  project = await freshTienda(store);
+  await raw.query("delete from project_logos");
+  await raw.query("delete from tasks where project_id in (select id from projects where slug = 'tienda')");
+  await raw.query("delete from projects where slug = 'tienda'");
+  await raw.query("insert into projects (slug, title, key_prefix) values ('tienda', 'Tienda', 'TND')");
+  project = (await raw.query("select * from projects where slug = 'tienda'")).rows[0];
   project.settings ??= {};
 });
 
@@ -99,7 +93,7 @@ test("#2 an own picture asks when a newer logo arrives; «Mantener la mía» set
   const r = await read();
   assert.equal(r.surfaces.iphone?.mode, "propia");
   assert.equal(r.surfaces.iphone?.knot, true, "a newer logo: it asks");
-  const v2 = (await store.get("projectLogos", { active: true }))!.version;
+  const v2 = (await raw.query("select version from project_logos where active")).rows[0].version;
   assert.ok(surfaces.keepSurface(project, "iphone", v2));
   assert.equal((await read()).surfaces.iphone?.knot, false);
   surfaces.clearSurface(project, "iphone");

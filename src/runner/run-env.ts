@@ -11,6 +11,7 @@
 //
 // PLANIA_STRIP_ANTHROPIC_ENV=1 keeps the old behaviour (drop ANTHROPIC_*, so the run signs in with the plan login).
 // Off by default.
+import path from "node:path";
 import { defineWords, say } from "../words.js";
 
 export type RunEnvOptions = {
@@ -20,6 +21,9 @@ export type RunEnvOptions = {
   names?: readonly string[];
   // false for an app's commands (QA, test copies, the capture browser): they need no Claude sign-in.
   claude?: boolean;
+  // PLA-I100-3: the folders of the tools the machine check verified (src/runner/run-path.ts), appended to PATH after
+  // everything else, the run's own PATH entries included, so the run's shell finds node, npm, gh and createdb.
+  toolDirs?: readonly string[];
 };
 
 // Exact names. Unix basics first, then the platform's equivalents, then tools.
@@ -60,7 +64,7 @@ export const PLANIA_OWN = [
   "DEVVA_TOKEN", "DEVVA_TOKEN_FILE", "DEVVA_HOST", "DEVVA_PORT", "DEVVA_CLIENT",
 ] as const;
 const PLANIA_OWN_SET = new Set<string>(PLANIA_OWN);
-export const isPlaniaOwn = (name: string): boolean => PLANIA_OWN_SET.has(name) || /^PLANIA_/.test(name) || /^VAPID_/.test(name) || /^DEVVA_/.test(name);
+export const isPlaniaOwn = (name: string): boolean => PLANIA_OWN_SET.has(name) || ["PLANIA_", "VAPID_", "DEVVA_"].some((p) => name.startsWith(p));
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const on = (v: string | undefined) => v === "1" || v?.toLowerCase() === "true";
@@ -86,6 +90,12 @@ export function runEnv(base: NodeJS.ProcessEnv, opts: RunEnvOptions = {}): NodeJ
   }
   for (const [key, value] of Object.entries(opts.extra ?? {})) out[key] = value;
   if (strip) for (const key of Object.keys(out)) if (/^ANTHROPIC_/i.test(key)) delete out[key];
+  if (opts.toolDirs?.length) {
+    // Windows keeps the name as "Path".
+    const name = Object.keys(out).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+    const parts = [...(out[name] ?? "").split(path.delimiter), ...opts.toolDirs].filter(Boolean);
+    out[name] = [...new Set(parts)].join(path.delimiter);
+  }
   return out;
 }
 

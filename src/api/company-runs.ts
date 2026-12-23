@@ -140,7 +140,7 @@ export async function resumeRun(db: Db, id: string, deps?: HeartbeatDeps): Promi
     const p = await store.get("projects", { slug: r.project });
     const t = p ? await store.get("tasks", { projectId: p.id, key: r.taskKey }) : undefined;
     if (t?.status === ST.inProgress && isSessionOf(t.owner?.session_id, r.id)) {
-      // PLA-I3-5: the release and the wake below are one step; the loop must not queue the ticket in between.
+      // PLA-I85-1: the release and the wake below are one step; the loop must not queue the ticket in between.
       await claim(db, { project: r.project, key: r.taskKey, action: "release" } as never, { ...webCtx, tool: "screen.run_resume", noNudge: true });
     }
   }

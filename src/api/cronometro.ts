@@ -5,8 +5,10 @@ import type { Db } from "../db/client.js";
 import type { Task } from "../db/schema.js";
 import { readerOf } from "../store/port.js";
 
-export type Tramo = "construye" | "rehace" | "fotos" | "verifica" | "dueno" | "detenido";
-export const TRAMOS: Tramo[] = ["construye", "rehace", "fotos", "verifica", "dueno", "detenido"];
+// PLA-I101-5: turno, a step that could start but waited while a sibling step of its initiative was being built (the
+// runner builds steps that touch the same files one at a time). It read «Detenido», as if nobody was on it.
+export type Tramo = "construye" | "rehace" | "fotos" | "verifica" | "dueno" | "turno" | "detenido";
+export const TRAMOS: Tramo[] = ["construye", "rehace", "fotos", "verifica", "dueno", "turno", "detenido"];
 
 export type CronoEvent = { type: string; at: Date; taskKey: string | null; payload: Record<string, unknown> };
 export type CronoRun = { taskKey: string | null; role: string; startedAt: Date | null; endedAt: Date | null };
@@ -26,7 +28,7 @@ export type Cronometro = {
   open: boolean;
 };
 
-const zero = (): Record<Tramo, number> => ({ construye: 0, rehace: 0, fotos: 0, verifica: 0, dueno: 0, detenido: 0 });
+const zero = (): Record<Tramo, number> => ({ construye: 0, rehace: 0, fotos: 0, verifica: 0, dueno: 0, turno: 0, detenido: 0 });
 const LANDED = new Set(["Merged", "Released", "Done"]);
 const WORKING = new Set(["Ready", "In progress"]);
 
@@ -35,7 +37,7 @@ type Interval = { from: number; to: number; tramo: Tramo };
 /** One step's timeline: from the moment it could start (Ready) until it landed (merged), cut into labelled pieces.
  * A Taller run is building (redoing once the step was sent back), a photo pass is photos, Plania's check run is
  * verifying; the rest is the owner's turn while In review, else stalled (Ready with nobody working). */
-export function stepTimes(step: CronoStepIn, evs: CronoEvent[], runs: CronoRun[], now: Date): StepTimes {
+export function stepTimes(step: CronoStepIn, evs: CronoEvent[], runs: CronoRun[], now: Date, siblings: readonly string[] = []): StepTimes {
   const mine = evs.filter((e) => e.taskKey === step.key).sort((a, b) => a.at.getTime() - b.at.getTime());
   // Status over time.
   const status: { at: number; to: string }[] = [{ at: step.createdAt.getTime(), to: step.createdStatus }];
@@ -74,7 +76,10 @@ export function stepTimes(step: CronoStepIn, evs: CronoEvent[], runs: CronoRun[]
   pairs("probador.started", ["probador.pass", "probador.returned"], "fotos");
   pairs("verify.started", ["verify.done"], "verifica");
 
-  const rank: Record<Tramo, number> = { construye: 0, rehace: 0, fotos: 1, verifica: 2, dueno: 3, detenido: 4 };
+  const rank: Record<Tramo, number> = { construye: 0, rehace: 0, fotos: 1, verifica: 2, dueno: 3, turno: 4, detenido: 5 };
+  // PLA-I101-5: a sibling step's Taller runs; Ready while one runs is waiting for its turn, not stalled. A question to
+  // the owner (Needs owner) is his turn.
+  const others = runs.filter((r) => r.role === "taller" && r.startedAt && r.taskKey && r.taskKey !== step.key && siblings.includes(r.taskKey)).map((r) => ({ from: r.startedAt!.getTime(), to: (r.endedAt ?? now).getTime() }));
   const cuts = new Set<number>([startAt, stop]);
   for (const w of work) {
     if (w.to > startAt && w.from < stop) {
@@ -83,6 +88,12 @@ export function stepTimes(step: CronoStepIn, evs: CronoEvent[], runs: CronoRun[]
     }
   }
   for (const s of status) if (s.at > startAt && s.at < stop) cuts.add(s.at);
+  for (const o of others) {
+    if (o.to > startAt && o.from < stop) {
+      cuts.add(Math.max(o.from, startAt));
+      cuts.add(Math.min(o.to, stop));
+    }
+  }
   const points = [...cuts].sort((a, b) => a - b);
   const statusAt = (t: number) => {
     let cur = status[0]!.to;
@@ -97,7 +108,8 @@ export function stepTimes(step: CronoStepIn, evs: CronoEvent[], runs: CronoRun[]
     const mid = (a + b) / 2;
     const busy = work.filter((w) => w.from <= mid && w.to > mid).sort((x, y) => rank[x.tramo] - rank[y.tramo])[0];
     const st = statusAt(mid);
-    const tramo: Tramo = busy ? busy.tramo : st === "In review" ? "dueno" : WORKING.has(st) || st === "Blocked" ? "detenido" : "detenido";
+    const sibling = others.some((o) => o.from <= mid && o.to > mid);
+    const tramo: Tramo = busy ? busy.tramo : st === "In review" || st === "Needs owner" ? "dueno" : WORKING.has(st) && sibling ? "turno" : "detenido";
     const last = segments[segments.length - 1];
     if (last && last.tramo === tramo && Date.parse(last.to) === a) {
       last.to = new Date(b).toISOString();
@@ -110,7 +122,8 @@ export function stepTimes(step: CronoStepIn, evs: CronoEvent[], runs: CronoRun[]
 }
 
 export function cronometro(steps: CronoStepIn[], evs: CronoEvent[], runs: CronoRun[], now: Date, ideaCreatedAt: Date | null = null): Cronometro {
-  const out = steps.map((s) => stepTimes(s, evs, runs, now));
+  const keys = steps.map((s) => s.key);
+  const out = steps.map((s) => stepTimes(s, evs, runs, now, keys));
   const starts = out.map((s) => s.start).filter((x): x is string => !!x).map(Date.parse);
   const ends = out.map((s) => (s.end ? Date.parse(s.end) : null));
   const open = out.some((s) => s.start && !s.end) || out.some((s) => !s.start);

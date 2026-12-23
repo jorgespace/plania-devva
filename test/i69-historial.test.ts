@@ -6,8 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import type { NewRow } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv } from "./helpers.js";
 
 useTestEnv();
 const STORE = mkdtempSync(path.join(tmpdir(), "plania-i69h-"));
@@ -18,36 +17,31 @@ const style = await import("../src/brand/style.js");
 const voz = await import("../src/brand/voz.js");
 const { stageUpload, useUpload } = await import("../src/brand/upload.js");
 const { makeDb } = await import("../src/db/client.js");
-const { deleteProject } = await import("../src/mcp/project.js");
-// A fresh «tienda» project and no logo anywhere. The store has no cascade: deleteProject takes every row under the old one.
-const freshTienda = (store: TestStore, extra: Partial<NewRow<"projects">> = {}) =>
-  store.fix(async (uow) => {
-    const old = await uow.get("projects", { slug: "tienda" });
-    if (old) await deleteProject(uow, old.id);
-    await uow.delete("projectLogos", {});
-    return uow.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND", ...extra });
-  });
 const ui = await import("../ui/src/lib/historial.js");
 
 const ACTOR = { agent: "test", session_id: "s-i69h" } as never;
 const tile = (fill: string) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="${fill}"/></svg>`), { density: 600 }).resize(1024, 1024).png().toBuffer();
 const git: import("../src/brand/logos.js").Git = async () => ({ code: 1, stdout: Buffer.alloc(0) });
 
-let store: TestStore;
+let raw: Awaited<ReturnType<typeof resetTestDb>>;
 let db: ReturnType<typeof makeDb>["db"];
 let project: import("../src/db/schema.js").Project;
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   db = makeDb().db;
 });
 after(async () => {
-  await store.end();
+  await raw.end();
   rmSync(STORE, { recursive: true, force: true });
 });
 beforeEach(async () => {
   style.forgetStyle();
   rmSync(path.join(STORE, "_marca", "tienda"), { recursive: true, force: true });
-  project = await freshTienda(store, { settings: { local: { repo_path: "/nowhere" } } as never });
+  await raw.query("delete from project_logos");
+  await raw.query("delete from tasks where project_id in (select id from projects where slug = 'tienda')");
+  await raw.query("delete from projects where slug = 'tienda'");
+  await raw.query("insert into projects (slug, title, key_prefix, settings) values ('tienda', 'Tienda', 'TND', '{\"local\":{\"repo_path\":\"/nowhere\"}}'::jsonb)");
+  project = (await raw.query("select * from projects where slug = 'tienda'")).rows[0];
 });
 
 // PLA-130: these tests save one change at a time, as if minutes apart (merging is tested in pla-130-versions).
@@ -62,7 +56,7 @@ test("#1 one history: logo, style and voice versions with their values, and the 
   await voz.saveVoice(db, "tienda", { trato: "usted" });
   const pid = project.id;
   for (const [key, scope] of [["TND-1", "<!-- plania:marca set=0123456789abcdef rows=ico -->"], ["TND-2", "<!-- plania:marca-estilo set=0123456789abcdef -->"], ["TND-3", "<!-- plania:marca-nombre set=0123456789abcdef -->"], ["TND-4", "nothing of Marca"]])
-    await store.fix((uow) => uow.insert("tasks", { projectId: pid, key: key!, kind: "ticket", title: key!, status: "Ready", scope, version: 1 }));
+    await raw.query("insert into tasks (project_id, key, kind, title, status, scope, version) values ($1, $2, 'ticket', $2, 'Ready', $3, 1)", [pid, key, scope]);
   const h = (await hist.historialOf(db, "tienda"))!;
   assert.equal(h.logo.length, 2);
   assert.deepEqual(h.style.map((s) => [s.v, s.current, s.style.radius]), [[2, true, 16], [1, false, 4]]);

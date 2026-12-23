@@ -13,12 +13,25 @@ export const MIGRACIONES = defineWords({
     lead: "Estas entregas de Plania cambian la base de datos. Ningún agente las aplica: las aplicas tú, después de aceptar la entrega y antes de reiniciar Plania.",
     how: "Para aplicarlas: pnpm db:migrate",
     line: (title: string, n: number, files: string) => `${title}: ${n} migraci${n === 1 ? "ón" : "ones"} (${files})`,
+    // The redesign: a chip of Máquinas' summary and a drawer.
+    detail: (n: number, files: string) => `${n} migraci${n === 1 ? "ón" : "ones"} (${files})`,
+    chip: (n: number) => (n === 1 ? "1 migración espera" : `${n} migraciones esperan`),
+    pill: (n: number) => (n === 1 ? "1 espera" : `${n} esperan`),
+    sub: "Solo en el proyecto Plania",
+    howLabel: "Para aplicarlas",
+    howCmd: "pnpm db:migrate",
   },
   en: {
     title: "Migrations the team wrote",
     lead: "These deliveries of Plania change the database. No agent applies them: you do, after accepting the delivery and before restarting Plania.",
     how: "To apply them: pnpm db:migrate",
     line: (title: string, n: number, files: string) => `${title}: ${n} migration${n === 1 ? "" : "s"} (${files})`,
+    detail: (n: number, files: string) => `${n} migration${n === 1 ? "" : "s"} (${files})`,
+    chip: (n: number) => (n === 1 ? "1 migration waits" : `${n} migrations wait`),
+    pill: (n: number) => (n === 1 ? "1 waits" : `${n} wait`),
+    sub: "Only in the Plania project",
+    howLabel: "To apply them",
+    howCmd: "pnpm db:migrate",
   },
 });
 
@@ -32,8 +45,32 @@ export function migracionLine(d: AgentMigration, language: Language = getLanguag
 }
 
 /** Null when there is nothing to show (not Plania itself, or nothing pending). */
-export function migracionesView(r: AgentMigrations | null | undefined, language: Language = getLanguage()): { title: string; lead: string; how: string; lines: { key: string; text: string }[] } | null {
+export type MigracionesView = {
+  title: string;
+  lead: string;
+  how: string;
+  howLabel: string;
+  howCmd: string;
+  chip: string;
+  pill: string;
+  sub: string;
+  count: number;
+  lines: { key: string; text: string; title: string; detail: string }[];
+};
+export function migracionesView(r: AgentMigrations | null | undefined, language: Language = getLanguage()): MigracionesView | null {
   if (!r?.self || r.deliveries.length === 0) return null;
   const w = words(MIGRACIONES, language);
-  return { title: w.title, lead: w.lead, how: w.how, lines: r.deliveries.map((d) => ({ key: d.key, text: migracionLine(d, language) })) };
+  const count = r.deliveries.reduce((n, d) => n + d.files.length, 0);
+  return {
+    title: w.title,
+    lead: w.lead,
+    how: w.how,
+    howLabel: w.howLabel,
+    howCmd: w.howCmd,
+    chip: w.chip(count),
+    pill: w.pill(count),
+    sub: w.sub,
+    count,
+    lines: r.deliveries.map((d) => ({ key: d.key, text: migracionLine(d, language), title: d.title, detail: w.detail(d.files.length, d.files.join(", ")) })),
+  };
 }

@@ -21,6 +21,8 @@
 //                                                    from its migration table (local, or Neon with the saved key)
 //   POST   /projects/:slug/camino/check             {env}: PLA-I79-7, «Comprobar ahora»: one GET per address, health
 //                                                    route and page, read-only (no redirect followed, nothing stored)
+//   POST   /projects/:slug/camino/meanings/ask    {path, ids}: PLA-I89-5, «Pedir a un agente»: queues the PO to explain
+//                                                    those steps (explain_steps), then the read
 //   POST   /projects/:slug/camino/apply              {version, changes}: the change set, in order (src/camino/changes.ts);
 //                                                    answers the results, where it stopped, and the read
 import { Hono, type Context } from "hono";
@@ -34,6 +36,7 @@ import { addHistory, appliedForEnv, checkForEnv, caminoDeps, caminoRead, caminoR
 import { listFor, varsFor } from "../camino/envs.js";
 import { approveMigration, localMigrationCount } from "../camino/approve.js";
 import { PROVIDERS, type ProviderId } from "../camino/types.js";
+import { askMeanings, MAX_ASK_STEPS } from "../camino/meanings.js";
 
 export const caminoRoutes = new Hono();
 
@@ -80,10 +83,11 @@ caminoRoutes.post("/projects/:slug/camino/recheck", async (c) => {
 });
 
 caminoRoutes.put("/projects/:slug/camino/keys/:provider", async (c) => {
-  const input = await json(c, z.object({ value: z.string().min(1).max(700) }).strict());
+  // PLA-I89-1: org is the Neon organization the owner picked on the card, when the key opens several.
+  const input = await json(c, z.object({ value: z.string().min(1).max(700), org: z.string().min(1).max(200).optional() }).strict());
   if (input instanceof Response) return input;
   try {
-    return c.json(await withDb((db) => saveKey(db, c.req.param("slug"), c.req.param("provider"), input.value)));
+    return c.json(await withDb((db) => saveKey(db, c.req.param("slug"), c.req.param("provider"), input.value, caminoDeps, input.org ?? null)));
   } catch (e) {
     return fail(c, e);
   }
@@ -125,6 +129,22 @@ caminoRoutes.post("/projects/:slug/camino/apply", async (c) => {
 });
 
 // PLA-I70-11: a pasted repository is looked up on GitHub before it is staged.
+caminoRoutes.post("/projects/:slug/camino/meanings/ask", async (c) => {
+  const body = await json(c, z.object({ path: z.string().min(1).max(200), ids: z.array(z.string().min(1).max(400)).min(1).max(MAX_ASK_STEPS * 2) }));
+  if (body instanceof Response) return body;
+  try {
+    return c.json(
+      await withDb(async (db) => {
+        const p = await findProject(db, c.req.param("slug"));
+        await askMeanings(db, p, body);
+        return caminoRead(db, p.slug);
+      }),
+    );
+  } catch (e) {
+    return fail(c, e);
+  }
+});
+
 caminoRoutes.post("/projects/:slug/camino/repo-check", async (c) => {
   const input = await json(c, z.object({ repo: z.string().regex(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/) }).strict());
   if (input instanceof Response) return input;
@@ -185,7 +205,11 @@ caminoRoutes.post("/projects/:slug/camino/providers/:provider/list", async (c) =
         const p = await findProject(db, c.req.param("slug"));
         const provider = c.req.param("provider") as ProviderId;
         if (!(PROVIDERS as readonly string[]).includes(provider)) throw new ToolError("CAMINO_PROVIDER_UNKNOWN", { provider });
-        return listFor(p, provider, caminoDeps.fetch, { project: input.project, gh: provider === "github_releases" ? await githubFor(p) : null });
+        // PLA-I89-1: Neon's project list runs in the organization saved with the connection.
+        const conn = (await caminoRow(db, p.id)).config.connections?.[provider] ?? null;
+        const org = provider === "neon" ? (conn?.org?.id ?? null) : null;
+        // PLA-I92-11: the stored expiry lets a refusal say «venció» even when the service's body says nothing clear.
+        return listFor(p, provider, caminoDeps.fetch, { project: input.project, gh: provider === "github_releases" ? await githubFor(p) : null, org, expires_at: conn?.expires_at ?? null, now: caminoDeps.now() });
       }),
     );
   } catch (e) {
@@ -202,7 +226,8 @@ caminoRoutes.post("/projects/:slug/camino/providers/:provider/vars", async (c) =
         const p = await findProject(db, c.req.param("slug"));
         const provider = c.req.param("provider") as ProviderId;
         if (!(PROVIDERS as readonly string[]).includes(provider)) throw new ToolError("CAMINO_PROVIDER_UNKNOWN", { provider });
-        return varsFor(p, provider, caminoDeps.fetch, input.project, input.target ?? null);
+        const conn = (await caminoRow(db, p.id)).config.connections?.[provider] ?? null;
+        return varsFor(p, provider, caminoDeps.fetch, input.project, input.target ?? null, { expires_at: conn?.expires_at ?? null, now: caminoDeps.now() });
       }),
     );
   } catch (e) {

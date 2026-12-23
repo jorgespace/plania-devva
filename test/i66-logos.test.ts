@@ -6,8 +6,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deflateSync } from "node:zlib";
-import type { NewRow } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv } from "./helpers.js";
 
 useTestEnv();
 const STORE = mkdtempSync(path.join(tmpdir(), "plania-i66-"));
@@ -17,15 +16,6 @@ const { detectLogo, looksLikeLogo, inspect } = await import("../src/brand/detect
 const { readPng } = await import("../src/brand/png.js");
 const logos = await import("../src/brand/logos.js");
 const { makeDb } = await import("../src/db/client.js");
-const { deleteProject } = await import("../src/mcp/project.js");
-// A fresh «tienda» project and no logo anywhere. The store has no cascade: deleteProject takes every row under the old one.
-const freshTienda = (store: TestStore, extra: Partial<NewRow<"projects">> = {}) =>
-  store.fix(async (uow) => {
-    const old = await uow.get("projects", { slug: "tienda" });
-    if (old) await deleteProject(uow, old.id);
-    await uow.delete("projectLogos", {});
-    return uow.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND", ...extra });
-  });
 const { bus } = await import("../src/events.js");
 const ui = await import("../ui/src/lib/logos.js");
 
@@ -160,25 +150,28 @@ function fakeGit(repo: Repo | null): import("../src/brand/logos.js").Git & { cal
 const C1 = "1".repeat(40), C2 = "2".repeat(40), C3 = "3".repeat(40);
 
 describe("the refresh keeps the original in Plania", () => {
-  let store: TestStore;
+  let raw: Awaited<ReturnType<typeof resetTestDb>>;
   let db: ReturnType<typeof makeDb>["db"];
   let project: import("../src/db/schema.js").Project;
   const events: string[] = [];
   let off: () => void;
 
   before(async () => {
-    store = await resetTestStore();
+    raw = await resetTestDb();
     db = makeDb().db;
     off = bus.subscribe((e) => events.push(`${e.type}:${e.project}`));
   });
   after(async () => {
     off();
-    await store.end();
+    await raw.end();
     rmSync(STORE, { recursive: true, force: true });
   });
   beforeEach(async () => {
-    const r = await freshTienda(store);
-    project = { ...r, settings: r.settings ?? {} } as never;
+    await raw.query("delete from project_logos");
+    await raw.query("delete from projects where slug = 'tienda'");
+    await raw.query("insert into projects (slug, title, key_prefix) values ('tienda', 'Tienda', 'TND')");
+    const r = await raw.query("select * from projects where slug = 'tienda'");
+    project = { ...r.rows[0], settings: r.rows[0].settings ?? {} } as never;
     events.length = 0;
     logos.forgetLogoLooks();
   });
@@ -228,14 +221,14 @@ describe("the refresh keeps the original in Plania", () => {
     const r = await logos.scanProjectLogo(db, project, { git: fakeGit(rp) });
     assert.equal(r.status, "found");
     assert.equal(r.logo?.version, 2);
-    const rows = (await store.find("projectLogos", {}, { orderBy: [{ column: "version" }] })).map((l) => ({ version: l.version, active: l.active }));
+    const rows = (await raw.query("select version, active from project_logos order by version")).rows;
     assert.deepEqual(rows, [{ version: 1, active: false }, { version: 2, active: true }]);
   });
 
   test("a repo with only the framework's favicon gives no logo: the project keeps its letter", async () => {
     const r = await logos.scanProjectLogo(db, project, { git: fakeGit({ refs: { sandbox: C1 }, commits: { [C1]: { "src/app/favicon.ico": Buffer.from([0, 0, 1, 0]), "public/next.svg": Buffer.from(tile("#000000", "#111111")) } } }) });
     assert.equal(r.status, "none");
-    assert.equal(await store.count("projectLogos"), 0);
+    assert.equal((await raw.query("select count(*)::int as n from project_logos")).rows[0].n, 0);
     assert.equal((await logos.logosRead(db)).tienda, undefined);
   });
 
@@ -255,6 +248,36 @@ describe("the refresh keeps the original in Plania", () => {
     const r = await logos.scanProjectLogo(db, project, { git: fakeGit(repo()) });
     assert.equal(r.status, "kept");
     assert.equal(r.logo?.source, "upload");
+  });
+
+  test("a stored file that went missing comes back from the repo, even on the same commit", async () => {
+    const rp = repo();
+    const first = await logos.scanProjectLogo(db, project, { git: fakeGit(rp) });
+    const p = path.join(STORE, "_marca", "tienda", first.logo!.file);
+    rmSync(p);
+    assert.equal((await logos.logosRead(db)).tienda, undefined);
+    const r = await logos.scanProjectLogo(db, project, { git: fakeGit(rp) });
+    assert.equal(r.status, "same");
+    assert.equal(r.logo?.version, 1);
+    assert.ok(existsSync(p));
+    assert.equal((await logos.logosRead(db)).tienda?.v, 1);
+  });
+
+  test("a chosen mark whose file went missing comes back from the same file in the repo", async () => {
+    const rp = repo();
+    const bytes = rp.commits[C1]!["public/brand/icon.svg"]!;
+    const file = logos.putLogoFile("tienda", bytes, "image/svg+xml");
+    rmSync(path.join(STORE, "_marca", "tienda", file));
+    await logos.addLogoVersion(db, project, { file, mime: "image/svg+xml", bytes: bytes.length, variant: "icon", source: "artist", sourcePath: "mark-a", colors: [], chosen: true, actor: { agent: "owner", session_id: "s" } });
+    assert.equal((await logos.scanProjectLogo(db, project, { git: fakeGit(rp) })).status, "kept");
+    assert.ok(existsSync(path.join(STORE, "_marca", "tienda", file)));
+    assert.equal((await logos.logosRead(db)).tienda?.source, "artist");
+  });
+
+  test("a missing file that cannot be restored is left out, so the project keeps its letter", async () => {
+    await logos.addLogoVersion(db, project, { file: `${"b".repeat(64)}.png`, mime: "image/png", bytes: 10, variant: "icon", source: "upload", sourcePath: "mio.png", colors: [], chosen: true, actor: { agent: "owner", session_id: "s" } });
+    assert.equal((await logos.scanProjectLogo(db, project, { git: fakeGit(repo()) })).status, "kept");
+    assert.equal((await logos.logosRead(db)).tienda, undefined);
   });
 
   test("refreshLogos looks at a project at most once a minute", async () => {

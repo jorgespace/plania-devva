@@ -19,7 +19,7 @@ import {
 } from "../process.js";
 import { MotorClient, MotorError, type MotorRun } from "./client.js";
 
-export { MotorClient, MotorError, motorDirOf, readMotorInfo, MOTOR_PROTOCOL } from "./client.js";
+export { MotorClient, motorDirOf } from "./client.js";
 export type { MotorRun } from "./client.js";
 
 export type Budget = { turns?: number; planTokens?: number };

@@ -43,8 +43,9 @@ export const defaultProbePid: ProbePid = async (pid) => /\bclaude\b/.test((await
 
 // PLA-I2-13: the child env is an allow-list (src/runner/run-env.ts): system basics, Claude Code's own variables
 // untouched, the run's own values (extra) and the names the project asks for. Nothing of Plania's own.
-export function childEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}, names: readonly string[] = []): NodeJS.ProcessEnv {
-  return runEnv(base, { extra, names });
+// PLA-I100-3: toolDirs are the folders of the tools a run's shell needs (src/runner/run-path.ts), appended to PATH.
+export function childEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}, names: readonly string[] = [], toolDirs: readonly string[] = []): NodeJS.ProcessEnv {
+  return runEnv(base, { extra, names, toolDirs });
 }
 
 export type ExitInfo = { code: number | null; signal: NodeJS.Signals | null; timedOut: boolean; stoppedBy: string | null };
@@ -56,6 +57,28 @@ export type Supervised = {
   stop(reason: string): void;
 };
 
+// PLA-I99-6: the run's time limit. extraMs is time that is not the run's (it waited inside finish while Plania ran the
+// project's checks): when the limit comes, what extraMs holds beyond what was already added is added before the run
+// is stopped, so a list still running keeps the run alive and a finished one gives its minutes back.
+const MIN_EXTRA_MS = 250;
+function armLimit(timers: NodeJS.Timeout[], timeoutMs: number, extraMs: (() => number) | undefined, onLimit: () => void): void {
+  let added = 0;
+  const arm = (ms: number): void => {
+    timers.push(
+      setTimeout(() => {
+        const extra = Math.max(0, extraMs?.() ?? 0);
+        if (extra > added) {
+          const more = extra - added;
+          added = extra;
+          return arm(Math.max(more, MIN_EXTRA_MS));
+        }
+        onLimit();
+      }, ms),
+    );
+  };
+  arm(timeoutMs);
+}
+
 export type SuperviseOptions = {
   command: string;
   args: string[];
@@ -63,6 +86,8 @@ export type SuperviseOptions = {
   env: NodeJS.ProcessEnv;
   logPath: string | null;
   timeoutMs: number;
+  /** PLA-I99-6: milliseconds that do not count against timeoutMs (read when the limit comes). */
+  extraMs?: () => number;
   graceMs: number;
   onStdout?: (chunk: string) => void;
   spawn?: SpawnFn;
@@ -126,12 +151,10 @@ export function supervise(opts: SuperviseOptions): Supervised {
     child.once("error", () => finish(null, null));
   });
 
-  timers.push(
-    setTimeout(() => {
-      timedOut = true;
-      stop("timeout");
-    }, opts.timeoutMs),
-  );
+  armLimit(timers, opts.timeoutMs, opts.extraMs, () => {
+    timedOut = true;
+    stop("timeout");
+  });
 
   return { pid, done, stop };
 }
@@ -163,7 +186,7 @@ const isAlive = (pid: number): boolean => {
 // PLA-I3-6: stopVia replaces the signal chain when another process owns the run (El motor: it asks, then kills the
 // tree itself). An exit file's stopped_by (the motor writes it) fills stoppedBy when this side did not stop the run;
 // "budget:time" counts as a timeout.
-export type Tail = { pid: number | null; logPath: string; exitPath: string; timeoutMs: number; graceMs: number; pollMs?: number; onStdout?: (chunk: string) => void; kill?: KillFn; alive?: (pid: number) => boolean; stopVia?: (reason: string) => void };
+export type Tail = { pid: number | null; logPath: string; exitPath: string; timeoutMs: number; extraMs?: () => number; graceMs: number; pollMs?: number; onStdout?: (chunk: string) => void; kill?: KillFn; alive?: (pid: number) => boolean; stopVia?: (reason: string) => void };
 
 export function follow(t: Tail): Supervised {
   const killFn = t.kill ?? defaultKill;
@@ -242,13 +265,13 @@ export function follow(t: Tail): Supervised {
     };
     tick();
   });
-  if (t.timeoutMs > 0)
-    timers.push(
-      setTimeout(() => {
-        timedOut = true;
-        stop("timeout");
-      }, t.timeoutMs),
-    );
+  // PLA-I86-5: a run whose exit file was there at the first look has already resolved; its timeout would only keep the
+  // process alive until it fired.
+  if (t.timeoutMs > 0 && !exited)
+    armLimit(timers, t.timeoutMs, t.extraMs, () => {
+      timedOut = true;
+      stop("timeout");
+    });
   return { pid: t.pid, done, stop };
 }
 
@@ -266,10 +289,10 @@ export function superviseDetached(opts: SuperviseOptions & { runId: string; wrap
   // A spawn that fails (no such cwd or binary) has no pid: follow() ends it as gone, with no exit file.
   child.on?.("error", () => undefined);
   child.unref?.();
-  return follow({ pid: typeof child.pid === "number" ? child.pid : null, logPath: opts.logPath, exitPath, timeoutMs: opts.timeoutMs, graceMs: opts.graceMs, pollMs: opts.pollMs, onStdout: opts.onStdout, kill: opts.kill });
+  return follow({ pid: typeof child.pid === "number" ? child.pid : null, logPath: opts.logPath, exitPath, timeoutMs: opts.timeoutMs, extraMs: opts.extraMs, graceMs: opts.graceMs, pollMs: opts.pollMs, onStdout: opts.onStdout, kill: opts.kill });
 }
 
-export function attachDetached(input: { pid: number | null; logPath: string; timeoutMs: number; graceMs: number; pollMs?: number; onStdout?: (chunk: string) => void; kill?: KillFn; alive?: (pid: number) => boolean }): Supervised {
+export function attachDetached(input: { pid: number | null; logPath: string; timeoutMs: number; extraMs?: () => number; graceMs: number; pollMs?: number; onStdout?: (chunk: string) => void; kill?: KillFn; alive?: (pid: number) => boolean }): Supervised {
   return follow({ ...input, exitPath: exitPathOf(input.logPath) });
 }
 

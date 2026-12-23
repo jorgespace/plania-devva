@@ -5,7 +5,6 @@ export const IMAGES_WORDS = defineWords({
   es: {
     badType: "Solo se aceptan imágenes PNG, JPEG o WebP.",
     tooBig: "Esa imagen pesa más de 5 MB.",
-    tooMany: (max: number) => `Un pedido admite hasta ${max} imágenes.`,
     list: "Imágenes del pedido",
     image: (n: number) => `Imagen ${n}`,
     remove: (n: number) => `Quitar imagen ${n}`,
@@ -15,7 +14,6 @@ export const IMAGES_WORDS = defineWords({
   en: {
     badType: "Only PNG, JPEG or WebP images are accepted.",
     tooBig: "That image is over 5 MB.",
-    tooMany: (max: number) => `A request takes up to ${max} images.`,
     list: "The request's images",
     image: (n: number) => `Image ${n}`,
     remove: (n: number) => `Remove image ${n}`,

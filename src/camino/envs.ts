@@ -9,21 +9,23 @@
 //   frozen          the freeze window: no release on Friday from 18:00
 import type { Project } from "../db/schema.js";
 import { caminoKeys } from "./keys.js";
-import type { HttpFetch } from "./providers.js";
+import { NEON, neonOrgQuery, type HttpFetch } from "./providers.js";
 import type { ProviderId } from "./types.js";
 import type { GhApi } from "./github.js";
+import { refusalCause, type RefusalCause } from "./key-health.js";
 
 export type ListItem = { id: string; name: string; url?: string | null; note?: string | null };
 type Adapter = {
-  /** Projects (or apps, or releases) the key opens. */
-  list?: (key: string, fetch: HttpFetch, opts: { project?: string; gh?: GhApi | null; repo?: string | null }) => Promise<ListItem[]>;
+  /** Projects (or apps, or releases) the key opens. org: the Neon organization saved with the connection (PLA-I89-1). */
+  list?: (key: string, fetch: HttpFetch, opts: { project?: string; gh?: GhApi | null; repo?: string | null; org?: string | null }) => Promise<ListItem[]>;
   /** Variable NAMES an environment has on the service; never their values. */
   vars?: (key: string, fetch: HttpFetch, project: string, target: string | null) => Promise<string[]>;
 };
 
 const json = async (fetch: HttpFetch, url: string, key: string): Promise<any> => {
   const r = await fetch(url, { headers: { Authorization: `Bearer ${key}`, Accept: "application/json", "User-Agent": "plania" } });
-  if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`status ${r.status}`), { status: r.status });
+  // PLA-I92-11: the service's error body rides on the error, so a refusal can say why (expired, no access to the team).
+  if (r.status < 200 || r.status >= 300) throw Object.assign(new Error(`status ${r.status}`), { status: r.status, body: await r.json().catch(() => null) });
   return r.json();
 };
 
@@ -40,12 +42,12 @@ export const ADAPTERS: Partial<Record<ProviderId, Adapter>> = {
     },
   },
   neon: {
-    list: async (key, fetch, { project }) => {
+    list: async (key, fetch, { project, org }) => {
       if (project) {
-        const b = await json(fetch, `https://console.neon.tech/api/v2/projects/${encodeURIComponent(project)}/branches`, key);
+        const b = await json(fetch, `${NEON}/projects/${encodeURIComponent(project)}/branches`, key);
         return ((b?.branches ?? []) as any[]).map((x) => ({ id: String(x.id), name: String(x.name), note: x.default ? "default" : null }));
       }
-      const b = await json(fetch, "https://console.neon.tech/api/v2/projects?limit=50", key);
+      const b = await json(fetch, `${NEON}/projects?limit=50${neonOrgQuery(org)}`, key);
       return ((b?.projects ?? []) as any[]).map((p) => ({ id: String(p.id), name: String(p.name), note: p.region_id ?? null }));
     },
   },
@@ -64,28 +66,46 @@ export const LISTABLE = Object.keys(ADAPTERS) as ProviderId[];
 
 /** PLA-I70-23: the service said no to the key (401/403): that is not «the key opens nothing». */
 const refusedBy = (e: unknown): boolean => [401, 403].includes((e as { status?: number } | null)?.status ?? 0);
+/** PLA-I92-11: a refusal with its most likely cause; a stored expiry already past says «expired» whatever the body. */
+const refusal = (e: unknown, expiresAt: string | null | undefined, now: Date): { refused: true; cause?: RefusalCause } => {
+  const x = e as { status?: number; body?: unknown } | null;
+  const cause = refusalCause(x?.status ?? null, x?.body ?? null, expiresAt ?? null, now);
+  return cause ? { refused: true, cause } : { refused: true };
+};
 
-export async function listFor(p: Project, provider: ProviderId, fetch: HttpFetch, opts: { project?: string; gh?: GhApi | null }): Promise<{ items: ListItem[]; connected: boolean; refused?: boolean }> {
+export async function listFor(
+  p: Project,
+  provider: ProviderId,
+  fetch: HttpFetch,
+  opts: { project?: string; gh?: GhApi | null; org?: string | null; expires_at?: string | null; now?: Date },
+): Promise<{ items: ListItem[]; connected: boolean; refused?: boolean; cause?: RefusalCause }> {
   const a = ADAPTERS[provider];
   if (!a?.list) return { items: [], connected: false };
   if (provider === "github_releases") return { items: await a.list("", fetch, { gh: opts.gh ?? null, repo: p.settings.github?.repo ?? null }).catch(() => []), connected: !!opts.gh };
   const key = await caminoKeys().get(p.slug, provider);
   if (!key) return { items: [], connected: false };
   try {
-    return { items: await a.list(key, fetch, { project: opts.project }), connected: true };
+    return { items: await a.list(key, fetch, { project: opts.project, org: opts.org ?? null }), connected: true };
   } catch (e) {
-    return refusedBy(e) ? { items: [], connected: true, refused: true } : { items: [], connected: true };
+    return refusedBy(e) ? { items: [], connected: true, ...refusal(e, opts.expires_at, opts.now ?? new Date()) } : { items: [], connected: true };
   }
 }
 
-export async function varsFor(p: Project, provider: ProviderId, fetch: HttpFetch, project: string, target: string | null): Promise<{ names: string[]; connected: boolean; refused?: boolean }> {
+export async function varsFor(
+  p: Project,
+  provider: ProviderId,
+  fetch: HttpFetch,
+  project: string,
+  target: string | null,
+  held: { expires_at?: string | null; now?: Date } = {},
+): Promise<{ names: string[]; connected: boolean; refused?: boolean; cause?: RefusalCause }> {
   const a = ADAPTERS[provider];
   const key = a?.vars ? await caminoKeys().get(p.slug, provider) : null;
   if (!a?.vars || !key) return { names: [], connected: false };
   try {
     return { names: await a.vars(key, fetch, project, target), connected: true };
   } catch (e) {
-    return refusedBy(e) ? { names: [], connected: true, refused: true } : { names: [], connected: true };
+    return refusedBy(e) ? { names: [], connected: true, ...refusal(e, held.expires_at, held.now ?? new Date()) } : { names: [], connected: true };
   }
 }
 

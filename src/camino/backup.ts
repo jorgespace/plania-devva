@@ -68,14 +68,15 @@ export async function pruneDumps(dir: string, now: Date): Promise<{ kept: number
   return { kept: files.length - removed.length, removed };
 }
 
-export async function dumpBeforeRelease(p: Project, env: CaminoEnv, deps: { servers: LocalServer[]; fetch: HttpFetch; now: Date; run?: DumpRun; pgDump?: string }): Promise<DumpOut> {
+export async function dumpBeforeRelease(p: Project, env: CaminoEnv, deps: { servers: LocalServer[]; fetch: HttpFetch; now: Date; run?: DumpRun; pgDump?: string; neonOrg?: string | null }): Promise<DumpOut> {
   const db = env.database;
   let url: string | null = null;
   if (db?.provider === "local_postgres" && db.name) url = localDbUrl(deps.servers, db.name, db.port ?? null);
   else if (db?.provider === "neon" && db.name) {
     const key = await caminoKeys().get(p.slug, "neon");
     if (!key) return { ok: false, reason: "no_key" };
-    url = (await neonUri(deps.fetch, key, db.name).catch(() => null))?.uri ?? null;
+    // PLA-I89-1: in the Neon organization saved with the connection.
+    url = (await neonUri(deps.fetch, key, db.name, deps.neonOrg ?? null).catch(() => null))?.uri ?? null;
   }
   if (!url) return { ok: false, reason: "no_access" };
   const dir = dumpFolder(p.slug);

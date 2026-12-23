@@ -114,7 +114,7 @@ describe("F-32: migrating the app's own database after a release", () => {
     const p = await project("postgres://localhost:5432/zigzag_dev");
     const out = await migrarBaseDeLaApp(db, p, "main", ["drizzle/0003_x.sql"], deps());
     assert.deepEqual(out, { ok: true, db: "zigzag_dev", backup: path.join(BACKUPS, "zigzag_dev-pre-release-20261118T095010Z.sql.gz"), migrations: [] });
-    assert.deepEqual(gitCalls.slice(0, 2), [["fetch", "origin", "main"], ["worktree", "add", "--detach", path.join(WT, "zigzag", "_publicado"), "origin/main"]]);
+    assert.deepEqual(gitCalls.filter((c) => !(c[0] === "worktree" && c[1] === "list")).slice(0, 2), [["fetch", "origin", "main"], ["worktree", "add", "--detach", path.join(WT, "zigzag", "_publicado"), "origin/main"]]);
     const [dump, migrate] = execs;
     assert.match(dump!.command, /pg_dump .*\| gzip/);
     assert.equal(dump!.env!.PLANIA_APP_URL, "postgres://localhost:5432/zigzag_dev", "the URL goes in the environment, never the command line");

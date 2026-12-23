@@ -2,7 +2,8 @@
 // Máquinas) replace the seven work tabs. PLA-I3-2 (boards «En marcha», «En pausa»): the strip and the project's bar
 // are one 56 px bar: back to Corriente; the project's mark and name as a switcher whose menu holds every project with
 // its mini stream (a tick per stage: lit when work waits there, white where an agent works, amber where something
-// waits on the owner); the doors Todo, Equipo, Máquinas, Ajustes with their small counts; the project's
+// waits on the owner); the doors Todo, Equipo, Máquinas, Ajustes with their small counts (Ajustes: the optional
+// settings still to do, lib/ajustes-opcionales.ts); the project's
 // state («En marcha» with Pausar, or «En pausa» with Reanudar, PLA-I77-6). PLA-I3-6: no Pedir here; the bar at the foot is the only one.
 // Reanudar lives under the sentence (todo.tsx) and Borrar in Ajustes. Words: @/lib/barra.
 // PLA-I3-7: on a phone (corriente.css) back, the switcher and the state share the first row and the doors scroll
@@ -18,6 +19,8 @@ import { barState, peerTitle, switcherMenu, teEspera, todoCount } from "@/lib/ba
 import { words } from "@/lib/i18n";
 import { Logo } from "./parts";
 import { MarcaCount } from "./marca";
+import { MapaCount } from "./mapa";
+import { AjustesCount } from "./ajustes-opcionales";
 import { marcaWords } from "@/lib/marca";
 
 const Chevron = ({ d }: { d: string }) => (
@@ -134,6 +137,31 @@ export const ProjectBar = ({
   const on = (t: Tab) => tab === t || (t === "equipo" && tab === "motores") || (t === "todo" && tab === "hecho");
   const state = barState(paused);
   const todo = open === undefined ? null : todoCount(open);
+  // On a phone the doors scroll sideways: bring the open door into view (canvas «Todo, Mapa y Marca», the phone boards),
+  // without moving the page. The doors' counts arrive after the first paint and widen them, so it centres again on
+  // each change of width until the owner scrolls the row himself.
+  const doors = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = doors.current;
+    if (!nav || typeof ResizeObserver === "undefined") return;
+    const centre = () => {
+      const cur = nav.querySelector<HTMLElement>("[aria-current=page]");
+      if (!cur || nav.scrollWidth <= nav.clientWidth) return;
+      const [n, c] = [nav.getBoundingClientRect(), cur.getBoundingClientRect()];
+      nav.scrollTo({ left: Math.max(0, nav.scrollLeft + c.left - n.left - (n.width - c.width) / 2) });
+    };
+    const watch = new ResizeObserver(centre);
+    nav.querySelectorAll(".cor-door").forEach((d) => watch.observe(d));
+    const stop = () => watch.disconnect();
+    nav.addEventListener("pointerdown", stop, { once: true });
+    nav.addEventListener("wheel", stop, { once: true, passive: true });
+    centre();
+    return () => {
+      watch.disconnect();
+      nav.removeEventListener("pointerdown", stop);
+      nav.removeEventListener("wheel", stop);
+    };
+  }, [tab, slug]);
   return (
     <>
     <Strip slug={slug} lanes={lanes} href={projectHref} back={back} />
@@ -145,14 +173,16 @@ export const ProjectBar = ({
         <span className="cor-strip-back-t">{w.corriente}</span>
       </Link>
       <ProjectName slug={slug} title={title} homeTo={href("panel")} logoTo={href("marca")} />
-      <nav className="cor-doors" aria-label={w.doorsOf(title)}>
+      <nav className="cor-doors" ref={doors} aria-label={w.doorsOf(title)}>
         {BAR_DOORS.map((t) => (
           <Link key={t} to={href(t)} className="cor-door" aria-current={on(t) ? "page" : undefined} data-door={t} data-tab={t}>
             {tabName(t)}
             {t === "todo" && todo && <span className="n">{todo}</span>}
             {t === "equipo" && team && <span className="n">{team}</span>}
+            {t === "mapa" && <MapaCount slug={slug} />}
             {t === "marca" && <MarcaCount slug={slug} />}
             {t === "camino" && <CaminoCount slug={slug} />}
+            {t === "ajustes" && <AjustesCount slug={slug} />}
           </Link>
         ))}
       </nav>

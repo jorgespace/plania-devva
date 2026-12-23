@@ -87,7 +87,7 @@ async function evidenceOf(db: Q, taskId: string | null) {
   if (!taskId) return null;
   const r = readerOf(db);
   const [last] = await r.find("results", { taskId, verdict: "pass" }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 });
-  const open = await r.count("checks", { taskId, done: false, waivedAt: null });
+  const open = await r.count("checks", { taskId, done: false, waivedAt: null, waitingPhotosAt: null });
   return { last_pass: last ? { kind: last.kind, cite: last.cite, at: iso(last.createdAt) } : null, open_checks: open };
 }
 

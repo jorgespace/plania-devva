@@ -1,6 +1,8 @@
+import { REVISION_EVENT } from "../captures/waits.js";
 import type { Project, Task } from "../db/schema.js";
+import { LOOP_DIFF_EVENT } from "../state/activity.js"; // PLA-I83-5: loop.diff is not activity
 import { readerOf } from "../store/port.js";
-import type { Reader } from "../store/types.js";
+import { ne, type Reader } from "../store/types.js";
 import { blockedTaskIds, blockerList } from "./blockers.js";
 import { liveOwner, nextTask } from "./queries.js";
 import type { Q } from "./tx.js";
@@ -39,6 +41,8 @@ export const READY_WORDS = defineWords({
     headlineStale: "La nota del proyecto está vieja.",
     noteStale: (k: string) => `${k}: la nota de estado está vieja.`,
     noNext: "Hay movimiento reciente y ningún paso claro.",
+    photoFailed: (why: string | null) => `La última revisión del proyecto no pudo tomar la foto${why ? `: ${why}` : ""}. Las entregas fallarán en la foto hasta arreglarlo.`,
+    paused: "Proyecto pausado: no arranca trabajo hasta que lo reanudes.",
   },
   en: {
     ownerAbsent: (k: string) => `${k}: whoever holds it is no longer on the machine.`,
@@ -69,6 +73,8 @@ export const READY_WORDS = defineWords({
     headlineStale: "The project's note is old.",
     noteStale: (k: string) => `${k}: the state note is old.`,
     noNext: "There is recent movement and no clear next step.",
+    photoFailed: (why: string | null) => `The project's last check-up could not take the photo${why ? `: ${why}` : ""}. Deliveries will fail at the photo until it is fixed.`,
+    paused: "Project paused: no work starts until you resume it.",
   },
 });
 
@@ -106,7 +112,9 @@ export type ReasonCode =
   | "PR_PENDING"
   | "PR_UNREADABLE"
   | "DECISION_ELSEWHERE"
-  | "NO_NEXT";
+  | "NO_NEXT"
+  | "PHOTO_FAILED"
+  | "PAUSED";
 
 export type ReadinessReason = {
   code: ReasonCode;
@@ -139,6 +147,9 @@ export type ReadinessTicket = {
   areas: string[];
   /** null when the ticket has no pull request. `unknown` when the PR cannot be read. */
   pr: { ci: "success" | "failure" | "pending" | "none" | "unknown" } | null;
+  /** PLA-I89-4: the work has no PR by design: an ops, research or decision ticket, or one finished with no_pr_reason
+   * (event task.no_pr). Without a PR there is no PR state to read and nothing of it to deploy. Optional: older callers. */
+  noPr?: boolean;
   /** A non-human blocker does not hold yet (another ticket, env, flag, time, metric). */
   unsatisfiedBlocker: boolean;
   /** null when the ticket is not claimed. An empty list is a claim with no footprint row. */
@@ -164,11 +175,19 @@ export type ReadinessInput = {
   envUnknown: boolean;
   initiatives: { key: string; nextAction: string; stateNoteStale: boolean }[];
   tickets: ReadinessTicket[];
+  /** PLA-I87-15: the latest project check-up failed its photo step; the step's reason, "" when it gave none. Optional:
+   * older callers pass nothing. Every delivery's photos would fail the same way, after a whole build. */
+  photoFailed?: string | null;
   /** Open question or unsatisfied human_action, one entry per task. */
   decisions: { task_key: string | null }[];
+  /** PLA-I92-9: the owner paused the project (projects.runs_paused): nothing starts. Caution, never ready, and never
+   * hidden behind no_context. Optional: older callers pass nothing. */
+  paused?: boolean;
 };
 
 const CLOSED = ["Done", "Won't do"];
+/** PLA-I89-4: work types that never open a PR (finish asks a PR only of code; bug and debt usually have one). */
+const NO_PR_WORK = ["ops", "research", "decision-needed"];
 
 function asDate(at: Date | string | null | undefined): Date | null {
   if (!at) return null;
@@ -192,6 +211,8 @@ const CODE_ORDER: ReasonCode[] = [
   "PR_UNREADABLE",
   "DECISION_ELSEWHERE",
   "NO_NEXT",
+  "PHOTO_FAILED",
+  "PAUSED",
 ];
 const SEVERITY_RANK: Record<ReasonSeverity, number> = { blocked: 0, caution: 1, no_context: 2 };
 
@@ -265,11 +286,17 @@ export function readinessOf(input: ReadinessInput): Readiness {
   const live = tickets.filter((t) => t.leaseUntil !== null && t.leaseUntil > now);
   const expired = tickets.filter((t) => t.leaseUntil !== null && t.leaseUntil <= now);
   const review = tickets.filter((t) => t.status === "In review");
+  // PLA-I89-4: a review ticket with no PR by design ships nothing to an environment; deploy reasons skip it.
+  const shipping = review.filter((t) => t.pr || !t.noPr);
   const nextAction = input.initiatives.some((i) => i.nextAction.trim());
   const recent = !!input.lastEventAt && now.getTime() - input.lastEventAt.getTime() < CONTEXT_WINDOW_MS;
   const hasTarget = live.length > 0 || expired.length > 0 || review.length > 0 || nextAction || !!input.nextClaimableKey;
 
+  // PLA-I92-9: a paused project is caution with the reason «pausado», even with nothing to resume (readiness said
+  // nothing about it and Pedir hid it).
+  const pausedReason = input.paused ? reason("PAUSED", "caution", null, w.paused) : null;
   if (!hasTarget && !recent) {
+    if (pausedReason) return { state: "caution", reasons: [pausedReason], line: pausedReason.text };
     const only = reason("NO_CONTEXT", "no_context", null, w.noContext);
     return { state: "no_context", reasons: [only], line: only.text };
   }
@@ -290,27 +317,27 @@ export function readinessOf(input: ReadinessInput): Readiness {
   for (const t of prTargets) {
     if (t.pr?.ci === "failure") blocked.push(reason("CI_FAILURE", "blocked", t.key, w.ciFailed(t.key)));
     else if (t.pr?.ci === "pending") caution.push(reason("PR_PENDING", "caution", t.key, w.prPending(t.key)));
-    else if (t.pr?.ci === "unknown" || (t.status === "In review" && !t.pr)) {
+    else if (t.pr?.ci === "unknown" || (t.status === "In review" && !t.pr && !t.noPr)) {
       caution.push(reason("PR_UNREADABLE", "caution", t.key, w.prUnreadable(t.key)));
     }
   }
 
-  if (review.length && (input.deployFailed || input.envBehind)) {
+  if (shipping.length && (input.deployFailed || input.envBehind)) {
     const text = (key: string) =>
       input.deployFailed && input.envBehind
         ? w.deployAndBehind(key)
         : input.deployFailed
           ? w.deployFailed(key)
           : w.envBehind(key);
-    for (const t of [...review].sort(byKey)) blocked.push(reason("DEPLOY_BLOCKED", "blocked", t.key, text(t.key)));
+    for (const t of [...shipping].sort(byKey)) blocked.push(reason("DEPLOY_BLOCKED", "blocked", t.key, text(t.key)));
   }
 
-  if (review.length && input.envUnknown) {
-    for (const t of [...review].sort(byKey)) {
+  if (shipping.length && input.envUnknown) {
+    for (const t of [...shipping].sort(byKey)) {
       caution.push(reason("ENV_UNKNOWN", "caution", t.key, w.envUnknown(t.key)));
     }
-  } else if (review.length && input.deployUnread && !input.deployFailed) {
-    for (const t of [...review].sort(byKey)) caution.push(reason("ENV_UNKNOWN", "caution", t.key, w.deployUnread(t.key)));
+  } else if (shipping.length && input.deployUnread && !input.deployFailed) {
+    for (const t of [...shipping].sort(byKey)) caution.push(reason("ENV_UNKNOWN", "caution", t.key, w.deployUnread(t.key)));
   }
 
   const claimed = [...live].sort(byKey);
@@ -357,6 +384,8 @@ export function readinessOf(input: ReadinessInput): Readiness {
   if (!hasTarget && recent) {
     caution.push(reason("NO_NEXT", "caution", null, w.noNext));
   }
+  if (typeof input.photoFailed === "string") caution.push(reason("PHOTO_FAILED", "caution", null, w.photoFailed(input.photoFailed.trim() || null)));
+  if (pausedReason) caution.push(pausedReason);
 
   const reasons = sortReasons([...blocked, ...caution]);
   if (blocked.length) return { state: "blocked", reasons, line: sortReasons(blocked)[0]!.text };
@@ -458,7 +487,7 @@ export async function loadReadiness(db: Q, p: Project, cache: ReadinessCache = {
   // find no row in `all` below and be dropped anyway.
   const ticketIds = all.filter((t) => t.kind === "ticket").map((t) => t.id);
 
-  const [prs, openQ, humanRows, polls, footRows, activity, held, lastEvent, nextKey, behind] = await Promise.all([
+  const [prs, openQ, humanRows, polls, footRows, activity, held, lastEvent, nextKey, behind, revision] = await Promise.all([
     r.find("pullRequests", { projectId: p.id }),
     r.find("questions", { projectId: p.id, answeredAt: null }),
     all.length ? r.find("blockers", { taskId: all.map((t) => t.id), type: "human_action", satisfiedAt: null }) : Promise.resolve([]),
@@ -468,12 +497,17 @@ export async function loadReadiness(db: Q, p: Project, cache: ReadinessCache = {
     blockedTaskIds(r, p.id, ticketIds, now),
     "lastEventAt" in cache
       ? Promise.resolve(cache.lastEventAt ?? null)
-      : r.find("events", { projectId: p.id }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 }).then(([e]) => e?.createdAt ?? null),
+      : r.find("events", { projectId: p.id, type: ne(LOOP_DIFF_EVENT) }, { orderBy: [{ column: "createdAt", desc: true }], limit: 1 }).then(([e]) => e?.createdAt ?? null),
     "nextClaimableKey" in cache ? Promise.resolve(cache.nextClaimableKey ?? null) : nextTask(db, p.id).then((r) => r.task?.key ?? null),
     cache.envBehind !== undefined && cache.envUnknown !== undefined
       ? Promise.resolve({ behind: cache.envBehind, unknown: cache.envUnknown })
       : projectEnvDrift(r, p, all),
+    // PLA-I87-15: the newest project check-up (src/captures/revision.ts).
+    r.find("events", { projectId: p.id, type: REVISION_EVENT }, { orderBy: [{ column: "id", desc: true }], limit: 1 }),
   ]);
+  // PLA-I89-4: tickets whose work has no PR by design (see ReadinessTicket.noPr).
+  const noPrIds = new Set((await r.find("events", { projectId: p.id, type: "task.no_pr" })).map((e) => e.taskId));
+  const photo = ((revision[0]?.payload as { steps?: { id: string; estado: string; detalle?: string | null }[] } | undefined)?.steps ?? []).find((x) => x.id === "foto");
 
   const flags = new Map<string, { other: boolean }>();
   await Promise.all(
@@ -527,6 +561,7 @@ export async function loadReadiness(db: Q, p: Project, cache: ReadinessCache = {
         lastActivityAt: candidates.length ? new Date(Math.max(...candidates.map((d) => d.getTime()))) : null,
         areas: t.areas,
         pr: prFor(t),
+        noPr: NO_PR_WORK.includes(t.workType ?? "code") || noPrIds.has(t.id),
         unsatisfiedBlocker: flags.get(t.id)?.other ?? false,
         footprint: holding
           ? footRows
@@ -556,6 +591,8 @@ export async function loadReadiness(db: Q, p: Project, cache: ReadinessCache = {
     initiatives,
     tickets: ticketInputs,
     decisions,
+    photoFailed: photo?.estado === "fallo" ? (photo.detalle ?? "") : null,
+    paused: p.runsPaused === true,
   });
 }
 

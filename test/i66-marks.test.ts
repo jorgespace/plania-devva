@@ -5,8 +5,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { NewRow } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv } from "./helpers.js";
 
 useTestEnv();
 const STORE = mkdtempSync(path.join(tmpdir(), "plania-i66k-"));
@@ -16,22 +15,13 @@ const marks = await import("../src/brand/marks.js");
 const logos = await import("../src/brand/logos.js");
 const { bus } = await import("../src/events.js");
 const { makeDb } = await import("../src/db/client.js");
-const { deleteProject } = await import("../src/mcp/project.js");
-// A fresh «tienda» project and no logo anywhere. The store has no cascade: deleteProject takes every row under the old one.
-const freshTienda = (store: TestStore, extra: Partial<NewRow<"projects">> = {}) =>
-  store.fix(async (uow) => {
-    const old = await uow.get("projects", { slug: "tienda" });
-    if (old) await deleteProject(uow, old.id);
-    await uow.delete("projectLogos", {});
-    return uow.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND", ...extra });
-  });
 const { ensureMember } = await import("../src/runner/team.js");
 const ui = await import("../ui/src/lib/marca.js");
 
 const icon = (bg: string, stroke = 12, extra = "") => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${extra}<rect width="100" height="100" fill="${bg}"/><path d="M32 68V32h36" stroke="#ffffff" stroke-width="${stroke}" fill="none" stroke-linecap="round"/></svg>`;
 
 describe("Artist's marks", () => {
-  let store: TestStore;
+  let raw: Awaited<ReturnType<typeof resetTestDb>>;
   let db: ReturnType<typeof makeDb>["db"];
   let project: import("../src/db/schema.js").Project;
   let artist: { slug: string; name: string };
@@ -44,19 +34,22 @@ describe("Artist's marks", () => {
   const RUN = { agent: "plania-runner", session_id: "run-0123abcd00004000" };
 
   before(async () => {
-    store = await resetTestStore();
+    raw = await resetTestDb();
     db = makeDb().db;
   });
   after(async () => {
-    await store.end();
+    await raw.end();
     rmSync(STORE, { recursive: true, force: true });
   });
   beforeEach(async () => {
-    project = await freshTienda(store);
+    await raw.query("delete from project_logos");
+    await raw.query("delete from agents where project_id in (select id from projects where slug = 'tienda')");
+    await raw.query("delete from projects where slug = 'tienda'");
+    await raw.query("insert into projects (slug, title, key_prefix) values ('tienda', 'Tienda', 'TND')");
+    project = (await raw.query("select * from projects where slug = 'tienda'")).rows[0];
     project.settings ??= {};
     await ensureMember(db, project as never, "artist", { note: "test" } as never);
-    const a = (await store.get("agents", { projectId: project.id, roleTemplate: "artist" }))!;
-    artist = { slug: a.slug, name: a.name };
+    artist = (await raw.query("select slug, name from agents where project_id = $1 and role_template = 'artist'", [project.id])).rows[0];
     rmSync(path.join(STORE, "_marca", "tienda", "marks"), { recursive: true, force: true });
     woke.length = 0;
   });
@@ -149,7 +142,7 @@ describe("Artist's marks", () => {
   });
 
   test("a project with no Artist and no run gets a failed request, not a silent wait", async () => {
-    await store.fix((uow) => uow.delete("agents", { projectId: project.id }));
+    await raw.query("delete from agents where project_id = $1", [project.id]);
     const r = await marks.requestMarks(db, project, { about: "Tienda" }, { wake: async () => ({ runId: null, why: "no agent" }) });
     assert.equal(r.status, "failed");
   });

@@ -1,7 +1,7 @@
 // JSON API for the screen and the live event stream, on the v2 contract.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { TEST_BEARER, resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { TEST_BEARER, resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { app } = await import("../src/app.js");
@@ -14,7 +14,7 @@ const { addDecision } = await import("../src/mcp/decisions.js");
 const ctx = { actor: { agent: "test-agent", session_id: "s1" } };
 const T = { scope: "s", checks: ["c"] };
 
-let store: TestStore;
+let raw: TestDb;
 let cookie: string;
 type Json = Record<string, any>;
 
@@ -28,20 +28,17 @@ function req(method: string, path: string, opts: { body?: unknown; cookie?: stri
 
 // In review and Done need every check closed; the screen tests tick them first.
 async function tickAll(key: string) {
-  await store.fix(async (uow) => {
-    const task = await uow.get("tasks", { key });
-    if (task) await uow.update("checks", { taskId: task.id }, { done: true });
-  });
+  await raw.query("update checks set done = true where task_id = (select id from tasks where key = $1)", [key]);
 }
 
-async function row(key: string): Promise<Json> {
-  const t = await store.get("tasks", { key });
-  return (t && { status: t.status, priority: t.priority, blocked_note: t.blockedNote, resolved_at: t.resolvedAt, version: t.version }) as Json;
+async function row(key: string) {
+  const { rows } = await raw.query("select status, priority, blocked_note, resolved_at, version from tasks where key = $1", [key]);
+  return rows[0];
 }
 
 before(async () => {
   process.env.PLANIA_PASSWORD_HASH = await hashPassword("test-password-123");
-  store = await resetTestStore();
+  raw = await resetTestDb();
   cookie = `${SESSION_COOKIE}=${createSession()}`;
   const { db, close } = makeDb();
   try {
@@ -58,7 +55,7 @@ before(async () => {
 });
 
 after(async () => {
-  await store?.end();
+  await raw?.end();
 });
 
 describe("session", () => {
@@ -187,7 +184,7 @@ describe("reads", () => {
       await writes.createTask(db, { project: "workia", key: "WRK-W2", title: "second", ...T }, ctx);
       await writes.createTask(db, { project: "workia", key: "WRK-W3", title: "queued", ...T, blocked_by: ["WRK-W2", "WRK-W1"] }, ctx);
       await writes.createTask(db, { project: "workia", key: "WRK-W4", title: "held", ...T, blocked_by: ["WRK-W1", { human_action: { text: "Crear la llave" } }] }, ctx);
-      await store.fix((uow) => uow.update("tasks", { key: "WRK-W2" }, { status: "In review" }));
+      await raw.query("update tasks set status = 'In review' where key = 'WRK-W2'");
     } finally {
       await close();
     }
@@ -357,20 +354,15 @@ describe("GET /api/machine", () => {
   });
 
   test("returns the machine, the header totals and every unreleased row with its ticket, initiative and lease", async () => {
-    const micasa = await store.projectId("micasa");
-    await store.fix(async (uow) => {
-      const now = new Date();
-      const t = (await uow.get("tasks", { key: "MIC-01-F1" }))!;
-      await uow.insert("footprints", {
-        machine: "test-mac", kind: "server", locator: "port:3069", projectId: t.projectId, taskId: t.id, sessionId: "s1", source: "observed", state: "live",
-        details: { port: 3069, pid: 10319 }, firstSeenAt: now, lastSeenAt: now, teardown: "kill 10319",
-      });
-      await uow.insert("footprints", { machine: "test-mac", kind: "worktree", locator: "/w/a", source: "observed", state: "stale", details: { size_kb: 2048, repo: "plania" }, firstSeenAt: now, lastSeenAt: now });
-      await uow.insert("footprints", { machine: "test-mac", kind: "database", locator: "x@127.0.0.1:5432", source: "observed", state: "orphan", details: {}, firstSeenAt: now, lastSeenAt: now });
-      await uow.insert("footprints", { machine: "test-mac", kind: "server", locator: "port:4000", source: "observed", state: "gone", details: {}, firstSeenAt: now, lastSeenAt: new Date(now.getTime() - 3_600_000) });
-      await uow.insert("footprints", { machine: "test-mac", kind: "server", locator: "port:4100", source: "observed", state: "released", releasedAt: now });
-      await uow.insert("resources", { projectId: micasa, name: "port:3069@test-mac", holder: { agent: "claude", session_id: "s1" }, purpose: "micasa dev", leaseUntil: new Date(now.getTime() + 10 * 60_000) });
-    });
+    await raw.query(`insert into footprints (machine, kind, locator, project_id, task_id, session_id, source, state, details, first_seen_at, last_seen_at, teardown)
+      select 'test-mac', 'server', 'port:3069', t.project_id, t.id, 's1', 'observed', 'live', '{"port":3069,"pid":10319}', now(), now(), 'kill 10319' from tasks t where t.key = 'MIC-01-F1'`);
+    await raw.query(`insert into footprints (machine, kind, locator, source, state, details, first_seen_at, last_seen_at) values
+      ('test-mac', 'worktree', '/w/a', 'observed', 'stale', '{"size_kb": 2048, "repo": "plania"}', now(), now()),
+      ('test-mac', 'database', 'x@127.0.0.1:5432', 'observed', 'orphan', '{}', now(), now()),
+      ('test-mac', 'server', 'port:4000', 'observed', 'gone', '{}', now(), now() - interval '1 hour')`);
+    await raw.query(`insert into footprints (machine, kind, locator, source, state, released_at) values ('test-mac', 'server', 'port:4100', 'observed', 'released', now())`);
+    await raw.query(`insert into resources (project_id, name, holder, purpose, lease_until)
+      select id, 'port:3069@test-mac', '{"agent":"claude","session_id":"s1"}', 'micasa dev', now() + interval '10 minutes' from projects where slug = 'micasa'`);
 
     const res = await req("GET", "/api/machine");
     assert.equal(res.status, 200);
@@ -385,5 +377,53 @@ describe("GET /api/machine", () => {
     // the findings the project audits cannot hold: rows without a project (the stale worktree, the orphan database)
     assert.deepEqual(body.findings.map((f: Json) => f.code).sort(), ["FOOTPRINT_ORPHAN", "WORKTREE_MERGED_NOT_REMOVED"]);
     assert.ok(body.findings.every((f: Json) => typeof f.detail === "string" && typeof f.fix_hint === "string"));
+  });
+});
+
+// PLA-335: the owner takes any row off the machine list, whoever declared it. Bookkeeping only.
+describe("POST /api/machine/footprints/:id/release", () => {
+  const held = async (locator: string, project: string | null) =>
+    (
+      await raw.query(
+        `insert into footprints (machine, kind, locator, project_id, source, state, purpose, teardown, holder, declared_at, details)
+         values ('test-mac', 'worktree', $1, (select id from projects where slug = $2), 'both', 'stale', 'p', 't', '{"agent":"claude","session_id":"long-gone"}', now(), '{"repo":"not-scanned"}')
+         returning id`,
+        [locator, project],
+      )
+    ).rows[0].id as string;
+
+  test("the owner releases a row another session declared: released, event reason owner; a second call says already released", async () => {
+    const id = await held("/w/pla-335-held", "micasa");
+    const res = await req("POST", `/api/machine/footprints/${id}/release`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { id, released: true });
+    const row = (await raw.query("select state, released_at from footprints where id = $1", [id])).rows[0];
+    assert.deepEqual([row.state, row.released_at !== null], ["released", true]);
+    const ev = (await raw.query("select payload from events where type = 'footprint.released' and payload->>'footprint_id' = $1", [id])).rows;
+    assert.equal(ev.length, 1);
+    assert.equal(ev[0].payload.reason, "owner");
+    const again = await req("POST", `/api/machine/footprints/${id}/release`);
+    assert.deepEqual(await again.json(), { id, released: false, reason: "already_released" });
+  });
+
+  test("a row with no project is released too (no event: the log is per project)", async () => {
+    const id = await held("/w/pla-335-nobody", null);
+    assert.deepEqual(await (await req("POST", `/api/machine/footprints/${id}/release`)).json(), { id, released: true });
+    assert.equal((await raw.query("select state from footprints where id = $1", [id])).rows[0].state, "released");
+  });
+
+  test("no cookie, or a Bearer token, is refused and the row stays", async () => {
+    const id = await held("/w/pla-335-refused", "micasa");
+    assert.equal((await req("POST", `/api/machine/footprints/${id}/release`, { cookie: null })).status, 401);
+    const bot = await req("POST", `/api/machine/footprints/${id}/release`, { headers: { Authorization: "Bearer x" } });
+    assert.equal(bot.status, 403);
+    assert.equal((await bot.json()).error, "HUMAN_ONLY");
+    assert.equal((await raw.query("select released_at from footprints where id = $1", [id])).rows[0].released_at, null);
+  });
+
+  test("an unknown id says not found; a malformed one is refused", async () => {
+    const unknown = "00000000-0000-4000-8000-000000000335";
+    assert.deepEqual(await (await req("POST", `/api/machine/footprints/${unknown}/release`)).json(), { id: unknown, released: false, reason: "not_found" });
+    assert.equal((await req("POST", "/api/machine/footprints/nope/release")).status, 400);
   });
 });

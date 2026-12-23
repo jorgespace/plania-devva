@@ -5,8 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import type { NewRow } from "../src/store/types.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv } from "./helpers.js";
 
 useTestEnv();
 const STORE = mkdtempSync(path.join(tmpdir(), "plania-pla122-"));
@@ -18,15 +17,6 @@ const marca = await import("../src/brand/marca.js");
 const surfaces = await import("../src/brand/surfaces.js");
 const { stageUpload } = await import("../src/brand/upload.js");
 const { makeDb } = await import("../src/db/client.js");
-const { deleteProject } = await import("../src/mcp/project.js");
-// A fresh «tienda» project and no logo anywhere. The store has no cascade: deleteProject takes every row under the old one.
-const freshTienda = (store: TestStore, extra: Partial<NewRow<"projects">> = {}) =>
-  store.fix(async (uow) => {
-    const old = await uow.get("projects", { slug: "tienda" });
-    if (old) await deleteProject(uow, old.id);
-    await uow.delete("projectLogos", {});
-    return uow.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND", ...extra });
-  });
 
 const tile = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#4a1f3d"/><path d="M28 72V28h44" stroke="#fff" stroke-width="12" fill="none" stroke-linecap="round"/></svg>`;
 const C1 = "1".repeat(40);
@@ -48,21 +38,25 @@ const corner = async (png: Buffer) => {
 // A light mark on nothing, 1024 px: what an owner drops for «Solo este».
 const markPng = () => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="30" fill="#4a1f3d"/></svg>`), { density: 900 }).resize(1024, 1024).png().toBuffer();
 
-let store: TestStore;
+let raw: Awaited<ReturnType<typeof resetTestDb>>;
 let db: ReturnType<typeof makeDb>["db"];
 let project: import("../src/db/schema.js").Project;
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   db = makeDb().db;
 });
 after(async () => {
-  await store.end();
+  await raw.end();
   rmSync(STORE, { recursive: true, force: true });
 });
 beforeEach(async () => {
   marca.forgetMarca();
   rmSync(path.join(STORE, "_marca", "tienda"), { recursive: true, force: true });
-  project = await freshTienda(store);
+  await raw.query("delete from project_logos");
+  await raw.query("delete from tasks where project_id in (select id from projects where slug = 'tienda')");
+  await raw.query("delete from projects where slug = 'tienda'");
+  await raw.query("insert into projects (slug, title, key_prefix) values ('tienda', 'Tienda', 'TND')");
+  project = (await raw.query("select * from projects where slug = 'tienda'")).rows[0];
   project.settings ??= {};
   await marca.marcaRead(db, "tienda", { git }); // finds the repo's icon: the original
 });
@@ -105,10 +99,10 @@ test("#3 the plan, the zip and Taller's ticket for one surface carry only its fi
   const zipped = await pedido.zipOf(db, project, "faltan", "android");
   assert.ok(zipped && zipped.includes(Buffer.from("public/icons/icon-192.png")) && !zipped.includes(Buffer.from("apple-icon.png")));
   const r = await pedido.requestIcons(db, project, "faltan", "android");
-  const t = (await store.get("tasks", { key: r.key }))!;
+  const t = (await raw.query("select title, scope from tasks where key = $1", [r.key])).rows[0];
   assert.match(t.title, /solo Android/);
-  assert.match(t.scope!, /Solo cambian los archivos de Android/);
-  assert.ok(!t.scope!.includes("apple-icon.png"));
+  assert.match(t.scope, /Solo cambian los archivos de Android/);
+  assert.ok(!t.scope.includes("apple-icon.png"));
 });
 
 test("#4 «Solo este» starts from the original; «Volver al original» removes the surface's icon", async () => {
@@ -139,7 +133,7 @@ test("PLA-124 #2 a second icons request while one is open is refused with its ke
   await ownAndroid();
   marca.forgetMarca();
   await assert.rejects(pedido.requestIcons(db, project, "faltan", "android"), (e: { code?: string; message?: string }) => e.code === "LOGO_PEDIDO_OPEN" && String(e.message).includes(first.key));
-  await store.fix((uow) => uow.update("tasks", { key: first.key }, { status: "Done" }));
+  await raw.query("update tasks set status = 'Done' where key = $1", [first.key]);
   const second = await pedido.requestIcons(db, project, "faltan", "android");
   assert.notEqual(second.key, first.key, "once the first is closed the next one goes");
 });
@@ -162,7 +156,7 @@ test("PLA-125 #2 an accepted (Merged) icons ticket is delivered: the door drops 
   const first = await pedido.requestIcons(db, project, "faltan");
   marca.forgetMarca();
   assert.equal((await marca.marcaRead(db, "tienda", { git }))!.pedido?.key, first.key);
-  await store.fix((uow) => uow.update("tasks", { key: first.key }, { status: "Merged" }));
+  await raw.query("update tasks set status = 'Merged' where key = $1", [first.key]);
   marca.forgetMarca();
   assert.equal((await marca.marcaRead(db, "tienda", { git }))!.pedido, null);
   await ownAndroid();

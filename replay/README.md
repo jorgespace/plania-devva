@@ -36,7 +36,8 @@ A case file:
 Files with `"kind": "prompt"` are not tickets to rebuild: each is a real miss of an agent (what it was asked, what
 it did wrong, what right looks like, a check a script runs on its output, and its source ticket). `scripts/replay.ts`
 skips them; `pnpm kit-trial` runs them to prove one change to `kit/` (docs/maintenance.md, which also says how to add
-one). `node --import tsx --test test/kit-trial.test.ts` checks every one.
+one). `node --import tsx --test test/kit-trial.test.ts` checks every one. The projects they name (`tienda`, `TND-`)
+are neutral stand-ins, not real products.
 
 ## Capture a case
 

@@ -6,6 +6,7 @@
 // PLA-I2-10: in both languages (LIMITS_WORDS); the server passes the install's language (src/language.ts). The
 // English avoids the words main and production too: they read as branch names.
 import { defineWords, getLanguage, words, type Language } from "./i18n.js";
+import { PLANIA_LIGHT_WORDS, lightLine, type LightStatusView } from "./plania-light.js";
 
 /** Where the page lives; the first-start screen and Plomería link here. */
 export const LIMITS_PATH = "/machine/limites";
@@ -39,6 +40,11 @@ export const LIMITS_WORDS = defineWords({
         title: "Nunca cambiar las reglas de Plania",
         lead: "Ningún agente cambia los ajustes de un proyecto, el equipo o cómo se publica, ni contesta por ti.",
       },
+      // PLA-I87-6
+      "personal-folders": {
+        title: "Nunca hurgar en tus carpetas personales",
+        lead: "Lo que un agente necesita está en Plania y en la copia del proyecto. Si le falta algo, te lo pregunta: no lo busca en tus Documentos, tu Escritorio, tus Descargas ni en iCloud.",
+      },
       qa: {
         title: "Quien revisa no cambia nada",
         lead: "El agente que revisa una entrega solo lee y prueba. Plania guarda su informe.",
@@ -48,6 +54,12 @@ export const LIMITS_WORDS = defineWords({
         title: "Quien contesta tus preguntas solo lee",
         lead: "Cuando le preguntas algo a un proyecto, el agente lee la carpeta del proyecto mismo, así que tampoco cambia archivos ni corre las herramientas de la app. Solo contesta.",
         extra: "Además de todo lo anterior y de lo de quien revisa, cuando contesta una pregunta tuya.",
+      },
+      // PLA-334
+      producto: {
+        title: "El PO planea, no escribe código",
+        lead: "El PO de un proyecto convierte lo que pides en tareas y planes. No cambia los archivos de la app, no guarda ni sube cambios y no abre propuestas de cambio: cuando algo necesita código, se lo pasa a Taller.",
+        extra: "Además de todo lo anterior, cuando trabaja el PO de un proyecto.",
       },
       probar: {
         title: "Una prueba de una habilidad no entrega nada",
@@ -59,10 +71,16 @@ export const LIMITS_WORDS = defineWords({
         lead: "Cuando pides borradores de una idea, cada agente arma una versión desechable en su propia copia. No usa Plania, no lee claves ni toca tus datos, y nada de lo que hace se guarda en el código ni se publica.",
         extra: "Además de todo lo anterior y de lo de una prueba, cuando arma un borrador.",
       },
+      // PLA-I83-7
+      sealed: {
+        title: "Con trabajo encerrado, no ve lo que no le toca",
+        lead: "En un proyecto con «Trabajo encerrado», quien construye no puede leer las claves de Plania. Aquí la Mac misma le cierra la puerta a sus comandos, no solo una regla.",
+        extra: "Además de todo lo anterior, en los proyectos con «Trabajo encerrado», para quien construye.",
+      },
       "plania-self": {
         title: "Quien trabaja en Plania no toca el Plania que está corriendo",
         lead: "Cuando el proyecto es Plania mismo, el agente trabaja en su propia copia y nunca se conecta a la base de datos del Plania que usas, ni aplica migraciones, ni reinicia Plania: eso lo haces tú.",
-        extra: "Además de todo lo anterior, cuando el proyecto es Plania mismo.",
+        extra: "Además de todo lo anterior, cuando el proyecto es Plania mismo o su trabajo corre encerrado.",
       },
     } as Record<string, GroupWords>,
     /** One sentence per thing a rule stops (DenyRule.does). */
@@ -99,6 +117,9 @@ export const LIMITS_WORDS = defineWords({
       "live-database": "Conectarse a la base de datos del Plania que estás usando.",
       "apply-migrations": "Aplicar migraciones a una base de datos.",
       "restart-live": "Reiniciar el Plania que estás usando.",
+      "read-personal": "Leer o listar tus Documentos, tu Escritorio, tus Descargas o tu Biblioteca (donde vive iCloud).",
+      "search-mac": "Buscar archivos en toda tu Mac.",
+      "read-plania-secrets": "Leer las claves de Plania.",
     } as Record<string, string>,
     /** One name and sentence per destination (OUTBOUND ids, src/outbound.ts). */
     outbound: {
@@ -142,6 +163,10 @@ export const LIMITS_WORDS = defineWords({
         name: "El revisor de secretos",
         sentence: "La primera vez, el revisor de secretos descarga su herramienta de GitHub y comprueba que sea la esperada.",
       },
+      "light-sync": {
+        name: "Plania Light",
+        sentence: "Si lo encendiste, Plania manda a tu Plania Light una copia de solo lectura de tus proyectos: títulos, etapas, quién trabaja y lo que te toca, sin claves ni textos completos. Pasa poco después de cada cambio, cada 30 segundos mientras Plania trabaja y cada vez más espaciado cuando está quieto, hasta una vez por hora. De vuelta solo llegan las ideas que dejaste allí.",
+      },
     } as Record<string, OutboundWords>,
     /** What only the owner does. Static: each line names where the screen enforces it. */
     ownerOnly: [
@@ -153,13 +178,14 @@ export const LIMITS_WORDS = defineWords({
     /** The honest paragraph: what the rules cannot stop. */
     cannot: [
       "Estas reglas las sigue el agente; no son un muro del sistema operativo. Plania se las da a Claude en cada corrida y Claude se niega a hacer lo que coincide con ellas, pero un comando escrito de otra forma puede no coincidir.",
+      "Con «Trabajo encerrado» encendido, la Mac sí cierra la puerta a los comandos del agente: no lee las claves de Plania. Lo demás de esta lista sigue siendo una regla.",
       "Una corrida trabaja como tu usuario de esta máquina: puede leer cualquier archivo que tú puedes leer, incluidos tus otros proyectos y tus llaves, y puede usar internet. Lo que la contiene es que no tiene permiso para lo de arriba, que trabaja en su propia copia y que tú revisas y aceptas su trabajo.",
       "Si quieres un muro de verdad, corre Plania con un usuario propio de la máquina, o en una máquina aparte.",
     ] as readonly string[],
     whereCopy: (worktrees: string) =>
       `Cada agente trabaja en su propia copia del código, una por tarea, en ${worktrees}. Esa carpeta queda fuera de la carpeta de tu proyecto, y la copia sale de la rama de inicio del proyecto.`,
     whereAsk: "Quien contesta tus preguntas lee la carpeta del proyecto mismo, sin cambiar nada.",
-    isolationOff: "Las corridas cargan también tus ajustes personales de Claude en esta máquina: tus skills y tus instrucciones.",
+    isolationOff: "Las corridas cargan también tus ajustes personales de Claude en esta máquina: tus skills, plugins, instrucciones y memoria. Para apagarlo, escribe PLANIA_RUN_ISOLATION=project en el archivo .env y reinicia Plania.",
     isolationOn: "Las corridas no cargan tus ajustes personales de Claude: solo lo que Plania les da y lo del proyecto.",
     missing: "(sin palabras)",
     // The page (/machine/limites).
@@ -196,6 +222,11 @@ export const LIMITS_WORDS = defineWords({
         title: "Never change Plania's rules",
         lead: "No agent changes a project's settings, the team or how it publishes, or answers for you.",
       },
+      // PLA-I87-6
+      "personal-folders": {
+        title: "Never go through your personal folders",
+        lead: "What an agent needs is in Plania and in its copy of the project. If something is missing it asks you: it does not look for it in your Documents, Desktop, Downloads or iCloud.",
+      },
       qa: {
         title: "Whoever reviews changes nothing",
         lead: "The agent that reviews a delivery only reads and tests. Plania keeps its report.",
@@ -205,6 +236,11 @@ export const LIMITS_WORDS = defineWords({
         title: "Whoever answers your questions only reads",
         lead: "When you ask a project something, the agent reads the project's own folder, so it does not change files or run the app's tools either. It only answers.",
         extra: "On top of all the above and the reviewer's limits, when it answers a question of yours.",
+      },
+      producto: {
+        title: "The PO plans, it does not write code",
+        lead: "A project's PO turns what you ask into tickets and plans. It does not change the app's files, save or push changes or open change proposals: when something needs code, it hands it to Taller.",
+        extra: "On top of all the above, when a project's PO works.",
       },
       probar: {
         title: "A skill trial delivers nothing",
@@ -216,10 +252,15 @@ export const LIMITS_WORDS = defineWords({
         lead: "When you ask for drafts of an idea, each agent builds a throwaway version in its own copy. It does not use Plania, reads no keys and touches none of your data, and nothing it does is saved to the code or published.",
         extra: "On top of all the above and a trial's limits, when it builds a draft.",
       },
+      sealed: {
+        title: "With shut-in work, it does not see what is not its business",
+        lead: "In a project with «Shut-in work», the builder cannot read Plania's keys. Here the Mac itself shuts the door on its commands, not just a rule.",
+        extra: "On top of all the above, in projects with «Shut-in work», for the builder.",
+      },
       "plania-self": {
         title: "Whoever works on Plania does not touch the Plania that is running",
         lead: "When the project is Plania itself, the agent works in its own copy and never connects to the database of the Plania you use, applies migrations or restarts Plania: you do that.",
-        extra: "On top of all the above, when the project is Plania itself.",
+        extra: "On top of all the above, when the project is Plania itself or its work runs shut in.",
       },
     },
     does: {
@@ -255,6 +296,9 @@ export const LIMITS_WORDS = defineWords({
       "live-database": "Connect to the database of the Plania you are using.",
       "apply-migrations": "Apply migrations to a database.",
       "restart-live": "Restart the Plania you are using.",
+      "read-personal": "Read or list your Documents, Desktop, Downloads or Library (where iCloud lives).",
+      "search-mac": "Search for files across your whole Mac.",
+      "read-plania-secrets": "Read Plania's keys.",
     },
     outbound: {
       claude: {
@@ -297,6 +341,10 @@ export const LIMITS_WORDS = defineWords({
         name: "The secrets scanner",
         sentence: "The first time, the secrets scanner downloads its tool from GitHub and checks that it is the expected one.",
       },
+      "light-sync": {
+        name: "Plania Light",
+        sentence: "If you turned it on, Plania sends your Plania Light a read-only copy of your projects: titles, stages, who is working and what is your turn, with no keys and no full texts. It happens shortly after each change, every 30 seconds while Plania is working, and less often while it is idle, down to once an hour. All that comes back are the ideas you left there.",
+      },
     },
     ownerOnly: [
       "Answering the questions that are yours alone. You answer them on this screen; no run can answer them for you.",
@@ -306,13 +354,14 @@ export const LIMITS_WORDS = defineWords({
     ],
     cannot: [
       "The agent follows these rules; they are not a wall built by the operating system. Plania gives them to Claude on every run and Claude refuses to do what matches them, but a command written another way may not match.",
+      "With «Shut-in work» on, the Mac does shut the door on the agent's commands: it does not read Plania's keys. The rest of this list is still a rule.",
       "A run works as your user on this machine: it can read any file you can read, including your other projects and your keys, and it can use the internet. What holds it in is that it has no permission for the above, that it works in its own copy, and that you review and accept its work.",
       "If you want a real wall, run Plania under a machine user of its own, or on a separate machine.",
     ],
     whereCopy: (worktrees: string) =>
       `Each agent works in its own copy of the code, one per task, in ${worktrees}. That folder sits outside your project's folder, and the copy comes from the project's starting branch.`,
     whereAsk: "Whoever answers your questions reads the project's own folder, without changing anything.",
-    isolationOff: "Runs also load your personal Claude settings on this machine: your skills and your instructions.",
+    isolationOff: "Runs also load your personal Claude settings on this machine: your skills, plugins, instructions and memory. To stop it, write PLANIA_RUN_ISOLATION=project in the .env file and restart Plania.",
     isolationOn: "Runs do not load your personal Claude settings: only what Plania gives them and what is in the project.",
     missing: "(no words)",
     kicker: "Your team",
@@ -345,14 +394,17 @@ export type LimitsInput = {
   /** Where the agents' own copies live (the worktrees folder). */
   worktrees: string;
   /** PLANIA_RUN_ISOLATION as the runner reads it. */
-  isolation: "project" | "bare" | null;
+  isolation: "project" | null;
+  /** Plania Light: whether its copy goes out, how many projects and when (src/light/status.ts). Absent: not read. */
+  light?: LightStatusView | null;
 };
 
 export type LimitsPage = {
   never: { id: string; title: string; lead: string; extra: string | null; items: string[]; rules: number }[];
   owner_only: string[];
   where: string[];
-  outbound: { id: string; name: string; sentence: string; optional: boolean }[];
+  /** status: how that destination is doing now, when Plania knows (Plania Light: projects out and the last send). */
+  outbound: { id: string; name: string; sentence: string; optional: boolean; status?: string | null }[];
   cannot: string[];
 };
 
@@ -375,7 +427,13 @@ export function limitsPage(input: LimitsInput, language: Language = getLanguage(
     never,
     owner_only: [...t.ownerOnly],
     where: [t.whereCopy(input.worktrees), t.whereAsk, input.isolation === null ? t.isolationOff : t.isolationOn],
-    outbound: input.outbound.map((o) => ({ id: o.id, name: t.outbound[o.id]?.name ?? MISSING, sentence: t.outbound[o.id]?.sentence ?? MISSING, optional: o.optional })),
+    outbound: input.outbound.map((o) => ({
+      id: o.id,
+      name: t.outbound[o.id]?.name ?? MISSING,
+      sentence: t.outbound[o.id]?.sentence ?? MISSING,
+      optional: o.optional,
+      ...(o.id === "light-sync" && input.light !== undefined ? { status: lightLine(input.light, Date.now(), language) ?? words(PLANIA_LIGHT_WORDS, language).off } : {}),
+    })),
     cannot: [...t.cannot],
   };
 }

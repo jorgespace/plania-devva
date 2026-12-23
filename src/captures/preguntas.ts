@@ -1,5 +1,5 @@
 // PLA-I52-6: señalar y preguntar. Two ways for the owner to talk to Taller from El Probador, with no session open.
-//   marcas     pins on a picture travel with «Devolver a Taller»: the note lists each one (view, side, width, where,
+//   marcas     pins on a picture travel with «Devolver a Taller»: the note lists each one (view, width, where,
 //              what to change) with a crop of the picture around it, kept in the capture store, whose file path on
 //              this machine Taller can open.
 //   preguntas  «Pregúntale a Taller»: the question is kept on the ticket and wakes the Taller that built the delivery
@@ -16,10 +16,11 @@ import { enqueueWake } from "../runner/events.js";
 import { writeVia } from "../runner/limits.js";
 import { readerOf } from "../store/port.js";
 import { gt } from "../store/types.js";
-import { cropRaster, decodePng, encodePng } from "./diff.js";
+import { cropRaster, decodePng, encodePng } from "./png.js";
 import { capturesDir, imageUrl, newestFirst, putFile, readFile } from "./store.js";
 
-export type Marca = { vista: string; side: "antes" | "despues"; width: "desktop" | "phone"; x: number; y: number; note: string };
+// PLA-I109-3: a pin sits on a photo of the change (the builder's own look, side 'mira'); there is no before.
+export type Marca = { vista: string; width: "desktop" | "phone"; x: number; y: number; note: string };
 export const PREGUNTA_MARK = "[pregunta]";
 // PLA-I2-10: the answer's marker in the owner's language («Respuesta:» or «Answer:»); both are read whatever the
 // language, so a switch never hides an older answer. A one-word marker, not a sentence.
@@ -30,8 +31,6 @@ export const RESPUESTA = /^\s*(?:Respuesta|Answer):\s*/i;
 export const PREGUNTAS_WORDS = defineWords({
   es: {
     pos: (x: number, y: number) => `${x}% desde la izquierda, ${y}% desde arriba`,
-    before: "antes",
-    after: "después",
     phone: "teléfono",
     desktop: "escritorio",
     noNote: "(sin nota)",
@@ -45,8 +44,6 @@ export const PREGUNTAS_WORDS = defineWords({
   },
   en: {
     pos: (x: number, y: number) => `${x}% from the left, ${y}% from the top`,
-    before: "before",
-    after: "after",
     phone: "phone",
     desktop: "desktop",
     noNote: "(no note)",
@@ -79,7 +76,6 @@ export function cleanMarcas(v: unknown): Marca[] {
     .filter((m) => typeof m.vista === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(m.vista) && typeof m.x === "number" && typeof m.y === "number")
     .map((m) => ({
       vista: m.vista!,
-      side: m.side === "antes" ? "antes" : "despues",
       width: m.width === "phone" ? "phone" : "desktop",
       x: Math.max(0, Math.min(1, m.x!)),
       y: Math.max(0, Math.min(1, m.y!)),
@@ -95,13 +91,14 @@ export async function marcasText(db: Db, slug: string, key: string, marcas: Marc
   const crops: string[] = [];
   for (const [i, m] of marcas.entries()) {
     const label = t.muestra?.vistas.find((v) => v.key === m.vista)?.label ?? m.vista;
-    const [s] = newestFirst(await readerOf(db).find("captureStills", { taskId: t.id, pageKey: m.vista, side: m.side, viewport: m.width, status: "ok" }));
+    const [s] = newestFirst(await readerOf(db).find("captureStills", { taskId: t.id, pageKey: m.vista, side: "mira", viewport: m.width, status: "ok", dirty: false }));
     let where = "";
     const png = s?.file ? readFile(p.slug, s.file) : null;
     const r = png ? decodePng(png) : null;
     if (s && r) {
+      // The pin's y is a share of the whole page; the crop is about a screen high around it.
       const w = r.width * 0.36;
-      const h = r.height * 0.3;
+      const h = Math.min(r.height * 0.3, r.width * 0.4);
       const crop = encodePng(cropRaster(r, m.x * r.width - w / 2, m.y * r.height - h / 2, w, h));
       const file = putFile(p.slug, crop);
       const row = await writeVia(
@@ -121,7 +118,7 @@ export async function marcasText(db: Db, slug: string, key: string, marcas: Marc
             file,
             bytes: crop.length,
             actor: { agent: "owner", session_id: "screen" },
-            side: m.side,
+            side: null, // the crop is no photo of the change
             commit: s.commit,
             branch: s.branch,
           }),
@@ -132,7 +129,7 @@ export async function marcasText(db: Db, slug: string, key: string, marcas: Marc
     }
     const w = say(PREGUNTAS_WORDS);
     const pos = w.pos(Math.round(m.x * 100), Math.round(m.y * 100));
-    lines.push(`${i + 1}. ${label} (${s?.path ?? m.vista}), ${m.side === "antes" ? w.before : w.after}, ${m.width === "phone" ? w.phone : w.desktop}, ${pos}: ${m.note || w.noNote}${where}`);
+    lines.push(`${i + 1}. ${label} (${s?.path ?? m.vista}), ${m.width === "phone" ? w.phone : w.desktop}, ${pos}: ${m.note || w.noNote}${where}`);
   }
   return { text: `${say(PREGUNTAS_WORDS).title}\n${lines.join("\n")}`, crops };
 }

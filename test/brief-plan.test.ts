@@ -1,8 +1,8 @@
-// PLA-I43-1: Send to Plania (spec §6.4, §7.3, §11, D3, D7). Throwaway test store only: nothing spawns, the PO runs are
-// queued agent_runs rows this test moves by hand, and no claude or live store is touched.
+// PLA-I43-1: Send to Plania (spec §6.4, §7.3, §11, D3, D7). Throwaway test DB only: nothing spawns, the PO runs are
+// queued agent_runs rows this test moves by hand, and no claude or live database is touched.
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 process.env.PLANIA_TZ = "America/Mexico_City";
@@ -17,7 +17,7 @@ const writes = await import("../src/mcp/writes.js");
 const threads = await import("../src/runner/threads.js");
 
 type Db = ReturnType<typeof makeDb>["db"];
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
 const ENV = { PLANIA_TZ: "America/Mexico_City", PLANIA_HOME_PROJECT: "plania" } as NodeJS.ProcessEnv;
 setBriefApiDepsForTests({ env: ENV, liveRuns: () => [] });
@@ -41,31 +41,21 @@ type Sent = Awaited<ReturnType<typeof plan.sendToPlania>>;
 let briefId = "";
 async function newBrief(): Promise<string> {
   const data = { version: 1, ideas: IDEAS, items: [], apps: [], language: "en", mode: "full" };
-  return (await store.fix((uow) => uow.insert("morningBriefs", { localDate: "2026-11-14", trigger: "manual", mode: "full", data }))).id;
+  const r = await raw.query(`insert into morning_briefs (local_date, trigger, mode, data) values ('2026-11-14', 'manual', 'full', $1::jsonb) returning id`, [JSON.stringify(data)]);
+  return r.rows[0].id;
 }
-// The messages of a thread, oldest first.
-const threadMessages = async (threadId: string | undefined) => (threadId ? await store.find("threadMessages", { threadId }, { orderBy: [{ column: "at" }] }) : []);
 // The server's "Plan these ideas" messages in a project thread (the fake PO's closing lines are left out).
-const messages = async (slug: string) => {
-  const t = await store.get("threads", { kind: "project", projectId: await store.projectId(slug) });
-  return (await threadMessages(t?.id)).filter((m) => m.authorAgent === "asistente").map((m) => ({ body: m.body, author_agent: m.authorAgent, links: m.links }));
-};
-const runsOf = async (agent: string) => {
-  const a = (await store.get("agents", { slug: agent }))!;
-  return (await store.find("agentRuns", { agentId: a.id }, { orderBy: [{ column: "queuedAt" }] })).map((r) => ({ id: r.id, status: r.status, summary: r.summary, task_key: r.taskKey }));
-};
-const setRun = (id: string, patch: Partial<import("../src/store/types.js").NewRow<"agentRuns">>) => store.fix((uow) => uow.update("agentRuns", { id }, patch));
-const endRun = (id: string, status = "ok") => store.fix((uow) => uow.update("agentRuns", { id }, { status: status as never, startedAt: uow.now, endedAt: uow.now }));
-const failRun = (id: string, summary: string) => store.fix((uow) => uow.update("agentRuns", { id }, { status: "fail", summary, endedAt: uow.now }));
-const setCompanyPaused = (on: boolean) => store.fix((uow) => uow.update("runnerSettings", { id: 1 }, { companyPaused: on }));
-const setPaused = (slug: string, on: boolean) => store.fix((uow) => uow.update("projects", { slug }, { runsPaused: on }));
+const messages = async (slug: string) =>
+  (await raw.query(`select m.body, m.author_agent, m.links from thread_messages m join threads t on t.id = m.thread_id join projects p on p.id = t.project_id where p.slug = $1 and m.author_agent = 'asistente' order by m.at`, [slug])).rows as { body: string; author_agent: string; links: { kind: string; ref: string }[] }[];
+const runsOf = async (agent: string) => (await raw.query(`select r.id, r.status, r.summary, r.task_key from agent_runs r join agents a on a.id = r.agent_id where a.slug = $1 order by r.queued_at`, [agent])).rows as { id: string; status: string; summary: string; task_key: string | null }[];
+const endRun = (id: string, status = "ok") => raw.query(`update agent_runs set status = $2, started_at = now(), ended_at = now() where id = $1`, [id, status]);
 
 /**
  * A fake PO run's writes (the PO itself never runs here): per code an idea, an initiative and one ticket, each with
  * its brief-plan request id and the run's session, then the closing thread line. dup: codes it reports as duplicates.
  */
 async function poPlans(runId: string, slug: string, requestId: string, codes: string[], opts: { ready?: string[]; dup?: Record<string, string>; propose?: string[]; noLine?: boolean } = {}) {
-  const po = (await store.get("agents", { id: (await store.get("agentRuns", { id: runId }))!.agentId }))!.slug;
+  const po = (await raw.query(`select a.slug from agent_runs r join agents a on a.id = r.agent_id where r.id = $1`, [runId])).rows[0].slug as string;
   const c = (code: string, step: string, tool = "create_task") => ({ actor: { agent: po, session_id: `run-${runId.slice(0, 8)}` }, requestId: plan.planRequestId(requestId, code, step), tool });
   const entries: string[] = [];
   for (const code of codes) {
@@ -88,30 +78,30 @@ async function poPlans(runId: string, slug: string, requestId: string, codes: st
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db } = makeDb());
-  await store.fix((uow) => uow.insert("projects", { slug: "plania", title: "Plania", keyPrefix: "PLA" }));
+  await raw.query(`insert into projects (slug, title, key_prefix) values ('plania', 'Plania', 'PLA')`);
   // po-workia and po-plania are their project's team; po-zigzag is a company-level row found by its slug (before 0041).
   for (const [slug, project] of [["po-workia", "workia"], ["po-plania", "plania"], ["po-zigzag", null]] as const) {
-    const projectId = project ? await store.projectId(project) : null;
-    await store.fix((uow) => uow.insert("agents", { slug, name: slug, role: "product-owner", kind: "bot", adapter: "claude_code", adapterConfig: { command_env: "CLAUDE_CODE_BIN" }, projectId }));
+    await raw.query(
+      `insert into agents (slug, name, role, kind, adapter, adapter_config, project_id) values ($1, $1, 'product-owner', 'bot', 'claude_code', '{"command_env":"CLAUDE_CODE_BIN"}'::jsonb, (select id from projects where slug = $2))`,
+      [slug, project],
+    );
   }
   await saveBriefSettings(db, { enabled: false, github_mode: "off" });
 });
 
 beforeEach(async () => {
-  await store.fix(async (uow) => {
-    for (const t of ["briefPlanRequests", "morningBriefs", "agentRuns", "threadMessages"] as const) await uow.delete(t, {});
-    await uow.update("projects", {}, { runsPaused: false });
-    if (!(await uow.get("runnerSettings", { id: 1 }))) await uow.insert("runnerSettings", { id: 1 });
-    await uow.update("runnerSettings", { id: 1 }, { companyPaused: false });
-  });
+  await raw.query(`delete from brief_plan_requests; delete from morning_briefs; delete from agent_runs; delete from thread_messages`);
+  await raw.query(`update projects set runs_paused = false`);
+  await raw.query(`insert into runner_settings (id) values (1) on conflict (id) do nothing`);
+  await raw.query(`update runner_settings set company_paused = false`);
   briefId = await newBrief();
 });
 
 after(async () => {
   setBriefApiDepsForTests({});
-  await store.end();
+  await raw.end();
 });
 
 test("groupCodes: W, Z and X ideas by project, X to the home project, runs of at most 3", () => {
@@ -181,7 +171,7 @@ test("check 2: one wake per project, at most 3 ideas per run, a follow-up wake f
 
   // Ticks while the first run is queued or running change nothing.
   await plan.resumeWaiting(db);
-  await setRun(runs[0]!.id, { status: "running", startedAt: new Date() });
+  await raw.query(`update agent_runs set status = 'running', started_at = now() where id = $1`, [runs[0]!.id]);
   await plan.resumeWaiting(db);
   assert.equal((await runsOf("po-workia")).length, 1);
   assert.equal((await progress(out.request_id)).targets[0]!.state, "running");
@@ -208,8 +198,7 @@ test("check 2: one wake per project, at most 3 ideas per run, a follow-up wake f
 });
 
 test("check 2: a PO busy with another run gets the wake once that run ends (enqueueWake coalesces)", async () => {
-  const poWorkia = (await store.get("agents", { slug: "po-workia" }))!;
-  const other = (await store.fix((uow) => uow.insert("agentRuns", { agentId: poWorkia.id, projectId: poWorkia.projectId!, role: "product-owner", status: "running", summary: "other work" }))).id;
+  const [{ id: other }] = (await raw.query(`insert into agent_runs (agent_id, project_id, role, status, summary) select a.id, a.project_id, 'product-owner', 'running', 'other work' from agents a where a.slug = 'po-workia' returning id`)).rows;
   const out = await plan.sendToPlania(db, { briefId, codes: ["W1"] }, { env: ENV });
   assert.equal(out.targets[0]!.state, "queued");
   assert.equal(out.targets[0]!.note, "waiting for po-workia's current run");
@@ -221,7 +210,7 @@ test("check 2: a PO busy with another run gets the wake once that run ends (enqu
 });
 
 test("check 3 (D7): a paused project gets no message and no wake; both happen once on the first tick after runs are on", async () => {
-  await setPaused("zigzag", true);
+  await raw.query(`update projects set runs_paused = true where slug = 'zigzag'`);
   const out = await plan.sendToPlania(db, { briefId, codes: ["Z3", "W1"] }, { env: ENV });
   assert.deepEqual(out.targets.map((t) => [t.slug, t.state, t.note]), [["zigzag", "waiting_paused", "Zigzag runs are paused"], ["workia", "queued", null]]);
   assert.equal(out.runs, 2, "the paused one still costs a run later");
@@ -234,10 +223,10 @@ test("check 3 (D7): a paused project gets no message and no wake; both happen on
   assert.equal((await messages("zigzag")).length, 0);
   assert.equal((await runsOf("po-zigzag")).length, 0);
   const waiting = await progress(out.request_id);
-  assert.deepEqual(waiting.ideas.find((i) => i.code === "Z3"), { code: "Z3", slug: "zigzag", project: "Zigzag", title: "Route history", state: "waiting_paused", note: "Zigzag runs are paused", result: null });
+  assert.deepEqual(waiting.ideas.find((i) => i.code === "Z3"), { code: "Z3", slug: "zigzag", project: "Zigzag", title: "Route history", state: "waiting_paused", note: "Zigzag runs are paused", round: 1, request_id: waiting.id, initiative_title: null, result: null });
 
   // Runs on: the asistente tick posts and wakes once.
-  await setPaused("zigzag", false);
+  await raw.query(`update projects set runs_paused = false where slug = 'zigzag'`);
   resetAsistenteForTests();
   const tick = await runAsistente(db, new Date(), { env: ENV });
   assert.equal(tick.plan_posted, 1);
@@ -257,16 +246,16 @@ test("check 3 (D7): a paused project gets no message and no wake; both happen on
 });
 
 test("check 4 (D7): no wake and no message while the company is paused", async () => {
-  await setCompanyPaused(true);
+  await raw.query(`update runner_settings set company_paused = true`);
   const out = await plan.sendToPlania(db, { briefId, codes: ["W1", "X1"] }, { env: ENV });
   assert.deepEqual(out.targets.map((t) => [t.state, t.note]), [["waiting_paused", "company runs are paused"], ["waiting_paused", "company runs are paused"]]);
-  assert.equal(await store.count("agentRuns"), 0);
+  assert.equal((await raw.query(`select count(*)::int n from agent_runs`)).rows[0].n, 0);
   assert.equal((await messages("workia")).length + (await messages("plania")).length, 0);
   await plan.resumeWaiting(db);
-  assert.equal(await store.count("agentRuns"), 0);
-  await setCompanyPaused(false);
+  assert.equal((await raw.query(`select count(*)::int n from agent_runs`)).rows[0].n, 0);
+  await raw.query(`update runner_settings set company_paused = false`);
   assert.equal((await plan.resumeWaiting(db)).posted, 2);
-  assert.equal(await store.count("agentRuns"), 2);
+  assert.equal((await raw.query(`select count(*)::int n from agent_runs`)).rows[0].n, 2);
 });
 
 test("check 5: a project with no product-owner bot fails with the reason, and the others go on", async () => {
@@ -285,21 +274,21 @@ test("check 5: a project with no product-owner bot fails with the reason, and th
 test("a failed PO run marks its target failed with the run's summary; the request id stays the same", async () => {
   const out = await plan.sendToPlania(db, { briefId, codes: ["W1", "Z3"] }, { env: ENV });
   const [w] = await runsOf("po-workia");
-  await failRun(w!.id, "timed out after 45 min");
+  await raw.query(`update agent_runs set status = 'fail', summary = 'timed out after 45 min', ended_at = now() where id = $1`, [w!.id]);
   await plan.resumeWaiting(db);
   const p = await progress(out.request_id);
   assert.equal(p.targets[0]!.state, "failed");
   assert.match(p.targets[0]!.note!, /^W1: run fail: .*timed out after 45 min/);
   assert.equal(p.targets[1]!.state, "queued", "the other target is not touched");
-  assert.equal(await store.count("briefPlanRequests"), 1);
+  assert.equal((await raw.query(`select count(*)::int n from brief_plan_requests`)).rows[0].n, 1);
 });
 
 test("POST /plan: unknown codes are 400 and write nothing", async () => {
   const res = await post({ brief_id: briefId, codes: ["W1", "Q7"] });
   assert.equal(res.status, 400);
   assert.deepEqual(await res.json(), { error: "UNKNOWN_CODES", codes: ["Q7"] });
-  assert.equal(await store.count("briefPlanRequests"), 0);
-  assert.equal(await store.count("agentRuns"), 0);
+  assert.equal((await raw.query(`select count(*)::int n from brief_plan_requests`)).rows[0].n, 0);
+  assert.equal((await raw.query(`select count(*)::int n from agent_runs`)).rows[0].n, 0);
 });
 
 test("the message fits a thread message even with three ideas at the longest why", () => {
@@ -329,7 +318,8 @@ test("PLA-I43-2 check 1: the message leaves no {{…}} and lists every chosen id
   assert.match(body, /- Flags: none/);
   assert.match(body, /- Source: workia/);
   assert.match(body, new RegExp(`brief-plan:${req}:W1:idea`));
-  assert.match(body, /Steps: idea, idea-doc, initiative, plan-doc, ticket-1/);
+  assert.match(body, /Steps: idea, idea-doc, shape \(the stage move\), initiative, plan-doc, ticket-1/);
+  assert.match(body, /W1 -> ticket ABC-31; W2 -> extend ABC-I14/);
   assert.match(body, /NEVER "Ready"/);
   // A cross-app idea is planned in the home project.
   const x = plan.planMessage({ briefDate: "2026-11-14", requestId: req, projectSlug: "plania", ideas: [IDEAS[6]!] as never });
@@ -343,7 +333,7 @@ test("PLA-I43-2: request ids are brief-plan:<request>:<code>:<step> and parse ba
   assert.equal(plan.planRequestId(req, "W1", "idea"), `brief-plan:${req}:W1:idea`);
   assert.equal(plan.planRequestId(req, "W1", "ticket-2"), `brief-plan:${req}:W1:ticket-2`);
   assert.throws(() => plan.planRequestId(req, "W1", "anything"), /unknown step/);
-  assert.deepEqual(plan.parsePlanRequestId(`brief-plan:${req}:Z3:plan-doc`), { requestId: req, code: "Z3", step: "plan-doc" });
+  assert.deepEqual(plan.parsePlanRequestId(`brief-plan:${req}:Z3:plan-doc`), { requestId: req, code: "Z3", step: "plan-doc", round: 1 });
   assert.equal(plan.parsePlanRequestId(`brief-plan:${req}:Z3:bogus`), null);
   assert.equal(plan.parsePlanRequestId("morning_brief:projection:x"), null);
 });
@@ -357,8 +347,8 @@ test("PLA-I43-2 check 2: sending the same codes again posts nothing, wakes nothi
   assert.equal(again.runs, 0);
   assert.deepEqual(again.estimate_min, [0, 0]);
   assert.equal((await messages("workia")).length + (await messages("zigzag")).length, 2);
-  assert.equal(await store.count("agentRuns"), 2);
-  assert.equal(await store.count("briefPlanRequests"), 1);
+  assert.equal((await raw.query(`select count(*)::int n from agent_runs`)).rows[0].n, 2);
+  assert.equal((await raw.query(`select count(*)::int n from brief_plan_requests`)).rows[0].n, 1);
   // A new code from the same brief joins the same request; the sent one is left alone.
   const more = (await (await post({ brief_id: briefId, codes: ["W1", "W2"] })).json()) as Sent;
   assert.equal(more.request_id, first.request_id);
@@ -374,7 +364,7 @@ test("PLA-I43-2 check 2: the PO's writes with the same request ids make nothing 
   // message and wake.
   const ideaA = (await writes.createTask(db, { project: "workia", kind: "idea", title: "Renewal board" } as never, PO_CTX(id("idea")))) as { key: string };
   const [run] = await runsOf("po-workia");
-  await failRun(run!.id, "timed out");
+  await raw.query(`update agent_runs set status = 'fail', summary = 'timed out', ended_at = now() where id = $1`, [run!.id]);
   await plan.resumeWaiting(db);
   const resent = await plan.sendToPlania(db, { briefId, codes: ["W1"] }, { env: ENV });
   assert.equal(resent.request_id, sent.request_id);
@@ -393,18 +383,17 @@ test("PLA-I43-2 check 2: the PO's writes with the same request ids make nothing 
   await writes.createTask(db, { project: "workia", parent_key: ini.key, title: "Board page", scope: "s", checks: ["c"], status: "Backlog" } as never, PO_CTX(id("ticket-1")));
   assert.equal(ideaB.key, ideaA.key);
   assert.equal(iniC.key, ini.key);
-  const iniId = (await store.get("tasks", { key: ini.key }))!.id;
-  const made = (await store.find("tasks")).filter((t) => t.key === ideaA.key || t.key === ini.key || t.parentId === iniId);
-  const byKind = new Map<string, number>();
-  for (const t of made) byKind.set(t.kind, (byKind.get(t.kind) ?? 0) + 1);
-  assert.deepEqual([...byKind].sort().map(([kind, n]) => ({ kind, n })), [{ kind: "idea", n: 1 }, { kind: "initiative", n: 1 }, { kind: "ticket", n: 1 }]);
-  assert.equal(await store.count("writeRequests", { requestId: id("idea") }), 1);
+  const count = await raw.query(`select kind, count(*)::int n from tasks t where t.key = any($1::text[]) or t.parent_id = (select id from tasks where key = $2) group by kind order by kind`, [[ideaA.key, ini.key], ini.key]);
+  assert.deepEqual(count.rows, [{ kind: "idea", n: 1 }, { kind: "initiative", n: 1 }, { kind: "ticket", n: 1 }]);
+  const ideas = await raw.query(`select count(*)::int n from write_requests where request_id = $1`, [id("idea")]);
+  assert.equal(ideas.rows[0].n, 1);
 });
 
 // ---- PLA-I43-3: the result check, the Ready guard and the company-thread summary
 
-const companyMsgs = async () => (await threadMessages((await store.get("threads", { kind: "company" }))?.id)).map((m) => ({ body: m.body, links: m.links }));
-const status = async (key: string) => (await store.get("tasks", { key }))?.status as string;
+const companyMsgs = async () =>
+  (await raw.query(`select m.body, m.links from thread_messages m join threads t on t.id = m.thread_id where t.kind = 'company' order by m.at`)).rows as { body: string; links: { kind: string; ref: string }[] }[];
+const status = async (key: string) => (await raw.query(`select status from tasks where key = $1`, [key])).rows[0]?.status as string;
 
 test("PLA-I43-3 check 1: a ticket a PO run made Ready is put back to Backlog by the server and reported", async () => {
   const out = await plan.sendToPlania(db, { briefId, codes: ["W1"] }, { env: ENV });
@@ -424,9 +413,9 @@ test("PLA-I43-3 check 1: a ticket a PO run made Ready is put back to Backlog by 
   assert.equal(await status(r.ticket_keys![0]!), "Backlog");
   assert.match(r.note!, new RegExp(`${r.ticket_keys![0]} was Ready: put back to Backlog`));
   assert.equal(p.targets[0]!.state, "done");
-  const [ev] = await store.find("events", { taskKey: r.ticket_keys![0]!, type: "task.status" }, { orderBy: [{ column: "id", desc: true }], limit: 1 });
-  assert.equal(ev!.actor.session_id, "brief-plan-guard");
-  assert.equal(ev!.payload.to, "Backlog");
+  const ev = await raw.query(`select actor, payload from events where task_key = $1 and type = 'task.status' order by id desc limit 1`, [r.ticket_keys![0]]);
+  assert.equal(ev.rows[0].actor.session_id, "brief-plan-guard");
+  assert.equal(ev.rows[0].payload.to, "Backlog");
   const [summary] = await companyMsgs();
   assert.match(summary!.body, new RegExp(`^Send to Plania \\(Morning brief 2026-11-14\\):\\n- W1 planned as ${r.initiative_key}, 1 ticket, Backlog \\(${r.ticket_keys![0]} was Ready: put back to Backlog\\)\\.$`));
   assert.deepEqual(summary!.links.map((l) => [l.kind, l.ref]), [["brief_plan", out.request_id]]);
@@ -439,9 +428,8 @@ test("PLA-I43-3 check 2: duplicate and proposed outcomes are recorded, from the 
   await endRun(w!.id);
   // po-zigzag posts a proposal and no closing line.
   const [z] = await runsOf("po-zigzag");
-  const zt = (await store.get("threads", { kind: "project", projectId: await store.projectId("zigzag") }))!;
-  await store.fix((uow) =>
-    uow.insert("threadMessages", { threadId: zt.id, authorAgent: "po-zigzag", authorRole: "product-owner", body: "Two ways to do Z3", proposal: { kind: "choice", title: "Z3", options: [] } as never }),
+  await raw.query(
+    `insert into thread_messages (thread_id, author_agent, author_role, body, proposal) select t.id, 'po-zigzag', 'product-owner', 'Two ways to do Z3', '{"kind":"choice","title":"Z3","options":[]}'::jsonb from threads t join projects p on p.id = t.project_id where p.slug = 'zigzag'`,
   );
   await endRun(z!.id);
   await plan.resumeWaiting(db);
@@ -469,7 +457,7 @@ test("PLA-I43-3 check 3: a failed target does not stop the others and is re-queu
   const out = await plan.sendToPlania(db, { briefId, codes: ["W1", "Z3"] }, { env: ENV });
   const [w] = await runsOf("po-workia");
   const [z] = await runsOf("po-zigzag");
-  await failRun(w!.id, "timed out after 45 min");
+  await raw.query(`update agent_runs set status = 'fail', summary = 'timed out after 45 min', ended_at = now() where id = $1`, [w!.id]);
   await poPlans(z!.id, "zigzag", out.request_id, ["Z3"]);
   await endRun(z!.id);
   await plan.resumeWaiting(db);
@@ -529,4 +517,149 @@ test("parsePlanLine reads each entry of the closing line", () => {
   const m = plan.parsePlanLine(`Done.\nBrief plan ${req}: W1 -> WRK-I18 (4 tickets, Backlog); W2 -> duplicate of WRK-IDEA7.`, req);
   assert.deepEqual([...m], [["W1", "WRK-I18 (4 tickets, Backlog)"], ["W2", "duplicate of WRK-IDEA7"]]);
   assert.equal(plan.parsePlanLine("Brief plan other: W1 -> X", req).size, 0);
+});
+
+// ---- PLA-I88-15: the PO chooses a shape per idea; the result check reads each one
+
+test("PLA-I88-15: parseEntry reads every shape, the old initiative form and an optional why", () => {
+  const e = plan.parseEntry;
+  assert.deepEqual(e("ticket WRK-31"), { shape: "ticket", key: "WRK-31", keys: [], why: null });
+  assert.deepEqual(e("extend WRK-I14 (WRK-I14-6, WRK-I14-7): it fits the billing work"), { shape: "extend", key: "WRK-I14", keys: ["WRK-I14-6", "WRK-I14-7"], why: "it fits the billing work" });
+  assert.deepEqual(e("initiative WRK-I19 (4 tickets)"), { shape: "initiative", key: "WRK-I19", keys: [], why: null });
+  assert.deepEqual(e("WRK-I18 (4 tickets, Backlog)"), { shape: "initiative", key: "WRK-I18", keys: [], why: null });
+  assert.equal(e("sketch first WRK-IDEA9").shape, "sketch_first");
+  assert.equal(e("research_first WRK-IDEA9").shape, "research_first");
+  assert.deepEqual(e("duplicate of WRK-IDEA7"), { shape: "duplicate", key: "WRK-IDEA7", keys: [], why: null });
+  assert.deepEqual(e("not now: the goal this quarter is retention (WRK-I2)"), { shape: "not_now", key: null, keys: [], why: "the goal this quarter is retention (WRK-I2)" });
+  assert.equal(e("proposed instead").shape, "proposed");
+  assert.equal(e("something else").shape, null);
+});
+
+test("PLA-I88-16: closing lines as PO runs really write them (short id, Spanish words, asides) read as meant", () => {
+  const req = "11111111-2222-4333-8444-555555555555";
+  const read = (body: string) => [...plan.parsePlanLine(body, req)].map(([c, t]) => [c, plan.parseEntry(t)]);
+  const one =
+    "Plan del brief 11111111: W1 -> ticket WRK-67 (un cambio chico); W2 -> extiende WRK-I15 con WRK-I15-4 (una escena, espera WRK-I15-2); W3 -> iniciativa WRK-I16 (4 fases: enlace, registro, reporte, descuento). Todo queda en Backlog. Necesito de ti: el monto.";
+  assert.deepEqual(read(one), [
+    ["W1", { shape: "ticket", key: "WRK-67", keys: [], why: null }],
+    ["W2", { shape: "extend", key: "WRK-I15", keys: ["WRK-I15-4"], why: null }],
+    ["W3", { shape: "initiative", key: "WRK-I16", keys: [], why: null }],
+  ]);
+  const two =
+    "Plan W4, W5, W6 (brief 11111111): W4 -> sketch first, idea WRK-IDEA12, ya en research; W5 -> duplicado de WRK-I13 (ya está hecho, WRK-I13-2); W6 -> no ahora: choca con una decisión fijada («sin envíos automáticos, $0»). Necesito: dime si sigo.";
+  const got = read(two) as [string, ReturnType<typeof plan.parseEntry>][];
+  assert.deepEqual(got.map(([c, x]) => [c, x.shape, x.key]), [["W4", "sketch_first", "WRK-IDEA12"], ["W5", "duplicate", "WRK-I13"], ["W6", "not_now", null]]);
+  assert.equal(got[2]![1].why, "choca con una decisión fijada («sin envíos automáticos, $0»)", "the sentence after the entry is not its why");
+  assert.equal(read("W1 -> ticket WRK-67").length, 0, "a body that does not name the request reads as nothing");
+  assert.deepEqual(read("Listo (11111111). W1 -> ticket WRK-67; W2 -> ahora no: cuesta dinero")[1], ["W2", { shape: "not_now", key: null, keys: [], why: "cuesta dinero" }], "no heading: from the first code");
+});
+
+test("PLA-I88-15 checks 1-6: ticket, extend and initiative; promoted_to set, Ready put back, a retry makes nothing twice", async () => {
+  // An open initiative with one ticket already, made earlier by someone else: extend must not count that ticket.
+  const other = { actor: { agent: "po-workia", session_id: "earlier-session" }, tool: "create_task" };
+  const billing = (await writes.createTask(db, { project: "workia", kind: "initiative", title: "Billing", base_branch: "sandbox" } as never, other)) as { key: string };
+  const old = (await writes.createTask(db, { project: "workia", parent_key: billing.key, title: "Billing: old phase", scope: "s", checks: ["c"], status: "Backlog" } as never, other)) as { key: string };
+
+  const out = await plan.sendToPlania(db, { briefId, codes: ["W1", "W2", "W3"] }, { env: ENV });
+  const [run] = await runsOf("po-workia");
+  const c = (code: string, step: string, tool = "create_task") => ({ actor: { agent: "po-workia", session_id: `run-${run!.id.slice(0, 8)}` }, requestId: plan.planRequestId(out.request_id, code, step), tool });
+  let keys: Record<string, string> = {};
+  const poWrites = async () => {
+    // W1: one standalone ticket, left Ready by mistake; the PO does not set promoted_to.
+    const i1 = (await writes.createTask(db, { project: "workia", kind: "idea", title: "Renewal board" } as never, c("W1", "idea"))) as { key: string };
+    const t1 = (await writes.createTask(db, { project: "workia", title: "Renewal board", scope: "s", checks: ["c"], status: "Ready" } as never, c("W1", "ticket-1"))) as { key: string };
+    // W2: two new tickets under the open initiative, one Ready by mistake.
+    const i2 = (await writes.createTask(db, { project: "workia", kind: "idea", title: "Contract reminders" } as never, c("W2", "idea"))) as { key: string };
+    const t2a = (await writes.createTask(db, { project: "workia", parent_key: billing.key, title: "Reminders: email", scope: "s", checks: ["c"], status: "Backlog" } as never, c("W2", "ticket-1"))) as { key: string };
+    const t2b = (await writes.createTask(db, { project: "workia", parent_key: billing.key, title: "Reminders: screen", scope: "s", checks: ["c"], status: "Ready" } as never, c("W2", "ticket-2"))) as { key: string };
+    // W3: a new initiative with one ticket.
+    const i3 = (await writes.createTask(db, { project: "workia", kind: "idea", title: "Invoice export" } as never, c("W3", "idea"))) as { key: string };
+    const ini = (await writes.createTask(db, { project: "workia", kind: "initiative", title: "Invoice export", base_branch: "sandbox" } as never, c("W3", "initiative"))) as { key: string };
+    const t3 = (await writes.createTask(db, { project: "workia", parent_key: ini.key, title: "Export: phase 1", scope: "s", checks: ["c"], status: "Backlog" } as never, c("W3", "ticket-1"))) as { key: string };
+    keys = { i1: i1.key, t1: t1.key, i2: i2.key, t2a: t2a.key, t2b: t2b.key, i3: i3.key, ini: ini.key, t3: t3.key };
+    await threads.postMessage(
+      db,
+      await threads.resolveThread(db, "workia"),
+      { author: { agent: "po-workia", role: "product-owner" }, body: `Brief plan ${out.request_id}: W1 -> ticket ${t1.key}; W2 -> extend ${billing.key} (${t2a.key}, ${t2b.key}): it is billing work; W3 -> initiative ${ini.key} (1 tickets).` },
+      c("W1", "line", "thread_post"),
+    );
+  };
+  await poWrites();
+  await endRun(run!.id);
+  const tick = await plan.resumeWaiting(db);
+  assert.equal(tick.guarded, 2);
+  const p = await progress(out.request_id);
+  const by = Object.fromEntries(p.ideas.map((i) => [i.code, i.result!]));
+
+  // Check 2: a standalone ticket is planned, not failed.
+  assert.deepEqual([by.W1!.status, by.W1!.shape, by.W1!.ticket_keys], ["created", "ticket", [keys.t1]]);
+  // Check 3: extend reports only its new tickets, not the old one.
+  assert.deepEqual([by.W2!.status, by.W2!.shape, by.W2!.initiative_key, by.W2!.ticket_keys, by.W2!.why], ["created", "extend", billing.key, [keys.t2a, keys.t2b], "it is billing work"]);
+  assert.ok(!by.W2!.ticket_keys!.includes(old.key));
+  assert.deepEqual([by.W3!.shape, by.W3!.initiative_key, by.W3!.ticket_keys], ["initiative", keys.ini, [keys.t3]]);
+  assert.equal(p.targets[0]!.state, "done");
+
+  // Check 4: each idea the run made is promoted to what it became.
+  const promoted = async (key: string) => (await raw.query(`select promoted_to from tasks where key = $1`, [key])).rows[0].promoted_to as string | null;
+  assert.equal(await promoted(keys.i1!), keys.t1);
+  assert.equal(await promoted(keys.i2!), billing.key);
+  assert.equal(await promoted(keys.i3!), keys.ini);
+
+  // Check 5: a Ready ticket of any shape goes back to Backlog and is reported on its own idea.
+  assert.equal(await status(keys.t1!), "Backlog");
+  assert.equal(await status(keys.t2b!), "Backlog");
+  assert.match(by.W1!.note!, new RegExp(`${keys.t1} was Ready: put back to Backlog`));
+  assert.match(by.W2!.note!, new RegExp(`${keys.t2b} was Ready: put back to Backlog`));
+
+  // The summary says each shape in plain words.
+  const [summary] = await companyMsgs();
+  assert.match(summary!.body, new RegExp(`- W1 planned as one ticket, ${keys.t1}, Backlog \\(${keys.t1} was Ready: put back to Backlog\\)\\.`));
+  assert.match(summary!.body, new RegExp(`- W2 added to ${billing.key}: 2 new tickets \\(${keys.t2a}, ${keys.t2b}\\), Backlog`));
+  assert.match(summary!.body, new RegExp(`- W3 planned as ${keys.ini}, 1 ticket, Backlog\\.`));
+
+  // Check 6: the same run's writes again (a retry) make nothing new, and the results stay the same.
+  const before = (await raw.query(`select count(*)::int n from tasks`)).rows[0].n;
+  const first = keys;
+  await poWrites();
+  assert.deepEqual(keys, first);
+  assert.equal((await raw.query(`select count(*)::int n from tasks`)).rows[0].n, before);
+});
+
+test("PLA-I88-15: sketch first keeps the idea unpromoted, not now creates nothing, a shape with nothing made fails with the reason", async () => {
+  const out = await plan.sendToPlania(db, { briefId, codes: ["W1", "W2", "W3"] }, { env: ENV });
+  const [run] = await runsOf("po-workia");
+  const c = (code: string, step: string, tool = "create_task") => ({ actor: { agent: "po-workia", session_id: `run-${run!.id.slice(0, 8)}` }, requestId: plan.planRequestId(out.request_id, code, step), tool });
+  const idea2 = (await writes.createTask(db, { project: "workia", kind: "idea", title: "Contract reminders" } as never, c("W2", "idea"))) as { key: string };
+  await threads.postMessage(
+    db,
+    await threads.resolveThread(db, "workia"),
+    { author: { agent: "po-workia", role: "product-owner" }, body: `Brief plan ${out.request_id}: W1 -> not now: the goal is retention; W2 -> sketch first ${idea2.key}; W3 -> ticket.` },
+    c("W1", "line", "thread_post"),
+  );
+  await endRun(run!.id);
+  await plan.resumeWaiting(db);
+  const p = await progress(out.request_id);
+  const sketched = p.ideas[1]!.result!;
+  assert.deepEqual([sketched.status, sketched.ticket_keys], ["created", []]);
+  assert.equal((await raw.query(`select promoted_to from tasks where key = $1`, [sketched.idea_key])).rows[0].promoted_to, null);
+  assert.deepEqual(
+    p.ideas.map((i) => [i.code, i.result?.status, i.result?.shape, i.result?.why ?? null]),
+    [
+      ["W1", "not_now", "not_now", "the goal is retention"],
+      ["W2", "created", "sketch_first", null],
+      ["W3", "failed", "ticket", null],
+    ],
+  );
+  assert.equal(p.ideas[2]!.result!.note, "the PO said ticket for W3 but made nothing for it");
+  const [summary] = await companyMsgs();
+  assert.match(summary!.body, /- W1: not now, the goal is retention\./);
+  assert.match(summary!.body, new RegExp(`- W2 gets a sketch first, as ${idea2.key}\\.`));
+});
+
+test("PLA-379: in Spanish the summary names each idea by its title, with no key and no English", () => {
+  const req = { codes: ["W1", "W2"], ideas: [{ code: "W1", title: "Tablero" }, { code: "W2", title: "Avisos" }], targets: [{ slug: "workia", codes: ["W1", "W2"], results: [{ code: "W1", status: "created", initiative_key: "WRK-I9", ticket_keys: ["WRK-1"] }, { code: "W2", status: "failed", note: "no bot" }] }] };
+  assert.deepEqual(plan.summaryLines(req as never, new Map([["workia", "Workia"]]), "es"), [
+    "«Tablero» quedó planeada en Workia con 1 paso, sin empezar.",
+    "«Avisos» no se pudo planear en Workia. El motivo está en la idea, en el Brief.",
+  ]);
 });

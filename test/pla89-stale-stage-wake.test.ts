@@ -20,3 +20,12 @@ test("PLA-89: a stage wake runs only while the idea is on that stage", () => {
   assert.equal(stageMovedOn("artist", "ticket", "design"), null);
   assert.equal(stageMovedOn(null, "idea", "design"), null);
 });
+
+test("PLA-I88-5: «Traer los marcos» wakes Artist on an idea past design, and the stage guard lets it run", async () => {
+  const { staleStageWake } = await import("../src/runner/runner.js");
+  const { framesOnlyReason } = await import("../src/pedidos/frames.js");
+  assert.equal(staleStageWake("artist", "idea", "ready", framesOnlyReason("TND-IDEA2")), null, "frames only: runs at ready");
+  assert.equal(staleStageWake("artist", "idea", "planning", framesOnlyReason("TND-IDEA2")), null);
+  assert.equal(staleStageWake("artist", "idea", "ready", "idea stage design"), "ready", "a stale design wake is still skipped");
+  assert.equal(staleStageWake("research", "idea", "ready", framesOnlyReason("TND-IDEA2")), "ready", "only Artist's frames wake is let through");
+});

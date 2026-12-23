@@ -13,6 +13,12 @@ Plania woke you on one delivery: a ticket In review with its PR, at one commit. 
 - **Mark every check-list item** pass or fail, with one line on how you checked it.
 - **End the run with exactly one `qa-report` block**, the last thing you write, in the shape the run's prompt gives.
 
+## When the run says you walk a whole initiative (its close, PLA-I99-4)
+Every step of an initiative is delivered and Plania woke you once for all of it: the steps' own checks and the close's checks already passed, and the run's prompt gives the initiative's goal, each step's Done when and the whole photo set of the app (PNG files: open each one). The same rules as a delivery hold (fresh eyes, read-only, no results of your own, only real defects), and:
+- **Look for what one step at a time could not show**: a flow broken between two steps, screens that contradict each other, a Done when item no screen shows.
+- **Each finding names one step** by its key from the run's prompt, what is wrong and where (`archivo:línea`, or the screen and its photo). `blocks` is true only for a defect that step must fix before the owner sees it. A finding that blocks sends that step back to Taller; the rest reach the owner on the module review, who decides.
+- **End the run with exactly one `close-report` block**, the last thing you write, in the shape the run's prompt gives.
+
 ## Other QA work (your PO asks for it)
 - **Plania first.** Read the project context appended to your first prompt (`Context: Glossary`, `Context: Commands`, `Context: Map`) when the owner has written it: `Context: Commands` says how to install, run and test. Read the project's verify list (`get_project`, settings.qa.verify), then open the ticket with `start` and read its checks.
 - Work only on what your PO asked. The owner talks to the PO; you reach them only with `ask`, for what only they decide.

@@ -65,7 +65,7 @@ function png(width: number, height: number, tag = ""): Buffer {
 
 const BASE = "http://localhost:3999";
 // PLA-166: hydrateAfter: how many readiness checks the login form fails before React attaches; a submit before that is lost.
-type Fake = { logins: string[]; shots: string[]; broken: Set<string>; closed: number; hydrateAfter?: number; checks?: number; dropFirstSubmit?: boolean };
+type Fake = { logins: string[]; shots: string[]; broken: Set<string>; closed: number; hydrateAfter?: number; checks?: number; dropFirstSubmit?: boolean; noFieldsFor?: number; awayWhenIn?: string };
 // A browser over a pretend app: /panel/** wants the login; /panel lists one ficha at /panel/novias/n1.
 function fakeBrowser(state: Fake, password: () => string | null): () => Promise<Browser> {
   return async () => {
@@ -81,6 +81,8 @@ function fakeBrowser(state: Fake, password: () => string | null): () => Promise<
           const u = new URL(url);
           if (state.broken.has(u.pathname)) return { status: 500, url };
           if (u.pathname.startsWith("/panel") && u.pathname !== "/panel/entrar" && !loggedIn) at = `${BASE}/panel/entrar?desde=${u.pathname}`;
+          // PLA-311: an app that sends a signed-in visitor away from a public page (its login page).
+          else if (loggedIn && state.awayWhenIn === u.pathname) at = `${BASE}/panel`;
           else at = url;
           return { status: 200, url: at };
         },
@@ -88,6 +90,12 @@ function fakeBrowser(state: Fake, password: () => string | null): () => Promise<
           if (js.includes("__planiaFormReady")) {
             state.checks = (state.checks ?? 0) + 1;
             return (state.checks > (state.hydrateAfter ?? 0)) as T;
+          }
+          if (js.includes("requestSubmit") && (state.noFieldsFor ?? 0) > 0) {
+            // PLA-I87-26: a dev server still compiling the login page: no fields yet.
+            state.noFieldsFor! -= 1;
+            state.logins.push("nofields");
+            return "missing" as T;
           }
           if (js.includes("requestSubmit") && (state.checks ?? 0) <= (state.hydrateAfter ?? 0)) {
             state.logins.push("lost");
@@ -289,6 +297,23 @@ describe("capture run (fake browser)", () => {
     }
   });
 
+  test("PLA-311: a page without a session is photographed signed out, before the login, at every size", async () => {
+    fake.shots.length = 0;
+    fake.logins.length = 0;
+    fake.awayWhenIn = "/registro/ejemplo";
+    try {
+      const r = await runCapture(db, { project: "zigzag", checkout, actor }, deps());
+      const pub = r.stills.filter((x) => x.page === "formulario");
+      assert.equal(pub.length, 2);
+      assert.ok(pub.every((x) => x.status === "ok"), JSON.stringify(pub.map((x) => x.error)));
+      assert.deepEqual(fake.shots.slice(0, 2), ["/registro/ejemplo@1440", "/registro/ejemplo@390"], "both sizes before the session pages");
+      assert.ok(r.stills.filter((x) => x.page !== "formulario").every((x) => x.status === "ok"), "the session pages still come out");
+      assert.deepEqual(fake.logins, ["asesora@example.com"]);
+    } finally {
+      delete fake.awayWhenIn;
+    }
+  });
+
   test("the test user cannot be prepared: the session pages record it, the public page is still taken", async () => {
     passwordExitCode = 1;
     const r = await runCapture(db, { project: "zigzag", checkout, actor }, deps());
@@ -317,6 +342,21 @@ describe("capture run (fake browser)", () => {
     const r = await runCapture(db, { project: "zigzag", checkout, pages: ["panel"], actor }, { ...deps(), launch: fakeBrowser(fake, () => lastPassword), loginWaitMs: 600 });
     assert.equal(r.failed, 0, JSON.stringify(r.stills));
     assert.deepEqual(fake.logins, ["slow", "asesora@example.com"]);
+  });
+
+  test("PLA-I87-26: a login page with no fields yet is loaded once more and the pass goes on signed in; twice is the error", async () => {
+    fake.logins.length = 0;
+    fake.noFieldsFor = 1;
+    const r = await runCapture(db, { project: "zigzag", checkout, pages: ["panel"], actor }, { ...deps(), launch: fakeBrowser(fake, () => lastPassword), loginWaitMs: 600 });
+    assert.equal(r.failed, 0, JSON.stringify(r.stills));
+    assert.deepEqual(fake.logins, ["nofields", "asesora@example.com"]);
+    fake.logins.length = 0;
+    fake.noFieldsFor = 2;
+    const twice = await runCapture(db, { project: "zigzag", checkout, pages: ["panel"], actor }, { ...deps(), launch: fakeBrowser(fake, () => lastPassword), loginWaitMs: 600 });
+    fake.noFieldsFor = 0;
+    assert.equal(twice.ok, 0);
+    assert.ok(twice.stills.every((s: Json) => /no tiene los campos/.test(s.error)), JSON.stringify(twice.stills));
+    assert.deepEqual(fake.logins, ["nofields", "nofields"], "tried twice, no more");
   });
 
   test("a wrong password is not a session: the page that asks to log in again is an error, never a still of the login", async () => {
@@ -382,7 +422,10 @@ describe("capture run (real headless Chrome)", { skip: chrome ? false : "no Chro
         req.on("end", () => {
           const f = new URLSearchParams(body);
           const ok = f.get("correo") === "asesora@example.com" && f.get("contrasena") === readFileSync(pwFile, "utf8").trim();
-          if (!ok) return html(200, "<p>mal</p>");
+          if (!ok) {
+            html(200, "<p>mal</p>");
+            return;
+          }
           res.writeHead(303, { location: "/panel", "set-cookie": "sesion=ok; Path=/panel; HttpOnly" });
           res.end();
         });
@@ -407,6 +450,12 @@ describe("capture run (real headless Chrome)", { skip: chrome ? false : "no Chro
         return html(
           200,
           `<h1>Mover</h1><script>function ver() { setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<div aria-label="Hora" role="group"><button onclick="abrir()">17:00</button></div>'), 1500); } function abrir() { document.body.insertAdjacentHTML('beforeend', '<nextjs-portal></nextjs-portal>'); document.querySelector('nextjs-portal').attachShadow({ mode: 'open' }).innerHTML = '<div><h1>Runtime Error</h1><p>Error: clicked</p></div>'; }</script><button onclick="ver()">Ver horas</button>`,
+        );
+      // PLA-I101-2: «Siguiente» stays disabled until «Agregar» is pressed, as a real setup screen did.
+      if (url.pathname === "/grupo")
+        return html(
+          200,
+          `<h1>Grupo</h1><script>function abrir() { document.body.insertAdjacentHTML('beforeend', '<nextjs-portal></nextjs-portal>'); document.querySelector('nextjs-portal').attachShadow({ mode: 'open' }).innerHTML = '<div><h1>Runtime Error</h1><p>Error: clicked</p></div>'; }</script><input aria-label="Nombre"><button onclick="document.getElementById('sig').disabled=false">Agregar</button><button id="sig" disabled onclick="abrir()">Siguiente</button><fieldset disabled><button onclick="abrir()">Jugar</button></fieldset>`,
         );
       return html(404, "no");
     });
@@ -481,6 +530,19 @@ describe("capture run (real headless Chrome)", { skip: chrome ? false : "no Chro
     const by = Object.fromEntries(r.stills.map((s: Json) => [s.page, s.error]));
     assert.equal(by.tarde, "/tarde muestra un error: Runtime Error: Error: clicked");
     assert.equal(by.nunca, "En /tarde no encontré «18:30»");
+  });
+
+  test("PLA-I101-2: a click on a disabled control fails the view and names it; once enabled it clicks", { timeout: 120_000 }, async () => {
+    const views = [
+      { key: "antes", label: "Sin agregar", path: "/grupo", acciones: [{ click: "Siguiente" }] },
+      { key: "despues", label: "Agregando", path: "/grupo", acciones: [{ click: "Agregar" }, { click: "Siguiente" }] },
+      { key: "campo", label: "Fieldset", path: "/grupo", acciones: [{ click: "Jugar" }] },
+    ];
+    const r = await runCapture(db, { project: "micasa", checkout, base_url: `http://127.0.0.1:${port}`, commit: "abc1234", branch: "sandbox", views, viewports: ["desktop"], actor }, { launch: launchChrome });
+    const by = Object.fromEntries(r.stills.map((s: Json) => [s.page, s.error]));
+    assert.equal(by.antes, "En /grupo, «Siguiente» está desactivado: falta un paso antes de pulsarlo");
+    assert.equal(by.despues, "/grupo muestra un error: Runtime Error: Error: clicked");
+    assert.equal(by.campo, "En /grupo, «Jugar» está desactivado: falta un paso antes de pulsarlo");
   });
 });
 

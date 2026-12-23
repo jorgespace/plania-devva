@@ -100,7 +100,7 @@ test("I71-3 #3: a paused seat starts no run (held seat_paused) and shows paused;
   });
 });
 
-test("I71-3 #6: adding from the catalog and from a role of the owner's own arrives paused; the eighth seat is the last", async () => {
+test("I71-3 #6: adding from the catalog and from a role of the owner's own arrives paused; no seat cap (PLA-I88-12)", async () => {
   const cat = (await call("GET", "/api/company/projects/tienda/equipo")).json.puestos as Json[];
   assert.deepEqual(cat.filter((c) => c.origin === "factory").map((c) => c.slug), ["product-owner", "research", "artist", "taller", "qa", "copy", "seguridad", "marketing", "data"]);
   assert.ok(cat.find((c) => c.slug === "taller")!.taken);
@@ -126,9 +126,18 @@ test("I71-3 #6: adding from the catalog and from a role of the owner's own arriv
   assert.ok(row.pausedAt);
   for (const t of ["copy", "seguridad"]) assert.equal((await call("POST", "/api/company/projects/tienda/team", { template: t })).status, 201, t);
   assert.equal((await team()).length, 8);
-  const ninth = await call("POST", "/api/company/projects/tienda/team", { template: "marketing" });
-  assert.equal(ninth.status, 409);
-  assert.equal(ninth.json.error, "TEAM_FULL");
+  // PLA-I88-12: no seat cap: a ninth seat and then a twentieth arrive like any other.
+  for (let i = (await team()).length + 1; i <= 20; i++) {
+    const role = await call("POST", "/api/company/puestos", { title: `Puesto extra ${i}`, line: "Ayuda en lo que haga falta.", base: "copy" });
+    assert.equal(role.status, 201, JSON.stringify(role.json));
+    const seat = await call("POST", "/api/company/projects/tienda/team", { template: role.json.slug });
+    assert.equal(seat.status, 201, JSON.stringify(seat.json));
+  }
+  assert.equal((await team()).length, 20);
+  // One seat per role still holds.
+  assert.equal((await call("POST", "/api/company/projects/tienda/team", { template: "copy" })).status, 409);
+  // Back to eight for the tests after this one.
+  for (let i = 9; i <= 20; i++) await call("POST", `/api/company/projects/tienda/team/puesto-extra-${i}-tienda/retire`, {});
 });
 
 test("I71-3 #4: retiring keeps runs and lessons, moves its reports up, and leaves the chart; the PO stays", async () => {

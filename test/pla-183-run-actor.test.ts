@@ -7,7 +7,7 @@ const { consultaPrompt } = await import("../src/pedidos/consultas.js");
 const { marksPrompt } = await import("../src/brand/marks.js");
 const { runActor } = await import("../src/runner/run-actor.js");
 
-const said = /actor session_id run-1 \(leave agent and machine out: this run's token fills them, and any other agent name is refused\)/;
+const said = /actor session_id run-1 \(leave agent and machine out: this run's token fills them\)/;
 const base = { agent: "Taller", role: "taller" as const, project: { slug: "tienda", title: "Tienda" }, goal: null, workspace: null, sessionId: "run-1" };
 
 test("PLA-183 #1: a ticket run, an idea run and a run with no ticket are each told to leave agent out", () => {

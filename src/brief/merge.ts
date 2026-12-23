@@ -2,10 +2,12 @@
 // pipeline.ts loads what they need and stores what mergeBrief() returns. The rules are enforced here, not only in
 // the prompts: stable ids, server-assigned idea codes, hidden refs dropped, unknown apps -> cross, caps by status
 // order, color slots (never a hex), http(s) URLs only, deterministic items when pass A failed, fallback ideas when
-// there are none, one cross item per failure, and the D7 "Turn on runs for <Project>" items.
+// there are none, one cross item per failure, and nothing about a project the brief leaves out (PLA-379).
 import { createHash } from "node:crypto";
 import { defineWords, say } from "../words.js";
 import type { Facts } from "./facts.js";
+import { ST } from "../state/status.js";
+import { caminoServiceName } from "../camino/words.js";
 import {
   BRIEF_VERSION,
   BriefData,
@@ -199,10 +201,6 @@ const T = defineWords({
     }),
     factsOnly: (why: string) => ({ title: "Este brief es solo de datos", detail: why }),
     github: (project: string, detail: string, fix: string) => ({ title: clip(`Faltan datos de GitHub de ${project}`, TITLE_MAX), detail: `${detail} ${fix}`.trim() }),
-    turnOn: (project: string, codes: string[]) => ({
-      title: `Activa las corridas de ${project} para planear ${codes.join(", ")}`,
-      detail: `Las corridas de ${project} están en pausa, así que su product owner no ha planeado ${codes.join(", ")}. Actívalas en Compañía y arranca en el siguiente tick.`,
-    }),
     review: (key: string) => `Revisa ${key}`,
     answer: (what: string) => `Responde: ${what}`,
     fix: (what: string) => `Corrige: ${what}`,
@@ -213,6 +211,14 @@ const T = defineWords({
     ideaSketch: (title: string) => `Mira el boceto de ${title}`,
     ideaResearch: (title: string) => `Lee la investigación de ${title}`,
     ideaDecide: "Decide qué pasa con la idea: dásela al PO o descártala.",
+    // PLA-I92-11
+    keyExpiring: (service: string, project: string, days: number) =>
+      days <= 0
+        ? { title: clip(`La llave de ${service} de ${project} venció`, TITLE_MAX), detail: `Plania ya no puede usarla. Crea una nueva en ${service} y guárdala en Despliegue › Conexiones y llaves.` }
+        : {
+            title: clip(`La llave de ${service} de ${project} vence ${days === 1 ? "mañana" : `en ${days} días`}`, TITLE_MAX),
+            detail: `Cuando venza, Plania deja de ver los despliegues. Crea una nueva en ${service} y guárdala en Despliegue › Conexiones y llaves antes.`,
+          },
   },
   en: {
     briefFailed: (why: string) => ({
@@ -225,10 +231,6 @@ const T = defineWords({
     }),
     factsOnly: (why: string) => ({ title: "This brief is facts only", detail: why }),
     github: (project: string, detail: string, fix: string) => ({ title: clip(`GitHub data missing for ${project}`, TITLE_MAX), detail: `${detail} ${fix}`.trim() }),
-    turnOn: (project: string, codes: string[]) => ({
-      title: `Turn on runs for ${project} to plan ${codes.join(", ")}`,
-      detail: `${project} runs are paused, so its product owner has not planned ${codes.join(", ")}. Turn its runs on in Compañía and it starts on the next tick.`,
-    }),
     review: (key: string) => `Review ${key}`,
     answer: (what: string) => `Answer: ${what}`,
     fix: (what: string) => `Fix: ${what}`,
@@ -239,6 +241,14 @@ const T = defineWords({
     ideaSketch: (title: string) => `Look at the sketch for ${title}`,
     ideaResearch: (title: string) => `Read the research on ${title}`,
     ideaDecide: "Decide what happens to the idea: give it to the PO or discard it.",
+    // PLA-I92-11
+    keyExpiring: (service: string, project: string, days: number) =>
+      days <= 0
+        ? { title: clip(`The ${service} key of ${project} expired`, TITLE_MAX), detail: `Plania can no longer use it. Create a new one in ${service} and save it in Despliegue › Connections and keys.` }
+        : {
+            title: clip(`The ${service} key of ${project} expires ${days === 1 ? "tomorrow" : `in ${days} days`}`, TITLE_MAX),
+            detail: `Once it expires, Plania stops seeing deploys. Create a new one in ${service} and save it in Despliegue › Connections and keys before then.`,
+          },
   },
 });
 export const textsFor = (lang: string) => say(T, (lang === "es" ? "es" : "en") as Lang);
@@ -251,9 +261,6 @@ export type PassResult<T> = { ok: true; data: T } | { ok: false; summary: string
 /** An Open Plania idea (kind idea, not promoted) the fallback can show. */
 export type OpenIdea = { app: string; key: string; title: string; summary: string | null };
 
-/** A Send to Plania target waiting because its project's runs are paused (D7). */
-export type WaitingPaused = { slug: string; codes: string[] };
-
 export type MergeInput = {
   settings: ResolvedBriefSettings;
   projects: BriefProject[];
@@ -263,6 +270,8 @@ export type MergeInput = {
   // Pass A (items) and pass B (ideas). null = not run (ideas off, or this run skipped it).
   brief: PassResult<{ items: unknown[] }>;
   ideas: PassResult<{ ideas: unknown[] }>;
+  // PLA-379: the GitHub repo of each project the brief leaves out, so a link to it is recognised.
+  leftOutRepos?: ReadonlyMap<string, string>;
   // Whole brief is facts only (ceiling, no token, plan guard): the plain reason, shown in one cross item.
   factsOnly?: string | null;
   // buildBrief() lines, added to the facts-only item's detail.
@@ -270,7 +279,9 @@ export type MergeInput = {
   openIdeas?: OpenIdea[];
   // The previous day's ideas the owner did not check.
   yesterdayIdeas?: Idea[];
-  waitingPaused?: WaitingPaused[];
+  // PLA-379: the ideas pass was not run because nothing important changed since these came: they stay, however many
+  // briefs showed them, until the owner acts on them.
+  ideasKept?: Idea[];
   // Ticket keys that are settled (Done, Won't do): an item whose every key is settled is dropped.
   settledKeys?: ReadonlySet<string>;
   // PLA-I49-3: item ids the owner set aside from a brief (Not relevant, or Later until a date still ahead).
@@ -286,6 +297,21 @@ export type MergeInput = {
 // ---- Items
 
 type Ctx = { apps: Map<string, BriefApp>; projects: Map<string, BriefProject>; hidden: string[]; facts?: FactsLike | null; handles?: HandleIndex };
+
+/** PLA-379: a row about a project this brief leaves out (paused, or switched off): by its app, its keys or its repo. */
+export function aboutLeftOut(raw: unknown, projects: BriefProject[], repos: ReadonlyMap<string, string> = new Map()): boolean {
+  if (!raw || typeof raw !== "object") return false;
+  const r = raw as Record<string, unknown>;
+  const left = projects.filter((p) => !p.include);
+  if (left.some((p) => p.slug === r.app)) return true;
+  const url = str(r.url)?.toLowerCase();
+  if (url && left.some((p) => repos.has(p.slug) && `${url}/`.startsWith(`https://github.com/${repos.get(p.slug)!.toLowerCase()}/`))) return true;
+  const keys = [...refKeys(str(r.ref)), ...refKeys(str(r.title))];
+  // The longest prefix that fits owns the key, so a short prefix never claims another project's.
+  const ownerOf = (key: string) => projects.filter((p) => key.startsWith(`${p.key_prefix.toUpperCase()}-`)).sort((a, b) => b.key_prefix.length - a.key_prefix.length)[0];
+  const owners = keys.map(ownerOf).filter((p): p is BriefProject => !!p);
+  return owners.length > 0 && owners.every((p) => !p.include);
+}
 
 function appOf(ctx: Ctx, app: unknown): string {
   return typeof app === "string" && ctx.apps.has(app) ? app : CROSS;
@@ -399,7 +425,7 @@ export function codeIdeas(drafts: DraftIdea[], ctx: Ctx, perProject: number): Id
 }
 
 /** §11: open Plania ideas per project, then yesterday's unchecked ones; one cross idea when there are none at all. */
-export function fallbackIdeas(input: Pick<MergeInput, "openIdeas" | "yesterdayIdeas" | "settings">, ctx: Ctx, keep: (d: DraftIdea) => boolean = () => true): DraftIdea[] {
+export function fallbackIdeas(input: Pick<MergeInput, "openIdeas" | "yesterdayIdeas" | "settings"> & Partial<Pick<MergeInput, "projects">>, ctx: Ctx, keep: (d: DraftIdea) => boolean = () => true): DraftIdea[] {
   const t = textsFor(input.settings.language);
   const per = input.settings.ideas_per_project;
   const out: DraftIdea[] = [];
@@ -411,6 +437,7 @@ export function fallbackIdeas(input: Pick<MergeInput, "openIdeas" | "yesterdayId
     if (keep(d)) out.push(d); // PLA-33: filter before the cap counts, so acted ideas do not use up the slots
   }
   for (const y of input.yesterdayIdeas ?? []) {
+    if (input.projects?.some((p) => !p.include && p.slug === y.app)) continue; // PLA-379
     const app = appOf(ctx, y.app);
     if (app !== CROSS && !ctx.projects.get(app)?.include_ideas) continue;
     if (count(app) >= (app === CROSS ? MAX_CROSS_IDEAS : per)) continue;
@@ -449,9 +476,10 @@ export function mergeBrief(input: MergeInput): BriefData {
 
   const factsOnly = input.factsOnly ?? (input.brief && !input.brief.ok && input.brief.factsOnly ? input.brief.summary : null);
   const briefOk = !factsOnly && !!input.brief?.ok;
-  const ideasOk = !factsOnly && !!input.ideas?.ok;
+  const kept = !factsOnly && !input.ideas ? (input.ideasKept ?? []) : [];
+  const ideasOk = !factsOnly && (!!input.ideas?.ok || kept.length > 0);
 
-  // Server items first inside their status, so the cap keeps them: failures, then the D7 items.
+  // Server items first inside their status, so the cap keeps them.
   const server: Record<string, unknown>[] = [];
   if (factsOnly) {
     const lines = (input.serverLines ?? []).join(" ");
@@ -462,8 +490,11 @@ export function mergeBrief(input: MergeInput): BriefData {
     if (input.ideas && !input.ideas.ok) server.push({ app: CROSS, status: "needs_you", ...t.ideasFailed(input.ideas.summary), action: "Open" });
   }
   for (const e of input.facts?.source_errors ?? []) server.push({ app: CROSS, status: "needs_you", ...t.github(nameOf(e.project), e.detail, e.fix), action: "Open" });
-  const paused = new Map<string, string[]>();
-  for (const w of input.waitingPaused ?? []) paused.set(w.slug, [...new Set([...(paused.get(w.slug) ?? []), ...w.codes])]);
+  // PLA-I92-11: a saved host key about to expire (or expired) is the server's own item, not left to Claude's pass.
+  for (const p of input.facts?.projects ?? []) {
+    // PLA-I92-11: the row action «Open» spelled through ST (test/status-guard.test.ts counts status strings per file).
+    for (const k of p.keys_expiring ?? []) server.push({ app: ctx.apps.has(p.slug) ? p.slug : CROSS, status: "needs_you", ...t.keyExpiring(caminoServiceName(k.provider), nameOf(p.slug), k.days), action: ST.open });
+  }
   for (const r of input.ideasReady ?? []) {
     if (r.next !== "sketch_ready" && r.next !== "research_ready") continue;
     const h = `idea:${r.key}`;
@@ -474,26 +505,23 @@ export function mergeBrief(input: MergeInput): BriefData {
     const detail = tl.ideaDecide;
     server.push({ app: ctx.apps.has(r.project) ? r.project : CROSS, status: "needs_you", ref: r.key, title: clip(title, TITLE_MAX), detail, ...(r.doc_url ? { url: r.doc_url } : {}), action: "Open", about: [h] });
   }
-  for (const [slug, codes] of paused) {
-    if (!codes.length) continue;
-    server.push({ app: ctx.apps.has(slug) ? slug : CROSS, status: "needs_you", ...t.turnOn(nameOf(slug), codes), action: "Open", about: [`runs:${slug}`] });
-  }
 
   const fromClaude = briefOk && input.brief?.ok ? input.brief.data.items : factsItems(input.facts, s.language);
-  const cleaned = [...server, ...fromClaude].map((r) => cleanItem(r, ctx, input.settledKeys)).filter((i): i is Item => !!i && !input.setAside?.has(i.id));
+  const cleaned = [...server, ...fromClaude.filter((r) => !aboutLeftOut(r, input.projects, input.leftOutRepos))].map((r) => cleanItem(r, ctx, input.settledKeys)).filter((i): i is Item => !!i && !input.setAside?.has(i.id));
   const items = capItems(cleaned, s.max_items_per_app);
 
   const fresh = (d: DraftIdea) => {
     const id = ideaId(d.app, d.title);
     return !input.actedIdeas?.has(id) && (input.ideaSeen?.get(id) ?? 0) < IDEA_SEEN_MAX;
   };
-  const drafts = ideasOk && input.ideas?.ok ? input.ideas.data.ideas.map((r) => cleanIdea(r, ctx, sourceOf)).filter((d): d is DraftIdea => !!d && fresh(d)) : [];
+  const clean = (list: unknown[]) => list.filter((r) => !aboutLeftOut(r, input.projects)).map((r) => cleanIdea(r, ctx, sourceOf)).filter((d): d is DraftIdea => !!d);
+  const drafts = kept.length ? clean(kept).filter((d) => !input.actedIdeas?.has(ideaId(d.app, d.title))) : ideasOk && input.ideas?.ok ? clean(input.ideas.data.ideas).filter(fresh) : [];
   let ideas = codeIdeas(drafts, ctx, s.ideas_per_project);
   if (!ideas.length) ideas = codeIdeas(fallbackIdeas(input, ctx, fresh), ctx, s.ideas_per_project);
   if (!ideas.length) ideas = codeIdeas(fallbackIdeas({ ...input, openIdeas: [], yesterdayIdeas: [] }, ctx), ctx, s.ideas_per_project);
   ideas = ideas.map((i) => {
     const seen = input.ideaSeen?.get(i.id) ?? 0;
-    return seen > 0 ? { ...i, seen } : i;
+    return seen > 0 ? { ...i, seen: Math.min(seen, 10) } : i;
   });
 
   const githubOk = !(input.facts?.source_errors.length ?? 0);
@@ -501,7 +529,7 @@ export function mergeBrief(input: MergeInput): BriefData {
     { name: "plania", ok: !!input.facts },
     { name: "github", ok: githubOk, ...(githubOk ? {} : { note: input.facts!.source_errors.map((e) => e.project).join(", ") }) },
     { name: "claude_brief", ok: briefOk, ...(briefOk ? {} : { note: factsOnly ?? (input.brief && !input.brief.ok ? input.brief.summary : "not run") }) },
-    { name: "claude_ideas", ok: ideasOk, ...(ideasOk ? {} : { note: factsOnly ?? (input.ideas && !input.ideas.ok ? input.ideas.summary : "not run") }) },
+    { name: "claude_ideas", ok: ideasOk, ...(kept.length ? { note: "kept: nothing important changed" } : ideasOk ? {} : { note: factsOnly ?? (input.ideas && !input.ideas.ok ? input.ideas.summary : "not run") }) },
   ];
   const ideasFailed = !!input.ideas && !input.ideas.ok;
   const mode = factsOnly ? "facts_only" : !briefOk || ideasFailed ? "partial" : "full";

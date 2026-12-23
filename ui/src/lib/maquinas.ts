@@ -43,7 +43,8 @@ export type RowsRead = { table: string; columns: string[]; hidden: string[]; row
 export type SeedResult = { ok: boolean; steps: { command: string; ok: boolean; tail: string[] }[]; tables: TablesRead | null };
 // PLA-I72-4: iniciativas: the initiatives whose branch asks for a key the start copy's does not; reiniciar: after a
 // save, the running copies to restart.
-export type Llave = { name: string; set: boolean; from: string[]; public: boolean; iniciativas?: string[] };
+// PLA-298: builds: a Taller build gets the value; builds_fixed: not the owner's to change (a TEST name, or Plania's own).
+export type Llave = { name: string; set: boolean; from: string[]; public: boolean; iniciativas?: string[]; builds: boolean; builds_fixed: boolean };
 export type LlavesRead = { env_file: string | null; where: "prueba" | "repo" | null; example_file: string | null; llaves: Llave[]; set: number; missing: number; reiniciar?: { id: string; title: string }[] };
 export type PruebaStep = { name: string; command: string; ok: boolean; code: number | null; ms: number; passed: number | null; failed: number | null; tail: string[] };
 export type PruebasResult = { ok: boolean; started_at: string; ended_at: string; duration_ms: number; passed: number | null; failed: number | null; steps: PruebaStep[] };

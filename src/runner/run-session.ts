@@ -4,7 +4,9 @@
 export const runSession = (runId: string): string => `run-${runId.replace(/-/g, "").slice(0, 16)}`;
 export const legacyRunSession = (runId: string): string => `run-${runId.slice(0, 8)}`;
 
-const RUN_SESSION_RE = /^run-([0-9a-f]{16}|[0-9a-f]{8})$/;
+// PLA-I99-7: the pattern as text too, for SQL that tells a run's writes from anyone else's (src/runner/held-turns.ts).
+export const RUN_SESSION_PATTERN = "^run-([0-9a-f]{16}|[0-9a-f]{8})$";
+const RUN_SESSION_RE = new RegExp(RUN_SESSION_PATTERN);
 
 export const isRunSession = (sessionId: string | null | undefined): boolean => RUN_SESSION_RE.test(sessionId ?? "");
 

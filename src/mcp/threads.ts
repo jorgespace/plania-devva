@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { Identity } from "../auth/tokens.js";
 import type { Db } from "../db/client.js";
 import { LINK_KINDS, type ThreadLink } from "../db/schema.js";
-import { agentOfCtx } from "../runner/events.js";
+import { agentOfCtx, runProjectOfCtx } from "../runner/events.js";
 import { readerOf } from "../store/port.js";
 import { roleOf } from "../runner/limits.js";
 import { isRunSession, runPrefixOf } from "../runner/run-session.js";
@@ -48,7 +48,7 @@ export const THREAD_REF = "\"company\" (Asistente's thread with the owner), a pr
 
 export async function threadPost(db: Db, input: { thread: string; body: string; links?: unknown }, ctx: Ctx) {
   const ref = await resolveThread(db, input.thread);
-  const { agent, role } = await assertThreadAccess(db, await agentOfCtx(db, ctx), ref);
+  const { agent, role } = await assertThreadAccess(db, await agentOfCtx(db, ctx), ref, await runProjectOfCtx(db, ctx));
   const links = checkLinks(input.links);
   const msg = await postMessage(db, ref, { author: { agent: agent.slug, role }, body: input.body, links }, ctx);
   return { thread: ref.thread.id, message: await messageView(db, msg, ref.project?.id ?? null) };
@@ -56,7 +56,7 @@ export async function threadPost(db: Db, input: { thread: string; body: string; 
 
 export async function threadRead(db: Db, input: { thread: string; after?: string }, ctx: Pick<Ctx, "actor" | "runSession">) {
   const ref = await resolveThread(db, input.thread);
-  await assertThreadAccess(db, await agentOfCtx(db, ctx), ref);
+  await assertThreadAccess(db, await agentOfCtx(db, ctx), ref, await runProjectOfCtx(db, ctx));
   return readThread(db, ref, input.after);
 }
 
@@ -146,7 +146,7 @@ export const registerThreadTools = (
     {
       description: [
         "Write a message in a thread the owner reads on Compañía: a reply, a delivered doc, PR or idea, or what you need from them.",
-        "Asistente may post in every thread; any other agent only in its own project's thread (THREAD_FORBIDDEN otherwise).",
+        "Asistente may post in every thread; any other agent in its own project's thread, and a run in the thread of the project it runs for (THREAD_FORBIDDEN otherwise).",
         "links (up to 10) point at what the message talks about: {kind ticket|doc|pr|idea|question, ref (key, doc id, PR url, question id), title}. A ticket In review gets «Aprobar y pasar a prueba» (with a PR) or «Aprobar y cerrar» (without one) and «Pedir cambios» on screen; a question link gets Responder.",
         "body: plain words in the owner's language, up to 4000 characters. You are the author (your roster slug and role).",
       ].join(" "),

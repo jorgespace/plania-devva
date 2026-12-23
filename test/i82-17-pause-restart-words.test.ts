@@ -17,7 +17,8 @@ test("PLA-I82-17: a pause stops runs at once, and the server code still does exa
 });
 
 test("PLA-I82-17: no pause sheet says the runs finish their step", () => {
-  for (const f of ["ui/src/lib/hojas-words.ts", "ui/src/lib/compania-words.ts"]) {
+  // The old project page's stop sheet (compania/parts.tsx StopBody) went with that page; hojas is the pause sheet.
+  for (const f of ["ui/src/lib/hojas-words.ts"]) {
     const s = read(f);
     assert.doesNotMatch(s, /termina(n)? su paso y se cierra|terminan su paso\)|finish(es)? (its|their) step and close|calmly/, f);
     assert.match(s, /sin terminar su paso/, `${f} says they stop without finishing`);

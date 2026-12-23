@@ -8,7 +8,7 @@ import path from "node:path";
 import { after, before, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { TEST_BEARER, resetTestStore, type TestStore, useTestEnv } from "./helpers.js";
+import { TEST_BEARER, resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 import { needs } from "./platform.js";
 
 useTestEnv();
@@ -26,7 +26,7 @@ const { denySettings } = await import("../src/runner/deny.js");
 const { projectOf } = await import("../src/maquinas/machines.js");
 
 type Json = Record<string, any>;
-let raw: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 const owner = () => ({ Cookie: `${SESSION_COOKIE}=${createSession()}`, "Content-Type": "application/json" });
@@ -35,25 +35,21 @@ const call = async (method: string, url: string, body?: unknown, headers: Record
   const res = await app.request(url, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return { status: res.status, json: (await res.json().catch(() => ({}))) as Json };
 };
-const agentId = async (slug: string) => (await raw.get("agents", { slug }))!.id;
+const agentId = async (slug: string) => (await raw.query(`select id from agents where slug = $1`, [slug])).rows[0].id as string;
 
 before(async () => {
-  raw = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
-  const pid = await raw.fix(async (u) => {
-    await u.insert("agents", { slug: "ceo", name: "CEO", role: "ceo", kind: "human" });
-    const p = await u.insert("projects", { slug: "tienda", title: "Tienda", keyPrefix: "TND" });
-    const actor = { agent: "test", session_id: "s" };
-    for (const t of ["Product owner", "Taller", "Research", "Artist", "QA"]) await u.insert("docs", { projectId: p.id, title: `Prompt: ${t}`, markdown: `# ${t}`, actor });
-    return p.id;
-  });
+  await raw.query(`insert into agents (slug, name, role, kind) values ('ceo', 'CEO', 'ceo', 'human')`);
+  const pid = (await raw.query(`insert into projects (slug, title, key_prefix) values ('tienda', 'Tienda', 'TND') returning id`)).rows[0].id;
+  const actor = JSON.stringify({ agent: "test", session_id: "s" });
+  for (const t of ["Product owner", "Taller", "Research", "Artist", "QA"]) await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, $2, $3, $4)`, [pid, `Prompt: ${t}`, `# ${t}`, actor]);
   await ensureTeam(db, { id: pid, slug: "tienda", title: "Tienda" });
 });
 after(async () => {
   await closeDb();
+  await raw.end();
 });
-
-// I75 #1 (the migration is the next number and safe to run twice) is gone: the devva store has no migrations.
 
 test("I75 #2: every catalog entry is pinned to an exact version; nothing says latest; names are valid and unique", () => {
   const ids = new Set<string>();
@@ -153,8 +149,8 @@ test("I75 #6: the owner connects from the sheet: reading only, write tools one b
   const bearer = await call("PUT", `${BASE}/taller-tienda/conexiones/shadcn`, {}, { Authorization: `Bearer ${TEST_BEARER}`, "Content-Type": "application/json" });
   assert.equal(bearer.status, 403);
   // No value is stored anywhere: the row holds names.
-  const rows = await raw.find("agentConnections");
-  assert.ok(rows.every((r) => !/ghp_/.test(JSON.stringify(r.keys))));
+  const rows = (await raw.query(`select keys::text as k from agent_connections`)).rows;
+  assert.ok(rows.every((r) => !/ghp_/.test(r.k)));
 
   const gone = await call("DELETE", `${BASE}/taller-tienda/conexiones/github`);
   assert.equal(gone.status, 200);
@@ -167,7 +163,7 @@ test("I75 #6: the owner connects from the sheet: reading only, write tools one b
 test("I75 #7: a new catalog version waits for the owner, who reads what it adds, drops or turns into a writer", async () => {
   await call("PUT", `${BASE}/taller-tienda/conexiones/shadcn`, {});
   const id = await agentId("taller-tienda");
-  await raw.fix((u) => u.update("agentConnections", { agentId: id, server: "shadcn" }, { version: "4.20.0", toolsSeen: { reads: ["get_project_registries", "old_tool"], writes: [], never: [] } as never }));
+  await raw.query(`update agent_connections set version = '4.20.0', tools_seen = $2 where agent_id = $1 and server = 'shadcn'`, [id, JSON.stringify({ reads: ["get_project_registries", "old_tool"], writes: [], never: [] })]);
   const r = await call("GET", `${BASE}/taller-tienda/conexiones`);
   const c = r.json.connections.find((x: Json) => x.server === "shadcn");
   assert.equal(c.change.from, "4.20.0");
@@ -274,10 +270,7 @@ test("I75 #10: the run log counts each mcp__ call as ran, failed or blocked, fro
 
   const id = await agentId("research-tienda");
   delete tally.plania;
-  await raw.fix(async (u) => {
-    const a = (await u.get("agents", { id }))!;
-    await u.insert("agentRuns", { agentId: a.id, projectId: a.projectId!, role: "research", status: "ok", summary: "ok", taskKey: "TND-1", mcpCalls: tally as never });
-  });
+  await raw.query(`insert into agent_runs (agent_id, project_id, role, status, summary, task_key, mcp_calls) select a.id, a.project_id, 'research', 'ok', 'ok', 'TND-1', $2 from agents a where a.id = $1`, [id, JSON.stringify(tally)]);
   const r = await call("GET", `${BASE}/research-tienda/conexiones`);
   const c7 = r.json.connections.find((c: Json) => c.server === "context7");
   assert.deepEqual(c7.usage, { calls: 2, failed: 1, blocked: 0, runs: 1, tools: [{ tool: "get-library-docs", ok: 1, failed: 0, blocked: 0 }, { tool: "resolve-library-id", ok: 0, failed: 1, blocked: 0 }] });
@@ -354,7 +347,7 @@ test("I75 #13: a declined request waits 30 days; a tool that needs a sign-in can
   const held = await ask("github");
   assert.equal(held.error, "CONNECTION_REQUEST_DECLINED", "declined in #9");
   assert.ok(Date.parse(held.until) > Date.now() + 29 * 24 * 3600 * 1000);
-  await raw.fix((u) => u.update("connectionRequests", { server: "github", state: "declined" }, { decidedAt: new Date(u.now.getTime() - 31 * 86_400_000) }));
+  await raw.query(`update connection_requests set decided_at = now() - interval '31 days' where server = 'github' and state = 'declined'`);
   assert.equal((await ask("github")).request.state, "proposed", "asks again after 30 days");
   assert.equal((await ask("vercel")).error, "CONNECTION_NEEDS_LOGIN");
 });
@@ -413,9 +406,7 @@ test("I75 #17: the catalog names its maker and who uses it in the project; the c
   const gh = r.catalog.find((c: Json) => c.id === "github");
   assert.equal(gh.maker, "GitHub");
   assert.equal(gh.connected, true);
-  const agentsAll = await raw.find("agents");
-  const slugOf = new Map(agentsAll.map((a) => [a.id, a.slug]));
-  const users = (await raw.find("agentConnections", { server: "github" })).map((c) => slugOf.get(c.agentId)!).sort();
+  const users = (await raw.query(`select a.slug from agent_connections c join agents a on a.id = c.agent_id where c.server = 'github' order by a.slug`)).rows.map((x: Json) => x.slug);
   assert.ok(users.includes("po-tienda") && users.includes("taller-tienda"));
   assert.deepEqual(gh.used_by, users);
   assert.deepEqual(r.catalog.find((c: Json) => c.id === "figma").used_by, []);
@@ -423,8 +414,7 @@ test("I75 #17: the catalog names its maker and who uses it in the project; the c
   assert.equal(gh.remote, true);
   assert.equal(r.catalog.find((c: Json) => c.id === "shadcn").remote, false);
   // The chart: one count per seat, the same as the table.
-  const conns = await raw.find("agentConnections");
-  const rows = agentsAll.filter((a) => a.slug.endsWith("-tienda")).map((a) => ({ slug: a.slug, n: conns.filter((c) => c.agentId === a.id).length }));
+  const rows = (await raw.query(`select a.slug, count(c.id)::int as n from agents a left join agent_connections c on c.agent_id = a.id where a.slug like '%-tienda' group by a.slug`)).rows as { slug: string; n: number }[];
   const team = (await call("GET", "/api/company/projects/tienda")).json.team as Json[];
   assert.ok(team.length > 0);
   for (const m of team) assert.equal(m.connections, rows.find((x) => x.slug === m.agent)?.n ?? 0, m.agent);

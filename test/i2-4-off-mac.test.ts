@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { after, before, describe, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 import { needs } from "./platform.js";
 
 useTestEnv();
@@ -33,7 +33,6 @@ const { pgDumpFor } = await import("../src/jobs/backup.js");
 const { commandPath } = await import("../src/jobs/machine/run.js");
 const { toolPath } = await import("../src/captures/run.js");
 const support = await import("../src/lib/system-support.js");
-const { probadorGate } = await import("../src/captures/probador.js");
 const { resetPrueba } = await import("../src/captures/prueba.js");
 // The screen's pure logic, imported the way other tests do (the server's type-check does not cover ui/).
 type View = { state: string; title?: string | null; button?: unknown; caption?: string; word?: string; server: { lever: unknown } };
@@ -43,50 +42,41 @@ const { NO_DISPONIBLE, NO_DISPONIBLE_POR } = support;
 
 const FAKE_CLAUDE = path.join(import.meta.dirname, "fixtures/fake-claude.mjs");
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-i2-4-"));
-const ACTOR = { agent: "test", session_id: "s" };
-let ts: TestStore;
+const ACTOR = JSON.stringify({ agent: "test", session_id: "s" });
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 const screen = () => ({ Cookie: `${SESSION_COOKIE}=${createSession()}`, "Content-Type": "application/json" });
-const idOf = async (table: "agents" | "projects", slug: string) => (table === "agents" ? (await ts.get("agents", { slug }))!.id : ts.projectId(slug));
-const runRow = async (id: string) => {
-  const r = (await ts.get("agentRuns", { id }))!;
-  return { status: r.status, summary: r.summary };
-};
-// Adds keys to a project's settings, as settings || jsonb did.
-const mergeSettings = (slug: string, patch: Record<string, unknown>) =>
-  ts.fix(async (uow) => {
-    const p = (await uow.get("projects", { slug }))!;
-    await uow.update("projects", { id: p.id }, { settings: { ...(p.settings ?? {}), ...patch } as typeof p.settings });
-  });
+const idOf = async (table: string, slug: string) => (await raw.query(`select id from ${table} where slug = $1`, [slug])).rows[0].id as string;
 const only = (files: string[]) => (p: string) => files.includes(p);
 async function queueRun(workKey: string): Promise<string> {
   const key = ((await writes.createTask(db, { project: "micasa", title: `Corrida ${workKey}`, scope: "s", checks: ["c"], status: "Ready" } as never, { actor: { agent: "test", session_id: "s" } } as never)) as { key: string }).key;
-  const agentId = await idOf("agents", "taller-micasa");
-  const projectId = await idOf("projects", "micasa");
-  return (await ts.fix((uow) => uow.insert("agentRuns", { agentId, projectId, role: "taller", status: "queued", summary: "queued: event x", taskKey: key, workKey: `task:${key}`, trigger: "event", lane: "work" }))).id;
+  return (
+    await raw.query(
+      `insert into agent_runs (agent_id, project_id, role, status, summary, task_key, work_key, trigger, lane) values ($1, $2, 'taller', 'queued', 'queued: event x', $3, 'task:' || $3, 'event', 'work') returning id`,
+      [await idOf("agents", "taller-micasa"), await idOf("projects", "micasa"), key],
+    )
+  ).rows[0].id as string;
 }
 
 before(async () => {
-  ts = await resetTestStore();
+  raw = await resetTestDb();
   ({ db } = makeDb());
   await seedOrg(db);
+  await raw.query(`update runner_settings set max_concurrent = 10, cooldown_minutes = 0, max_starts_per_minute = 100, company_paused = false`);
+  await raw.query(`insert into plan_readings (at, source, status, five_hour_pct, five_hour_resets_at) values (now(), 'stream', 'allowed', 10, now() + interval '3 hours')`);
   const repo = path.join(scratch, "repo-micasa");
   mkdirSync(repo, { recursive: true });
+  await raw.query(`update projects set runs_paused = false, settings = coalesce(settings, '{}'::jsonb) || $2::jsonb where slug = $1`, ["micasa", JSON.stringify({ local: { repo_path: repo } })]);
   const micasa = await idOf("projects", "micasa");
-  await ts.fix(async (uow) => {
-    await uow.update("runnerSettings", { id: 1 }, { maxConcurrent: 10, cooldownMinutes: 0, maxStartsPerMinute: 100, companyPaused: false });
-    await uow.insert("planReadings", { at: uow.now, source: "stream", status: "allowed", fiveHourPct: 10, fiveHourResetsAt: new Date(uow.now.getTime() + 3 * 3600_000) });
-    await uow.update("projects", { id: micasa }, { runsPaused: false });
-    for (const title of ["Prompt: Product owner", "Prompt: Taller", "Prompt: Research", "Prompt: Artist", "Prompt: Asistente"]) {
-      await uow.insert("docs", { projectId: micasa, title, markdown: `# ${title}`, actor: ACTOR });
-    }
-  });
-  await mergeSettings("micasa", { local: { repo_path: repo } });
+  for (const title of ["Prompt: Product owner", "Prompt: Taller", "Prompt: Research", "Prompt: Artist", "Prompt: Asistente"]) {
+    await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, $2, $3, $4)`, [micasa, title, `# ${title}`, ACTOR]);
+  }
 });
 
 after(async () => {
   support.useSystemSupport(null);
   await runner.waitForAllRuns();
+  await raw?.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -167,11 +157,11 @@ describe("Claude found on PATH (check 6)", () => {
       machine: () => ({ freeMb: 99_999, freeDiskGb: 999 }),
     };
     await runner.drainQueue(db, new Date(), deps as never);
-    assert.equal(spawned.length, 1, `the run started: ${JSON.stringify(await runRow(runId))}`);
+    assert.equal(spawned.length, 1, `the run started: ${JSON.stringify((await raw.query(`select status, summary from agent_runs where id = $1`, [runId])).rows[0])}`);
     assert.equal(spawned[0]!.command, claude);
     spawned[0]!.child.end();
     await runner.waitForAllRuns();
-    assert.ok((await runRow(runId)).status !== "queued");
+    assert.ok((await raw.query(`select status from agent_runs where id = $1`, [runId])).rows[0].status !== "queued");
   });
 });
 
@@ -311,7 +301,7 @@ describe("the owner's code store per system (check 2)", () => {
       const code = totp(base32Decode(secret_base32), Date.now());
       const del = await app.request(`/api/company/projects/${slug}`, { method: "DELETE", headers: screen(), body: JSON.stringify({ code }) });
       assert.equal(del.status, 200, await del.clone().text());
-      assert.equal(await ts.count("projects", { slug }), 0);
+      assert.equal((await raw.query(`select count(*)::int as n from projects where slug = $1`, [slug])).rows[0].n, 0);
     } finally {
       for (const k of Object.keys(deleteProjectDeps)) delete (deleteProjectDeps as Record<string, unknown>)[k];
       store.useOwnerStore(new store.MemoryOwnerSecretStore());
@@ -361,10 +351,9 @@ describe("parts this system cannot run say so (check 7)", () => {
 
   test("the test copy, its stills and Máquinas answer a plain state over the API, never an error", async () => {
     resetPrueba();
-    await mergeSettings("micasa", { capture: { start_command: "npm run dev -- --port {port}", port: 4999, pages: [{ key: "inicio", path: "/", label: "Inicio" }] } });
+    await raw.query(`update projects set settings = settings || $2::jsonb where slug = $1`, ["micasa", JSON.stringify({ capture: { start_command: "npm run dev -- --port {port}", port: 4999, pages: [{ key: "inicio", path: "/", label: "Inicio" }] } })]);
     // A database of this floor on a local server, so the base lever has something to say about.
-    const micasaId = await idOf("projects", "micasa");
-    await ts.fix((uow) => uow.insert("footprints", { projectId: micasaId, machine: "test", kind: "database", locator: "micasa_app@127.0.0.1:5999", details: { name: "micasa_app", port: 5999 }, state: "live" }));
+    await raw.query(`insert into footprints (project_id, machine, kind, locator, details, state) values ($1, 'test', 'database', 'micasa_app@127.0.0.1:5999', $2, 'live')`, [await idOf("projects", "micasa"), JSON.stringify({ name: "micasa_app", port: 5999 })]);
     support.useSystemSupport(() => false);
     try {
       const read = await app.request("/api/projects/micasa/captures", { headers: screen() });
@@ -396,17 +385,10 @@ describe("parts this system cannot run say so (check 7)", () => {
       assert.notEqual(r2.phase, "unavailable");
       assert.equal(r2.stills, "unavailable");
 
-      // El Probador: the card shows at once with a plain note, not a wait for pictures that cannot come.
-      const p = (await ts.get("projects", { slug: "micasa" }))!;
-      const gate = probadorGate({ settings: p.settings } as never, { muestra: { vistas: [] }, probador: null } as never, null);
-      assert.deepEqual(gate, { pending: false, hold: `Fotos: ${NO_DISPONIBLE.toLowerCase()}` });
-      // A saved error still wins over what this machine lacks: the owner reads what happened.
-      const saved = probadorGate({ settings: p.settings } as never, { muestra: { vistas: [] }, probador: { state: "lista", commit: null, error: "Sin antes: la copia de prueba no arrancó" } } as never, null);
-      assert.deepEqual(saved, { pending: false, hold: "Faltan fotos: Sin antes: la copia de prueba no arrancó" });
     } finally {
       support.useSystemSupport(null);
       resetPrueba();
-      await ts.fix((uow) => uow.delete("footprints", { locator: "micasa_app@127.0.0.1:5999" }));
+      await raw.query(`delete from footprints where locator = 'micasa_app@127.0.0.1:5999'`);
     }
   });
 
@@ -504,7 +486,7 @@ test(
       return ok();
     };
     if (!(await until(() => existsSync(pidsFile) && readFileSync(pidsFile, "utf8").includes(" "), 20_000))) {
-      const row = await runRow(runId);
+      const row = (await raw.query(`select status, summary from agent_runs where id = $1`, [runId])).rows[0];
       const logs = path.join(scratch, "logs-stop");
       const tail = existsSync(logs) ? (await import("node:fs")).readdirSync(logs).map((n) => readFileSync(path.join(logs, n), "utf8").slice(-600)).join(" | ") : "no logs";
       assert.fail(`the fake Claude did not start through PATH: ${JSON.stringify(row)} ${tail}`);
@@ -515,7 +497,7 @@ test(
     const stop = await app.request(`/api/company/runs/${runId}/stop`, { method: "POST", headers: screen(), body: "{}" });
     assert.equal(stop.status, 200, await stop.clone().text());
     await runner.waitForAllRuns();
-    assert.equal((await runRow(runId)).status, "stopped");
+    assert.equal((await raw.query(`select status from agent_runs where id = $1`, [runId])).rows[0].status, "stopped");
     const state = (pid: number) => {
       try {
         return readFileSync(`/proc/${pid}/status`, "utf8").split(/\r?\n/).filter((l) => /^(State|PPid|SigIgn|SigCgt)/.test(l)).join(" ");

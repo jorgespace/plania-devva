@@ -1,0 +1,56 @@
+/* PLA-I106-5: a question (a consulta asked from Pedir · Preguntar) in the ficha's frame, with no rail
+   (components/corriente/ficha-duda.tsx). The frame and the card are the initiative's; this file holds what a
+   question adds (.fd-). Class-only selectors, sizes from the frame's tokens. */
+
+/* no rail: the page is one centred column, and it is still the one thing that scrolls */
+.fi .fd-main { padding-left: max(var(--fi-pad), calc((100% - 1080px) / 2)); padding-right: max(var(--fi-pad), calc((100% - 1080px) / 2)); }
+.fi .fd-main > .fi-ph { margin: 0; padding-left: 0; padding-right: 0; }
+
+/* his question, whole */
+.fi .fd-q { display: flex; align-items: flex-start; gap: 14px; }
+.fi .fd-you { flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fi-t-cap); font-weight: 600; background: rgba(255, 180, 84, 0.16); color: var(--cor-amber); }
+.fi .fd-q-body { flex: 1; min-width: 0; }
+.fi .fd-q-text { margin: 4px 0 0; max-width: 84ch; font-size: var(--fi-t-lead); line-height: 1.55; font-weight: 500; color: var(--cor-text); overflow-wrap: anywhere; white-space: pre-wrap; }
+.fi .fd-chips { margin: 12px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+
+/* waiting, being read, no answer: one line */
+.fi .fd-wait { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.fi .fd-wait.sin_respuesta { border-color: rgba(255, 122, 122, 0.4); }
+.fi .fd-wait-t { flex: 1 1 320px; min-width: 0; margin: 0; font-size: var(--fi-t-read); line-height: 1.5; color: var(--fi-read); overflow-wrap: anywhere; }
+.fi .fd-wait .fd-said { flex: 1 1 100%; }
+
+/* the answer and what it rests on */
+.fi .fd-two { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--fi-card-gap); align-items: stretch; }
+.fi .fd-two.one { grid-template-columns: minmax(0, 1fr); }
+.fi .fd-answer-t { margin: 0; max-width: 84ch; font-size: var(--fi-t-lead); line-height: 1.55; color: var(--cor-text); overflow-wrap: anywhere; white-space: pre-wrap; }
+.fi .fd-how .fs-text + .fs-text { margin-top: 8px; }
+.fi .fd-sure { margin: 10px 0 0; font-size: var(--fi-t-note); line-height: 1.45; color: var(--cor-muted); }
+.fi .fd-how > .fd-sure:first-of-type:nth-child(2) { margin-top: 0; }
+.fi .fd-det { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--cor-line); }
+.fi .fd-sum { display: inline-flex; align-items: center; min-height: var(--fi-h); font-size: var(--fi-t-ui); color: var(--cor-violet-3); cursor: pointer; }
+.fi .fd-sum:hover { color: var(--cor-violet-4); }
+.fi .fd-trail { margin: 6px 0 0; padding-left: 20px; list-style: decimal; display: flex; flex-direction: column; gap: 4px; font-size: var(--fi-t-ui); line-height: 1.5; color: var(--fi-soft); overflow-wrap: anywhere; }
+.fi .fd-how > .fd-trail { margin-top: 0; }
+.fi .fd-src-h { margin: 12px 0 4px; }
+.fi .fd-src { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: var(--fi-t-note); line-height: 1.5; color: var(--cor-muted); }
+.fi .fd-path { font-family: var(--cor-mono); font-size: var(--fi-t-note); color: var(--fi-soft); overflow-wrap: anywhere; }
+
+/* go on with it */
+.fi .fd-ask { display: flex; gap: 8px; }
+.fi .fd-in { flex: 1; min-width: 0; min-height: var(--fi-h-lg); height: var(--fi-h-lg); border-radius: var(--fi-r-s); font-size: var(--fi-t-read); }
+.fi .fd-fix { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+.fi .fd-pedir { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--cor-line); display: flex; flex-direction: column; gap: 8px; }
+.fi .fd-label { font-size: var(--fi-t-ui); font-weight: 500; color: var(--cor-text); }
+.fi .fd-area { width: 100%; min-width: 0; border-radius: var(--fi-r-s); font-size: var(--fi-t-read); }
+.fi .fd-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.fi .fd-hint { margin: 10px 0 0; font-size: var(--fi-t-note); line-height: 1.45; color: var(--cor-muted); }
+.fi .fd-pedir .fd-hint { margin: 0; }
+.fi .fd-said { margin: 10px 0 0; }
+
+@media (max-width: 639px) {
+  .fi .fd-main { padding-left: 12px; padding-right: 12px; }
+  .fi .fd-two { grid-template-columns: minmax(0, 1fr); }
+  .fi .fd-ask { flex-wrap: wrap; }
+  .fi .fd-in { flex: 1 1 100%; min-height: 44px; height: 44px; }
+  .fi .fd-sum { min-height: 44px; }
+}

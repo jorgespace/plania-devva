@@ -5,13 +5,13 @@
 // chosen row moves with no transition: anything else would make the key feel slow. On a phone it opens from a tap, so
 // it rises as a sheet from the bottom edge (300ms on the drawer curve, 200ms down); reduced motion keeps the fade only.
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRightIcon, Loader2Icon, SendIcon } from "lucide-react";
+import { Loader2Icon } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { ProjectMark } from "@/components/plania-mark";
-import { Button } from "@/components/ui/button";
+import { Ico } from "@/components/noche-ico";
 import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
 import { api } from "@/lib/api";
 import { ASK_MAX, modesOf, nextMode, type AskMode } from "@/lib/corriente";
@@ -60,55 +60,70 @@ export function useAtajoPaleta(abierta: boolean, setAbierta: (v: boolean) => voi
   }, [abierta, setAbierta, activo]);
 }
 
-/** The header's way in: «Pedir ⌘K» on a computer, the icon alone on a phone. */
+// Another place that asks (Inicio's sleeping city) opens the shell's one palette with this event.
+const ABRIR = "plania:paleta-abrir";
+export const abrirPaleta = () => window.dispatchEvent(new Event(ABRIR));
+export function useAbrirPaleta(setAbierta: (v: boolean) => void, activo: boolean) {
+  useEffect(() => {
+    if (!activo) return;
+    const abre = () => setAbierta(true);
+    window.addEventListener(ABRIR, abre);
+    return () => window.removeEventListener(ABRIR, abre);
+  }, [setAbierta, activo]);
+}
+
+/** The header's way in: «Pedir ⌘K» on a computer, the icon alone in a 44px circle on a phone (boards Barra, MovilBarra). */
 export function PaletaBoton({ onAbrir }: { onAbrir: () => void }) {
   const w = paletaWords();
   return (
-    <Button
+    <button
       type="button"
-      variant="outline"
-      size="sm"
-      className="h-9 gap-2 px-2.5 transition-[background-color,color,scale] active:scale-[0.97] motion-reduce:transition-none max-sm:size-9 max-sm:px-0"
+      className="bi-pedir"
       onClick={onAbrir}
       aria-label={w.abrir}
       aria-keyshortcuts={mac ? "Meta+K" : "Control+K"}
       data-control="paleta-abrir"
     >
-      <SendIcon aria-hidden />
+      <Ico name="pedir" size={15} />
       <span className="max-sm:sr-only">{w.abrir}</span>
-      <kbd className="hidden rounded border bg-muted px-1.5 font-sans text-[11px] text-muted-foreground sm:inline" aria-hidden>
+      <kbd className="bi-kbd max-sm:hidden" aria-hidden>
         {atajoTexto(mac)}
       </kbd>
-    </Button>
+    </button>
   );
 }
 
-function FilaVista({ f, modo, texto, enviando, nombre }: { f: Fila; modo: AskMode; texto: string; enviando: boolean; nombre: (slug: string) => string }) {
+// A row as the canvas draws it (board Paleta): an icon, the title over its caption, and «Enter» on the chosen one.
+function FilaVista({ f, modo, texto, enviando, nombre, elegida }: { f: Fila; modo: AskMode; texto: string; enviando: boolean; nombre: (slug: string) => string; elegida: boolean }) {
   const w = paletaWords();
+  let icono: ReactNode;
+  let titulo: ReactNode;
+  let pie: ReactNode = null;
   if (f.kind === "pedir") {
-    return (
-      <>
-        {enviando ? <Loader2Icon className="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden /> : <SendIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-        <span className="grid min-w-0 flex-1">
-          <span className="font-medium">{enviando ? w.enviando : modo === "pregunta" ? w.preguntarEn(nombre(f.slug)) : w.pedirEn(nombre(f.slug))}</span>
-          <span className={cn("truncate text-xs", f.listo ? "text-foreground/80" : "text-muted-foreground")}>{f.listo ? texto.trim() : w.escribe}</span>
-        </span>
-      </>
-    );
-  }
-  if (f.kind === "pantalla") {
-    return (
-      <>
-        <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="min-w-0 flex-1 truncate">{f.label}</span>
-      </>
-    );
+    icono = enviando ? <Loader2Icon className="size-4 animate-spin" aria-hidden /> : <Ico name="pedir" size={16} />;
+    titulo = enviando ? w.enviando : modo === "pregunta" ? w.preguntarEn(nombre(f.slug)) : w.pedirEn(nombre(f.slug));
+    pie = f.listo ? <span className="pl-dicho">{texto.trim()}</span> : w.escribe;
+  } else if (f.kind === "pantalla") {
+    icono = <Ico name="next" size={16} />;
+    titulo = f.label;
+    pie = w.pagina;
+  } else {
+    icono = <ProjectMark slug={f.slug} className="size-4 shrink-0" />;
+    titulo = f.title;
+    pie = f.kind === "destino" ? w.usar : w.proyecto;
   }
   return (
     <>
-      <ProjectMark slug={f.slug} className="size-4 shrink-0" />
-      <span className="min-w-0 flex-1 truncate">{f.title}</span>
-      {f.kind === "destino" ? <span className="shrink-0 text-xs text-muted-foreground">{w.usar}</span> : null}
+      <span className={cn("pl-ico", f.kind === "pedir" && "azul")}>{icono}</span>
+      <span className="pl-txt">
+        <span className="pl-t">{titulo}</span>
+        <span className="pl-s">{pie}</span>
+      </span>
+      {elegida ? (
+        <kbd className="bi-kbd" aria-hidden>
+          Enter
+        </kbd>
+      ) : null}
     </>
   );
 }
@@ -218,7 +233,7 @@ export function Paleta({ abierta, onAbierta, proyectos, pantallas }: { abierta: 
   return (
     <Dialog open={abierta} onOpenChange={(v) => !enviando && onAbierta(v)}>
       <DialogPortal>
-        <DialogOverlay className="data-open:animate-none data-closed:animate-none max-sm:data-open:animate-in max-sm:data-open:fade-in-0 max-sm:data-closed:animate-out max-sm:data-closed:fade-out-0 max-sm:duration-200" />
+        <DialogOverlay className="bi-pal-velo data-open:animate-none data-closed:animate-none max-sm:data-open:animate-in max-sm:data-open:fade-in-0 max-sm:data-closed:animate-out max-sm:data-closed:fade-out-0 max-sm:duration-200" />
         <DialogPrimitive.Content
           data-paleta
           aria-describedby={undefined}
@@ -227,21 +242,24 @@ export function Paleta({ abierta, onAbierta, proyectos, pantallas }: { abierta: 
             campo.current?.focus();
           }}
           className={cn(
-            "fixed top-[14vh] left-1/2 z-50 grid w-[min(640px,calc(100%-2rem))] -translate-x-1/2 gap-0 overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-2xl ring-1 ring-foreground/10 outline-none",
+            // The night look (boards Paleta, PaletaNada): a floating sheet, 640px, radius 28. Styles: barra-inicio.css.
+            "bi-pal outline-none",
             // A phone: a sheet on the bottom edge, full width, clear of the home indicator.
-            "max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:w-full max-sm:translate-x-0 max-sm:rounded-b-none max-sm:pb-[env(safe-area-inset-bottom)]",
             "max-sm:data-open:animate-in max-sm:data-open:slide-in-from-bottom max-sm:data-open:duration-300 max-sm:data-closed:animate-out max-sm:data-closed:slide-out-to-bottom max-sm:data-closed:duration-200 max-sm:ease-[cubic-bezier(0.32,0.72,0,1)]",
             "motion-reduce:max-sm:data-open:slide-in-from-bottom-0 motion-reduce:max-sm:data-closed:slide-out-to-bottom-0 motion-reduce:max-sm:data-open:fade-in-0 motion-reduce:max-sm:data-closed:fade-out-0",
           )}
         >
           <DialogPrimitive.Title className="sr-only">{w.titulo}</DialogPrimitive.Title>
 
-          <div className="flex items-start gap-2 border-b p-2">
+          <div className="pl-cabeza">
+            <span className="pl-ico azul pl-ico-campo">
+              <Ico name="pedir" size={18} />
+            </span>
             {/* Where the words go. A press (or typing @) lists the projects in the rows. */}
             {destino && !enArroba ? (
               <button
                 type="button"
-                className="flex h-11 max-w-[40%] shrink-0 items-center gap-1.5 rounded-lg bg-muted px-2.5 text-sm font-medium transition-[background-color,scale] active:scale-[0.97] motion-reduce:transition-none sm:h-9 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-muted/70"
+                className="pl-chip"
                 aria-label={w.cambiarProyecto(nombre(destino))}
                 onClick={() => {
                   setTexto("@");
@@ -250,7 +268,7 @@ export function Paleta({ abierta, onAbierta, proyectos, pantallas }: { abierta: 
                 }}
                 data-control="paleta-proyecto"
               >
-                <ProjectMark slug={destino} className="size-4 shrink-0" />
+                <ProjectMark slug={destino} className="size-5 shrink-0" />
                 <span className="truncate">{nombre(destino)}</span>
               </button>
             ) : null}
@@ -273,15 +291,18 @@ export function Paleta({ abierta, onAbierta, proyectos, pantallas }: { abierta: 
               aria-activedescendant={filas.length ? filaId(i) : undefined}
               aria-autocomplete="list"
               enterKeyHint={filas[i]?.kind === "pedir" ? "send" : "go"}
-              className="min-h-11 flex-1 resize-none bg-transparent px-1.5 py-2.5 text-base outline-none placeholder:text-muted-foreground sm:min-h-9 sm:py-1.5 sm:text-sm"
+              className="pl-campo"
               data-campo="paleta"
             />
+            <kbd className="bi-kbd max-sm:hidden" aria-hidden>
+              Esc
+            </kbd>
           </div>
 
           {/* How: the three modes, as La corriente's bar has them. Shift+Tab steps through them from the field. */}
           {!enArroba ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
-              <span role="group" aria-label={w.como} className="inline-flex rounded-lg border p-0.5">
+            <div className="pl-modos">
+              <span role="group" aria-label={w.como} className="bi-seg">
                 {MODES.map((m) => (
                   <button
                     key={m.id}
@@ -292,38 +313,32 @@ export function Paleta({ abierta, onAbierta, proyectos, pantallas }: { abierta: 
                       setModo(m.id);
                       campo.current?.focus();
                     }}
-                    className={cn("min-h-8 rounded-md px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/60", modo === m.id ? "bg-secondary text-secondary-foreground" : "[@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground")}
+                    className="bi-seg-b"
                   >
                     {m.name}
                   </button>
                 ))}
               </span>
-              <span className="min-w-0 flex-1">{linea}</span>
+              <span className="pl-linea">{linea}</span>
               {texto.length > ASK_MAX * 0.9 ? (
-                <span aria-live="polite" className="tabular-nums">
+                <span aria-live="polite" className="pl-linea tabular-nums">
                   {texto.length} / {ASK_MAX}
                 </span>
               ) : null}
             </div>
           ) : null}
 
-          {fallo ? (
-            <p role="alert" className="border-b bg-destructive/5 px-3 py-2 text-sm text-destructive" data-paleta-fallo>
-              {w.fallo}
-            </p>
-          ) : null}
-
           {/* One listbox; each section (projects, pages) is a group under its own title. Pedir heads it, untitled. */}
-          <div id={listaId} role="listbox" aria-label={w.titulo} className="grid max-h-[min(50svh,360px)] content-start gap-1 overflow-y-auto overscroll-contain p-1.5">
+          <div id={listaId} role="listbox" aria-label={w.titulo} className="pl-lista">
             {filas.length === 0 ? (
-              <p className="px-2.5 py-3 text-muted-foreground">{w.nada}</p>
+              <p className="pl-nada">{w.nada}</p>
             ) : (
               agrupar(filas).map((g) => {
                 const tituloId = g.seccion ? `${listaId}-${g.seccion}` : undefined;
                 return (
-                  <div key={`${g.seccion ?? "pedir"}-${g.filas[0]!.n}`} role="group" aria-labelledby={tituloId} className="grid" data-seccion-paleta={g.seccion ?? "pedir"}>
+                  <div key={`${g.seccion ?? "pedir"}-${g.filas[0]!.n}`} role="group" aria-labelledby={tituloId} className="pl-grupo" data-seccion-paleta={g.seccion ?? "pedir"}>
                     {g.seccion ? (
-                      <p id={tituloId} className="px-2.5 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+                      <p id={tituloId} className="pl-kicker">
                         {g.seccion === "paginas" ? w.paginas : w.proyectos}
                       </p>
                     ) : null}
@@ -336,10 +351,10 @@ export function Paleta({ abierta, onAbierta, proyectos, pantallas }: { abierta: 
                         aria-disabled={f.kind === "pedir" && (!f.listo || enviando) ? true : undefined}
                         onMouseMove={() => n !== i && setActiva(n)}
                         onClick={() => activar(f)}
-                        className={cn("flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 sm:min-h-9", n === i && "bg-foreground/[0.07]")}
+                        className="pl-fila"
                         data-fila={f.kind}
                       >
-                        <FilaVista f={f} modo={modo} texto={texto} enviando={enviando} nombre={nombre} />
+                        <FilaVista f={f} modo={modo} texto={texto} enviando={enviando} nombre={nombre} elegida={n === i} />
                       </div>
                     ))}
                   </div>
@@ -348,8 +363,16 @@ export function Paleta({ abierta, onAbierta, proyectos, pantallas }: { abierta: 
             )}
           </div>
 
+          {/* A send that failed (board PaletaNada): the words stay in the field, and Enter sends them again. */}
+          {fallo ? (
+            <p role="alert" className="pl-fallo" data-paleta-fallo>
+              <Ico name="warn" size={16} />
+              <span>{w.fallo}</span>
+            </p>
+          ) : null}
+
           {/* The keys, on a computer only. */}
-          <p className="hidden flex-wrap gap-x-3 gap-y-1 border-t px-3 py-2 text-[11px] text-muted-foreground sm:flex" aria-hidden>
+          <p className="pl-teclas" aria-hidden>
             <span>{w.teclas.enter}</span>
             <span>{w.teclas.flechas}</span>
             {!enArroba ? <span>{w.teclas.modo}</span> : null}

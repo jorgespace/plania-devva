@@ -133,7 +133,7 @@ export function scopeTarget(scope: SkillScope, a: SeatLike): Pick<OwnerSkillRow,
 
 export type OwnerSkill = { row: OwnerSkillRow; version: SkillVersionRow; versions: number };
 
-async function withLatest(db: Db | Q, rows: OwnerSkillRow[]): Promise<OwnerSkill[]> {
+async function withLatest(db: Db, rows: OwnerSkillRow[]): Promise<OwnerSkill[]> {
   if (rows.length === 0) return [];
   const vs = await readerOf(db).find("skillVersions", { skillId: rows.map((r) => r.id) }, { orderBy: [{ column: "n", desc: true }] });
   const out: OwnerSkill[] = [];
@@ -145,7 +145,7 @@ async function withLatest(db: Db | Q, rows: OwnerSkillRow[]): Promise<OwnerSkill
 }
 
 // Every live (not deleted) owner skill this agent is in scope of, on or off.
-export async function ownerSkillsFor(db: Db | Q, a: SeatLike): Promise<OwnerSkill[]> {
+export async function ownerSkillsFor(db: Db, a: SeatLike): Promise<OwnerSkill[]> {
   const rows = await readerOf(db).find("skills", { state: ne("archived") });
   return withLatest(db, rows.filter((r) => inScope(r, a)));
 }
@@ -168,7 +168,7 @@ export const ownerEntry = (o: OwnerSkill): ResolvedSkill => ({
 });
 
 // What the agent's next run carries, in order (see the top of the file).
-export async function resolvedKit(db: Db | Q, a: Agent, env: NodeJS.ProcessEnv = process.env, role: string | null = roleOf(a)): Promise<ResolvedSkill[]> {
+export async function resolvedKit(db: Db, a: Agent, env: NodeJS.ProcessEnv = process.env, role: string | null = roleOf(a)): Promise<ResolvedSkill[]> {
   const base = await packsOf(db, a, env, role);
   const mine = await ownerSkillsFor(db, a);
   const bySlug = new Map(mine.map((m) => [m.row.slug, m]));
@@ -186,7 +186,7 @@ export async function resolvedKit(db: Db | Q, a: Agent, env: NodeJS.ProcessEnv =
 
 // ---- The seat a route names
 
-export async function seatOf(db: Db | Q, project: string, agent: string): Promise<Agent> {
+export async function seatOf(db: Db, project: string, agent: string): Promise<Agent> {
   const r = readerOf(db);
   const p = await r.get("projects", { slug: project });
   if (!p) throw new ToolError("PROJECT_NOT_FOUND");
@@ -197,9 +197,9 @@ export async function seatOf(db: Db | Q, project: string, agent: string): Promis
 
 // skills_slug_live_unique is a partial index the store does not keep: every write that makes a live skill asks here
 // first, inside its own write.
-export const liveBySlug = async (db: Db | Q, slug: string): Promise<OwnerSkillRow | null> => (await readerOf(db).get("skills", { slug, state: ne("archived") })) ?? null;
+export const liveBySlug = async (db: Db, slug: string): Promise<OwnerSkillRow | null> => (await readerOf(db).get("skills", { slug, state: ne("archived") })) ?? null;
 
-export const versionsOf = (db: Db | Q, id: string): Promise<SkillVersionRow[]> => readerOf(db).find("skillVersions", { skillId: id }, { orderBy: [{ column: "n", desc: true }] });
+export const versionsOf = (db: Db, id: string): Promise<SkillVersionRow[]> => readerOf(db).find("skillVersions", { skillId: id }, { orderBy: [{ column: "n", desc: true }] });
 
 // ---- The card
 
@@ -283,7 +283,7 @@ export async function skillCard(db: Db, project: string, agent: string, slug: st
   };
 }
 
-async function archivedWithin(db: Db | Q, slug: string, now: Date): Promise<OwnerSkillRow | null> {
+async function archivedWithin(db: Db, slug: string, now: Date): Promise<OwnerSkillRow | null> {
   const [row] = await readerOf(db).find("skills", { slug, state: "archived" }, { orderBy: [{ column: "archivedAt", desc: true }], limit: 1 });
   return row?.archivedAt && now.getTime() - row.archivedAt.getTime() < ARCHIVE_DAYS * 86_400_000 ? row : null;
 }

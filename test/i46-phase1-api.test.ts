@@ -2,7 +2,7 @@
 //   I46-3  next_move on each card (the plan-next-leg move here; the pure cases are in test/i46-move-ui.test.ts)
 //   I46-4  a project goal hanging under a company goal is the plate's goal; a delivered PR names its step in Spanish
 //          («Paso N · <ticket title>»), or only «Paso N» when no ticket has that PR
-//   I46-5  a week that is mostly cache reads: Máquina's main number is input + output, cache reads and writes apart,
+//   I46-5  a week that is mostly cache reads: Máquina's main number is every kind of token (PLA-I96-1), cache reads and writes apart,
 //          and MCP usage_summary returns the same four parts and the same totals
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -131,12 +131,12 @@ test("I46-4 #3: a delivered PR names its step by the ticket's Spanish title; wit
   assert.equal(JSON.stringify(p.team).includes("Email the team"), false, "the English PR title never reaches a window");
 });
 
-test("I46-5: a week of mostly cache reads: Máquina's main number is input + output, cache apart; usage_summary agrees", async () => {
+test("I46-5, PLA-I96-1: a week of mostly cache reads: Máquina's main number is every kind of token, the cache also apart; usage_summary agrees", async () => {
   const m = (await get("/api/machine")).plumbing;
-  assert.deepEqual(m.usage.week, { used: 4_000, input: 3_000, output: 1_000, cache_read: 590_000, cache_create: 22_000 });
+  assert.deepEqual(m.usage.week, { used: 616_000, input: 3_000, output: 1_000, cache_read: 590_000, cache_create: 22_000 });
   const mine = m.usage.projects.find((x: Json) => x.slug === "micasa");
-  assert.equal(mine.usage.used, 4_000, "a team's line is input + output too");
-  assert.equal((await get("/api/company")).plumbing.spend, 4_000, "the sky's plumbing line uses input + output");
+  assert.equal(mine.usage.used, 616_000, "a team's line is every kind too");
+  assert.equal((await get("/api/company")).plumbing.spend, 616_000, "the sky's plumbing line uses every kind");
 
   const r = (await client.callTool({ name: "usage_summary", arguments: { project: "micasa" } })) as { content: { text: string }[] };
   const s = JSON.parse(r.content[0]!.text) as Json;

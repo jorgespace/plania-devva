@@ -1,0 +1,140 @@
+/* PLA-I94: styles of ficha-tiempo.tsx (class-only selectors, scoped under .fi). */
+/* PLA-I94-3: «El recorrido en el tiempo» (canvas pass 2, PLA-IDEA44). The card around it is Resumen's slot (.fr-tl:
+   border, background, padding); this fills it, width and height, and its lanes share whatever height is left.
+   PLA-I106-3: no word is cut: the legend wraps, the totals take the room they need, a bar's label shows only when it
+   fits its bar (ficha-tiempo.tsx) and a tooltip wraps. A bar is a drawing with a click: its hit area is the whole
+   height of its lane, and the switch is a 32px control. */
+.ft {
+  --ft-who: 92px;
+  --ft-rib-txt: 250px;
+  flex: 1 0 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--cor-body, #c9c9d2);
+  font-size: var(--fi-t-note);
+  position: relative;
+}
+.ft.ft-compact { --ft-who: 84px; --ft-rib-txt: 230px; }
+.ft-mono { font-family: var(--cor-mono); font-size: var(--fi-t-cap); letter-spacing: 0.04em; text-transform: uppercase; color: var(--cor-muted, #9a9aa6); }
+
+/* ---- head: title, the switch, the legend */
+.ft-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; flex: none; min-width: 0; }
+.ft-title { font-size: var(--fi-t-ui); font-weight: 600; color: var(--cor-text, #f4f4f6); margin: 0; letter-spacing: -0.005em; white-space: nowrap; }
+.ft-seg { display: inline-flex; border-radius: var(--fi-r-s); background: var(--cor-raised, #121218); border: 1px solid var(--cor-line, rgba(255, 255, 255, 0.08)); flex: none; }
+/* Each side is a 32px target; the chosen one draws its pill 2px inside it. */
+.ft-seg-b { height: var(--fi-h); padding: 0 12px; border-radius: var(--fi-r-s); font-size: var(--fi-t-ui); color: var(--cor-muted, #9a9aa6); display: inline-flex; align-items: center; background: none; border: 0; cursor: pointer; }
+.ft-seg-b:hover { color: var(--cor-text, #f4f4f6); }
+.ft-seg-b.ft-on { background: #23232d; box-shadow: inset 0 0 0 2px var(--cor-raised, #121218); color: var(--cor-text, #f4f4f6); }
+.ft-seg-b:focus-visible { outline: 2px solid var(--cor-violet-3, #c4b5fd); outline-offset: 1px; }
+.ft-fill { flex: 1; }
+.ft-legend { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; font-size: var(--fi-t-note); color: var(--cor-muted, #9a9aa6); margin: 0; padding: 0; list-style: none; min-width: 0; }
+.ft-lg { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.ft-sw { width: 12px; height: 8px; border-radius: 2px; flex: none; }
+.ft-sw-work { background: #7c5cf0; }
+.ft-sw-redo { background: repeating-linear-gradient(135deg, #14b8a6 0 3px, #0b5c54 3px 6px); }
+.ft-sw-wait { background: rgba(255, 180, 84, 0.45); }
+.ft-sw-dia { width: 8px; height: 8px; border-radius: 1px; background: var(--cor-amber, #ffb454); transform: rotate(45deg); }
+.ft-sw-ghost { box-shadow: inset 0 0 0 1.5px rgba(196, 181, 253, 0.5); }
+
+/* ---- the Turno ribbon and its totals */
+.ft-rib { display: flex; align-items: center; flex: none; height: 12px; }
+.ft-who { width: var(--ft-who); flex: none; display: flex; align-items: center; gap: 7px; font-size: var(--fi-t-note); color: var(--cor-body, #c9c9d2); white-space: nowrap; }
+.ft-rib-track { flex: 1; position: relative; height: 100%; border-radius: var(--fi-r-xs); overflow: hidden; background: var(--cor-raised, #121218); }
+.ft-rib-p { position: absolute; top: 0; bottom: 0; }
+.ft-t-ag { background: #7c5cf0; }
+.ft-t-you { background: var(--cor-amber, #ffb454); }
+.ft-t-pl { background: #55556a; }
+.ft-t-no { background: repeating-linear-gradient(135deg, #2a2a34 0 3px, #121218 3px 6px); }
+.ft-rib-txt { min-width: var(--ft-rib-txt); flex: none; padding-left: 12px; font-size: var(--fi-t-note); line-height: 12px; color: var(--cor-body, #c9c9d2); white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---- lanes */
+.ft-lanes { flex: 1 0 auto; display: flex; flex-direction: column; position: relative; }
+.ft-lane { flex: 1; min-height: 26px; display: flex; border-top: 1px solid rgba(255, 255, 255, 0.045); }
+/* A lane whose bars stack is that many rows tall, so each bar keeps a 24px hit area. */
+.ft-lane[data-rows="2"] { flex-grow: 2; min-height: 52px; }
+.ft-lane[data-rows="3"] { flex-grow: 3; min-height: 78px; }
+.ft-lane[data-rows="4"] { flex-grow: 4; min-height: 104px; }
+.ft-av { width: 18px; height: 18px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fi-t-cap); font-weight: 600; }
+.ft-av-you { background: rgba(255, 180, 84, 0.16); color: #ffb454; }
+.ft-av-po { background: #2a1f4d; color: #c4b5fd; }
+.ft-av-rs { background: #1f2350; color: #a5b4fc; }
+.ft-av-ar { background: #3a1f4d; color: #e9b5fd; }
+.ft-av-ta { background: #123a36; color: #99f6e4; }
+.ft-av-pl { background: #24242e; color: #c9c9d2; }
+.ft-track { flex: 1; position: relative; min-width: 0; }
+
+.ft-bar { position: absolute; top: 3px; bottom: 3px; line-height: 1; border-radius: var(--fi-r-xs); background: #6d4fd6; min-width: 5px; font-size: var(--fi-t-cap); font-weight: 500; color: #fff; padding: 0 6px; white-space: nowrap; display: flex; align-items: center; cursor: pointer; border: 0; transition: filter 0.12s; }
+/* The drawing stays as thin as it is; the click takes the lane's whole height (bars stacked in one lane keep their own). */
+.ft-bar::after { content: ""; position: absolute; left: 0; right: 0; top: -3px; bottom: -3px; }
+.ft-bar[data-row]::after { top: -1px; bottom: -1px; }
+.ft-bar:hover, .ft-bar.ft-sel, .ft-bar:focus-visible { filter: brightness(1.25); box-shadow: 0 0 0 1.5px #ddd6fe; z-index: 3; outline: none; }
+.ft-bar.ft-po { background: #7c5cf0; }
+.ft-bar.ft-rs { background: #6366f1; }
+.ft-bar.ft-ar { background: #a855f7; }
+.ft-bar.ft-ta { background: #14b8a6; color: #04201c; }
+.ft-bar.ft-pl { background: #3a3a4c; color: #d4d4dc; }
+.ft-bar.ft-you { background: rgba(255, 180, 84, 0.38); color: #1a1206; }
+.ft-bar.ft-k-redo { background: repeating-linear-gradient(135deg, #14b8a6 0 3px, #0b5c54 3px 6px); }
+.ft-bar.ft-k-waitLive { background: repeating-linear-gradient(90deg, #ffb454 0 16px, #ffc677 16px 32px); background-size: 32px 100%; animation: ft-sh 1s linear infinite; }
+.ft-bar.ft-k-live { background: repeating-linear-gradient(90deg, #14b8a6 0 16px, #2dd4bf 16px 32px); background-size: 32px 100%; animation: ft-sh 1s linear infinite; color: #04201c; }
+.ft-bar.ft-k-ghost { background: none; box-shadow: inset 0 0 0 1.5px rgba(196, 181, 253, 0.35); color: var(--cor-muted, #9a9aa6); }
+.ft-bar.ft-k-ghost:hover, .ft-bar.ft-k-ghost.ft-sel, .ft-bar.ft-k-ghost:focus-visible { box-shadow: inset 0 0 0 1.5px #c4b5fd; filter: none; }
+
+.ft-dia { position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; padding: 0; border: 0; background: var(--cor-amber, #ffb454); transform: rotate(45deg); border-radius: 2px; z-index: 4; box-shadow: 0 0 0 2.5px var(--cor-surface, #0c0c10); cursor: pointer; }
+.ft-dia::after { content: ""; position: absolute; inset: -7px; }
+.ft-dia:hover, .ft-dia.ft-sel, .ft-dia:focus-visible { background: #fff; outline: none; }
+
+/* ---- lines over the lanes: the idea part's edge, «publicado», «ahora» */
+.ft-over { position: absolute; left: var(--ft-who); right: 0; top: 0; bottom: 0; pointer-events: none; }
+.ft-split { position: absolute; top: 0; bottom: 0; border-left: 1px dashed rgba(196, 181, 253, 0.22); }
+.ft-end { position: absolute; top: 0; bottom: 0; border-left: 1.5px dashed rgba(110, 231, 160, 0.55); }
+.ft-end.ft-end-done { border-left-style: solid; }
+.ft-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #f4f4f6; box-shadow: 0 0 12px rgba(255, 255, 255, 0.35); z-index: 5; }
+.ft-now-dot { position: absolute; top: -3px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: #f4f4f6; animation: ft-beat 1.6s ease-in-out infinite; z-index: 5; }
+.ft-gap { position: absolute; top: 66.6%; bottom: 0; display: flex; align-items: center; justify-content: center; padding: 0 8px; font-size: var(--fi-t-note); line-height: 1.3; text-align: center; color: var(--cor-muted, #9a9aa6); border-radius: var(--fi-r-xs); background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.025) 0 3px, transparent 3px 6px); }
+.ft-empty { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; font-size: var(--fi-t-note); color: var(--cor-muted, #9a9aa6); }
+
+.ft-tip { position: absolute; z-index: 30; background: #1b1b24; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: var(--fi-r-s); padding: 8px 10px; min-width: 190px; max-width: 340px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); pointer-events: none; }
+.ft-tip-h { display: flex; align-items: center; gap: 8px; }
+.ft-tip-sw { width: 8px; height: 8px; border-radius: 2px; flex: none; background: #7c5cf0; }
+.ft-tip-sw.ft-ta { background: #14b8a6; }
+.ft-tip-sw.ft-pl { background: #55556a; }
+.ft-tip-sw.ft-rs { background: #6366f1; }
+.ft-tip-sw.ft-ar { background: #a855f7; }
+.ft-tip-sw.ft-you { background: var(--cor-amber, #ffb454); }
+.ft-tip-sw.ft-k-redo { background: #0b5c54; }
+.ft-tip-sw.ft-k-ghost { background: #c4b5fd; }
+.ft-tip-h { align-items: flex-start; }
+.ft-tip-sw { margin-top: 4px; }
+.ft-tip-t { min-width: 0; color: var(--cor-text, #f4f4f6); font-weight: 600; font-size: var(--fi-t-note); line-height: 1.35; overflow-wrap: anywhere; }
+.ft-tip-s { color: var(--cor-muted, #9a9aa6); font-size: var(--fi-t-note); line-height: 1.35; margin-top: 3px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ft-tip-o { color: var(--cor-violet-3, #c4b5fd); font-size: var(--fi-t-cap); margin-top: 5px; }
+
+/* ---- the axis under the lanes */
+.ft-axis { height: 17px; flex: none; position: relative; margin-left: var(--ft-who); }
+.ft-al { position: absolute; top: 2px; font-family: var(--cor-mono); font-size: var(--fi-t-cap); line-height: 14px; letter-spacing: 0; text-transform: uppercase; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ft-tick { color: #8a8a96; }
+.ft-idea-l { color: #a99be0; }
+.ft-now-l { top: 1px; background: #f4f4f6; color: #0c0c10; padding: 0 5px; border-radius: var(--fi-r-xs); font-weight: 500; }
+.ft-end-l { color: var(--cor-green, #6ee7a0); }
+
+@keyframes ft-sh { 0% { background-position: 0 0; } 100% { background-position: 32px 0; } }
+@keyframes ft-beat { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.35); } }
+@media (prefers-reduced-motion: reduce) {
+  .ft-bar.ft-k-waitLive, .ft-bar.ft-k-live, .ft-now-dot { animation: none; }
+}
+/* PLA-I106-3: the gap's line wraps inside its hatch; where it cannot fit, the hatch stands alone (ficha-tiempo.tsx). */
+.ft-gap-t { min-width: 0; }
+
+/* PLA-325: a phone. The head and the legend wrap; the ribbon's text gets a narrower column so the bars keep room. */
+@media (max-width: 639px) {
+  .ft, .ft.ft-compact { --ft-who: 64px; --ft-rib-txt: 104px; }
+  .ft-head { flex-wrap: wrap; row-gap: 6px; }
+  .ft-legend { justify-content: flex-start; }
+  .ft-rib-txt { min-width: 0; width: var(--ft-rib-txt); white-space: normal; line-height: 1.2; }
+  .ft-rib { height: auto; min-height: 12px; }
+}

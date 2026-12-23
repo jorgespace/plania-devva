@@ -1,10 +1,10 @@
 // PLA-I2-10, the server's side: its sentences follow the install's language (Spanish unchanged), each run is told
 // the owner's language, and no server code finds a ticket or a note by matching a Spanish sentence, apart from the
 // documented fallbacks for rows written before the fields existed.
-import { before, test } from "node:test";
+import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 import { lookupsUnder } from "./spanish-lookups.js";
 
 useTestEnv();
@@ -57,13 +57,16 @@ function keyPaths(v: unknown, at = ""): string[] {
   return Object.keys(v as object).sort().flatMap((k) => keyPaths((v as Record<string, unknown>)[k], `${at}.${k}`));
 }
 
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db } = makeDb());
   resetLanguage();
   resetOwnerName(null);
+});
+after(async () => {
+  await raw.end();
 });
 
 // ---- server sentences
@@ -137,13 +140,14 @@ const ALLOWED: Record<string, string> = {
   "src/api/company-pedido.ts|Constrúyelo": "fallback: «Constrúyelo» notes written before the note's kind field",
   "src/api/company-pedido.ts|pide cambios en": "fallback: answer notes written before the note's kind field",
   "src/api/company-pedido.ts|Descartada por": "fallback: discard notes written before the note's kind field",
+  "src/mcp/route.ts|pantallas?": "PLA-I111-2: detector data: SCREEN_WORDS reads an idea's own words for screen terms in both languages; it finds no ticket or note",
+  "src/mcp/route.ts|correos?": "PLA-I111-2: detector data: BEHAVIOUR_WORDS reads an idea's own words for mail, export and job terms in both languages; it finds no ticket or note",
   "src/api/understood.ts|entend": "marker word the PO is told to write, read in both languages (Entendí / Understood)",
   "src/captures/preguntas.ts|Respuesta": "marker word the run is told to write, read in both languages (Respuesta / Answer)",
   "src/mcp/proposals.ts|Planea": "marker word of a leg order, read in both languages (Planea / Plan)",
   "src/api/company-decisions.ts|recomend": "reads the PO's recommendation in its own proposal text, in both languages; finds no ticket or note",
   "src/api/company-decisions.ts|recomiendo": "the same, the line that names the recommended option",
   "src/api/company-idea.ts|opci": "reads the option number in research's recommendation, in both languages",
-  "src/captures/probador.ts|muestra un error": "reads the capture's own error text (src/captures/run.ts), not a ticket or a note",
   "src/mcp/audit.ts|no antes": "a scope heuristic with its words in both languages; finds no ticket or note",
   "src/mcp/owner-lines.ts|ÁÉÍÓÚ": "splits sentences at Spanish capitals and question marks, any language",
   "src/mcp/proposals.ts|¿": "drops an opening question mark",
@@ -151,11 +155,15 @@ const ALLOWED: Record<string, string> = {
   "src/mcp/stage-docs.ts|cuando": "vague answers in both languages",
   "src/runner/packs.ts|cu[aá]ndo": "the When: line of a skill pack, both languages",
   "src/runner/retro.ts|contraseña": "secret redaction words, both languages",
-  "src/mcp/checks.ts|visual(?:es": "PLA-I74-11: which checks are visual, words in both languages; finds no ticket or note",
-  "src/captures/vacios.ts|vac[ií]": "PLA-I74-10: tells an empty-state frame by Artist's own words, in both languages; finds no ticket or note",
-  "src/world/recorder.ts|contrase": "PLA-I3-9: names of secret fields the recorder never reads, both languages; finds no ticket or note",
-  "src/world/walks.ts|contrase": "PLA-I3-9: the server's copy of the same secret-field names; finds no ticket or note",
-  "src/sketches/twins.ts|api externa": "PLA-I3-13: tells that an idea names an outside service, words in both languages; finds no ticket or note",
+  "src/mcp/visual-check.ts|visual(?:es": "PLA-I74-11: which checks are visual, words in both languages; finds no ticket or note",
+  "src/mcp/visual-proof.ts|sin (medir": "PLA-I105-3: tells a builder's question that asks to accept a screen unseen, words in both languages; finds no ticket or note",
+  "src/sketches/twins.ts|api externa": "PLA-I86-3: tells that an idea names an outside service, words in both languages; finds no ticket or note",
+  "src/camino/key-health.ts|venci": "PLA-I92-11: tells an expired key from a service's own refusal text, words in both languages; finds no ticket or note",
+  "src/captures/not-found.ts|encontr": "PLA-I92-3: tells an app's not-found page by its title, words in both languages; finds no ticket or note",
+  "src/captures/not-found.ts|no existe": "PLA-I92-3: the same not-found title words («la página no existe»); finds no ticket or note",
+  "src/captures/access.ts|respondi": "PLA-I108-4: tells a crashed or refused view from a photo run's own error words, both languages; finds no ticket or note",
+  "src/captures/access.ts|demasiados intentos": "PLA-346: tells a sign-in the machine failed from a photo run's own error words, both languages; finds no ticket or note",
+  "src/mcp/ask-guard.ts|reemplaz": "PLA-337: tells a question that asks the owner to rewrite pushed commits, words in both languages; finds no ticket or note",
 };
 
 test("check 5: no server code finds a ticket or a note by a Spanish sentence, apart from the listed fallbacks and markers", () => {
@@ -182,13 +190,13 @@ test("check 5: the owner's words are fields; old rows still read through the fal
   // The screen's order stores owner_words; an agent's create_task cannot.
   const screen = (await createTask(db, { project: "zigzag", title: "Pedido", scope: "s", status: "Ready", work_type: "research", owner_words: "I want a button" } as never, { ...webCtx, tool: "test" })) as { key: string };
   const agent = (await createTask(db, { project: "zigzag", title: "Agent", scope: "s", status: "Ready", work_type: "research", owner_words: "forged" } as never, { actor: { agent: "po", session_id: "s1" } })) as { key: string };
-  const words = async (k: string) => (await store.get("tasks", { key: k }))!.ownerWords as string | null;
+  const words = async (k: string) => (await raw.query("select owner_words from tasks where key = $1", [k])).rows[0].owner_words as string | null;
   assert.equal(await words(screen.key), "I want a button");
   assert.equal(await words(agent.key), null);
 
   // The owner's request for changes, in English, found by its field; an agent's note with the field is ignored.
-  const pid = await store.projectId("zigzag");
-  const version = async (k: string) => (await store.get("tasks", { key: k }))!.version;
+  const pid = (await raw.query("select id from projects where slug = 'zigzag'")).rows[0].id as string;
+  const version = async (k: string) => (await raw.query("select version from tasks where key = $1", [k])).rows[0].version as number;
   await setTask(db, { project: "zigzag", key: screen.key, status: "In review", version: await version(screen.key) } as never, { ...webCtx, tool: "test" });
   await setTask(db, { project: "zigzag", key: screen.key, status: "Ready", version: await version(screen.key), note: "Changes the owner asks for: bigger button", owner_changes: "bigger button" } as never, { ...webCtx, tool: "test" });
   assert.equal(await runner.ownerChangesOf(db, pid, screen.key), "bigger button");

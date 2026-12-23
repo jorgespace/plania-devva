@@ -17,6 +17,8 @@ import {
   type CodeFmt, type EstiloWords, type Sec, type Style, type StyleChange, type StyleRead,
 } from "@/lib/estilo";
 import { ReadError } from "./parts";
+import { marcaNightWords } from "@/lib/marca-words";
+import { B, Confirm, Dot, Drawer, Notice } from "./marca-partes";
 
 const loaded = new Set<string>();
 /** Loads a font from Google Fonts the first time the screen shows it. */
@@ -64,61 +66,6 @@ export const Icon = ({ n, s, size = 16 }: { n: string; s: Pick<Style, "stroke" |
   const line = lib.line && !solid;
   return <svg viewBox={lib.box} width={size} height={size} fill={line ? "none" : "currentColor"} stroke={line ? "currentColor" : "none"} strokeWidth={line ? s.stroke : undefined} strokeLinecap="round" strokeLinejoin="round" aria-hidden dangerouslySetInnerHTML={{ __html: shape ?? "" }} />;
 };
-
-/** The small app drawn with a style (600 × 360, scaled by its frame). */
-export function Spec({ x, dark, logo, title, w, play }: { x: Style; dark: boolean; logo: string | null; title: string; w: EstiloWords; play?: number }) {
-  const t = tokens(x);
-  const c = dark ? t.dark : t.light;
-  const pad = x.density === "compacto" ? 6 : x.density === "amplio" ? 11 : 8;
-  const vars = {
-    "--b": c.brand, "--bt": c["brand-text"], "--on": c["on-brand"], "--a": c.accent, "--oa": c["on-accent"], "--bg": c.background, "--card": c.card, "--fg": c.foreground, "--mu": c.muted, "--bd": c.border,
-    "--ok": c.success, "--wa": c.warning, "--er": c.danger, "--p": `${pad}px`, "--r": `${t.radius}px`, "--rb": `${t.button}px`, "--sh": t.shadow, "--fh": family(x.head), "--fb": family(x.body),
-    "--fs": `${x.base}px`, "--h1": `${Math.min(t.sizes.h1, 40)}px`, "--h3": `${t.sizes.h3}px`, "--sm": `${t.sizes.small}px`, "--wh": x.wHead, "--bw": `${x.border}px`, "--dur": `${t.duration}ms`, "--ease": t.ease, "--lh": x.lh,
-  } as React.CSSProperties;
-  const bars = [0.55, 0.85, 0.4, 0.95, 0.7];
-  return (
-    <div className={`es-sp${dark ? " dk" : ""}`} style={vars} aria-hidden>
-      <header className="es-sp-bar">
-        {logo ? <img alt="" src={logo} /> : <i className="es-sp-dot" />}
-        <b>{title}</b>
-        <nav>
-          {w.spec.nav.map((n, i) => (
-            <span key={n} className={i === 0 ? "on" : ""}>{n}</span>
-          ))}
-        </nav>
-        <span className="es-sp-i"><Icon n="bell" s={x} size={18} /></span>
-        <span className="es-sp-av">{title.slice(0, 2).toUpperCase()}</span>
-      </header>
-      <div className="es-sp-main">
-        <div className="es-sp-top">
-          <div>
-            <h1>{w.spec.title}</h1>
-            <p>{w.spec.sub}</p>
-          </div>
-          <div className="es-sp-acts">
-            <span className="es-sp-btn sec"><Icon n="heart" s={x} />{w.spec.save}</span>
-            <span className="es-sp-btn pri"><Icon n="plus" s={x} />{w.spec.main}</span>
-          </div>
-        </div>
-        <div className="es-sp-search"><Icon n="search" s={x} /><span>{w.spec.search}</span></div>
-        <div className="es-sp-cards">
-          <div className="es-sp-card">
-            <div className="es-sp-ch"><b>{w.spec.cards[0]}</b><span className="es-sp-badge ok">{w.spec.open}</span></div>
-            <span className="es-sp-meta"><Icon n="cal" s={x} size={14} />{w.spec.meta[0]}</span>
-            <div className="es-sp-bars">{bars.map((h, i) => <i key={i} style={{ height: `${h * 100}%`, background: t.chart[i] }} />)}</div>
-          </div>
-          <div className="es-sp-card">
-            <div className="es-sp-ch"><b>{w.spec.cards[1]}</b><span className="es-sp-badge wa"><Icon n="star" s={x} size={12} />{w.spec.wait}</span></div>
-            <span className="es-sp-meta"><Icon n="cal" s={x} size={14} />{w.spec.meta[1]}</span>
-            <div className="es-sp-tog"><i />{w.spec.toggle}</div>
-            <span className="es-sp-link">{w.spec.link}</span>
-          </div>
-        </div>
-      </div>
-      <div key={play ?? 0} className={`es-sp-toast${play ? " go" : ""}`}><Icon n="check" s={x} size={15} />{w.spec.toast}</div>
-    </div>
-  );
-}
 
 function Seg<T extends string | number | boolean>({ value, opts, onPick, label, disabled }: { value: T; opts: [T, string][]; onPick: (v: T) => void; label: string; disabled?: boolean }) {
   return (
@@ -205,8 +152,9 @@ function FontPick({ cur, which, w, fonts, onPick }: { cur: string; which: "head"
   );
 }
 
-export function Estilo({ slug, title, logo }: { slug: string; title: string; logo: string | null }) {
+export function Estilo({ slug, title, logo, tabs }: { slug: string; title: string; logo: string | null; tabs?: ReactNode }) {
   const w = estiloWords();
+  const nw = marcaNightWords().estilo;
   const client = useQueryClient();
   // PLA-130: «Cómo trata a la gente» lives in Estilo now; it is the voice's form of address, saved with the voice.
   const vq = useQuery({ queryKey: ["voz", slug], queryFn: () => api.marcaVoz(slug), staleTime: 30_000 });
@@ -608,16 +556,19 @@ export function Estilo({ slug, title, logo }: { slug: string; title: string; log
 
   const repoSay = [r.repo.head ?? r.repo.body ?? w.caps.sys, (r.repo.brand ?? r.repo.theme)?.toUpperCase(), r.repo.radius !== undefined ? w.caps.corners(r.repo.radius) : null].filter(Boolean).join(" · ");
   const knows = !!(r.repo.brand || r.repo.theme || r.repo.body || r.repo.radius !== undefined);
-  const reflection = (dark: boolean, one = false) => (
-    <div className={`es-waters${one ? " one" : ""}`}>
-      {dark && !r.repo.dark ? (
-        <div className="es-water empty"><span>{w.caps.noDark}</span></div>
-      ) : (
-        <div className="es-water" aria-hidden>
-          <Fit className="mirw"><Spec x={repoX} dark={dark} logo={logo} title={title} w={w} /></Fit>
-        </div>
-      )}
-      {(!dark || r.repo.dark) && <span className="es-cap am">{dark ? w.caps.repoDark : knows ? w.caps.repo(repoSay) : w.caps.unknown}</span>}
+  // A caption that runs past its column ends in «…»; the whole of it stays in the tooltip.
+  const sample = (s: Style, dark: boolean, cap: string, k: string, tip?: string) => (
+    <div className="mn-col" key={k} data-k={k}>
+      <span className="mn-cap" title={tip ?? cap}>{cap}</span>
+      <Sample x={s} dark={dark} logo={logo} title={title} w={w} play={s === x ? play : undefined} />
+    </div>
+  );
+  const repoCap = knows ? w.caps.repo(repoSay) : w.caps.unknownCap;
+  const repoTip = knows ? undefined : w.caps.unknown;
+  const locked = (k: string, cap: string) => (
+    <div className="mn-col" key={k} data-k={k}>
+      <span className="mn-cap">{cap}</span>
+      <Locked title={w.caps.lockedDark} line={w.caps.lockedDarkLine} />
     </div>
   );
   const send = async () => {
@@ -638,76 +589,55 @@ export function Estilo({ slug, title, logo }: { slug: string; title: string; log
       setSending(false);
     }
   };
-  const bar = (
-    <div className="es-bar">
-      {/* PLA-130: the full sentence on hover when a narrow window cuts it. */}
-      <div className="say" title={ch.length ? `${w.bar.pending(ch.map((c) => (w.secs[c.part] ?? c.part).toLowerCase()))} · ${w.bar.files(nFiles)}` : undefined}>
-        {r.pedido ? <b>{w.bar.way(r.pedido.key)}</b> : ch.length ? <><b>{w.bar.pending(ch.map((c) => (w.secs[c.part] ?? c.part).toLowerCase()))}</b> · {w.bar.files(nFiles)}</> : <b>{w.bar.same}</b>}
-        {saving !== "idle" && <span className="es-saving" role="status"> · {saving === "saving" ? w.bar.saving : w.bar.saved}</span>}
-      </div>
-      <label className="es-exp">
-        <button type="button" className="es-sw" role="switch" aria-checked={expert} onClick={() => { setExpert((e) => !e); setCode(null); setCodeMsg(""); }} aria-label={w.expert.label} data-control="estilo-experto" />
-        {w.expert.label}
-      </label>
-      {/* PLA-130: the way back for every part at once, next to the way forward; both ask before they act. */}
-      <button type="button" className="cor-btn secondary small" disabled={!canUndo || !!r.pedido} onClick={() => { setSendOpen(false); setUndoOpen((o) => !o); }} data-control="estilo-deshacer">
-        {w.undoAll.button}
-      </button>
-      <button type="button" className={`cor-btn ${ch.length && !r.pedido ? "primary" : "secondary"} small`} disabled={!!r.pedido} onClick={() => { setUndoOpen(false); setSendOpen((o) => !o); }} data-control="estilo-llevar">
-        {r.pedido ? w.bar.way(r.pedido.key) : w.bar.sendNone}
-      </button>
-      {undoOpen && (
-        <div className="es-send" role="dialog" aria-label={w.undoAll.title} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setUndoOpen(false); } }}>
-          <h4>{w.undoAll.title}</h4>
-          <p>{w.undoAll.lead}</p>
-          <ul>
-            {ch.map((c) => (
-              <li key={c.part}>
-                <b>{w.secs[c.part] ?? c.part}</b>
-                <span>{!undoOf(c.part as Sec) ? w.undoAll.stays : c.from && repoUndo(c.part as Sec) ? w.undoAll.back(say(c.to), say(c.from)) : (c.fields ?? []).map((f) => `${w.fields[f] ?? f}: ${valOf(f, x[f])} → ${valOf(f, r.start?.[f])}`).join(" · ")}</span>
-              </li>
-            ))}
-          </ul>
-          <footer>
-            <button type="button" className="cor-btn secondary small" onClick={() => setUndoOpen(false)}>{w.send.cancel}</button>
-            <button type="button" className="cor-btn primary small" autoFocus onClick={() => { edit(undoAll()); setUndoOpen(false); toast(w.undoAll.done); }} data-control="estilo-deshacer-si">{w.undoAll.go}</button>
-          </footer>
-        </div>
+  const parts = ch.map((c) => w.secs[c.part] ?? c.part);
+  const barSay = r.pedido ? w.bar.way(r.pedido.key) : ch.length ? `${w.bar.pending(parts)} · ${w.bar.files(nFiles)}` : w.bar.same;
+  const openUndo = () => { setSendOpen(false); setUndoOpen((o) => !o); };
+  const openSend = () => { setUndoOpen(false); setSendOpen((o) => !o); };
+  // On the phone the top row's actions move to a bar at the foot, shown while there is something to take or on its way.
+  const phoneBar = (ch.length > 0 || !!r.pedido) && (
+    <div className="mn-phbar mn-es-bar">
+      <span className="mn-say">{barSay}</span>
+      {r.pedido ? (
+        <span className="mn-pill violet"><Dot tone="violet" />{w.bar.way(r.pedido.key)}</span>
+      ) : (
+        <B kind="primary" onClick={openSend} data-control="estilo-llevar-tel">{w.bar.sendNone}</B>
       )}
-      {sendOpen && (
-        <div className="es-send" role="dialog" aria-label={w.send.title(nFiles)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setSendOpen(false); } }}>
-          <h4>{w.send.title(nFiles)}</h4>
-          <p>{w.send.lead}</p>
-          <ul>
-            {w.send.items.slice(0, nFiles).map(([a, b], i) => (
-              <li key={a}><b>{a}</b><span>{i === 0 && !r.repo.dark ? w.send.cssLight : b}</span></li>
-            ))}
-            {r.old.length > 0 && <li><b>{r.old.length}</b><span>{w.send.old(r.old.length)}</span></li>}
-          </ul>
-          <footer>
-            <button type="button" className="cor-btn secondary small" onClick={() => setSendOpen(false)}>{w.send.cancel}</button>
-            <button type="button" className="cor-btn primary small" autoFocus disabled={sending} aria-busy={sending} onClick={() => void send()} data-control="estilo-pedir">{sending ? w.send.going : w.send.go}</button>
-          </footer>
-        </div>
+      <B kind="quiet" disabled={!canUndo || !!r.pedido} onClick={openUndo} data-control="estilo-deshacer-tel">{w.undoAll.button}</B>
+    </div>
+  );
+  const right = (
+    <div className="mn-top-r">
+      {/* PLA-130: the full sentence on hover when a narrow window cuts it. */}
+      <span className="mn-say" title={ch.length ? `${w.bar.pending(parts)} · ${w.bar.files(nFiles)}` : undefined}>
+        {barSay}
+        {saving !== "idle" && <span className="mn-saving" role="status"> · {saving === "saving" ? w.bar.saving : w.bar.saved}</span>}
+      </span>
+      {/* PLA-130: the way back for every part at once, next to the way forward; both ask before they act. */}
+      <B kind="quiet" sm disabled={!canUndo || !!r.pedido} onClick={openUndo} data-control="estilo-deshacer">{w.undoAll.button}</B>
+      <B sm aria-pressed={expert} className={expert ? "on" : undefined} onClick={() => { setExpert((e) => !e); setCode(null); setCodeMsg(""); }} data-control="estilo-experto">{w.expert.label}</B>
+      {r.pedido ? (
+        <span className="mn-pill violet"><Dot tone="violet" />{w.bar.way(r.pedido.key)}</span>
+      ) : (
+        <B kind={ch.length ? "primary" : "secondary"} sm onClick={openSend} data-control="estilo-llevar">{w.bar.sendNone}</B>
       )}
     </div>
   );
   const codeText = code ?? codeOf(x, fmt, r.cssOpts);
   const codePanel = (
-    <aside className="es-code" aria-label={w.expert.code}>
+    <aside className="mn-card es-code" aria-label={w.expert.code}>
       <div className="es-h">
         <span>{w.expert.code}</span>
         <Seg label={w.expert.code} value={fmt} opts={(["tailwind", "shadcn", "w3c"] as const).map((k) => [k, w.expert.fmts[k]!])} onPick={(v) => { setFmt(v); setCode(null); }} />
       </div>
       <textarea value={codeText} onChange={(e) => setCode(e.target.value)} spellCheck={false} aria-label={w.expert.codeLabel} data-control="estilo-codigo" />
       <div className="es-row">
-        <button type="button" className="cor-btn secondary small" onClick={() => { edit({ brand: r.repo.brand ?? r.repo.theme ?? x.brand, accent: r.repo.accent ?? x.accent, head: r.repo.head ?? r.repo.body ?? SYSTEM, body: r.repo.body ?? SYSTEM, radius: r.repo.radius ?? x.radius, brandTie: "fijo" }); setCodeMsg(w.expert.imported); }} data-control="estilo-importar">
+        <B sm onClick={() => { edit({ brand: r.repo.brand ?? r.repo.theme ?? x.brand, accent: r.repo.accent ?? x.accent, head: r.repo.head ?? r.repo.body ?? SYSTEM, body: r.repo.body ?? SYSTEM, radius: r.repo.radius ?? x.radius, brandTie: "fijo" }); setCodeMsg(w.expert.imported); }} data-control="estilo-importar">
           {w.expert.importRepo}
-        </button>
-        <button type="button" className="cor-btn secondary small" onClick={() => { void navigator.clipboard?.writeText(codeText).catch(() => {}); setCodeMsg(w.expert.copied); }}>{w.expert.copy}</button>
-        <button type="button" className="cor-btn primary small" style={{ marginLeft: "auto" }} disabled={code === null} onClick={() => { const { next, n } = fromCode(codeText, x, r.fonts); if (n) edit(next); setCode(null); setCodeMsg(w.expert.applied(n)); }} data-control="estilo-aplicar">
+        </B>
+        <B sm onClick={() => { void navigator.clipboard?.writeText(codeText).catch(() => {}); setCodeMsg(w.expert.copied); }}>{w.expert.copy}</B>
+        <B kind="primary" sm style={{ marginLeft: "auto" }} disabled={code === null} onClick={() => { const { next, n } = fromCode(codeText, x, r.fonts); if (n) edit(next); setCode(null); setCodeMsg(w.expert.applied(n)); }} data-control="estilo-aplicar">
           {w.expert.apply}
-        </button>
+        </B>
       </div>
       {codeMsg && <p className="es-msg" role="status">{codeMsg}</p>}
       <div>
@@ -733,63 +663,137 @@ export function Estilo({ slug, title, logo }: { slug: string; title: string; log
       </div>
     </aside>
   );
+  const drawer = undoOpen || sendOpen;
+  const dark = mode === "oscuro";
 
   return (
-    <div className={`es-wrap${expert ? " expert" : ""}`} data-estilo={slug}>
-      <div className="es-left">
-        {/* PLA-130: the three directions (Del logo, Sobria, Viva) and their scope are gone; the parts below are the editor. */}
-        <div className="es-ed">
-          <nav className="es-rail" aria-label={w.rail} role="tablist">
-            {SECS.map((k) => (
-              <button key={k} type="button" role="tab" className="es-ri" aria-selected={sec === k} onClick={() => setSec(k)} data-control={`estilo-parte-${k}`}>
-                <b>{w.secs[k]}</b>
-                {/* PLA-130: the tag leads the summary line, so every part stays two lines tall and the tags line up. */}
-                <span>{changed(k) && <span className="es-tag" title={w.differs}>{w.tag}</span>}{summary(k)}</span>
-              </button>
-            ))}
-          </nav>
-          <div className="es-pane" role="tabpanel" aria-label={w.secs[sec]} tabIndex={0}>
-            {diffLine(sec)}
-            {panes[sec]()}
+    <div className={`es-wrap mn-es${expert ? " expert" : ""}${drawer ? " dr" : ""}`} data-estilo={slug}>
+      <div className="mn-top">{tabs}{right}</div>
+      {/* PLA-130: the three directions (Del logo, Sobria, Viva) and their scope are gone; the parts below are the editor. */}
+      <nav className="mn-rail" aria-label={w.rail} role="tablist">
+        {SECS.map((k) => (
+          <button key={k} type="button" role="tab" className={`mn-pill${sec === k ? " on" : " quiet"}`} aria-selected={sec === k} onClick={() => setSec(k)} data-control={`estilo-parte-${k}`}>
+            {w.secs[k]}
+            <span className="mn-sr"> · {summary(k)}</span>
+            {changed(k) && <span className="mn-chg-chip" title={w.differs}><span>{w.tag}</span></span>}
+          </button>
+        ))}
+      </nav>
+      <div className="mn-es-body">
+        <section className="mn-card mn-es-pane es-pane" role="tabpanel" aria-label={w.secs[sec]} tabIndex={0}>
+          {diffLine(sec)}
+          {panes[sec]()}
+        </section>
+        {expert ? (
+          <div className="mn-es-x">
+            <div className="mn-col">
+              <div className="mn-rowh">
+                <span className="mn-cap"><b>{w.expert.mode[mode]}</b> · {w.expert.live}</span>
+                <span className="mn-grow" />
+                <Seg label={w.expert.mode.claro!} value={mode} opts={[["claro", w.expert.mode.claro!], ["oscuro", w.expert.mode.oscuro!]]} onPick={setMode} />
+              </div>
+              {dark && !r.repo.dark ? (
+                <Locked title={w.caps.lockedDark} line={w.caps.lockedDarkLine} />
+              ) : (
+                <>
+                  <Sample x={x} dark={dark} logo={logo} title={title} w={w} play={play} />
+                  {sample(repoX, dark, dark ? nw.repoDark : repoCap, "repo", dark ? undefined : repoTip)}
+                </>
+              )}
+            </div>
+            {codePanel}
           </div>
-        </div>
+        ) : (
+          <div className="mn-samples">
+            {sample(x, false, w.caps.light, "light")}
+            {!drawer && (r.repo.dark ? sample(x, true, w.caps.dark, "dark") : locked("dark", w.caps.darkLocked))}
+            {sample(repoX, false, repoCap, "repo", repoTip)}
+            {!drawer && (r.repo.dark ? sample(repoX, true, nw.repoDark, "repoDark") : <div className="mn-col"><span className="mn-cap">{nw.repoDark}</span><div className="mn-nodark">{w.caps.noDark}</div></div>)}
+          </div>
+        )}
       </div>
-      {expert ? (
-        <div className="es-right">
-          {bar}
-          <div className="es-row nowrap">
-            <span className="es-lbl wide"><b>{w.expert.mode[mode]}</b> · {w.expert.live}</span>
-            <Seg label={w.expert.mode.claro!} value={mode} opts={[["claro", w.expert.mode.claro!], ["oscuro", w.expert.mode.oscuro!]]} onPick={setMode} />
-          </div>
-          {mode === "oscuro" && !r.repo.dark ? (
-            <Locked title={w.caps.lockedDark} line={w.caps.lockedDarkLine} />
-          ) : (
-            <>
-              <Fit className="es-spec one"><Spec x={x} dark={mode === "oscuro"} logo={logo} title={title} w={w} play={play} /></Fit>
-              {reflection(mode === "oscuro", true)}
-            </>
-          )}
-        </div>
-      ) : (
-        <div className="es-right">
-          {bar}
-          <div className="es-specs">
-            <div>
-              <span className="es-cap">{w.caps.light}</span>
-              <Fit className="es-spec"><Spec x={x} dark={false} logo={logo} title={title} w={w} play={play} /></Fit>
-            </div>
-            <div>
-              <span className="es-cap">{r.repo.dark ? w.caps.dark : w.caps.darkLocked}</span>
-              {r.repo.dark ? <Fit className="es-spec"><Spec x={x} dark logo={logo} title={title} w={w} play={play} /></Fit> : <Locked title={w.caps.lockedDark} line={w.caps.lockedDarkLine} />}
-            </div>
-          </div>
-          <div className="es-specs">
-            {reflection(false)}
-            {r.repo.dark ? reflection(true) : <div />}
-          </div>
-        </div>
+      {phoneBar}
+      {undoOpen && (
+        <Drawer title={w.undoAll.button} onClose={() => setUndoOpen(false)} closeLabel={w.send.cancel} data-cajon="deshacer">
+          <Confirm
+            tone="red"
+            title={w.undoAll.title}
+            acts={
+              <>
+                <B kind="danger" sm onClick={() => { edit(undoAll()); setUndoOpen(false); toast(w.undoAll.done); }} data-control="estilo-deshacer-si">{w.undoAll.go}</B>
+                <B kind="quiet" sm onClick={() => setUndoOpen(false)}>{w.send.cancel}</B>
+              </>
+            }
+          >
+            {w.undoAll.lead}
+            <ul className="mn-undo">
+              {ch.map((c) => (
+                <li key={c.part}>
+                  <b>{w.secs[c.part] ?? c.part}</b>
+                  <code>{!undoOf(c.part as Sec) ? w.undoAll.stays : c.from && repoUndo(c.part as Sec) ? w.undoAll.back(say(c.to), say(c.from)) : (c.fields ?? []).map((f) => `${w.fields[f] ?? f}: ${valOf(f, x[f])} → ${valOf(f, r.start?.[f])}`).join(" · ")}</code>
+                </li>
+              ))}
+            </ul>
+          </Confirm>
+        </Drawer>
       )}
-      {expert && codePanel}
+      {sendOpen && (
+        <Drawer
+          title={w.send.title(nFiles)}
+          onClose={() => setSendOpen(false)}
+          closeLabel={w.send.cancel}
+          data-cajon="pedido-estilo"
+          foot={
+            <>
+              <B kind="primary" disabled={sending} aria-busy={sending} onClick={() => void send()} data-control="estilo-pedir">{sending ? w.send.going : w.send.go}</B>
+              <B kind="quiet" onClick={() => setSendOpen(false)}>{w.send.cancel}</B>
+            </>
+          }
+        >
+          <p className="mn-p soft">{w.send.lead}</p>
+          <ul className="mn-send">
+            {w.send.items.slice(0, nFiles).map(([a, b], i) => (
+              <li key={a}><code>{a}</code><span>{i === 0 && !r.repo.dark ? w.send.cssLight : b}</span></li>
+            ))}
+          </ul>
+          {r.old.length > 0 && <Notice tone="amber">{w.send.old(r.old.length)}</Notice>}
+        </Drawer>
+      )}
+    </div>
+  );
+}
+
+/** The sample screen drawn with a style: a side bar, «Lo de hoy», two cards and a switch (canvas: 464 × 240). */
+export function Sample({ x, dark, logo, title, w, play }: { x: Style; dark: boolean; logo: string | null; title: string; w: EstiloWords; play?: number }) {
+  const t = tokens(x);
+  const c = dark ? t.dark : t.light;
+  const vars = {
+    "--b": c.brand, "--on": c["on-brand"], "--bt": c["brand-text"], "--a": c.accent, "--bg": c.background, "--card": c.card, "--fg": c.foreground, "--mu": c.muted, "--bd": c.border,
+    "--r": `${t.radius}px`, "--rb": `${t.button}px`, "--fh": family(x.head), "--fb": family(x.body), "--wh": x.wHead,
+  } as React.CSSProperties;
+  return (
+    <div className={`mn-sample${dark ? " dk" : ""}`} style={vars} aria-hidden>
+      <div className="side">
+        <span className="brand">{logo ? <img alt="" src={logo} /> : <i />}<b>{title}</b></span>
+        {w.spec.nav.map((n, i) => <span key={n} className={i === 0 ? "on" : ""}>{n}</span>)}
+      </div>
+      <div className="main">
+        <div className="head">
+          <span className="t"><b>{w.spec.title}</b><span>{w.spec.sub}</span></span>
+          <span className="btn sec">{w.spec.save}</span>
+          <span className="btn pri">{w.spec.main}</span>
+        </div>
+        <div className="cards">
+          {[0, 1].map((i) => (
+            <span key={i} className="card">
+              <span className="ch">{w.spec.cards[i]}<span className={`tg${i ? " a" : ""}`}>{i ? w.spec.wait : w.spec.open}</span></span>
+              <span className="m">{w.spec.meta[i]}</span>
+            </span>
+          ))}
+        </div>
+        <div className="foot"><span className="tog"><i /></span>{w.spec.toggle}<span className="mn-grow" /><span className="lk">{w.spec.link}</span></div>
+      </div>
+      <div key={play ?? 0} className={`toast${play ? " go" : ""}`} style={{ "--dur": `${t.duration}ms`, "--ease": t.ease } as React.CSSProperties}><Icon n="check" s={x} size={13} />{w.spec.toast}</div>
     </div>
   );
 }
@@ -801,24 +805,6 @@ function Locked({ title, line }: { title: string; line: string }) {
       <Lock aria-hidden size={22} strokeWidth={1.8} />
       <b>{title}</b>
       <span>{line}</span>
-    </div>
-  );
-}
-
-/** The 600 × 360 sample scaled to the width it is given (and as tall as that makes it). */
-export function Fit({ className, children }: { className: string; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [k, setK] = useState(0.7);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setK(Math.max(0.2, el.clientWidth / 600)));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return (
-    <div ref={ref} className={className} style={{ height: Math.round(360 * k) }}>
-      <div className="sc" style={{ transform: `scale(${k})` }}>{children}</div>
     </div>
   );
 }

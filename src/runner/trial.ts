@@ -16,7 +16,6 @@ import path from "node:path";
 import type { Db } from "../db/client.js";
 import type { Agent, AgentRun, SkillTrialRow, TrialStatus } from "../db/schema.js";
 import { ToolError } from "../mcp/errors.js";
-import type { Q } from "../mcp/tx.js";
 import { readerOf } from "../store/port.js";
 import { notNull } from "../store/types.js";
 import { writeVia } from "./limits.js";
@@ -96,7 +95,7 @@ async function firstOk(git: GitFn, cwd: string, tries: string[][]): Promise<stri
 }
 
 // A change's two versions: ref, the head of its branch (origin's when fetched), and base, the commit it branched from
-// (the merge base with the start branch). Read only (fetch, rev-parse, merge-base). PLA-I3-8: the world's "old" and
+// (the merge base with the start branch). Read only (fetch, rev-parse, merge-base). PLA-I84-1: El mundo's "old" and
 // "new" versions are these two commits.
 export async function changeRefs(git: GitFn, repo: string, branch: string, start: string): Promise<{ ref: string; base: string } | null> {
   await git(["fetch", "origin", start, branch], repo).catch(() => null);
@@ -163,13 +162,13 @@ export async function createTrial(db: Db, project: string, agent: string, slug: 
   );
 }
 
-export async function trialById(db: Db | Q, id: string): Promise<SkillTrialRow | null> {
+export async function trialById(db: Db, id: string): Promise<SkillTrialRow | null> {
   if (!/^[0-9a-f-]{36}$/.test(id)) return null;
   return (await readerOf(db).get("skillTrials", { id })) ?? null;
 }
 
 // db: the plain Db (a write of its own) or a write's handle (the change goes in that write).
-export async function setTrial(db: Db | Q, id: string, patch: Partial<Pick<SkillTrialRow, "runId" | "status" | "summary" | "afterSkills" | "afterOutput" | "afterDiff" | "finishedAt">>): Promise<void> {
+export async function setTrial(db: Db, id: string, patch: Partial<Pick<SkillTrialRow, "runId" | "status" | "summary" | "afterSkills" | "afterOutput" | "afterDiff" | "finishedAt">>): Promise<void> {
   await writeVia(db, (uow) => uow.update("skillTrials", { id }, { ...patch, ...(patch.summary !== undefined ? { summary: patch.summary.slice(0, 500) } : {}) }));
 }
 

@@ -7,7 +7,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { after, describe, test } from "node:test";
-import { DevvaStore, loadClient, slices } from "../src/store/devva.js";
+import { DevvaStore, loadClient, RETIRED_TABLES, slices } from "../src/store/devva.js";
+import { completeStored } from "../src/store/defaults.js";
 import { tableNames } from "../src/store/meta.js";
 import * as schema from "../src/db/schema.js";
 
@@ -17,6 +18,11 @@ const FIXTURE = path.resolve(import.meta.dirname, "fixtures", "devva-main-log.js
 const FIXTURE_STATE = path.resolve(import.meta.dirname, "fixtures", "devva-main-log.state.json");
 const ROOT = path.resolve(import.meta.dirname, "..");
 const writer = path.resolve(import.meta.dirname, "fixtures", "devva-writer.ts");
+
+// A row main wrote lacks the columns added since; the store fills them when it reads the row (completeStored), so the
+// fixture's rows are compared with them filled in.
+const completed = (rows: Record<string, string>) =>
+  Object.fromEntries(Object.entries(rows).map(([pk, row]) => [pk, JSON.stringify(completeStored(pk.slice(0, pk.indexOf(":")) as Parameters<typeof completeStored>[0], JSON.parse(row)))]));
 
 const opened: DevvaStore[] = [];
 async function open(opts: { snapshotEvery?: number; ignoreSnapshots?: boolean } = {}): Promise<DevvaStore> {
@@ -115,7 +121,7 @@ describe("devva store snapshots", () => {
     const store = await open();
     assert.equal(store.commits, want.commits);
     assert.deepEqual(store.recovered, { replayed: want.commits, repaired: Object.keys(want.rows).length, fromSnapshot: null });
-    assert.deepEqual(Object.fromEntries(await store.fingerprint()), want.rows, "the same rows, byte for byte");
+    assert.deepEqual(Object.fromEntries(await store.fingerprint()), completed(want.rows), "the same rows, byte for byte");
     assert.equal(await store.read((r) => r.count("domainEvents")), 0, "nothing is derived for the past");
     assert.equal(await store.dump(), text, "the log is untouched");
     assert.equal(await store.verify(), 0, "the projection was rebuilt level");
@@ -128,7 +134,7 @@ describe("devva store snapshots", () => {
     await shut(first);
     const second = await open({ snapshotEvery: 5 });
     assert.deepEqual(second.recovered, { replayed: 0, repaired: 0, fromSnapshot: want.commits });
-    assert.deepEqual(Object.fromEntries(await second.fingerprint()), want.rows);
+    assert.deepEqual(Object.fromEntries(await second.fingerprint()), completed(want.rows));
     assert.equal(await second.dump(), text, "a snapshot never touches the log");
     await shut(second);
   });
@@ -263,16 +269,64 @@ describe("devva store snapshots", () => {
     assert.deepEqual(slices("", 5), [""]);
   });
 
-  test("schema.ts describes the new records and ADR 0010 records the one-writer decision", () => {
+  // Upstream's PLA-I93 dropped El mundo, the night shift and simulated users. A store that used them still has their
+  // rows in its log and in an old snapshot: it must boot, back up and restore without them.
+  test("a log and a snapshot that hold rows of a retired table boot without them; an unknown table is still refused", async () => {
+    await empty();
+    const project = randomUUID();
+    const first = await open();
+    await first.write(project, {}, (uow) => uow.insert("machineState", { key: "kept", value: { n: 1 } }));
+    await shut(first);
+    const db = await (await loadClient({ prefix }))();
+    const put = (seq: number, table: string) => {
+      const nonce = randomUUID();
+      const body = JSON.stringify({ seq, nonce, at: new Date().toISOString(), projectId: project, changes: [{ table, op: "put", key: { id: "x" }, row: { id: "x", projectId: project, text: "Cuando yo" } }] });
+      return db.execute(`PUT {cid: $cid, seq: $seq, nonce: $nonce, body: $body} IN "${prefix}_log"`, { cid: `c${String(seq).padStart(12, "0")}`, seq, nonce, body });
+    };
+    try {
+      for (const [i, table] of [...RETIRED_TABLES].entries()) await put(i + 2, table);
+      const store = await open();
+      assert.equal(store.commits, RETIRED_TABLES.size + 1, "every commit is still counted");
+      assert.equal(await store.read((r) => r.count("machineState")), 1);
+      assert.ok([...(await store.fingerprint()).keys()].every((k) => k.startsWith("machineState:")));
+      assert.equal(await store.verify(), 0);
+      const dump = await store.dump();
+      assert.ok(dump.includes("behaviours"), "a backup keeps the whole log");
+      await store.write(project, {}, (uow) => uow.insert("machineState", { key: "after", value: {} }));
+      await store.snapshot();
+      await shut(store);
+      // An old snapshot that still lists a retired table.
+      const head = JSON.parse((await db.find(`${prefix}_snap`, { sid: "head" }).one())!.getString("body")!);
+      const sid = `s${String(head.seq).padStart(12, "0")}.0`;
+      const part = JSON.parse((await db.find(`${prefix}_snap`, { sid }).one())!.getString("body")!);
+      part.tables.walks = [{ id: "w" }];
+      await db.execute(`PUT {sid: $sid, body: $body} IN "${prefix}_snap" ON CONFLICT UPDATE`, { sid, body: JSON.stringify(part) });
+      const again = await open();
+      assert.equal(again.recovered.fromSnapshot, head.seq, "the snapshot is used");
+      assert.equal(await again.read((r) => r.count("machineState")), 2);
+      await again.purge();
+      assert.equal(await again.restore(dump), RETIRED_TABLES.size + 1);
+      assert.equal(await again.read((r) => r.count("machineState")), 1);
+      await shut(again);
+      await put(RETIRED_TABLES.size + 2, "noSuchTable");
+      await assert.rejects(DevvaStore.open({ prefix, snapshotEvery: 0 }));
+    } finally {
+      await db.execute(`PURGE "${prefix}_log"`);
+      db.close();
+      await empty();
+    }
+  });
+
+  test("schema.ts describes the new records and ADR 0902 records the one-writer decision", () => {
     assert.ok(tableNames().includes("domainEvents"));
     assert.ok("domainEvents" in schema);
     const source = readFileSync(path.join(ROOT, "src", "db", "schema.ts"), "utf8");
     assert.match(source, /<prefix>_snap/, "the snapshot records are described");
-    const adr = path.join(ROOT, "docs", "adr", "0010-one-serialized-writer.md");
+    const adr = path.join(ROOT, "docs", "adr", "0902-one-serialized-writer.md");
     assert.ok(existsSync(adr));
     const text = readFileSync(adr, "utf8");
     for (const heading of ["## Context", "## Decision", "## Consequences", "## Where it shows"]) assert.ok(text.includes(heading), heading);
     assert.match(text, /^Status: Accepted$/m);
-    assert.match(readFileSync(path.join(ROOT, "docs", "adr", "README.md"), "utf8"), /\[0010\]\(0010-one-serialized-writer\.md\)/);
+    assert.match(readFileSync(path.join(ROOT, "docs", "adr", "README.md"), "utf8"), /\[0902\]\(0902-one-serialized-writer\.md\)/);
   });
 });

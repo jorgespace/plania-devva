@@ -1,199 +1,477 @@
-// PLA-I62-2: La corriente, Compañía's first screen (board A1). What happens now and the three totals, then one lane
-// per project across seven stages with the light flowing through it: a violet dot per piece of work waiting in its
-// stage (a count when there are many), a white haloed dot for an agent working (its seat, its paso and what it does),
-// an amber rhombus where something waits on the owner. A paused lane is dark with Reanudar; a lane where nobody works
-// says why. The Pedir bar sits at the bottom with the page's one white button.
-import { Fragment, type CSSProperties, type ReactNode } from "react";
+// PLA-I120 (canvas «Plania · Todos rediseño», approved 2026-12-21): Todos, every project on one page. The headline says
+// who works and what waits on the owner. One panel holds the active projects, one row each, across seven stages: a card
+// per thing on the stage where it stands, with the path it took (a check per stage it went through, a ring per one it
+// skipped). Amber waits on him and carries its one action; violet is being worked on; red is overdue; green is what was
+// done today. Paused projects sit in one strip. What each row holds is lib/todos.ts; this file only draws it.
+// A phone (todos.css) gets the same rows in its own shape: seven bars and what waits on him.
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import type { Decision } from "@/lib/api";
-import { thousands } from "@/lib/corriente";
-import { COLUMNS, columnName, type Column, type Lane, type Totals } from "@/lib/corriente-stream";
+import type { OrgProject } from "@/lib/api";
+import { COLUMNS, columnName, type Column } from "@/lib/corriente-stream";
 import { words } from "@/lib/i18n";
 import { NEW_PROJECT_CONTROL, STREAM_WORDS } from "@/lib/stream-words";
-import { Agent, Btn, Dot, Label, Logo, You } from "./parts";
+import { actOf, type TodoItem, type TodoRow, type Todos } from "@/lib/todos";
+import { TODOS_WORDS } from "@/lib/todos-words";
+import type { CorrienteActs } from "./acts";
+import { Ancla } from "./ancla";
+import { busyKey } from "./palanca";
+import { Btn, Logo } from "./parts";
+import { CnIcon, CnRh } from "./cn-icons";
+import { CnState } from "./cn-states";
+import type { PendLinks } from "./pendiente";
+import { Responder } from "./responder";
+
+// The night look draws the plus as an icon; the words keep their «+» for the places that still print it.
+const plusless = (s: string) => s.replace(/^\+\s*/, "");
 
 export type StreamLinks = {
   project: (slug: string) => string;
-  agent: (slug: string, agent: string) => string;
-  you: (slug: string, d: Decision) => string;
+  /** The project's list, where everything of a long row is. */
+  list: (slug: string) => string;
+  /** Where a thing opens (its ficha, its step, the teammate). */
+  thing: (slug: string, item: TodoItem) => string;
+  /** Where its action is taken, when that is not one press here. */
+  open: (slug: string, item: TodoItem) => string;
+  idea: (slug: string, key: string) => string;
+  step: (slug: string, key: string) => string;
   /** An action of the server's "why nobody works" (a path, or a #hash this screen handles). */
   reason: (slug: string, href: string) => string;
+  toca: string;
 };
 
-const MAX_DOTS = 3;
-// Each lane breathes at its own speed so the stream never moves in lockstep.
-const SPEEDS = [7, 9, 6, 5.5, 8, 6.5, 10, 7.5];
+/** Runs what one press does: today's calls (acts.ts), nothing new. */
+export function runTodo(slug: string, item: TodoItem, acts: CorrienteActs): void {
+  const l = item.cosa?.palanca;
+  if (!l) return;
+  if (l.kind === "construir") acts.pedido(slug, l.key, "construir");
+  else if (l.kind === "empezar") acts.empezar(slug, l.key);
+  else if (l.kind === "despertar") acts.despertar(slug, l.key);
+  else if (l.kind === "reenviar") acts.resend(slug, l.key);
+  else if (l.kind === "entregar") acts.entregar(slug, l.key);
+  else if (l.kind === "cerrar" && l.version != null) acts.cerrar(slug, l.key, l.version);
+  else if (l.kind === "jugada" && l.action.kind === "start") acts.start(slug, l.action.agent, false, l.action.key ?? null);
+  else if (l.kind === "jugada" && l.action.kind === "plan") acts.plan(slug, l.action.text);
+}
 
-const Cell = ({ lane, col, links, revisionCount, idle }: { lane: Lane; col: Column; links: StreamLinks; revisionCount: number; idle?: boolean }) => {
-  const work = lane.cells[col];
-  const agents = lane.agents.filter((a) => a.col === col);
-  const you = lane.you.filter((y) => y.col === col);
-  // The work an agent is on is drawn as the agent, not as a dot too.
-  const busy = new Set(agents.map((a) => a.key));
-  const dots = work.filter((w) => !busy.has(w.key));
-  const showDots = agents.length === 0 && you.length === 0 ? dots : dots.slice(0, 2);
-  const w = words(STREAM_WORDS);
+type Opened = { slug: string; anchor: HTMLElement } & ({ kind: "answer"; item: TodoItem } | { kind: "landed" });
+type Hands = { acts: CorrienteActs; links: StreamLinks; onGoal: (slug: string) => void; onOpen: (o: Opened) => void; opened: Opened | null };
+
+/** The one action of something that waits on him: a press, the answer panel, or the place where it is reviewed. */
+export const YouAction = ({ slug, item, hands }: { slug: string; item: TodoItem; hands: Pick<Hands, "acts" | "links" | "onGoal" | "onOpen"> }) => {
+  const w = words(TODOS_WORDS);
+  const act = actOf(item);
+  const label = w.actionFor(act.word, item.title);
+  if (act.kind === "open")
+    return (
+      <Link className="tds-act" to={hands.links.open(slug, item)} aria-label={label} data-act="open">
+        {act.word}
+      </Link>
+    );
+  const l = item.cosa?.palanca ?? null;
+  const key = l ? busyKey(slug, l) : null;
+  const busy = act.kind === "call" && !!key && hands.acts.busy === key;
   return (
-    <div className="cor-cell" data-col={col} data-n={work.length}>
-      {showDots.length > MAX_DOTS ? (
-        <span className="cor-cell-n" aria-label={w.inColumn(showDots.length, columnName(col))}>
-          <Dot />
-          {showDots.length}
-        </span>
-      ) : (
-        showDots.map((w) => <Dot key={w.key} grey={w.grey} />)
-      )}
-      {agents.slice(0, 1).map((a) => (
-        <Link key={a.agent} to={links.agent(lane.slug, a.agent)} className="cor-tag-link" data-agent={a.agent}>
-          <Agent />
-          <span className="cor-tag">
-            <b>{a.seat}</b>
-            <span>{[a.key, a.doing].filter(Boolean).join(" · ") || w.working}</span>
-          </span>
-        </Link>
-      ))}
-      {agents.length > 1 && <span className="cor-cell-more">+{agents.length - 1}</span>}
-      {idle && lane.idle?.action && (
-        <Link to={links.reason(lane.slug, lane.idle.action.href)} className="cor-tag-link" data-idle-action={lane.slug}>
-          <span className="cor-tag">
-            <b>{lane.idle.action.label}</b>
-            <span>{w.nobodyWorks}</span>
-          </span>
-        </Link>
-      )}
-      {you.slice(0, 1).map((y) => (
-        <Link key={y.decision.id} to={links.you(lane.slug, y.decision)} className="cor-tag-link" data-you={y.decision.id}>
-          <You />
-          <span className="cor-tag amber">
-            <b>{y.verb}</b>
-            <span>{you.length > 1 ? w.more(you.length - 1) : col === "revision" ? w.inReview(revisionCount) : y.decision.title}</span>
-          </span>
-        </Link>
-      ))}
+    <button
+      type="button"
+      className="tds-act"
+      aria-label={label}
+      aria-haspopup={act.kind === "answer" ? "dialog" : undefined}
+      disabled={busy}
+      data-act={act.kind === "call" ? l?.kind : act.kind}
+      onClick={(e) => (act.kind === "goal" ? hands.onGoal(slug) : act.kind === "answer" ? hands.onOpen({ kind: "answer", slug, item, anchor: e.currentTarget }) : runTodo(slug, item, hands.acts))}
+    >
+      {busy ? "…" : act.word}
+    </button>
+  );
+};
+
+const Play = ({ label, title, disabled, onClick, ...rest }: { label: string; title: string; disabled?: boolean; onClick: () => void } & Record<`data-${string}`, string | undefined>) => (
+  <button type="button" className="tds-play" aria-label={label} title={title} disabled={disabled} onClick={onClick} {...rest}>
+    <CnIcon name="play" size={15} />
+  </button>
+);
+
+/** Start a ready step now; when nobody can take it now, put it first. */
+const StartNow = ({ slug, item, acts }: { slug: string; item: TodoItem; acts: CorrienteActs }) => {
+  const w = words(TODOS_WORDS);
+  if (!item.start) return null;
+  const { key, agent } = item.start;
+  const word = agent ? w.start : w.first;
+  return <Play label={w.actionFor(word, item.title)} title={word} disabled={acts.busy === (agent ? `${slug}:start` : `next-${key}`)} onClick={() => (agent ? acts.start(slug, agent, false, key) : acts.pickNext(slug, key))} data-start={key} />;
+};
+
+const Mark = ({ kind }: { kind: TodoItem["kind"] }) => (kind === "you" ? <CnRh /> : <span className="tds-dot" aria-hidden />);
+
+export const TodoCard = ({ slug, item, hands }: { slug: string; item: TodoItem; hands: Hands }) => {
+  const on = hands.opened?.kind === "answer" && hands.opened.item.id === item.id;
+  return (
+    <div className={`tds-card ${item.kind}${on ? " on" : ""}`} data-item={item.id} data-kind={item.kind}>
+      <Mark kind={item.kind} />
+      <Link className="tds-card-t" to={hands.links.thing(slug, item)} title={item.hint ?? undefined}>
+        <b>{item.title}</b>
+        <span>{item.sub}</span>
+      </Link>
+      {item.kind === "you" ? <YouAction slug={slug} item={item} hands={hands} /> : <StartNow slug={slug} item={item} acts={hands.acts} />}
     </div>
   );
 };
 
-export const StreamLane = ({ lane, i, links, onResume, resuming }: { lane: Lane; i: number; links: StreamLinks; onResume: (slug: string) => void; resuming: string | null }) => {
-  const style = { "--cor-speed": `${lane.pace === "still" ? 16 : SPEEDS[i % SPEEDS.length]}s`, "--cor-delay": `-${(i * 2.3) % 9}s` } as CSSProperties;
-  const revisionCount = lane.cells.revision.length;
-  const w = words(STREAM_WORDS);
-  // Nobody works here: the server's action sits in the first empty stage, so it never covers work.
-  const idleCol = lane.idle?.action ? (COLUMNS.find((c) => !lane.cells[c].length && !lane.you.some((y) => y.col === c)) ?? null) : null;
+const at = (c: Column) => COLUMNS.indexOf(c) + 1;
+const IDEA_COLS: ReadonlySet<Column> = new Set(["idea", "investigacion", "diseno", "plan"]);
+
+/** One thing on its line: the stages behind it, the line that joins them, and its card. */
+const Path = ({ slug, item, hands }: { slug: string; item: TodoItem; hands: Hands }) => {
+  const w = words(TODOS_WORDS);
+  const here = at(item.col);
+  const past = [...item.done, ...item.skipped].sort((a, b) => at(a) - at(b));
   return (
-    <div className="cor-lane" data-lane={lane.slug} data-paused={lane.paused || undefined} data-pace={lane.pace}>
-      <Link className="cor-lane-name" to={links.project(lane.slug)}>
-        <Logo slug={lane.slug} title={lane.title} />
-        <span className="cor-lane-text">
-          <span className="cor-lane-title">{lane.title}</span>
-          <span className="cor-cap cor-ellipsis" title={lane.idle?.text} data-idle={lane.idle ? lane.slug : undefined}>
-            {lane.paused ? w.paused : lane.idle ? lane.idle.text : lane.agents[0] ? w.seatWorks(lane.agents[0].seat, lane.agents[0].key ?? null) : lane.next ? w.next(lane.next) : w.noNext}
-          </span>
+    <>
+      {past[0] && <i className={`tds-line ${item.kind}`} aria-hidden style={{ gridColumn: `${at(past[0])} / ${here}` }} />}
+      {past.map((c) => (
+        <span key={c} className="tds-step" style={{ gridColumn: at(c) }}>
+          {item.skipped.includes(c) ? (
+            <span className="tds-skip" role="img" aria-label={w.stageSkipped(columnName(c))} title={w.stageSkipped(columnName(c))} data-skip={c} />
+          ) : (
+            <Link className="tds-past" to={IDEA_COLS.has(c) && item.idea ? hands.links.idea(slug, item.idea) : hands.links.thing(slug, item)} aria-label={w.stagePast(columnName(c))} title={columnName(c)} data-past={c}>
+              <CnIcon name="check" size={10} />
+            </Link>
+          )}
         </span>
-      </Link>
-      <div className={`cor-track ${lane.pace === "off" ? "off" : lane.pace === "still" ? "still" : ""}`} style={style}>
-        {lane.pace === "live" && (
-          <>
-            <span className="cor-spark" aria-hidden style={{ animationDelay: `-${(i * 3.1) % 11}s` }} />
-            <span className="cor-spark" aria-hidden style={{ animationDuration: "16s", animationDelay: `-${(i * 5.3) % 16}s` }} />
-          </>
+      ))}
+      <div className="tds-at" style={{ gridColumn: `${here} / ${here === COLUMNS.length ? -1 : Math.min(here + 3, COLUMNS.length + 1)}` }}>
+        <TodoCard slug={slug} item={item} hands={hands} />
+      </div>
+    </>
+  );
+};
+
+const Landed = ({ row, hands }: { row: TodoRow; hands: Hands }) => {
+  const w = words(TODOS_WORDS);
+  const n = row.landed.length;
+  if (!n)
+    return (
+      <span className="tds-none" aria-label={w.noneToday}>
+        0
+      </span>
+    );
+  const on = hands.opened?.kind === "landed" && hands.opened.slug === row.slug;
+  return (
+    <button type="button" className={`tds-landed${on ? " on" : ""}`} aria-label={w.doneTodayAria(n, row.title)} aria-haspopup="dialog" aria-expanded={on} onClick={(e) => hands.onOpen({ kind: "landed", slug: row.slug, anchor: e.currentTarget })} data-landed={row.slug}>
+      <CnIcon name="check" size={14} />
+      {n}
+    </button>
+  );
+};
+
+const Idle = ({ row, links }: { row: TodoRow; links: StreamLinks }) =>
+  row.idle ? (
+    <p className="tds-idle" data-idle={row.slug}>
+      {row.idle.text}
+      {row.idle.action && (
+        <Link className="cor-inline" to={links.reason(row.slug, row.idle.action.href)} data-idle-action={row.slug}>
+          {row.idle.action.label}
+        </Link>
+      )}
+    </p>
+  ) : null;
+
+const Row = ({ row, hands }: { row: TodoRow; hands: Hands }) => {
+  const w = words(TODOS_WORDS);
+  return (
+    <div className="tds-row" data-row={row.slug} data-items={row.items.length}>
+      <div className="tds-name">
+        <Link to={hands.links.project(row.slug)}>
+          <Logo slug={row.slug} title={row.title} />
+          <span>
+            <b>{row.title}</b>
+            <span>{row.items.length ? w.onWay(row.items.length) : w.noWork}</span>
+          </span>
+        </Link>
+        {row.hidden > 0 && (
+          <Link className="tds-more" to={hands.links.list(row.slug)} data-more={row.hidden}>
+            {w.seeMore(row.hidden)}
+          </Link>
         )}
-        {COLUMNS.map((c) => (
-          <Cell key={c} lane={lane} col={c} links={links} revisionCount={revisionCount} idle={c === idleCol} />
-        ))}
-        {lane.paused ? (
-          <div className="cor-lane-over" data-resume={lane.slug}>
-            <span className="cor-body">{w.pausedLane}</span>
-            <Btn kind="secondary" small disabled={resuming === lane.slug} onClick={() => onResume(lane.slug)}>
-              {resuming === lane.slug ? w.resuming : w.resume}
-            </Btn>
+      </div>
+      <div className="tds-lines">
+        {row.lines.map((l) => (
+          <div key={l[0]!.id} className="tds-lane">
+            {l.map((i) => (
+              <Path key={i.id} slug={row.slug} item={i} hands={hands} />
+            ))}
           </div>
-        ) : null}
+        ))}
+        {!row.items.length && !row.idle && <p className="tds-idle">{w.nothing}</p>}
+        <Idle row={row} links={hands.links} />
+      </div>
+      <div className="tds-today">
+        <Landed row={row} hands={hands} />
       </div>
     </div>
   );
 };
 
+/** A phone's row: the project, its seven stages as bars, what waits on him, who works, what is overdue. */
+const PhoneRow = ({ row, hands }: { row: TodoRow; hands: Hands }) => {
+  const w = words(TODOS_WORDS);
+  const first = row.items[0];
+  const you = row.items.filter((i) => i.kind === "you");
+  const agent = row.items.find((i) => i.kind === "agent");
+  const late = row.items.find((i) => i.kind === "late");
+  return (
+    <div className="tds-mrow" data-mrow={row.slug}>
+      <Link className="tds-mname" to={hands.links.project(row.slug)}>
+        <Logo slug={row.slug} title={row.title} />
+        <span>
+          <b>{row.title}</b>
+          <span>{[row.items.length ? w.onWay(row.items.length) : w.noWork, row.landed.length ? w.doneTodayN(row.landed.length) : null].filter(Boolean).join(" · ")}</span>
+        </span>
+        <CnIcon name="next" size={18} />
+      </Link>
+      {first && (
+        <span className="tds-bars" aria-hidden>
+          {COLUMNS.map((c) => (
+            <i key={c} className={c === first.col ? first.kind : first.done.includes(c) ? "past" : undefined} />
+          ))}
+        </span>
+      )}
+      {you.map((i) => (
+        <div key={i.id} className="tds-mitem you" data-mitem={i.id}>
+          <Mark kind="you" />
+          <Link to={hands.links.thing(row.slug, i)}>
+            <b>{i.title}</b>
+            <span>{i.sub}</span>
+          </Link>
+          <YouAction slug={row.slug} item={i} hands={hands} />
+        </div>
+      ))}
+      {agent && (
+        <div className="tds-mitem agent">
+          <Mark kind="agent" />
+          <Link to={hands.links.thing(row.slug, agent)}>
+            <b>{agent.title}</b>
+            <span>{agent.sub}</span>
+          </Link>
+        </div>
+      )}
+      {late && (
+        <Link className="tds-mlate" to={hands.links.thing(row.slug, late)}>
+          {late.title} · {late.sub[0]!.toLowerCase() + late.sub.slice(1)}
+        </Link>
+      )}
+      <Idle row={row} links={hands.links} />
+    </div>
+  );
+};
+
+const PausedRow = ({ row, links, onResume, resuming }: { row: TodoRow; links: StreamLinks; onResume: (slug: string) => void; resuming: string | null }) => {
+  const w = words(TODOS_WORDS);
+  const you = row.items.filter((i) => i.kind === "you");
+  const one = you[0];
+  return (
+    <div className={`tds-off${one ? " you" : ""}`} data-paused={row.slug}>
+      <Link className="tds-off-t" to={links.project(row.slug)}>
+        <Logo slug={row.slug} title={row.title} />
+        <span>
+          <b>{row.title}</b>
+          {one ? (
+            <span className="tds-off-y" title={one.hint ?? undefined}>
+              <CnRh size={7} />
+              <span>{you.length > 1 ? w.waitsN(you.length) : one.title}</span>
+            </span>
+          ) : (
+            <span>{w.openCount(row.open)}</span>
+          )}
+        </span>
+      </Link>
+      {one && (
+        <Link className="tds-act" to={you.length > 1 ? links.project(row.slug) : links.open(row.slug, one)} aria-label={w.actionFor(w.act.revisar, you.length > 1 ? row.title : one.title)}>
+          {w.act.revisar}
+        </Link>
+      )}
+      <Play label={w.resumeProject(row.title)} title={w.resume} disabled={resuming === row.slug} onClick={() => onResume(row.slug)} data-resume={row.slug} />
+    </div>
+  );
+};
+
+const clock = (iso: string, timeZone?: string) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone }).format(new Date(iso));
+
 export const Stream = ({
-  headline,
-  totals,
-  lanes,
+  todos,
+  projects,
+  now,
+  timeZone,
+  acts,
   links,
+  pendLinks,
   onResume,
   onNew,
+  onGoal,
   resuming,
+  stopped,
   pedir,
 }: {
-  headline: { now: string; you: string | null };
-  totals: Totals | null;
-  lanes: Lane[];
+  todos: Todos;
+  projects: OrgProject[];
+  now: number;
+  timeZone?: string;
+  acts: CorrienteActs;
   links: StreamLinks;
+  pendLinks: PendLinks;
   onResume: (slug: string) => void;
   onNew?: () => void;
+  onGoal: (slug: string) => void;
   resuming: string | null;
+  /** The company is stopped: its one button resumes it. */
+  stopped?: { busy: boolean; onResume: () => void } | null;
   pedir: ReactNode;
 }) => {
-  const w = words(STREAM_WORDS);
+  const w = words(TODOS_WORDS);
+  const sw = words(STREAM_WORDS);
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const { active, paused, headline } = todos;
+  // ProyectosVacio: no project yet is one centred state with the page's one white button; the bar waits under it.
+  if (!active.length && !paused.length && onNew)
+    return (
+      <>
+        <div className="cn-page-state cn-empty-co">
+          <CnState
+            icon="folder"
+            title={sw.noProjects}
+            text={sw.noProjectsWhy}
+            actions={
+              <Btn kind="primary" className="big" onClick={onNew} data-control={NEW_PROJECT_CONTROL}>
+                <CnIcon name="plus" size={15} />
+                {plusless(sw.newProject)}
+              </Btn>
+            }
+          />
+        </div>
+        {pedir}
+      </>
+    );
+  const hands: Hands = { acts, links, onGoal, opened, onOpen: (o) => setOpened((was) => (was?.anchor === o.anchor ? null : o)) };
+  const busyCols = new Set(active.flatMap((r) => r.lines.flat().map((i) => i.col)));
+  const pausedYou = paused.reduce((n, r) => n + r.items.filter((i) => i.kind === "you").length, 0);
+  const openRow = opened ? [...active, ...paused].find((r) => r.slug === opened.slug) : undefined;
+  const openProject = opened ? projects.find((p) => p.slug === opened.slug) : undefined;
+  // The panel follows the live thing (its answer, its error), and leaves with it.
+  const openItem = opened?.kind === "answer" ? (openRow?.items.find((i) => i.id === opened.item.id) ?? null) : null;
+  const strip = paused.map((r) => <PausedRow key={r.slug} row={r} links={links} onResume={onResume} resuming={resuming} />);
   return (
     <>
-      <section className="cor-hero" aria-label={w.now}>
-        <h1 className="cor-h1" data-headline>
-          {headline.now}
-          {headline.you && (
+      <div className="tds-page" data-todos={active.length}>
+        <section className="tds-hero" aria-label={sw.now}>
+          <div>
+            <h1 data-headline>
+              {headline.now}
+              {headline.you && (
+                <>
+                  {" "}
+                  <Link to={links.toca}>{headline.you}</Link>
+                </>
+              )}
+            </h1>
+            {headline.why && <p>{headline.why}</p>}
+          </div>
+          {stopped && (
+            <Btn kind="primary" className="big" disabled={stopped.busy} onClick={stopped.onResume} data-control="reanudar-compania">
+              <CnIcon name="play" size={15} />
+              {stopped.busy ? sw.resuming : w.resumeCompany}
+            </Btn>
+          )}
+        </section>
+
+        <section className="tds-sec" aria-label={sw.streamAria}>
+          <div className="tds-sec-h">
+            <h2>{w.active}</h2>
+            <span>{active.length}</span>
+            {onNew && (
+              <Btn kind="quiet" small onClick={onNew} data-control={NEW_PROJECT_CONTROL}>
+                <CnIcon name="plus" size={15} />
+                {plusless(sw.newProject)}
+              </Btn>
+            )}
+          </div>
+          {active.length === 0 ? (
+            <p className="tds-panel tds-idle tds-alone">{w.allPaused}</p>
+          ) : (
             <>
-              <br />
-              <span className="cor-amber">{headline.you}</span>
+              <div className="tds-scroll">
+                <div className="tds-panel">
+                  <div className="tds-cols" aria-hidden>
+                    <span />
+                    <div className="tds-lane">
+                      {COLUMNS.map((c) => (
+                        <span key={c} className={busyCols.has(c) ? "on" : undefined}>
+                          {columnName(c)}
+                        </span>
+                      ))}
+                    </div>
+                    <span>{w.doneToday}</span>
+                  </div>
+                  {active.map((r) => (
+                    <Row key={r.slug} row={r} hands={hands} />
+                  ))}
+                </div>
+              </div>
+              <div className="tds-panel tds-phone">
+                {active.map((r) => (
+                  <PhoneRow key={r.slug} row={r} hands={hands} />
+                ))}
+              </div>
             </>
           )}
-        </h1>
-        {totals && (
-          <dl className="cor-totals" data-totals>
-            {(
-              [
-                [w.totals.revision, totals.revision],
-                [w.totals.open, totals.open],
-                [w.totals.done, totals.done],
-              ] as const
-            ).map(([t, n]) => (
-              <div key={t}>
-                <Label as="dt">{t}</Label>
-                <dd className="cor-figure">{thousands(n)}</dd>
+        </section>
+
+        {paused.length > 0 && (
+          <>
+            <section className="tds-sec tds-wide" aria-label={w.paused}>
+              <div className="tds-sec-h">
+                <h2>{w.paused}</h2>
+                <span>{paused.length}</span>
               </div>
-            ))}
-          </dl>
+              <div className={`tds-panel tds-strip${paused.length === 1 ? " one" : ""}`}>{strip}</div>
+            </section>
+            <details className="tds-fold">
+              <summary>
+                <b>{w.paused}</b>
+                <span>{paused.length}</span>
+                {pausedYou > 0 && <span className="tds-fold-y">{w.waitsN(pausedYou)}</span>}
+                <span className="tds-fold-l" aria-hidden>
+                  {paused.slice(0, 5).map((r) => (
+                    <Logo key={r.slug} slug={r.slug} title={r.title} />
+                  ))}
+                </span>
+                <CnIcon name="down" size={18} />
+              </summary>
+              <div className="tds-panel tds-strip">{strip}</div>
+            </details>
+          </>
         )}
-      </section>
-      <section className="cor-stream" aria-label={w.streamAria}>
-        <div className="cor-cols" aria-hidden>
-          <span />
-          <div>
-            {COLUMNS.map((c) => (
-              <span key={c} className={c === "construccion" ? "on" : undefined}>
-                {columnName(c)}
-              </span>
-            ))}
-          </div>
-        </div>
-        <div className="cor-lanes" data-lanes={lanes.length} tabIndex={-1}>
-          {lanes.length === 0 ? (
-            <p className="cor-empty cor-text">{w.noProjects}</p>
-          ) : (
-            lanes.map((l, i) => (
-              <Fragment key={l.slug}>
-                <StreamLane lane={l} i={i} links={links} onResume={onResume} resuming={resuming} />
-              </Fragment>
-            ))
-          )}
-          {onNew && (
-            <div className="cor-newproj">
-              <Btn kind="quiet" small onClick={onNew} data-control={NEW_PROJECT_CONTROL}>
-                {w.newProject}
-              </Btn>
-            </div>
-          )}
-        </div>
-      </section>
+      </div>
       {pedir}
+      {opened?.kind === "answer" && openItem && openProject && <Responder key={openItem.id} p={openProject} item={openItem} anchor={opened.anchor} now={now} acts={acts} links={pendLinks} openTo={links.open(opened.slug, openItem)} onClose={() => setOpened(null)} />}
+      {opened?.kind === "landed" && openRow && openRow.landed.length > 0 && (
+        <Ancla anchor={opened.anchor} label={w.doneTodayIn(openRow.title)} className="tds-done" onClose={() => setOpened(null)}>
+          <div className="tds-pop-top">
+            <Logo slug={openRow.slug} title={openRow.title} />
+            <h2>{w.doneTodayIn(openRow.title)}</h2>
+          </div>
+          <ul>
+            {openRow.landed.map((t) => (
+              <li key={t.key}>
+                <Link to={links.step(openRow.slug, t.key)}>
+                  <CnIcon name="check" size={15} />
+                  <span>{t.title}</span>
+                  <time dateTime={t.at}>{clock(t.at, timeZone)}</time>
+                  <CnIcon name="next" size={15} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Ancla>
+      )}
     </>
   );
 };

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 import {
   CONTEXT_WINDOW_DAYS,
   FOOTPRINT_FRESH_MS,
@@ -238,6 +238,28 @@ describe("readinessOf", () => {
     assert.equal(r.line, "Hay movimiento reciente y ningún paso claro.");
   });
 
+  test("PLA-I92-9: a paused project is caution with the reason «pausado», even with nothing to resume", () => {
+    const r = readinessOf(input({ nextClaimableKey: "MC-12", tickets: [idle()], paused: true }));
+    assert.equal(r.state, "caution");
+    assert.deepEqual(codes(r), ["PAUSED"]);
+    assert.match(r.line, /pausado/i);
+    assert.equal(r.reasons[0]!.severity, "caution");
+    const quiet = readinessOf(input({ paused: true }));
+    assert.equal(quiet.state, "caution", "never no_context: the owner should know it is paused");
+    assert.deepEqual(codes(quiet), ["PAUSED"]);
+    assert.equal(readinessOf(input({ nextClaimableKey: "MC-12", tickets: [idle()], paused: false })).state, "ready");
+    assert.equal(readinessOf(input({ nextClaimableKey: "MC-12", tickets: [idle({ status: "Blocked" })], paused: true })).state, "blocked", "blocked still wins");
+  });
+
+  test("caution: the latest project check-up could not take the photo (PLA-I87-15)", () => {
+    const r = readinessOf(input({ nextClaimableKey: "MC-12", tickets: [idle()], photoFailed: "la página pidió iniciar sesión" }));
+    assert.equal(r.state, "caution");
+    assert.deepEqual(codes(r), ["PHOTO_FAILED"]);
+    assert.match(r.line, /^La última revisión del proyecto no pudo tomar la foto: la página pidió iniciar sesión\./);
+    assert.equal(readinessOf(input({ nextClaimableKey: "MC-12", tickets: [idle()], photoFailed: null })).state, "ready");
+    assert.equal(readinessOf(input({ nextClaimableKey: "MC-12", tickets: [idle()] })).state, "ready", "older callers pass nothing");
+  });
+
   test("blocked: unsatisfied blocker, or the ticket is Blocked", () => {
     const held = readinessOf(input({ tickets: [ticket({ unsatisfiedBlocker: true })] }));
     assert.equal(held.state, "blocked");
@@ -327,7 +349,7 @@ describe("readinessOf", () => {
 });
 
 describe("get_resume and GET /api/projects", () => {
-  let store: TestStore;
+  let raw: TestDb;
   let client: Client;
   let closeDb: () => Promise<void>;
   let cookie: string;
@@ -342,7 +364,9 @@ describe("get_resume and GET /api/projects", () => {
   }
 
   before(async () => {
-    store = await resetTestStore();
+    raw = await resetTestDb();
+    // PLA-I92-9: a new project starts paused, and a paused project reads caution; these tests read running projects.
+    await raw.query(`update projects set runs_paused = false`);
     const { makeDb } = await import("../src/db/client.js");
     const { createMcpServer } = await import("../src/mcp/register.js");
     const { createTask, claim } = await import("../src/mcp/writes.js");
@@ -352,16 +376,18 @@ describe("get_resume and GET /api/projects", () => {
     closeDb = made.close;
     await createTask(made.db, { project: "zigzag", title: "Corte", scope: "s", checks: ["c"], status: "Ready" }, ctx);
     await claim(made.db, { project: "zigzag", key: "ZIG-01" }, ctx);
-    const zigzagId = await store.projectId("zigzag");
-    await store.fix(async (uow) => {
-      const t = (await uow.get("tasks", { projectId: zigzagId, key: "ZIG-01" }))!;
-      await uow.insert("footprints", { machine: "test-mac", kind: "worktree", locator: "/tmp/wt-mc", projectId: zigzagId, taskId: t.id, state: "live", details: { dirty: false }, lastSeenAt: uow.now, firstSeenAt: uow.now, source: "observed" });
-    });
-    const workiaId = await store.projectId("workia");
-    await store.fix((uow) =>
-      uow.insert("events", { projectId: workiaId, type: "note", actor: { agent: "test", session_id: "s1" }, payload: {}, createdAt: new Date(Date.now() - 30 * 24 * 3_600_000) }),
+    await raw.query(
+      `insert into footprints (machine, kind, locator, project_id, task_id, state, details, last_seen_at, first_seen_at, source)
+       select 'test-mac', 'worktree', '/tmp/wt-mc', p.id, t.id, 'live', '{"dirty":false}'::jsonb, now(), now(), 'observed'
+       from projects p join tasks t on t.project_id = p.id
+       where p.slug = 'zigzag' and t.key = 'ZIG-01'`,
     );
-    await store.fix((uow) => uow.insert("projects", { slug: "alfa", title: "Alfa", keyPrefix: "ALF" }));
+    await raw.query(
+      `insert into events (project_id, type, actor, payload, created_at)
+       select id, 'note', '{"agent":"test","session_id":"s1"}'::jsonb, '{}'::jsonb, now() - interval '30 days'
+       from projects where slug = 'workia'`,
+    );
+    await raw.query("insert into projects (slug, title, key_prefix, runs_paused) values ('alfa', 'Alfa', 'ALF', false)");
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await createMcpServer(made.db).connect(serverSide);
     client = new Client({ name: "test", version: "0" });
@@ -371,7 +397,7 @@ describe("get_resume and GET /api/projects", () => {
   after(async () => {
     await client?.close();
     await closeDb?.();
-    await store?.end();
+    await raw?.end();
   });
 
   test("the same readiness, and old consumer fields keep their shape", async () => {
@@ -459,14 +485,30 @@ describe("get_resume and GET /api/projects", () => {
   });
 
   test("a missing commit or a missing integration head is caution, never ready", async () => {
-    const alfa = await store.projectId("alfa");
-    await store.fix(async (uow) => {
-      const initiative = await uow.insert("tasks", { projectId: alfa, kind: "initiative", key: "ALF-I1", title: "Corte", status: "Active", branch: "jl/corte" });
-      const ticket = await uow.insert("tasks", { projectId: alfa, parentId: initiative.id, kind: "ticket", key: "ALF-1", title: "Demo", status: "In review", prUrl: "https://example.test/pr/1" });
-      await uow.insert("pullRequests", { projectId: alfa, repo: "example/demo", number: 1, url: "https://example.test/pr/1", title: "Demo", taskId: ticket.id, state: "open", ciState: "success" });
-      await uow.insert("branches", { projectId: alfa, name: "jl/corte", headSha: "abc123abc123abc123abc123abc123abc123ab" });
-      await uow.insert("envStates", { projectId: alfa, env: "prod", commit: null, by: { agent: "test-agent", session_id: "s1" } });
-    });
+    await raw.query(
+      `insert into tasks (project_id, kind, key, title, status, branch)
+       select id, 'initiative', 'ALF-I1', 'Corte', 'Active', 'jl/corte' from projects where slug = 'alfa'`,
+    );
+    await raw.query(
+      `insert into tasks (project_id, parent_id, kind, key, title, status, pr_url)
+       select p.id, i.id, 'ticket', 'ALF-1', 'Demo', 'In review', 'https://example.test/pr/1'
+       from projects p join tasks i on i.project_id = p.id and i.key = 'ALF-I1'
+       where p.slug = 'alfa'`,
+    );
+    await raw.query(
+      `insert into pull_requests (project_id, repo, number, url, title, task_id, state, ci_state)
+       select p.id, 'example/demo', 1, 'https://example.test/pr/1', 'Demo', t.id, 'open', 'success'
+       from projects p join tasks t on t.project_id = p.id and t.key = 'ALF-1'
+       where p.slug = 'alfa'`,
+    );
+    await raw.query(
+      `insert into branches (project_id, name, head_sha)
+       select id, 'jl/corte', 'abc123abc123abc123abc123abc123abc123ab' from projects where slug = 'alfa'`,
+    );
+    await raw.query(
+      `insert into env_states (project_id, env, commit, by)
+       select id, 'prod', null, '{"agent":"test-agent","session_id":"s1"}'::jsonb from projects where slug = 'alfa'`,
+    );
 
     const missingCommit = await call("get_resume", { project: "alfa" });
     assert.equal(missingCommit.readiness.state, "caution");
@@ -474,21 +516,45 @@ describe("get_resume and GET /api/projects", () => {
     assert.equal(missingCommit.readiness.reasons[0].code, "ENV_UNKNOWN");
     assert.equal(missingCommit.readiness.line, "ALF-1: no se sabe si el entorno está al día.");
 
-    await store.fix((uow) => uow.update("envStates", { env: "prod", projectId: alfa }, { commit: "abc123abc123abc123abc123abc123abc123ab" }));
-    await store.fix((uow) => uow.update("branches", { name: "jl/corte", projectId: alfa }, { headSha: null }));
+    await raw.query(
+      `update env_states set commit = 'abc123abc123abc123abc123abc123abc123ab'
+       where env = 'prod' and project_id = (select id from projects where slug = 'alfa')`,
+    );
+    await raw.query(
+      `update branches set head_sha = null
+       where name = 'jl/corte' and project_id = (select id from projects where slug = 'alfa')`,
+    );
     const missingHead = await call("get_resume", { project: "alfa" });
     assert.equal(missingHead.readiness.state, "caution");
     assert.equal(missingHead.readiness.reasons[0].code, "ENV_UNKNOWN");
 
-    await store.fix((uow) => uow.delete("envStates", { env: "prod", projectId: alfa }));
+    await raw.query(`delete from env_states where env = 'prod' and project_id = (select id from projects where slug = 'alfa')`);
     const noEnvNoHead = await call("get_resume", { project: "alfa" });
     assert.equal(noEnvNoHead.readiness.state, "caution");
     assert.equal(noEnvNoHead.readiness.reasons[0].code, "ENV_UNKNOWN");
 
-    await store.fix((uow) => uow.update("branches", { name: "jl/corte", projectId: alfa }, { headSha: "abc123abc123abc123abc123abc123abc123ab" }));
+    await raw.query(
+      `update branches set head_sha = 'abc123abc123abc123abc123abc123abc123ab'
+       where name = 'jl/corte' and project_id = (select id from projects where slug = 'alfa')`,
+    );
     const knownHead = await call("get_resume", { project: "alfa" });
     assert.equal(knownHead.readiness.state, "ready");
     assert.deepEqual(knownHead.readiness.reasons, []);
+  });
+
+  test("PLA-I92-9: get_resume and list_projects report a paused project as caution, «pausado»", async () => {
+    await raw.query(`update projects set runs_paused = true where slug = 'zigzag'`);
+    try {
+      const resume = await call("get_resume", { project: "zigzag" });
+      assert.equal(resume.readiness.state, "caution");
+      assert.ok(resume.readiness.reasons.some((r: { code: string; text: string }) => r.code === "PAUSED" && /pausado/i.test(r.text)));
+      const rows = (await call("list_projects")).projects as { slug: string; readiness: { state: string; reasons: { code: string }[] } }[];
+      const zig = rows.find((p) => p.slug === "zigzag")!;
+      assert.equal(zig.readiness.state, "caution");
+      assert.ok(zig.readiness.reasons.some((r) => r.code === "PAUSED"));
+    } finally {
+      await raw.query(`update projects set runs_paused = false where slug = 'zigzag'`);
+    }
   });
 
   test("five projects stay inside the list_projects budget", async () => {

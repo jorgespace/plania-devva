@@ -14,7 +14,7 @@ import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
 useTestEnv();
 const { makeDb } = await import("../src/db/client.js");
 const { createMcpServer } = await import("../src/mcp/register.js");
-const { instructions, PROTOCOL_VERSION } = await import("../src/mcp/protocol.js");
+const { protocolText: instructions, PROTOCOL_VERSION } = await import("../src/mcp/protocol.js");
 const { uiFiles, globToRegex, parseMuestra, DEFAULT_UI_GLOBS } = await import("../src/captures/muestra.js");
 const surface = await import("../src/mcp/agent-surface.js");
 
@@ -26,8 +26,8 @@ const pass = () => ({ kind: "unit", verdict: "pass", cite: "pnpm test: 3 pass", 
 const MUESTRA = {
   frase: "Las asesoras ya pueden crear y apagar sucursales desde el panel.",
   vistas: [
-    { key: "sucursales", label: "Sucursales", path: "/panel/sucursales", session: true },
-    { key: "apagada", label: "Formulario apagado", path: "/registro/satelite", estado: "con Satélite apagada" },
+    { key: "sucursales", label: "Sucursales", path: "/panel/sucursales", session: true, scroll: "main" },
+    { key: "apagada", label: "Formulario apagado", path: "/registro/satelite", estado: "con Satélite apagada", scroll: "main" },
   ],
   pasos: ["Abre Sucursales desde el encabezado", "Crea «Coyoacán»", "Apaga Satélite y abre su enlace"],
 };
@@ -115,7 +115,7 @@ describe("what counts as the screen", () => {
     assert.equal(!two.ok && two.field, "muestra.pasos");
     const dup = parseMuestra({ ...MUESTRA, vistas: [MUESTRA.vistas[0], MUESTRA.vistas[0]] });
     assert.equal(!dup.ok && dup.field, "muestra.vistas.1.key");
-    const badPath = parseMuestra({ ...MUESTRA, vistas: [{ key: "x", label: "X", path: "panel" }] });
+    const badPath = parseMuestra({ ...MUESTRA, vistas: [{ key: "x", label: "X", path: "panel", scroll: "main" }] });
     assert.equal(!badPath.ok && badPath.field, "muestra.vistas.0.path");
   });
 });
@@ -168,6 +168,110 @@ describe("finish and the muestra", () => {
     );
   });
 
+  // PLA-I92-3 (guided test 7): two deliveries were photographed on the app's «Página no encontrada».
+  test("PLA-I92-3: a muestra path with a placeholder is MUESTRA_PATH, naming the field, with a hint toward datos and path_command", async () => {
+    const key = (await call("list_tasks", { ...P, search: "Pantalla de sucursales" })).tasks[0].key;
+    const { db } = makeDb();
+    for (const bad of ["/compartir/titulo/<enlace>", "/titulos/[id]", "/titulos/tmdb/:id", "/x/{token}"]) {
+      const m = { ...MUESTRA, vistas: [MUESTRA.vistas[0]!, { ...MUESTRA.vistas[1]!, path: bad }] };
+      await assert.rejects(
+        surface.finish(db, { ...P, key, result: pass(), pr_url: PR, muestra: m }, { actor: A } as never, { deliveryCopy: () => null }),
+        (e: any) => e.code === "MUESTRA_PATH" && e.detail.field === "muestra.vistas.1.path" && e.detail.value === bad && /path_command/.test(e.detail.hint) && /datos/.test(e.detail.hint),
+        bad,
+      );
+    }
+    // Even with a path_command the path itself is never a pattern.
+    const withCmd = { ...MUESTRA, vistas: [{ ...MUESTRA.vistas[0]!, path: "/compartir/<enlace>", path_command: "node scripts/link.js" }] };
+    await assert.rejects(surface.finish(db, { ...P, key, result: pass(), pr_url: PR, muestra: withCmd }, { actor: A } as never, { deliveryCopy: () => null }), (e: any) => e.code === "MUESTRA_PATH");
+  });
+
+  test("PLA-I92-3: a path answering 404, or the app's not-found page, on this delivery's running copy is MUESTRA_PATH; another delivery's copy is not asked", async () => {
+    const key = (await call("list_tasks", { ...P, search: "Pantalla de sucursales" })).tasks[0].key;
+    const { db } = makeDb();
+    const asked: string[] = [];
+    const page = (url: string): Response => {
+      asked.push(url);
+      const p = new URL(url).pathname;
+      if (p === "/titulos/tmdb/movie/603") return new Response("<h1>404</h1>", { status: 404 });
+      if (p === "/titulos/tmdb/serie/1") return new Response(`<html><head><title>404: This page could not be found.</title></head><body><h1 class="next-error-h1" style="x">404</h1></body></html>`, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+      return new Response("<title>Filmia</title><h1>Matrix</h1>", { status: 200, headers: { "content-type": "text/html" } });
+    };
+    const copy = (k: string) => () => ({ key: k, phase: "live", port: 3999, commit: "abc1234" });
+    const fetchFake = (async (url: string) => page(url)) as unknown as typeof fetch;
+    const m404 = { ...MUESTRA, vistas: [{ key: "peli", label: "Peli", path: "/titulos/tmdb/pelicula/603", scroll: "main" }, { key: "mal", label: "Mal", path: "/titulos/tmdb/movie/603", scroll: "main" }] };
+    await assert.rejects(
+      surface.finish(db, { ...P, key, result: { ...pass(), commit: "abc1234" }, pr_url: PR, muestra: m404 }, { actor: A } as never, { deliveryCopy: copy(key), fetch: fetchFake }),
+      (e: any) => e.code === "MUESTRA_PATH" && e.detail.field === "muestra.vistas.1.path" && e.detail.status === 404 && /pelicula\/603/.test(e.detail.hint),
+    );
+    assert.deepEqual(asked.map((u) => new URL(u).pathname), ["/titulos/tmdb/pelicula/603", "/titulos/tmdb/movie/603"]);
+    const m200 = { ...MUESTRA, vistas: [{ key: "serie", label: "Serie", path: "/titulos/tmdb/serie/1", scroll: "main" }] };
+    await assert.rejects(
+      surface.finish(db, { ...P, key, result: { ...pass(), commit: "abc1234" }, pr_url: PR, muestra: m200 }, { actor: A } as never, { deliveryCopy: copy(key), fetch: fetchFake }),
+      (e: any) => e.code === "MUESTRA_PATH" && e.detail.status === 200 && /not found/.test(e.detail.hint),
+    );
+    // A view whose path a command makes is not asked as written.
+    asked.length = 0;
+    const other = await ticket("Ficha con enlace", "jl/ui");
+    const cmd = { ...MUESTRA, vistas: [{ key: "compartir", label: "Compartir", path: "/titulos/tmdb/movie/603", path_command: "node scripts/link.js", scroll: "main" }] };
+    const ok = await surface.finish(db, { ...P, key: other, result: { ...pass(), commit: "abc1234" }, pr_url: PR, branch: "jl/ui", muestra: cmd }, { actor: A, session_id: A.session_id } as never, { deliveryCopy: copy(other), fetch: fetchFake });
+    assert.equal((ok as any).status, "In review");
+    assert.deepEqual(asked, []);
+  });
+
+  test("PLA-I92-3: another delivery's copy, a copy that is off, or one of an older commit says nothing", async () => {
+    const { db } = makeDb();
+    let asked = 0;
+    const fetchFake = (async () => (asked++, new Response("", { status: 404 }))) as unknown as typeof fetch;
+    const m = { ...MUESTRA, vistas: [{ key: "mal", label: "Mal", path: "/titulos/tmdb/movie/603", scroll: "main" }] };
+    for (const [title, copy] of [
+      ["Copia de otra entrega", (k: string) => ({ key: `${k}-otra`, phase: "live", port: 3999, commit: null })],
+      ["Copia apagada", (k: string) => ({ key: k, phase: "starting", port: 3999, commit: null })],
+      ["Copia vieja", (k: string) => ({ key: k, phase: "live", port: 3999, commit: "0ld0000" })],
+    ] as const) {
+      const key = await ticket(title, "jl/ui");
+      const r = await surface.finish(db, { ...P, key, result: { ...pass(), commit: "abc1234" }, pr_url: PR, branch: "jl/ui", muestra: m }, { actor: A } as never, { deliveryCopy: () => copy(key), fetch: fetchFake });
+      assert.equal((r as any).status, "In review", title);
+    }
+    assert.equal(asked, 0);
+  });
+
+  test("PLA-I92-3 (review): no live probe for new datos the copy has not loaded, for a view behind the login, or without a commit; placeholders still refused", async () => {
+    const { db } = makeDb();
+    const { hashDatos } = await import("../src/captures/prueba.js");
+    let asked = 0;
+    const fetchFake = (async () => (asked++, new Response("", { status: 404 }))) as unknown as typeof fetch;
+    const datos = "insert into titulos (id) values (603);";
+    const copy = (k: string, loaded: string | null) => () => ({ key: k, phase: "live", port: 3999, commit: "abc1234", datos: loaded });
+    const nuevo = { ...MUESTRA, datos, vistas: [{ key: "nuevo", label: "Nuevo", path: "/titulos/603", scroll: "main" }] };
+    // (a) re-finish on the same commit with new datos: the copy still holds the old rows.
+    const a = await ticket("Datos nuevos", "jl/ui");
+    const ra = await surface.finish(db, { ...P, key: a, result: { ...pass(), commit: "abc1234" }, pr_url: PR, branch: "jl/ui", muestra: nuevo }, { actor: A } as never, { deliveryCopy: copy(a, hashDatos("insert into titulos (id) values (1);")), fetch: fetchFake });
+    assert.equal((ra as any).status, "In review", "new datos: not probed");
+    // (b) a view behind the test user's login is not asked.
+    const b = await ticket("Vista con sesión", "jl/ui");
+    const sesion = { ...MUESTRA, vistas: [{ key: "panel", label: "Panel", path: "/panel/privado", session: true, scroll: "main" }] };
+    const rb = await surface.finish(db, { ...P, key: b, result: { ...pass(), commit: "abc1234" }, pr_url: PR, branch: "jl/ui", muestra: sesion }, { actor: A } as never, { deliveryCopy: copy(b, null), fetch: fetchFake });
+    assert.equal((rb as any).status, "In review", "session view: not probed");
+    // (c) no commit in the result: the copy's commit cannot be matched.
+    const c = await ticket("Sin commit", "jl/ui");
+    const plain = { ...MUESTRA, vistas: [{ key: "mal", label: "Mal", path: "/titulos/tmdb/movie/603", scroll: "main" }] };
+    const rc = await surface.finish(db, { ...P, key: c, result: pass(), pr_url: PR, branch: "jl/ui", muestra: plain }, { actor: A } as never, { deliveryCopy: copy(c, null), fetch: fetchFake });
+    assert.equal((rc as any).status, "In review", "no commit: not probed");
+    assert.equal(asked, 0);
+    // The same datos the copy loaded: probed, and the 404 refused.
+    const d = await ticket("Datos cargados", "jl/ui");
+    await assert.rejects(
+      surface.finish(db, { ...P, key: d, result: { ...pass(), commit: "abc1234" }, pr_url: PR, branch: "jl/ui", muestra: nuevo }, { actor: A } as never, { deliveryCopy: copy(d, hashDatos(datos)), fetch: fetchFake }),
+      (e: any) => e.code === "MUESTRA_PATH" && e.detail.status === 404,
+    );
+    // The placeholder refusal stays on with no commit and no copy.
+    const e = await ticket("Marcador", "jl/ui");
+    await assert.rejects(
+      surface.finish(db, { ...P, key: e, result: pass(), pr_url: PR, branch: "jl/ui", muestra: { ...plain, vistas: [{ key: "x", label: "X", path: "/titulos/[id]", scroll: "main" }] } }, { actor: A } as never, { deliveryCopy: () => null }),
+      (err: any) => err.code === "MUESTRA_PATH",
+    );
+  });
+
   test("a change that does not touch the screen finishes without one", async () => {
     const key = await ticket("Sucursales en la base", "jl/db");
     const r = await call("finish", { ...P, key, result: pass(), pr_url: PR, branch: "jl/db" });
@@ -196,7 +300,7 @@ describe("finish and the muestra", () => {
 
 describe("the protocol", () => {
   test("2.22 names the muestra in finish", () => {
-    assert.equal(PROTOCOL_VERSION, "2.29");
+    assert.equal(PROTOCOL_VERSION, "2.40");
     assert.match(instructions(false), /finish \{key, result, pr_url, branch, muestra\}/);
     assert.match(instructions(false), /MUESTRA_REQUIRED/);
   });

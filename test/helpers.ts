@@ -17,6 +17,9 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 // it is not the OS user (a Windows machine whose role is postgres). Plania's own data is never in Postgres here.
 export const PG_USER = encodeURIComponent(process.env.PLANIA_TEST_PGUSER || (process.platform === "win32" ? "postgres" : userInfo().username));
 
+// The local Postgres of a product, for the tests that make a real test database.
+export const ADMIN_URL = `postgres://${PG_USER}@localhost:5432/postgres`;
+
 export const TEST_BEARER = "test-token";
 export const TEST_READ_TOKEN = "test-read-token";
 export const TEST_CI_TOKEN = "test-ci-token";
@@ -28,11 +31,19 @@ export function useTestEnv(): void {
   process.env.PLANIA_CI_TOKEN = TEST_CI_TOKEN;
   process.env.SESSION_SECRET = "test-session-secret-that-is-at-least-32-bytes";
   process.env.PLANIA_JOBS = "0";
+  // PLA-I108-7: without PLANIA_TZ the server counts in the machine's zone; tests do not depend on the machine
+  // they run on. A test of the zone itself deletes this or passes its own env.
+  process.env.PLANIA_TZ ??= "UTC";
   // PLA-I60-2: admission's free-memory and disk floor reads this machine; tests that check it pass deps.machine.
   process.env.PLANIA_MACHINE_CHECK = "0";
-  // PLA-I3-20: a write waits for the loop pass its nudge asked for (on the service it does not: loopWaits in
-  // src/runner/loop/act.ts), so a test that writes and then reads the queue sees what the pass queued.
+  // PLA-I99-8: build lanes follow the machine's heavy slots (one on an 8 GB machine); tests do not depend on the
+  // machine they run on. Tests of the slots themselves pass their own env.
+  process.env.PLANIA_HEAVY_SLOTS ??= "4";
+  // PLA-I85-1 (fork PLA-I3-20): a write waits for the loop pass its nudge asked for (on the service it does not:
+  // loopWaits in src/runner/loop/act.ts), so a test that writes and then reads the queue sees what the pass queued.
   process.env.PLANIA_LOOP_WAIT ??= "1";
+  // Files are compared byte for byte: a machine whose git turns LF into CRLF must not take part.
+  Object.assign(process.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.autocrlf", GIT_CONFIG_VALUE_0: "false" });
   // PLA-I2-4: machine-bound parts (test copy, stills, base lever) count as available; i2-4 tests decide per case.
   process.env.PLANIA_TEST_SYSTEM_SUPPORT = "all";
   // PLA-170: Camino's keys live in a memory store, never this machine's keychain (the Vercel poller reads it now).
@@ -40,6 +51,14 @@ export function useTestEnv(): void {
   // AUDIT-2: tests never read the repo's own kit (its skills and default kits would join every run). A test that
   // wants a kit points PLANIA_KIT_DIR at its own folder.
   process.env.PLANIA_KIT_DIR ??= path.join(REPO_ROOT, "test", "fixtures", "no-kit");
+  // PLA-314: copies and project folders go to a scratch root, never this machine's real one. A test that deleted the
+  // project «filmia» through the API removed ~/plania/worktrees/filmia on the owner's Mac, with live agent copies in
+  // it, mid-run. A test that wants its own root still sets it (or passes worktreeRoot / env).
+  if (!process.env.PLANIA_WORKTREES_ROOT) {
+    const root = path.join(tmpdir(), `plania-test-worktrees-${process.pid}`);
+    process.env.PLANIA_WORKTREES_ROOT = root;
+    process.once("exit", () => rmSync(root, { recursive: true, force: true }));
+  }
   // PLA-I72-4: the kept test passwords go to a scratch file, never the user's ~/.config. PLA-159: the file this
   // chose is removed when the test process ends (one was left in the temp folder on every run); a path a test set
   // itself stays the test's to clean.
@@ -70,12 +89,15 @@ const SEED = [
 
 type DevvaT = Awaited<ReturnType<typeof import("../src/store/devva.js").DevvaStore.open>>;
 let open: DevvaT | null = null;
+let bridge: Awaited<ReturnType<typeof import("./pg-bridge.js").openBridge>> | null = null;
 async function endStore(): Promise<void> {
   const old = open;
   open = null;
   if (!old) return;
   const { useDb } = await import("../src/db/client.js");
   useDb(null);
+  await bridge?.close();
+  bridge = null;
   await old.purge();
   old.close();
 }
@@ -86,14 +108,21 @@ after(endStore);
 export async function resetTestStore(): Promise<TestStore> {
   const { storeOf } = await import("../src/store/port.js");
   const { makeDb, useDb } = await import("../src/db/client.js");
-  const { DevvaStore } = await import("../src/store/devva.js");
+  const { DevvaStore, loadClient } = await import("../src/store/devva.js");
   const { seedFixedRows } = await import("../src/store/seed.js");
   await endStore();
   // The engine cannot drop a lobe, so a test file always uses the same ones: named after the checkout and the
   // file, emptied before use (a run that died leaves rows behind) and again when the file ends.
   const { createHash } = await import("node:crypto");
   const prefix = `t_${createHash("sha1").update(`${import.meta.dirname}|${process.argv[1] ?? ""}`).digest("hex").slice(0, 10)}`;
-  open = await DevvaStore.open({ prefix });
+  open = await DevvaStore.open({ prefix }).catch(async (e: unknown) => {
+    // A run killed while it emptied its lobes leaves a log no store opens: empty them without opening it.
+    if (!/commit log/.test(String(e))) throw e;
+    const db = await (await loadClient({ prefix }))();
+    for (const lobe of ["log", "ent", "snap"]) await db.execute(`PURGE "${prefix}_${lobe}"`);
+    db.close();
+    return DevvaStore.open({ prefix });
+  });
   if (open.commits > 0) {
     await open.purge();
     open.close();
@@ -119,6 +148,26 @@ export async function resetTestStore(): Promise<TestStore> {
     prefix,
     end: endStore,
   };
+}
+
+// The same store for a test that comes from upstream: query() takes its SQL (test/pg-bridge.ts), store is the way above.
+// Write new tests with resetTestStore().
+export type TestDb = import("./pg-bridge.js").TestPg & { store: TestStore; end(): Promise<void> };
+export async function resetTestDb(): Promise<TestDb> {
+  const store = await resetTestStore();
+  const { openBridge } = await import("./pg-bridge.js");
+  const { storeOf } = await import("../src/store/port.js");
+  const { makeDb } = await import("../src/db/client.js");
+  const opened = (bridge = await openBridge(() => storeOf(makeDb().db)));
+  return { query: opened.query, drizzle: opened.drizzle, store, end: endStore };
+}
+// Drizzle's builder on the open test store, for upstream's tests that query the handle makeDb() gives.
+export const sqlDb = () => bridge!.drizzle;
+// What upstream's db.transaction(fn) is here: one store write, fn given its handle. No SQL inside (it would wait for it).
+export async function inTx<T>(fn: (tx: import("../src/mcp/tx.js").Q) => Promise<T>): Promise<T> {
+  const { storeOf } = await import("../src/store/port.js");
+  const { makeDb } = await import("../src/db/client.js");
+  return storeOf(makeDb().db).write("", {}, (uow) => fn(uow.sql));
 }
 
 // PLA-I36-11: the owner's code in tests. A fixed secret in a memory store (never the keychain); each call moves

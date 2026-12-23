@@ -27,8 +27,12 @@ kit/
     <slug>/
       SKILL.md               the skill: frontmatter, then the body
       <other>.md             detail the body points to, read only when needed
+  tools.json                 PLA-I97-8: the Plania tools a role seat's run is offered: base (every role) plus the role's
+                             own, from what its runs called and what its prompt names; every other tool is disallowed.
+                             test/i97-role-tools.test.ts holds a list to its prompt and its logged calls
+  endings.md                 PLA-I95-5: the stops a builder must not make, at the end of its system prompt (under 120 words)
   functions/
-    functions.json           the four functions (PLA-I3-12, docs/functions.md): role each runs as, roles it replaces,
+    functions.json           the four functions (PLA-I86-1, docs/functions.md): role each runs as, roles it replaces,
                              skills, and the Plania tools its run is offered
     <function>.md            the function's prompt: planner, worker, verifier, tender
   teams/

@@ -18,7 +18,8 @@ import { denySettings } from "../runner/deny.js";
 import { lastReading, loadSettings, planGuardSummary, planView, recordReading, type PlanView } from "../runner/limits.js";
 import { childEnv, defaultKill, defaultSpawn, supervise, type ExitInfo, type KillFn, type SpawnFn } from "../runner/process.js";
 import { defaultProbeUsage, liveRuns, releaseReservation, reserveSlot, settleRunner } from "../runner/runner.js";
-import { StreamReader, parseUsageText, totalOf, type ModelTokens } from "../runner/stream.js";
+import { StreamReader, parseUsageText, type ModelTokens } from "../runner/stream.js";
+import { sumTokens, totalOf } from "../lib/run-tokens.js";
 import { worktreeRoot } from "../runner/worktree.js";
 import { storedBriefToken } from "../install-state.js";
 
@@ -59,7 +60,7 @@ const READ_GH = ["Bash(gh pr list:*)", "Bash(gh pr view:*)"];
 export const PLANIA_WRITE_TOOLS: readonly string[] = [
   "add_decision", "add_result", "answer", "answer_delegated", "ask", "assign", "attach_doc", "batch", "check_in",
   "claim", "comment", "consume", "create_company_project", "create_task", "deliver_stage", "finish", "handoff", "lease_resource",
-  "propose", "record_routine_run", "register_footprint", "release_footprint", "release_resource", "report_tokens",
+  "post_finding", "propose", "record_routine_run", "register_footprint", "release_footprint", "release_resource", "report_tokens",
   "reserve_sequence", "retire_decision", "set_agent", "set_check", "set_env", "set_goal", "set_metric", "set_project",
   "set_task", "start", "thread_post", "thread_read", "waive_check", "wake_agent",
 ].map((name) => `mcp__plania__${name}`);
@@ -352,11 +353,9 @@ export async function spawnPass<T>(db: Db, input: SpawnPassInput<T>, deps: Spawn
       const tally = async (attempt: Attempt, n: number) => {
         const result = attempt.reader.result;
         const used = result?.hasModelUsage ? result.models : [];
+        // PLA-I96-1: one sum for a run's tokens (src/lib/run-tokens.ts).
+        Object.assign(tokens, sumTokens([tokens, ...used, ...(result?.hasModelUsage ? [] : [attempt.reader.liveTokens])]));
         for (const m of used) {
-          tokens.input += m.input;
-          tokens.output += m.output;
-          tokens.cacheRead += m.cacheRead;
-          tokens.cacheCreate += m.cacheCreate;
           models.push(m);
           if (input.usage) {
             await (deps.reportTokens ?? reportTokens)(
@@ -376,13 +375,6 @@ export async function spawnPass<T>(db: Db, input: SpawnPassInput<T>, deps: Spawn
               sysCtx,
             ).catch(() => undefined);
           }
-        }
-        if (!result?.hasModelUsage) {
-          const live = attempt.reader.liveTokens;
-          tokens.input += live.input;
-          tokens.output += live.output;
-          tokens.cacheRead += live.cacheRead;
-          tokens.cacheCreate += live.cacheCreate;
         }
         tokens.total = totalOf(tokens);
         turns += result?.numTurns ?? attempt.reader.liveTurns;

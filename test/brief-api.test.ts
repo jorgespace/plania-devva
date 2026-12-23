@@ -1,11 +1,11 @@
-// PLA-I41-6: the Morning brief API contract (spec §7.3), through the app with the session cookie. Throwaway test store
-// and a fake spawnPass: no claude, no live store.
+// PLA-I41-6: the Morning brief API contract (spec §7.3), through the app with the session cookie. Throwaway test DB
+// and a fake spawnPass: no claude, no live database.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 process.env.PLANIA_TZ = "America/Mexico_City";
@@ -18,7 +18,7 @@ const { BriefData } = await import("../src/brief/types.js");
 type PassOutcome = import("../src/brief/claude.js").PassOutcome<unknown>;
 
 type Db = ReturnType<typeof makeDb>["db"];
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-brief-api-test-"));
 const ENV = { HOME: scratch, PLANIA_TZ: "America/Mexico_City", PLANIA_HOME_PROJECT: "workia", PLANIA_BRIEF_TOKEN: "brief-read-token-value" } as NodeJS.ProcessEnv;
@@ -65,14 +65,15 @@ async function untilIdle() {
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
+  await raw.query(`update projects set runs_paused = false`); // PLA-379: the brief covers active projects only
   ({ db } = makeDb());
   await saveBriefSettings(db, { github_mode: "off" });
 });
 
 after(async () => {
   setBriefApiDepsForTests({});
-  await store.end();
+  await raw.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -118,7 +119,7 @@ test("POST /run: 202 {run_id}; a second press while it runs is 409 BRIEF_RUNNING
   assert.equal(latest.brief.mode, "full");
   BriefData.parse(latest.brief.data);
   assert.deepEqual(latest.checks, []);
-  const row = (await store.get("morningBriefs", { id: latest.brief.id }))!;
+  const row = (await raw.query(`select trigger from morning_briefs where id = $1`, [latest.brief.id])).rows[0];
   assert.equal(row.trigger, "manual");
 });
 
@@ -129,8 +130,8 @@ test("POST /run: passes picks the passes, trigger cli is stored, a bad body is 4
   assert.equal(res.status, 202);
   await untilIdle();
   assert.deepEqual(passes, ["brief"]);
-  const [b] = await store.find("morningBriefs", {}, { orderBy: [{ column: "generatedAt", desc: true }], limit: 1 });
-  assert.equal(b!.trigger, "cli");
+  const [b] = (await raw.query(`select trigger from morning_briefs order by generated_at desc limit 1`)).rows;
+  assert.equal(b.trigger, "cli");
   for (const body of [{ passes: ["write"] }, { passes: [] }, { trigger: "schedule" }, { extra: 1 }]) assert.equal((await send("POST", "/run", body)).status, 400, JSON.stringify(body));
   const notJson = await app.request("/api/brief/run", { method: "POST", headers: { ...cookie(), "Content-Type": "text/plain" }, body: "x" });
   assert.equal(notJson.status, 415);
@@ -157,7 +158,7 @@ test("GET /history?days=14 lists the newest brief per date with counts; days out
   const data = { items: [{ status: "needs_you" }, { status: "blocker" }, { status: "next" }], ideas: [{}, {}] };
   const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
   const d = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(twoDaysAgo);
-  await store.fix((uow) => uow.insert("morningBriefs", { localDate: d, generatedAt: twoDaysAgo, trigger: "schedule", mode: "partial", data }));
+  await raw.query(`insert into morning_briefs (local_date, generated_at, trigger, mode, data) values ($1, $2, 'schedule', 'partial', $3)`, [d, twoDaysAgo, data]);
   const res = await get("/history?days=14");
   assert.equal(res.status, 200);
   const rows = (await res.json()) as { id: string; local_date: string; generated_at: string; mode: string; needs: number; next: number; ideas: number }[];
@@ -182,8 +183,8 @@ test("GET /:date is the newest brief of that local date; unknown or bad dates ar
 });
 
 test("GET / PUT /settings: brief_settings, the resolved zone and owner, and persona doc ids; invalid patches are 400", async () => {
-  const pid = await store.projectId("zigzag");
-  const doc = (await store.fix((uow) => uow.insert("docs", { projectId: pid, title: "Idea persona", markdown: "You run a repair shop.", actor: { agent: "t", session_id: "s" } }))).id;
+  const pid = (await raw.query(`select id from projects where slug = 'zigzag'`)).rows[0].id;
+  const doc = (await raw.query(`insert into docs (project_id, title, markdown, actor) values ($1, 'Idea persona', 'You run a repair shop.', '{"agent":"t","session_id":"s"}') returning id`, [pid])).rows[0].id;
   const res = await get("/settings");
   assert.equal(res.status, 200);
   const body = (await res.json()) as { settings: Record<string, unknown>; resolved: Record<string, string>; personas: { project: string; doc_id: string }[] };
@@ -230,7 +231,7 @@ test("PLA-I42-4: GET / PUT /personas/:slug read and save the project's Idea pers
   assert.equal(made.status, 200);
   const doc = (await made.json()) as { doc_id: string; version: number; markdown: string };
   assert.equal(doc.version, 1);
-  const row = (await store.find("docs", { projectId: await store.projectId("workia"), title: "Idea persona" })).map((d) => ({ title: d.title, markdown: d.markdown, task_id: d.taskId }));
+  const row = (await raw.query(`select d.title, d.markdown, d.task_id from docs d join projects p on p.id = d.project_id where p.slug = 'workia' and d.title = 'Idea persona'`)).rows;
   assert.deepEqual(row, [{ title: "Idea persona", markdown: "You run HR for a multi-branch store.", task_id: null }]);
   const again = await send("PUT", "/personas/workia", { markdown: "Second take.", version: 1 });
   assert.equal(((await again.json()) as { version: number }).version, 2);
@@ -286,7 +287,7 @@ test("a stored v1 brief (no targets) still loads from GET /latest and GET /:date
   assert.equal(v1.version, 1);
   const future = new Date(Date.now() + 60_000);
   const d = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(future);
-  await store.fix((uow) => uow.insert("morningBriefs", { localDate: d, generatedAt: future, trigger: "manual", mode: "full", data: v1 }));
+  await raw.query(`insert into morning_briefs (local_date, generated_at, trigger, mode, data) values ($1, $2, 'manual', 'full', $3)`, [d, future, v1]);
   const latest = (await (await get("/latest")).json()) as { brief: { local_date: string; data: { version: number; items: { targets?: unknown }[] } } };
   assert.equal(latest.brief.data.version, 1);
   assert.equal(latest.brief.data.items.length, 7);
@@ -294,5 +295,5 @@ test("a stored v1 brief (no targets) still loads from GET /latest and GET /:date
   assert.ok(BriefData.safeParse(latest.brief.data).success, "a v1 brief still parses as BriefData");
   const byDate = (await (await get(`/${d}`)).json()) as { brief: { data: { version: number } } };
   assert.equal(byDate.brief.data.version, 1);
-  await store.fix((uow) => uow.delete("morningBriefs", { generatedAt: future }));
+  await raw.query(`delete from morning_briefs where generated_at = $1`, [future]);
 });

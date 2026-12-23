@@ -1,5 +1,7 @@
+import { LOOP_DIFF_EVENT } from "../state/activity.js"; // PLA-I83-5: loop.diff is not activity
 import type { Project, Task } from "../db/schema.js";
 import { readerOf } from "../store/port.js";
+import { ne } from "../store/types.js";
 import { statusByAgentId, type AgentRef } from "./team.js";
 import { listDecisions } from "./decisions.js";
 import { machineLine } from "./footprint-read.js";
@@ -110,7 +112,7 @@ export async function resumeDigest(db: Q, p: Project) {
   }
 
   const standalone = tickets.filter((t) => !t.parentId || !openIds.has(t.parentId));
-  const recent = await r.find("events", { projectId: p.id }, { orderBy: [{ column: "id", desc: true }], limit: RECENT_EVENTS });
+  const recent = await r.find("events", { projectId: p.id, type: ne(LOOP_DIFF_EVENT) }, { orderBy: [{ column: "id", desc: true }], limit: RECENT_EVENTS });
 
   const status = await statusBlock(db, p);
   const next_claimable = (await nextTask(db, p.id)).task;

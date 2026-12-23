@@ -6,6 +6,7 @@
 //   brief       PLANIA_BRIEF_TOKEN, else install_state.brief_token (the brief still falls back to MCP_READ_TOKEN)
 //   time zone   PLANIA_TZ, else install_state.time_zone (copied into process.env at load, for the many readers)
 //   wakes       PLANIA_JOBS=1 turns them on, PLANIA_JOBS=0 off; unset is on only for an install made by first start
+//   light       PLANIA_LIGHT_URL / PLANIA_LIGHT_SECRET, else install_state.light_url / light_secret (src/light/sign.ts)
 // This module imports nothing from the runner or the API, so any of them can import it.
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import type { Q } from "./mcp/tx.js";
@@ -39,6 +40,9 @@ export function resetInstallState(): void {
 export const storedPasswordHash = (env: NodeJS.ProcessEnv = process.env): string => env.PLANIA_PASSWORD_HASH?.trim() || cached?.passwordHash || "";
 export const storedRunnerToken = (env: NodeJS.ProcessEnv = process.env): string => env.PLANIA_RUNNER_TOKEN?.trim() || cached?.runnerToken || "";
 export const storedBriefToken = (env: NodeJS.ProcessEnv = process.env): string => env.PLANIA_BRIEF_TOKEN?.trim() || cached?.briefToken || "";
+
+/** Plania Light as saved on the screen (migration 0109); src/light/settings.ts decides whether .env wins. */
+export const storedLight = (): { url: string; secret: string } => ({ url: cached?.lightUrl?.trim() ?? "", secret: cached?.lightSecret?.trim() ?? "" });
 
 /** True when the owner exists: a password in .env or one made at first start. First start is closed for good then. */
 export const ownerExists = (env: NodeJS.ProcessEnv = process.env): boolean => storedPasswordHash(env) !== "";

@@ -12,6 +12,7 @@ import {
   pgTable,
   primaryKey,
   real,
+  doublePrecision,
   text,
   time,
   timestamp,
@@ -198,9 +199,9 @@ export const tasks = pgTable(
     claimedAt: timestamp("claimed_at", { withTimezone: true }),
     leaseUntil: timestamp("lease_until", { withTimezone: true }),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
-    // PLA-I3-5: the fencing counter, bumped by every claim that gives the ticket to a new session (claim.acquired
-    // records the value). writeTx refuses a write by a session whose lease was lost and taken over (CLAIM_FENCED).
-    // A row stored before it reads as 0.
+    // PLA-I83-6 (fork PLA-I3-5): fencing. Bumped by every claim that gives the ticket to a holder (the same session
+    // claiming again after its lease lapsed counts); claim.acquired records the value, and writeTx refuses a task event
+    // from a session whose lease was lost and taken over (CLAIM_FENCED, assertFence in src/mcp/tx.ts). Migration 0081.
     fence: integer("fence").notNull().default(0),
     workspace: jsonb("workspace").$type<Workspace>(),
     // v2.1: when the status last moved (the inbox shows how long something has waited).
@@ -220,6 +221,9 @@ export const tasks = pgTable(
     stage: text("stage"),
     // Key of the initiative or standalone ticket an idea became. Null until it is promoted.
     promotedTo: text("promoted_to"),
+    // PLA-I111-1 (migration 0107): ideas only. The stages this idea goes through, in order (src/mcp/ideas.ts routeOf).
+    // Null: the full path. A stage left out is skipped with an event stage.skipped {stage, why, by}.
+    route: text("route").array(),
     // PLA-I21: informational owner. It does not hold the lease (owner / lease_until do).
     ownerAgent: uuid("owner_agent").references((): AnyPgColumn => agents.id, { onDelete: "set null" }),
     // PLA-I22: initiatives only. The goal this initiative serves; tickets inherit it through the parent.
@@ -235,6 +239,10 @@ export const tasks = pgTable(
     // PLA-I52-6: what the owner asked about the delivery (answers live in the project thread).
     // PLA-I52-7: the kind of change finish read from the diff: se_ve | se_comporta | no_se_ve. Null when unknown.
     cambio: text("cambio"),
+    // PLA-I109-2 (migration 0104): the plan's mark: does the owner see something change on a screen after this step.
+    // true: the delivery carries a muestra and the builder's photos of the part that changed; false: no photos even
+    // when it touches screen files; null: no plan said (a standalone ticket keeps the screen-files rule).
+    seVe: boolean("se_ve"),
     preguntas: jsonb("preguntas").$type<{ id: string; text: string; at: string }[]>().notNull().default(sql`'[]'::jsonb`),
   },
   (t) => [
@@ -409,6 +417,9 @@ export const checks = pgTable(
     waivedBy: jsonb("waived_by").$type<Actor>(),
     waiveReason: text("waive_reason"),
     approvalId: uuid("approval_id"),
+    // PLA-I105-3: a visual item delivered without photos waits for the photo pass (src/mcp/visual-proof.ts): it does
+    // not hold In review; the pass ticks it or opens it again.
+    waitingPhotosAt: timestamp("waiting_photos_at", { withTimezone: true }),
   },
   (t) => [unique("checks_task_n_unique").on(t.taskId, t.n)],
 );
@@ -728,7 +739,8 @@ export const writeRequests = pgTable(
     response: jsonb("response").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.projectId, t.requestId] })],
+  // PLA-I87-1: the leases job trims rows older than 30 days by created_at.
+  (t) => [primaryKey({ columns: [t.projectId, t.requestId] }), index("write_requests_created_at_idx").on(t.createdAt)],
 );
 
 // v2: append-only audit trail. Every mutation writes one or more rows in the same transaction.
@@ -748,7 +760,12 @@ export const events = pgTable(
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("events_project_id_idx").on(t.projectId, t.id), index("events_task_id_idx").on(t.taskId, t.id)],
+  (t) => [
+    index("events_project_id_idx").on(t.projectId, t.id),
+    index("events_task_id_idx").on(t.taskId, t.id),
+    // PLA-I83-5 (migration 0085): the shadow loop's reads by event type across projects.
+    index("events_type_created_at_idx").on(t.type, t.createdAt),
+  ],
 );
 
 // 2.7: where each digest reader left off. reader is the agent token id, or static:<scope> for the
@@ -793,6 +810,17 @@ export type VelocidadSettings = {
   esqueleto_temprano?: boolean;
   /** Plania runs settings.qa.verify on each delivery even without a QA seat */
   verificar?: boolean;
+  /** PLA-I99-10 (ADR 0022): an initiative whose first step starts while this is on is built on one branch, one worktree
+   *  and one pull request; its steps are commits. Off by default until PLA-I99-12 */
+  una_rama?: boolean;
+  /** PLA-I108-11: a small initiative is built in one builder session: each step's run continues the session that built
+   *  the step before it (src/runner/one-session.ts) */
+  una_sesion?: boolean;
+  /** PLA-I108-11: an initiative of up to this many steps, none of them large, is small (default 3) */
+  una_sesion_pasos?: number;
+  /** PLA-I108-12 (ADR 0024): the steps of an initiative on one branch that do not depend on each other are built at the
+   *  same time, each in its own folder, and joined onto the initiative's branch when delivered (default on) */
+  pasos_a_la_vez?: boolean;
 };
 export type ProjectSettings = {
   // PLA-I60: «Agentes a la vez», «Preguntas a la vez», «Por agente» (Motores) and same-files serialization.
@@ -804,6 +832,8 @@ export type ProjectSettings = {
   // PLA-I56-1: a released code, bug or debt ticket with every check closed and no open question moves to Done by
   // the rule. On unless false.
   auto_done?: boolean;
+  // PLA-I122: the photos of what waits on the owner travel to Plania Light with its card. On unless false.
+  light_photos?: boolean;
   velocidad?: VelocidadSettings;
   branch_pattern?: string; // regex every branch name must match
   claim_from?: "backlog" | "ready"; // what get_next offers (default backlog)
@@ -845,21 +875,14 @@ export type ProjectSettings = {
   // PLA-I66-6: the Marca door also counts the native app icons and the iPhone launch screens. Off unless set.
   // PLA-I69-3: the extra surfaces the owner switched on (avisos, atajos, capturas, prueba).
   marca?: { native?: boolean; extras?: Partial<Record<"avisos" | "atajos" | "capturas" | "prueba", boolean>> };
-  // PLA-I3-7 (Corridas selladas): runs in a container through El motor: {runs off|verifiers|all, image,
-  // scenarios_volume, network} (src/runner/sealed.ts). Unset: off, every run as before; no stored row needs it.
-  sealed?: import("../runner/sealed.js").SealedSettings;
-  // PLA-I3-8 (El mundo): a preview and a data copy per change, behaviours and hidden scenarios: {on, real_data, people,
-  // seed, template} (src/world/settings.ts). Unset: off, every ticket flows as before; no stored row needs it.
-  world?: import("../world/settings.js").WorldSettings;
-  // PLA-I3-15 («Cuándo me pregunta»): per kind of work, always | at_end | on_failure: {levels: {<kind>: level}}
-  // (src/asking/levels.ts). Owner-only. Unset: every kind is always and a delivery flows as before; no row needs it.
-  asking?: import("../asking/levels.js").AskingSettings;
-  // PLA-I3-12: who works on the project: "roles" (the ten roles, as before) or "functions" (planner, worker, verifier,
-  // tender; src/runner/functions.ts, docs/functions.md). Owner-only. Unset: the ten roles; no stored row needs it.
+  sealed?: import("../runner/sealed.js").SealedSettings; // PLA-I3-7, PLA-I83-7: the Mac wall (Trabajo encerrado)
+  // PLA-I3-12 (PLA-I86-1): who works on the project: "roles" (the ten roles, as before) or "functions" (planner, worker,
+  // verifier, tender; src/runner/functions.ts, docs/functions.md). Owner-only. Unset: the ten roles; no stored row needs it.
   crew?: import("../runner/functions.js").Crew;
-  // PLA-I3-14 (El turno de noche): {share_pct, from_hour, to_hour, attempts, plan_tokens} (src/runner/night/settings.ts).
-  // Owner-only. Unset or share_pct 0: no night work, every run as before; no stored row needs it.
-  night?: import("../runner/night/settings.js").NightSettings;
+  // PLA-I86-10 (fork PLA-I3-15, «Cuándo me pregunta»): {levels: {<kind>: always | at_end}} (src/asking/levels.ts;
+  // a stored on_failure, PLA-I93-3, reads as at_end).
+  // Owner-only. Unset: every kind at always, every delivery flows as before. The four fixed kinds never go below always.
+  asking?: import("../asking/levels.js").AskingSettings;
 };
 
 // 2.13: mode "command" (default) shows the command the owner runs; "merge" lets him ship from the screen
@@ -1160,6 +1183,8 @@ export const agentRuns = pgTable(
     cacheReadTokens: bigint("cache_read_tokens", { mode: "number" }).notNull().default(0),
     cacheCreateTokens: bigint("cache_create_tokens", { mode: "number" }).notNull().default(0),
     tokensTotal: bigint("tokens_total", { mode: "number" }).notNull().default(0),
+    // PLA-I96-2 (0098): the run's own cost at list price, from the CLI (notional on a subscription); null: not known.
+    costUsd: doublePrecision("cost_usd"),
     reserveTokens: integer("reserve_tokens").notNull().default(0),
     usageKnown: boolean("usage_known").notNull().default(true),
     usageAckAt: timestamp("usage_ack_at", { withTimezone: true }),
@@ -1193,9 +1218,12 @@ export const agentRuns = pgTable(
     mannerVersion: text("manner_version"),
     // PLA-I75 (0079): what the stream showed of each mcp__ call, {server: {tool: {ok, failed, blocked}}}; null: none.
     mcpCalls: jsonb("mcp_calls").$type<McpTally>(),
-    // PLA-I3-12: the function the run's seat plays (planner, worker, verifier, tender; src/runner/functions.ts), null for
-    // a run of the ten roles. The world's verifier rule reads it (callerOf). A store written before has none: null.
+    // PLA-I3-12 (PLA-I86-1, 0083): the function the run's seat plays (planner, worker, verifier, tender;
+    // src/runner/functions.ts), null for a run of the ten roles. The QA lane's judge rule reads it (judgeRefusal).
     function: text("function"),
+    // PLA-I100-1 (0101): the run's failed and refused tool calls that were its environment's, counted by kind
+    // (src/runner/env-failures.ts); null: none.
+    envFailures: jsonb("env_failures").$type<Record<string, number>>(),
   },
   (t) => [
     index("agent_runs_status_idx").on(t.status, t.queuedAt),
@@ -1232,12 +1260,18 @@ export const domainEvents = pgTable(
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("domain_events_project_idx").on(t.projectId, t.seq), index("domain_events_type_idx").on(t.type, t.seq)],
+  (t) => [
+    index("domain_events_project_idx").on(t.projectId, t.seq),
+    index("domain_events_type_idx").on(t.type, t.seq),
+    check(
+      "domain_events_type_check",
+      sql`${t.type} in ('change.approved', 'run.wanted', 'run.started', 'run.ended', 'change.delivered', 'change.accepted', 'change.landed')`,
+    ),
+  ],
 );
 export type DomainEventRow = typeof domainEvents.$inferSelect;
-
 // PLA-I3-3: snapshots are not a table. Each is a set of records in the lobe <prefix>_snap, beside <prefix>_log and
-// <prefix>_ent, written by src/store/devva.ts (see docs/adr/0010-one-serialized-writer.md):
+// <prefix>_ent, written by src/store/devva.ts (see docs/adr/0902-one-serialized-writer.md):
 //   {sid: "s<seq>.<n>", body}   slice n of the encoded state as of commit <seq> (every table's rows and the
 //                               store's counters); <seq> is zero-padded to 12 digits
 //   {sid: "head", body}         one record, moved last, whose body is JSON {seq, nonce, parts, at}: it points at
@@ -1247,7 +1281,7 @@ export type DomainEventRow = typeof domainEvents.$inferSelect;
 // PLA-I67-6: trial is the owner's «Probar» of a skill on a past delivery (src/runner/trial.ts).
 export const RUN_TRIGGERS = ["event", "owner", "cadence", "consulta", "retry", "qa", "brief", "trial"] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
-// PLA-I3-13: sketch is a «Borrador» run of a sketch round (src/sketches/), admitted on its own slots (SKETCH_SLOTS).
+// PLA-I86-3: sketch is a «Borrador» run of a sketch round (src/sketches/), admitted on its own slots (SKETCH_SLOTS).
 export type RunLane = "work" | "consulta" | "sketch";
 
 // PLA-I60-2: one live run per lock key (a folder, a branch, a ticket).
@@ -1272,6 +1306,15 @@ export const runnerWorkers = pgTable("runner_workers", {
   seenAt: timestamp("seen_at", { withTimezone: true }).notNull().defaultNow(),
   version: text("version"),
   draining: boolean("draining").notNull().default(false),
+  // PLA-I60-8: a worker on another machine (src/runner/remote.ts). Its token as a sha256, the project ids it hosts and
+  // the folder its copies live under.
+  remote: boolean("remote").notNull().default(false),
+  projects: text("projects").array(),
+  tokenHash: text("token_hash"),
+  root: text("root"),
+  // The projects it last said it has a copy of, within projects: hostedProjects reads these, so a project the token
+  // allows but the worker has no copy of stays this server's.
+  serving: text("serving").array(),
 });
 
 // PLA-I60-2: slots held for something that is not an agent run (the Morning brief).
@@ -1321,6 +1364,9 @@ export const planReadings = pgTable(
     fiveHourResetsAt: timestamp("five_hour_resets_at", { withTimezone: true }),
     sevenDayResetsAt: timestamp("seven_day_resets_at", { withTimezone: true }),
     overageStatus: text("overage_status"),
+    // PLA-264: the window an allowed_warning is about, and whether every unified window said «allowed» (migration 0094).
+    warningWindow: text("warning_window"),
+    windowsAllowed: boolean("windows_allowed"),
     runId: uuid("run_id"),
   },
   (t) => [index("plan_readings_at_idx").on(t.at), check("plan_readings_source_check", sql`${t.source} in ('stream', 'usage_probe')`)],
@@ -1364,7 +1410,14 @@ export type ProposalData = {
   checklist?: string[];
   later_at?: string | null;
   answers?: number[] | null;
+  // PLA-I88-18: the shape the PO chose for an order's plan (not a leg's): one ticket, new tickets under an open
+  // initiative (parent), or a new initiative with the steps under it (made on accept; its key lands in initiative).
+  shape?: OrderPlanShape | null;
+  parent?: string | null;
+  initiative?: string | null;
 };
+export const ORDER_PLAN_SHAPES = ["ticket", "extend", "initiative"] as const;
+export type OrderPlanShape = (typeof ORDER_PLAN_SHAPES)[number];
 export const THREAD_ACTIONS = ["aceptar", "cambios", "responder"] as const;
 export type ThreadAction = (typeof THREAD_ACTIONS)[number];
 export type ActionState = { action: ThreadAction; at: string; result: Record<string, unknown> };
@@ -1448,17 +1501,22 @@ export const captureStills = pgTable(
     actor: jsonb("actor").$type<Actor>().notNull(),
     takenAt: timestamp("taken_at", { withTimezone: true }).notNull().defaultNow(),
     // PLA-I52-3: a delivery's pair. side antes (sandbox) | despues (the delivery's copy); null for the Ventana's.
+    // PLA-I105-1: mira, a builder's own look at its worktree while it builds.
     side: text("side"),
     missing: boolean("missing").notNull().default(false), // antes: the path did not exist (a new screen)
-    diff: jsonb("diff").$type<import("../captures/diff.js").DiffBox | { nueva: true } | { unreadable: true }>(), // despues
+    // PLA-I105-1: a builder's look taken with uncommitted changes in its worktree: never the commit's photo.
+    dirty: boolean("dirty").notNull().default(false),
+    // PLA-I109-2 (migration 0104): where the part the change is in sits on the whole-page photo, in CSS pixels.
+    part: jsonb("part").$type<{ x: number; y: number; w: number; h: number }>(),
   },
   (t) => [
     index("capture_stills_side_idx").on(t.taskId, t.side, t.pageKey, t.viewport, t.takenAt),
-    check("capture_stills_side_check", sql`${t.side} is null or ${t.side} in ('antes', 'despues')`),
+    check("capture_stills_side_check", sql`${t.side} is null or ${t.side} = 'mira'`),
     index("capture_stills_latest_idx").on(t.projectId, t.pageKey, t.viewport, t.takenAt),
     index("capture_stills_task_idx").on(t.taskId, t.takenAt),
     check("capture_stills_status_check", sql`${t.status} in ('ok', 'error')`),
-    check("capture_stills_viewport_check", sql`${t.viewport} in ('desktop', 'phone')`),
+    // PLA-I105-1: desktop, phone, or a name from the project's settings.capture.viewports.
+    check("capture_stills_viewport_check", sql`${t.viewport} ~ '^[a-z][a-z0-9-]{0,23}$'`),
     check("capture_stills_file_check", sql`(${t.status} = 'ok') = (${t.file} is not null)`),
   ],
 );
@@ -1466,7 +1524,7 @@ export type CaptureStill = typeof captureStills.$inferSelect;
 
 // PLA-I54-2: pictures the owner attaches to a request (pasted, dropped or picked on Pedir). Migration 0056. The file lives
 // in the local store under <captures dir>/pedidos/<project>/, named by its sha256 (src/pedidos/images.ts); Plania keeps
-// the row. The same picture twice on one request is one row; at most 6 per request (checked on upload).
+// the row. The same picture twice on one request is one row; no count per request since PLA-I88-13 (5 MB each, checked on upload).
 export const IMAGE_MIMES = ["image/png", "image/jpeg", "image/webp"] as const;
 export type ImageMime = (typeof IMAGE_MIMES)[number];
 export const taskImages = pgTable(
@@ -1497,7 +1555,8 @@ export const taskImages = pgTable(
 export type TaskImage = typeof taskImages.$inferSelect;
 
 // PLA-I61-2 (La idea abierta): Artist's frames on an idea, in order, with what each does and why. Migration 0059.
-// Same local store as the request pictures (src/pedidos/frames.ts); attach_frames replaces the whole set.
+// Same local store as the request pictures (src/pedidos/frames.ts). PLA-I119-1 (migration 0110): frames are kept per
+// round (ronda); attach_frames replaces the latest round, or starts a new one after the owner's answer.
 export const ideaFrames = pgTable(
   "idea_frames",
   {
@@ -1514,6 +1573,7 @@ export const ideaFrames = pgTable(
     hace: text("hace"),
     porque: text("porque"),
     position: integer("position").notNull(),
+    ronda: integer("ronda").notNull().default(1),
     file: text("file").notNull(),
     mime: text("mime").$type<ImageMime>().notNull(),
     bytes: integer("bytes").notNull(),
@@ -1523,7 +1583,7 @@ export const ideaFrames = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("idea_frames_task_frame_unique").on(t.taskId, t.frameId),
+    uniqueIndex("idea_frames_task_ronda_frame_unique").on(t.taskId, t.ronda, t.frameId),
     index("idea_frames_task_idx").on(t.taskId, t.position),
     check("idea_frames_mime_check", sql`${t.mime} in ('image/png', 'image/jpeg', 'image/webp')`),
     check("idea_frames_bytes_check", sql`${t.bytes} > 0 and ${t.bytes} <= 5242880`),
@@ -1543,6 +1603,10 @@ export type QaVerifyItem = {
   fail: number | null;
   duration_s: number;
   tail: string; // the last lines of output, for Taller's notes
+  attempts?: number; // PLA-I87-27: 2 when the step was tried once more (load, or CI green on the commit)
+  flaky?: boolean; // PLA-I87-27: two different failures with CI green: counted as passed
+  across?: boolean; // PLA-308: flaky across QA attempts on the same commit (failed differently each time), counted as passed
+  reused?: boolean; // PLA-I92-12: not run by the lane: finish passed it on this same commit (verify.local)
 };
 export type QaCapture = { run_id: string | null; ok: number; failed: number; still_ids: string[]; error: string | null };
 // AUDIT-6: verdict is the overall one (fail when either axis fails). spec is "does it meet the scope, the Done when
@@ -1595,6 +1659,49 @@ export const qaLanes = pgTable(
 );
 export type QaLane = typeof qaLanes.$inferSelect;
 
+// PLA-I108-8: the verification lane's one result per project, commit and scope (src/runner/verification.ts).
+// Migration 0103.
+export const VERIFICATION_STATUSES = ["queued", "running", "pass", "fail", "error", "replaced"] as const;
+export type VerificationStatus = (typeof VERIFICATION_STATUSES)[number];
+export type VerificationScope = "step" | "full";
+export type VerificationItem = { name: string; command: string; timeout_minutes?: number };
+export type VerificationCheck = { name: string; command: string; ok: boolean; exit_code: number | null; duration_s: number; tail: string; attempts?: number; flaky?: boolean; skipped?: boolean };
+export const verifications = pgTable(
+  "verifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    commit: text("commit").notNull(),
+    scope: text("scope").$type<VerificationScope>().notNull().default("step"),
+    status: text("status").$type<VerificationStatus>().notNull().default("queued"),
+    source: text("source").$type<"lane" | "github" | "close" | null>(),
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    taskKey: text("task_key"),
+    branch: text("branch"),
+    rangeFrom: text("range_from"),
+    items: jsonb("items").$type<VerificationItem[]>().notNull().default([]),
+    checks: jsonb("checks").$type<VerificationCheck[]>().notNull().default([]),
+    output: text("output"),
+    hold: text("hold"),
+    tries: integer("tries").notNull().default(0),
+    replacedBy: text("replaced_by"),
+    retryAt: timestamp("retry_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("verifications_commit_idx").on(t.projectId, t.commit, t.scope),
+    index("verifications_status_idx").on(t.status),
+    index("verifications_task_idx").on(t.taskId, t.createdAt),
+    check("verifications_scope_check", sql`${t.scope} in ('step', 'full')`),
+    check("verifications_status_check", sql`${t.status} in ('queued', 'running', 'pass', 'fail', 'error', 'replaced')`),
+  ],
+);
+export type Verification = typeof verifications.$inferSelect;
+
 // PLA-I41-1: the Morning brief (spec "Spec: Morning brief" §7.2). A brief per run (several a day are fine; the page
 // shows the newest), the runs that made them, Send to Plania requests, the owner's checks, and one settings row.
 // Migration 0045. The BriefData shape lives with the brief engine; here data is plain JSON.
@@ -1628,7 +1735,8 @@ export type MorningBrief = typeof morningBriefs.$inferSelect;
 
 export const BRIEF_RUN_STATUSES = ["waiting", "running", "ok", "partial", "fail", "fallback"] as const;
 export type BriefRunStatus = (typeof BRIEF_RUN_STATUSES)[number];
-export type BriefPassRecord = { status: string; turns?: number; tokens?: number; log_file?: string };
+// basis (PLA-379, ideas only): a hash of what the ideas were made from; the same one next morning skips the pass.
+export type BriefPassRecord = { status: string; turns?: number; tokens?: number; log_file?: string; basis?: string };
 
 export const briefRuns = pgTable(
   "brief_runs",
@@ -1652,6 +1760,7 @@ export type BriefRun = typeof briefRuns.$inferSelect;
 
 export const BRIEF_PLAN_STATUSES = ["open", "done", "partial", "failed"] as const;
 export type BriefPlanStatus = (typeof BRIEF_PLAN_STATUSES)[number];
+export type PlanShape = "ticket" | "extend" | "initiative" | "research_first" | "sketch_first" | "duplicate" | "not_now";
 export type BriefPlanTarget = {
   slug: string;
   po_agent: string;
@@ -1663,9 +1772,20 @@ export type BriefPlanTarget = {
   message_id?: string | null;
   note?: string | null;
   updated_at?: string;
+  // PLA-I88-17: a target made by «Cambiar forma» plans one idea again: round 2, 3… (its request ids carry
+  // <code>.<round>), with the shape the owner chose and what Plania closed from the round before.
+  round?: number;
+  hint?: { shape: PlanShape; initiative?: string; idea_key?: string; closed?: string[] };
+  // PLA-I88-15: shape is what the PO chose for the idea; why its reason (always for not_now). "created" covers
+  // every shape that made something (ticket, extend, initiative, research_first, sketch_first).
+  // PLA-I88-17: undone (the owner pressed Deshacer: what it made is Won't do), replaced (a later round has the idea),
+  // started (the tickets «Empezar a construir» made Ready).
   results: {
     code: string;
-    status: "created" | "duplicate" | "proposed" | "failed";
+    status: "created" | "duplicate" | "proposed" | "not_now" | "failed" | "undone" | "replaced";
+    started?: string[];
+    shape?: PlanShape;
+    why?: string;
     idea_key?: string;
     initiative_key?: string;
     ticket_keys?: string[];
@@ -1779,6 +1899,8 @@ export type ConsultaAnswer = {
   tried: boolean;
   fix: string | null;
   by: string;
+  // PLA-I102-4: a Research answer's sources (a line each, a web address when there is one); older answers have none.
+  links?: { line: string; url: string | null }[];
 };
 export const consultas = pgTable(
   "consultas",
@@ -1805,12 +1927,15 @@ export const ownerProfile = pgTable(
   {
     id: integer("id").primaryKey().default(1),
     displayName: text("display_name"),
-    // PLA-I3-17: which screen the owner's home is, "compania" (the default, and what null means) or "nueva" (Pedir,
-    // Te toca, Producto; docs/screen.md). Only his screen writes it (src/screen/setting.ts). A store written before has none.
+    // PLA-I86-11 (migration 0091): which screen the owner uses; null is «nueva» since PLA-374 (src/screen/setting.ts).
     screen: text("screen").$type<"compania" | "nueva">(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check("owner_profile_singleton", sql`${t.id} = 1`), check("owner_profile_name_check", sql`${t.displayName} is null or char_length(${t.displayName}) between 1 and 80`)],
+  (t) => [
+    check("owner_profile_singleton", sql`${t.id} = 1`),
+    check("owner_profile_name_check", sql`${t.displayName} is null or char_length(${t.displayName}) between 1 and 80`),
+    check("owner_profile_screen_check", sql`${t.screen} is null or ${t.screen} in ('compania', 'nueva')`),
+  ],
 );
 
 // PLA-I2-2: what the install command and the first-start screen made (migration 0063). One row, id 1.
@@ -1825,6 +1950,9 @@ export const installState = pgTable(
     briefToken: text("brief_token"),
     timeZone: text("time_zone"),
     firstStartAt: timestamp("first_start_at", { withTimezone: true }),
+    // Plania Light set up from the screen (migration 0109, src/light/settings.ts); .env's values win.
+    lightUrl: text("light_url"),
+    lightSecret: text("light_secret"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [check("install_state_singleton", sql`${t.id} = 1`)],
@@ -1944,7 +2072,8 @@ export type SkillTrialRow = typeof skillTrials.$inferSelect;
 // PLA-I67-3: the owner's corrections, the lessons they become, and what each run carried (migration 0069).
 // src/runner/lessons.ts reads corrections, runs the reflector and injects active lessons; only the owner approves.
 export type LessonState = "proposed" | "active" | "one-off" | "rejected" | "retired" | "expired";
-export type FeedbackKind = "changes" | "idea" | "dile";
+// PLA-I104-2: qa is a QA send-back (migration 0099). It can only suggest a repeat of an active lesson.
+export type FeedbackKind = "changes" | "idea" | "dile" | "qa";
 export const feedbackEvents = pgTable(
   "feedback_events",
   {
@@ -1991,6 +2120,8 @@ export const lessons = pgTable(
     // PLA-I67-5 (0072): «mantener» on a 90-day retirement proposal, and the skill a lesson was merged into.
     keptAt: timestamp("kept_at", { withTimezone: true }),
     mergedInto: text("merged_into"),
+    // PLA-I104-4: the check this lesson retired for (migration 0099); it returns when that check goes off.
+    checkId: uuid("check_id"),
     ...timestamps,
   },
   (t) => [
@@ -2335,260 +2466,7 @@ export const maquinaCopias = pgTable(
 );
 export type MaquinaCopia = typeof maquinaCopias.$inferSelect;
 
-// PLA-I3-8 (El mundo): behaviours, hidden scenarios and their results, each hanging from the ticket it belongs to
-// (src/world/records.ts, docs/world.md). A store written before PLA-I3-8 has none of these rows and needs none: a
-// project without settings.world.on, and a ticket without approved behaviours, flows as before.
-//
-// A behaviour is the owner's own words for what the change must do («Cuando yo… veo…»). Only the owner's screen
-// approves one; an agent may record the owner's words (proposed) and never approve them.
-export const BEHAVIOUR_STATES = ["proposed", "approved", "retired"] as const;
-export type BehaviourState = (typeof BEHAVIOUR_STATES)[number];
-export const behaviours = pgTable(
-  "behaviours",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    taskId: uuid("task_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    text: text("text").notNull(),
-    state: text("state").$type<BehaviourState>().notNull().default("proposed"),
-    // Who wrote it down: the screen, or the agent that recorded the owner's words.
-    recordedBy: jsonb("recorded_by").$type<Actor>().notNull(),
-    approvedAt: timestamp("approved_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("behaviours_task_idx").on(t.taskId, t.state)],
-);
-export type BehaviourRow = typeof behaviours.$inferSelect;
-
-// A hidden scenario: written by a verifier run from one approved behaviour, before any worker starts. steps (the
-// intent, in plain lines) and check (one fixed command that exits 0 when the behaviour holds) are hidden: they leave the
-// server only to a verifier run and the owner's screen. Never changed once written: a better scenario is a new one.
-export const scenarios = pgTable(
-  "scenarios",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    taskId: uuid("task_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    behaviourId: uuid("behaviour_id")
-      .notNull()
-      .references(() => behaviours.id, { onDelete: "cascade" }),
-    steps: jsonb("steps").$type<string[]>().notNull().default([]),
-    check: text("check").notNull(),
-    // The verifier run that wrote it.
-    runId: uuid("run_id"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("scenarios_task_idx").on(t.taskId), index("scenarios_behaviour_idx").on(t.behaviourId)],
-);
-export type ScenarioRow = typeof scenarios.$inferSelect;
-
-// One run of a scenario's check against one version of the change: old (the commit the change branched from) or new
-// (the head of the ticket's branch). Written only by a verifier run, with the scenario.passed / scenario.failed domain
-// event in the same write. note is the verifier's short output; hidden like the steps.
-export const SCENARIO_VERSIONS = ["old", "new"] as const;
-export type ScenarioVersion = (typeof SCENARIO_VERSIONS)[number];
-export const scenarioResults = pgTable(
-  "scenario_results",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    taskId: uuid("task_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    scenarioId: uuid("scenario_id")
-      .notNull()
-      .references(() => scenarios.id, { onDelete: "cascade" }),
-    version: text("version").$type<ScenarioVersion>().notNull(),
-    commit: text("commit").notNull(),
-    passed: boolean("passed").notNull(),
-    note: text("note"),
-    runId: uuid("run_id"),
-    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("scenario_results_scenario_idx").on(t.scenarioId, t.at)],
-);
-export type ScenarioResultRow = typeof scenarioResults.$inferSelect;
-
-// PLA-I3-9 (Tu uso es la ley): the owner's walk through a change's preview, recorded by the script Plania injects when
-// it serves the preview (src/world/walk-proxy.ts, src/world/recorder.ts, docs/world.md "Walks"). A walk is intent, not
-// coordinates: each step names what was acted on by role and visible name («pulsa el botón "Guardar"»). The raw event
-// trail is never stored: each posted event is cleaned into a step on arrival, and a password, one-time code or card
-// field keeps only that it was filled. «Así está bien» (the owner's screen only) makes the walk the scenario of its
-// behaviour; the scenarios it replaces stay, listed in supersedes. A store written before PLA-I3-9 has none of these
-// rows and needs none.
-export type WalkStepData = { action: string; role?: string; name?: string; text?: string; secret?: true; path?: string };
-export const WALK_STATES = ["recording", "saved", "discarded"] as const;
-export type WalkState = (typeof WALK_STATES)[number];
-export const WALK_REVIEWS = ["ok", "needs_review"] as const;
-export type WalkReview = (typeof WALK_REVIEWS)[number];
-export const walks = pgTable(
-  "walks",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    taskId: uuid("task_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    behaviourId: uuid("behaviour_id")
-      .notNull()
-      .references(() => behaviours.id, { onDelete: "cascade" }),
-    state: text("state").$type<WalkState>().notNull().default("recording"),
-    steps: jsonb("steps").$type<WalkStepData[]>().notNull().default([]),
-    // How many posted events were dropped or had a value stripped (a secret field's, or past the step limit).
-    stripped: integer("stripped").notNull().default(0),
-    // The scenario «Así está bien» made from it, and the ones it replaced (kept, marked superseded on read).
-    scenarioId: uuid("scenario_id"),
-    supersedes: jsonb("supersedes").$type<string[]>().notNull().default([]),
-    // needs_review («sin revisar»): a verifier's replay on the new version could not find a step's target. Not passing,
-    // not proof, until a verifier repairs the step or replays every step again.
-    review: text("review").$type<WalkReview>().notNull().default("ok"),
-    reviewStep: integer("review_step"),
-    // When the steps last changed (saved, or repaired): only results recorded since count for its proof.
-    changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),
-    recordedBy: jsonb("recorded_by").$type<Actor>().notNull(),
-    savedAt: timestamp("saved_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("walks_task_idx").on(t.taskId), index("walks_scenario_idx").on(t.scenarioId)],
-);
-export type WalkRow = typeof walks.$inferSelect;
-
-// One replay of a saved walk by a verifier run, on the change's old or new version. outcome passed / failed also
-// writes the scenario's result (scenario_results); target_not_found on the new version marks the walk «sin revisar»
-// instead (not a failure of the behaviour); on the old version it is the behaviour missing there, a failed result.
-export const WALK_OUTCOMES = ["passed", "failed", "target_not_found"] as const;
-export type WalkOutcome = (typeof WALK_OUTCOMES)[number];
-export const walkReplays = pgTable(
-  "walk_replays",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    taskId: uuid("task_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    walkId: uuid("walk_id")
-      .notNull()
-      .references(() => walks.id, { onDelete: "cascade" }),
-    version: text("version").$type<ScenarioVersion>().notNull(),
-    commit: text("commit").notNull(),
-    outcome: text("outcome").$type<WalkOutcome>().notNull(),
-    step: integer("step"),
-    note: text("note"),
-    runId: uuid("run_id"),
-    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("walk_replays_walk_idx").on(t.walkId, t.at)],
-);
-export type WalkReplayRow = typeof walkReplays.$inferSelect;
-
-// A verifier's repair of one step of a saved walk: the step before and after, who and when. Never deleted; shown on
-// the owner's screen data. A repair never changes the behaviour's words.
-export const walkRepairs = pgTable(
-  "walk_repairs",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    taskId: uuid("task_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    walkId: uuid("walk_id")
-      .notNull()
-      .references(() => walks.id, { onDelete: "cascade" }),
-    step: integer("step").notNull(),
-    before: jsonb("before").$type<WalkStepData>().notNull(),
-    after: jsonb("after").$type<WalkStepData>().notNull(),
-    note: text("note"),
-    runId: uuid("run_id"),
-    actor: jsonb("actor").$type<Actor>().notNull(),
-    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("walk_repairs_walk_idx").on(t.walkId, t.at)],
-);
-export type WalkRepairRow = typeof walkRepairs.$inferSelect;
-
-// PLA-I3-10 (Video de prueba): a short clip per behaviour, recorded by a verifier run (never the run that built the
-// change): the old version failing on the left, the new one passing on the right (src/world/clips.ts, docs/world.md).
-// No video encoder is on the machine, so a clip is an ordered set of paired frames with timings: frames[] is the
-// manifest, each frame's two PNGs live in the capture store (src/captures/clip.ts). It cites the two results it shows,
-// one failing on old and one passing on new, of the same scenario. A store without these rows needs none.
-export type ClipSide = { file: string; width: number | null; height: number | null; bytes: number };
-export type ClipFrameRow = { ms: number; old: ClipSide; new: ClipSide };
-export const scenarioClips = pgTable(
-  "scenario_clips",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    taskId: uuid("task_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    behaviourId: uuid("behaviour_id")
-      .notNull()
-      .references(() => behaviours.id, { onDelete: "cascade" }),
-    scenarioId: uuid("scenario_id")
-      .notNull()
-      .references(() => scenarios.id, { onDelete: "cascade" }),
-    oldResultId: uuid("old_result_id")
-      .notNull()
-      .references(() => scenarioResults.id, { onDelete: "cascade" }),
-    newResultId: uuid("new_result_id")
-      .notNull()
-      .references(() => scenarioResults.id, { onDelete: "cascade" }),
-    // The verifier run that recorded it.
-    runId: uuid("run_id").notNull(),
-    durationMs: integer("duration_ms").notNull(),
-    frames: jsonb("frames").$type<ClipFrameRow[]>().notNull().default([]),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("scenario_clips_task_idx").on(t.taskId, t.behaviourId)],
-);
-export type ScenarioClip = typeof scenarioClips.$inferSelect;
-
-// PLA-I3-15 («Cuándo me pregunta»): one row per change Plania's server landed by itself under «Solo si falla»
-// (src/asking/land.ts). sampled: drawn to reach the owner one by one (seenAt once he has looked); the others are listed
-// in the day's reel with their clips. The accept itself is recorded as for any merge (pr.merged, change.accepted with
-// by "level"). A store written before PLA-I3-15 has none and needs none.
-export const levelLandings = pgTable(
-  "level_landings",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    taskId: uuid("task_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    taskKey: text("task_key").notNull(),
-    kind: text("kind").notNull(),
-    prUrl: text("pr_url").notNull(),
-    mergeSha: text("merge_sha"),
-    sampled: boolean("sampled").notNull().default(false),
-    seenAt: timestamp("seen_at", { withTimezone: true }),
-    landedAt: timestamp("landed_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("level_landings_project_idx").on(t.projectId, t.landedAt)],
-);
-export type LevelLanding = typeof levelLandings.$inferSelect;
-
-// PLA-I3-13 (Tres borradores, docs/sketches.md): a sketch round is the owner's ask for up to three throwaway versions
+// PLA-I86-3, PLA-I3-13 in the fork (Tres borradores, docs/sketches.md): a sketch round is the owner's ask for up to three throwaway versions
 // of one idea with a screen. Each sketch is one run of the builder seat (lane sketch) in its own worktree and local
 // branch; it reaches no Plania tool, no key and no real data, and nothing of it can land. The owner keeps one and pins
 // what is wrong with it (pins); the others are discarded. A store written before PLA-I3-13 has none and needs none.
@@ -2608,12 +2486,17 @@ export const sketchRounds = pgTable(
     count: integer("count").notNull(),
     keptSketchId: uuid("kept_sketch_id"),
     pins: text("pins").array().notNull().default(sql`'{}'::text[]`),
-    // The planner's (or product owner's) run queued to propose behaviours once one was kept.
+    // The planner's (or product owner's) run queued to propose the idea's plan once one was kept.
     plannerRunId: uuid("planner_run_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     closedAt: timestamp("closed_at", { withTimezone: true }),
   },
-  (t) => [index("sketch_rounds_task_idx").on(t.projectId, t.taskKey)],
+  (t) => [
+    index("sketch_rounds_task_idx").on(t.projectId, t.taskKey),
+    uniqueIndex("sketch_rounds_open_idx").on(t.projectId, t.taskKey).where(sql`${t.status} = 'open'`),
+    check("sketch_rounds_status_check", sql`${t.status} in ('open', 'kept', 'discarded')`),
+    check("sketch_rounds_count_check", sql`${t.count} between 1 and 3`),
+  ],
 );
 export type SketchRound = typeof sketchRounds.$inferSelect;
 
@@ -2643,11 +2526,15 @@ export const sketches = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     endedAt: timestamp("ended_at", { withTimezone: true }),
   },
-  (t) => [index("sketches_round_idx").on(t.roundId, t.n)],
+  (t) => [
+    index("sketches_round_idx").on(t.roundId, t.n),
+    check("sketches_angle_check", sql`${t.angle} in ('a', 'b', 'c')`),
+    check("sketches_status_check", sql`${t.status} in ('queued', 'running', 'done', 'failed', 'stopped', 'kept', 'discarded')`),
+  ],
 );
 export type Sketch = typeof sketches.$inferSelect;
 
-// PLA-I3-13: «Qué va a pasar», what work with no screen (and every risky kind) gets instead of a sketch: what changes,
+// PLA-I86-3: «Qué va a pasar», what work with no screen (and every risky kind) gets instead of a sketch: what changes,
 // the worst case and how to undo it, in plain Spanish, plus a dry run on a copy of the data (data work) and a test
 // connection against the service's twin (a service; src/sketches/twins.ts is the seam, no twin exists yet).
 export const whatHappens = pgTable(
@@ -2676,7 +2563,7 @@ export const whatHappens = pgTable(
 );
 export type WhatHappens = typeof whatHappens.$inferSelect;
 
-// PLA-I3-16 («Pensarlo mejor», docs/deliberate.md): one row per use of the procedure on a step that cannot be undone,
+// PLA-I86-5 (fork PLA-I3-16, «Pensarlo mejor», docs/deliberate.md; migration 0092): one row per use of the procedure on a step that cannot be undone,
 // and one row per run it started (two or three drafts, a critic, a judge), kept for audit with exactly what each run
 // was given and what it answered. result holds what the owner may see: at most two options, each with its worst case,
 // and the judge's pick with one sentence of why; it reaches him as a human-only question (questionId). No route for the
@@ -2710,7 +2597,7 @@ export const deliberations = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     endedAt: timestamp("ended_at", { withTimezone: true }),
   },
-  (t) => [index("deliberations_project_idx").on(t.projectId, t.createdAt)],
+  (t) => [index("deliberations_project_idx").on(t.projectId, t.createdAt), index("deliberations_task_idx").on(t.taskId)],
 );
 export type Deliberation = typeof deliberations.$inferSelect;
 
@@ -2744,100 +2631,186 @@ export const deliberationRuns = pgTable(
 );
 export type DeliberationRun = typeof deliberationRuns.$inferSelect;
 
-// PLA-I3-14 (El turno de noche): one approved change worked overnight against its hidden scenarios
-// (src/runner/night/, docs/night-shift.md). A mission is a ticket whose behaviours the owner approved and that has a
-// hidden scenario for each, its budget (attempts and plan used), its attempts, its state and why it ended. Each attempt
-// is one worker run and then one verifier run that never saw the build; a failed verification starts a new worker run
-// with a clean context. The cycle is code (src/runner/night/missions.ts), not a prompt. card_question_id: the one owner
-// card a failed mission raises. A store written before PLA-I3-14 has none of these rows and needs none.
-export const NIGHT_MISSION_STATES = ["waiting", "working", "verifying", "passed", "failed", "stopped"] as const;
-export type NightMissionState = (typeof NIGHT_MISSION_STATES)[number];
-export type NightAttempt = {
-  n: number;
-  worker_run: string | null;
-  verifier_run: string | null;
-  // passed: every approved behaviour has a proof; failing: the verifier left some not proven.
-  outcome: "passed" | "failing" | null;
-  // The approved behaviours still not proven after this attempt, in the owner's words (never a scenario's steps).
-  failing: string[];
-  started_at: string;
-  ended_at: string | null;
-};
-export const nightMissions = pgTable(
-  "night_missions",
+// PLA-I104 (0099): what keeps coming back becomes a check («Revisiones» on the screen). src/runner/review-checks.ts.
+// A check lives apart from the project's verify list (qa-settings, 8 entries); only the owner makes one active.
+export type ReviewRunsOn = "product_test" | "plania_step" | "photo";
+export type ReviewCheckState = "proposed" | "active" | "off" | "retired";
+export type ReviewFix = { what?: string; command?: string; message?: string; note: string };
+export const reviewChecks = pgTable(
+  "review_checks",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     projectId: uuid("project_id")
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
-    taskId: uuid("task_id")
+    name: text("name").notNull(),
+    what: text("what").notNull(),
+    runsOn: text("runs_on").$type<ReviewRunsOn>().notNull(),
+    command: text("command"),
+    testFile: text("test_file"),
+    message: text("message").notNull(),
+    lessonId: uuid("lesson_id").references(() => lessons.id, { onDelete: "set null" }),
+    agentId: uuid("agent_id").references(() => agents.id, { onDelete: "set null" }),
+    state: text("state").$type<ReviewCheckState>().notNull().default("proposed"),
+    timeoutS: integer("timeout_s").notNull().default(300),
+    proposedBy: text("proposed_by").notNull().default("product-owner"),
+    taskKey: text("task_key"),
+    offReason: text("off_reason").$type<"noisy" | "owner">(),
+    fix: jsonb("fix").$type<ReviewFix>(),
+    why: text("why"),
+    postponedAt: timestamp("postponed_at", { withTimezone: true }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    firstRunAt: timestamp("first_run_at", { withTimezone: true }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index("review_checks_project_idx").on(t.projectId, t.state),
+    check("review_checks_runs_on_check", sql`${t.runsOn} in ('product_test', 'plania_step', 'photo')`),
+    check("review_checks_state_check", sql`${t.state} in ('proposed', 'active', 'off', 'retired')`),
+  ],
+);
+export type ReviewCheck = typeof reviewChecks.$inferSelect;
+
+// PLA-I104-3: each time the project's PO was queued to write for a check: a proposal for a lesson or (PLA-I104-5) a
+// fix for a check that turned itself off. One open per lesson or check.
+export const reviewRequests = pgTable("review_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  projectId: uuid("project_id")
+    .notNull()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  kind: text("kind").$type<"proposal" | "fix">().notNull(),
+  lessonId: uuid("lesson_id").references(() => lessons.id, { onDelete: "cascade" }),
+  checkId: uuid("check_id").references(() => reviewChecks.id, { onDelete: "cascade" }),
+  state: text("state").$type<"open" | "done" | "stale">().notNull().default("open"),
+  runId: uuid("run_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  doneAt: timestamp("done_at", { withTimezone: true }),
+});
+
+export const reviewCatches = pgTable(
+  "review_catches",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    checkId: uuid("check_id")
       .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    taskKey: text("task_key").notNull(),
-    state: text("state").$type<NightMissionState>().notNull().default("waiting"),
-    budgetAttempts: integer("budget_attempts").notNull().default(3),
-    budgetTokens: bigint("budget_tokens", { mode: "number" }).notNull().default(2_000_000),
-    attempts: jsonb("attempts").$type<NightAttempt[]>().notNull().default([]),
-    // Plan used by the mission's runs so far: input + output tokens, as the week's usage counts them.
-    usedTokens: bigint("used_tokens", { mode: "number" }).notNull().default(0),
-    // Why it ended or stopped (src/runner/night/missions.ts END_REASONS).
-    endReason: text("end_reason"),
-    endedAt: timestamp("ended_at", { withTimezone: true }),
-    // The run that opens the pull request and finishes the ticket once every behaviour passes.
-    deliveryRunId: uuid("delivery_run_id"),
-    cardQuestionId: uuid("card_question_id"),
+      .references(() => reviewChecks.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    taskKey: text("task_key"),
+    agent: text("agent"),
+    runId: uuid("run_id"),
+    outcome: text("outcome").$type<"caught" | "passed">().notNull(),
+    detail: text("detail"),
+    notUsefulAt: timestamp("not_useful_at", { withTimezone: true }),
+    notUsefulBy: text("not_useful_by"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("review_catches_check_idx").on(t.checkId, t.createdAt), index("review_catches_project_idx").on(t.projectId, t.createdAt)],
+);
+export type ReviewCatch = typeof reviewCatches.$inferSelect;
+
+// PLA-I110-1 (migration 0106): «El mapa de la app». A project's map, read from its code without running the app
+// (PLA-I110-2): its screens, the parts they group into, the links between screens, the pieces several screens share
+// and each screen's files. One current map per project; a new read replaces the old one whole.
+//   status  ok | sin_pantallas (the code has no screens Plania can read) | error (the read failed: error says why)
+//   place   where a part sits on the Mapa door (PLA-I110-3): inicio (the home page, at the centre), barra (a tab of the
+//           app's own menu bar, on the ring), abre (opened from a tab, beside it), fuera (arrives from outside: sign-in,
+//           a shared link) or pocos (used by few, such as administration)
+export const APP_MAP_STATUSES = ["ok", "sin_pantallas", "error"] as const;
+export type AppMapStatus = (typeof APP_MAP_STATUSES)[number];
+export const APP_MAP_PLACES = ["inicio", "barra", "abre", "fuera", "pocos"] as const;
+export type AppMapPlace = (typeof APP_MAP_PLACES)[number];
+export const appMaps = pgTable(
+  "app_maps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    status: text("status").$type<AppMapStatus>().notNull(),
+    framework: text("framework"), // next-app | react-router, null when none was found
+    commit: text("commit"), // the start branch's commit the read was taken from
+    homeRoute: text("home_route"),
+    error: text("error"),
+    readAt: timestamp("read_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("app_maps_project_idx").on(t.projectId), check("app_maps_status_check", sql`${t.status} in ('ok', 'sin_pantallas', 'error')`)],
+);
+export type AppMap = typeof appMaps.$inferSelect;
+
+export const appMapParts = pgTable(
+  "app_map_parts",
+  {
+    mapId: uuid("map_id")
+      .notNull()
+      .references(() => appMaps.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    name: text("name").notNull(),
+    place: text("place").$type<AppMapPlace>().notNull(),
+    menuOrder: integer("menu_order"), // its position in the app's menu bar, for place barra
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.key] }), check("app_map_parts_place_check", sql`${t.place} in ('inicio', 'barra', 'abre', 'fuera', 'pocos')`)],
+);
+export type AppMapPart = typeof appMapParts.$inferSelect;
+
+export const appMapScreens = pgTable(
+  "app_map_screens",
+  {
+    mapId: uuid("map_id")
+      .notNull()
+      .references(() => appMaps.id, { onDelete: "cascade" }),
+    route: text("route").notNull(), // the address as the app declares it, e.g. /listas/[id]
+    file: text("file").notNull(), // the file that declares it
+    partKey: text("part_key").notNull(),
+    files: text("files").array().notNull().default(sql`'{}'`), // every file the screen imports, itself included
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.route] }), index("app_map_screens_files_idx").using("gin", t.files)],
+);
+export type AppMapScreen = typeof appMapScreens.$inferSelect;
+
+export const appMapLinks = pgTable(
+  "app_map_links",
+  {
+    mapId: uuid("map_id")
+      .notNull()
+      .references(() => appMaps.id, { onDelete: "cascade" }),
+    fromRoute: text("from_route").notNull(),
+    toRoute: text("to_route").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.fromRoute, t.toRoute] })],
+);
+export type AppMapLink = typeof appMapLinks.$inferSelect;
+
+export const appMapPieces = pgTable(
+  "app_map_pieces",
+  {
+    mapId: uuid("map_id")
+      .notNull()
+      .references(() => appMaps.id, { onDelete: "cascade" }),
+    file: text("file").notNull(),
+    name: text("name").notNull(),
+    routes: text("routes").array().notNull().default(sql`'{}'`), // the screens that use it
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.file] })],
+);
+export type AppMapPiece = typeof appMapPieces.$inferSelect;
+
+// PLA-I110-5: a part's name, proposed by the product owner (po) or chosen by the owner (owner), kept per project and
+// part key so it survives every new read of the map (migration 0108). The owner's name is never replaced by a proposal.
+export const APP_MAP_NAME_BY = ["po", "owner"] as const;
+export type AppMapNameBy = (typeof APP_MAP_NAME_BY)[number];
+export const appMapPartNames = pgTable(
+  "app_map_part_names",
+  {
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    partKey: text("part_key").notNull(),
+    name: text("name").notNull(),
+    nameBy: text("name_by").$type<AppMapNameBy>().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("night_missions_project_idx").on(t.projectId, t.state), index("night_missions_task_idx").on(t.taskId)],
+  (t) => [primaryKey({ columns: [t.projectId, t.partKey] }), check("app_map_part_names_by_check", sql`${t.nameBy} in ('po', 'owner')`)],
 );
-export type NightMission = typeof nightMissions.$inferSelect;
-
-// PLA-I3-19 (usuarios simulados, docs/maintenance.md): a simulated user is a goal in the owner's plain words, the part of
-// the product it belongs to (an initiative or a ticket with none: task_id, or a goal: goal_id; the parts of the
-// Producto map) and the steps it may take. At night, only when the night scheduler reports plan left over after
-// missions, one walks the product's test copy (never production) as a tool-limited run (src/runner/night/people.ts) and
-// reports whether it reached its goal (simulated_user_results, written by that run alone through
-// record_simulated_result). The share that reach their goal is a number per part on the map; it never proves a
-// behaviour and never changes a tile's colour. A store written before PLA-I3-19 has none of these rows and needs none.
-export const SIMULATED_USER_STATES = ["active", "retired"] as const;
-export type SimulatedUserState = (typeof SIMULATED_USER_STATES)[number];
-export const simulatedUsers = pgTable(
-  "simulated_users",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    // The part it belongs to: one of the two is set.
-    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "cascade" }),
-    goalId: uuid("goal_id").references(() => goals.id, { onDelete: "cascade" }),
-    goal: text("goal").notNull(),
-    steps: jsonb("steps").$type<string[]>().notNull().default([]),
-    state: text("state").$type<SimulatedUserState>().notNull().default("active"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("simulated_users_project_idx").on(t.projectId, t.state)],
-);
-export type SimulatedUser = typeof simulatedUsers.$inferSelect;
-
-export const simulatedUserResults = pgTable(
-  "simulated_user_results",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    projectId: uuid("project_id")
-      .notNull()
-      .references(() => projects.id, { onDelete: "cascade" }),
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => simulatedUsers.id, { onDelete: "cascade" }),
-    // The run that walked; one result per run.
-    runId: uuid("run_id").notNull(),
-    reached: boolean("reached").notNull(),
-    note: text("note").notNull().default(""),
-    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index("simulated_user_results_user_idx").on(t.userId, t.at), uniqueIndex("simulated_user_results_run_unique").on(t.runId)],
-);
-export type SimulatedUserResult = typeof simulatedUserResults.$inferSelect;

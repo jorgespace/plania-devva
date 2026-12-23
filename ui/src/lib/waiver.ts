@@ -5,6 +5,9 @@ import { defineWords, words, type Language } from "./i18n.js";
 export const WAIVER_WORDS = defineWords({
   es: {
     state: "Eximido",
+    // PLA-I105-3: a visual item that Plania's own photos of the delivery will close.
+    waitingPhotos: "Espera fotos",
+    waitingPhotosWhy: "Plania lo cierra con las fotos de la entrega",
     line: (who: string, reason: string) => (reason ? `Eximido por ${who}: ${reason}` : `Eximido por ${who}`),
     you: "ti",
     qa: "QA",
@@ -12,6 +15,8 @@ export const WAIVER_WORDS = defineWords({
   },
   en: {
     state: "Waived",
+    waitingPhotos: "Waiting for photos",
+    waitingPhotosWhy: "Plania closes it with the delivery's photos",
     line: (who: string, reason: string) => (reason ? `Waived by ${who}: ${reason}` : `Waived by ${who}`),
     you: "you",
     qa: "QA",

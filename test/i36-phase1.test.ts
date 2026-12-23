@@ -97,6 +97,11 @@ test("I36-1 #2: the last run ended fail: Falló, its reason and a link to Máqui
   assert.equal(workia.light, "failed");
   assert.equal(workia.light_reason.text, "La última corrida del PO falló: spawn claude ENOENT");
   assert.deepEqual(workia.light_reason.action, { label: "Ver en Máquina", href: "/machine" });
+  // PLA-382: the run's own line is worded, never printed.
+  await run("po-workia", "workia", "fail", "fail: signed out (1 turns, session abc)", 8);
+  assert.equal((await card("workia")).light_reason.text, "La última corrida del PO falló: Claude no tiene la sesión iniciada en esta máquina");
+  await run("po-workia", "workia", "fail", "fail: error_max_turns (41 turns, session c1)", 6);
+  assert.equal((await card("workia")).light_reason.text, "La última corrida del PO falló: llegó al tope de turnos");
   assert.equal(workia.team.find((m: Json) => m.role === "product-owner").last.status, "fail");
   await run("po-workia", "workia", "ok", "listo", 1);
   assert.equal((await card("workia")).light, "ok");

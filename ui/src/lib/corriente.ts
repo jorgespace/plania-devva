@@ -4,14 +4,15 @@ import { LOCALE } from "./locale.js";
 // PLA-I2-10: the words are in CORRIENTE_LIB_WORDS, in both languages. TAB_NAME and MODES keep their Spanish for their
 // readers; the screen reads tabName() and modesOf().
 //   (nothing)                 the stream, every project by stage
-//   ?v=tetoca|asistente|pedir|brief|piezas   the global pages (piezas is the internal kit page; brief is PLA-I63)
+//   ?v=tetoca|pedir|brief|piezas   the global pages (piezas is the internal kit page; brief is PLA-I63). PLA-379: the
+//                             Asistente page is gone; ?v=asistente opens Pedir
 //   ?proyecto=<slug>[&t=<door>] a project: its Panel (PLA-I81, the entry), its list (t=todo, PLA-I64), or a door
 //                             (hecho, equipo, motores, maquinas, ajustes)
 //   &ver=<kind>:<ref>         what a tab has open (a paso, a pedido, an idea, a PR, a doc, an entrega, a teammate…)
 //   &paso=<K>                 PLA-I3-5: the step open in the side panel beside the list (the list stays); never with ver
 // The stream is the first screen; inside a project it shrinks to a strip on top.
 
-export const VIEWS = ["corriente", "tetoca", "asistente", "pedir", "brief", "piezas"] as const;
+export const VIEWS = ["corriente", "tetoca", "pedir", "brief", "piezas"] as const;
 export type View = (typeof VIEWS)[number];
 
 // PLA-I64-7: inside a project there is one list (todo, the entry) and its doors: Archivo, Hecho, Equipo (with
@@ -23,12 +24,13 @@ export type View = (typeof VIEWS)[number];
 // from its ficha over Todo; the project's own docs live in Ajustes («Docs del proyecto»).
 // PLA-I81-1: Panel, the project drawn as a circuit, is the entry; the list (todo) is one door to its right. An address
 // with no t is the Panel, unless it names a thing (ver) or a step beside the list (paso): those stay on the list.
-export const TABS = ["panel", "todo", "hecho", "equipo", "motores", "maquinas", "marca", "camino", "ajustes"] as const;
+// PLA-I110-1: Mapa, how the project's app is built (its screens and parts, read from the code), between Todo and Equipo.
+export const TABS = ["panel", "todo", "hecho", "mapa", "equipo", "motores", "maquinas", "marca", "camino", "ajustes"] as const;
 export type Tab = (typeof TABS)[number];
-export const DOORS = ["equipo", "maquinas", "marca", "camino", "ajustes"] as const;
+export const DOORS = ["mapa", "equipo", "maquinas", "marca", "camino", "ajustes"] as const;
 export const CORRIENTE_LIB_WORDS = defineWords({
   es: {
-    tab: { panel: "Panel", todo: "Todo", hecho: "Hecho", equipo: "Equipo", motores: "Motores", maquinas: "Máquinas", marca: "Marca", camino: "Despliegue", ajustes: "Ajustes" } as Record<Tab, string>,
+    tab: { panel: "Panel", todo: "Todo", hecho: "Hecho", mapa: "Mapa", equipo: "Equipo", motores: "Motores", maquinas: "Máquinas", marca: "Marca", camino: "Despliegue", ajustes: "Ajustes" } as Record<Tab, string>,
     // The ask box's three modes (the same words as the building's).
     modes: {
       forma: { name: "Darle forma", line: "El PO evalúa y aclara la idea. El desarrollo inicia con «Constrúyelo»." },
@@ -57,7 +59,7 @@ export const CORRIENTE_LIB_WORDS = defineWords({
     oneFem: "Una",
   },
   en: {
-    tab: { panel: "Panel", todo: "All", hecho: "Done", equipo: "Team", motores: "Engines", maquinas: "Machines", marca: "Brand", camino: "Deploy", ajustes: "Settings" },
+    tab: { panel: "Panel", todo: "All", hecho: "Done", mapa: "Map", equipo: "Team", motores: "Engines", maquinas: "Machines", marca: "Brand", camino: "Deploy", ajustes: "Settings" },
     modes: {
       forma: { name: "Shape it", line: "It comes in as an idea. The PO understands it, asks and moves it forward. Nobody writes code until you say “Build it”." },
       ya: { name: "Do it now", line: "A small, clear change. It goes straight to the board." },
@@ -104,6 +106,8 @@ export type Ver =
   | { kind: "doc"; id: string }
   | { kind: "lienzo"; key: string }
   | { kind: "entrega"; id: string }
+  // PLA-I106-5: a question asked from Pedir (a consulta), open as a ficha over the list.
+  | { kind: "duda"; id: string }
   | { kind: "miembro"; agent: string }
   | { kind: "sumar" }
   // PLA-I71-4: Equipo's skill store, with the skill open (null: none).
@@ -114,20 +118,39 @@ export type Ver =
   | { kind: "equipos" }
   | { kind: "adoptar"; team: string }
   | { kind: "compania" }
+  // PLA-I104: Equipo › Revisiones, with one check open (null: none).
+  | { kind: "revisiones"; check: string | null }
   | { kind: "maq"; what: string }
   | { kind: "tabla"; name: string }
   // PLA-I68-2: the Camino section open (conn, codigo, commits, ci, propuestas, hist, env:<id>).
-  | { kind: "camino"; sec: string };
+  | { kind: "camino"; sec: string }
+  // PLA-I110-4: the Mapa door with a part open (its key) or a screen open (its route).
+  | { kind: "parte"; key: string }
+  | { kind: "pantalla"; route: string };
 
 /** PLA-I3-5: paso is the step open in the panel beside the list. Present only when the address has one, on a
  *  project's list (no ver, tab todo). */
 export type At = { view: View; slug: string | null; tab: Tab; ver: Ver | null; paso?: string };
 
-const VER_KINDS = ["paso", "iniciativa", "sueltos", "pedido", "idea", "guardadas", "pr", "doc", "lienzo", "entrega", "miembro", "oficio", "sumar", "tienda", "traer", "equipos", "adoptar", "compania", "maq", "tabla", "camino"] as const;
+const VER_KINDS = ["paso", "iniciativa", "sueltos", "pedido", "idea", "guardadas", "pr", "doc", "lienzo", "entrega", "duda", "miembro", "oficio", "sumar", "tienda", "traer", "equipos", "adoptar", "compania", "revisiones", "maq", "tabla", "camino", "parte", "pantalla"] as const;
+
+/** PLA-349: what a bare key opens: an idea (…-IDEA7), an initiative (…-I12) or a step (…-I12-3, …-45). Null when the
+ *  text is not a key. */
+export function verOfKey(key: string): Ver | null {
+  if (/^[a-z][a-z0-9]*-IDEA\d+$/i.test(key)) return { kind: "idea", key };
+  if (/^[a-z][a-z0-9]*-I\d+$/i.test(key)) return { kind: "iniciativa", key };
+  if (/^[a-z][a-z0-9]*-(I\d+-)?\d+$/i.test(key)) return { kind: "paso", key };
+  return null;
+}
 
 export function verOf(raw: string | null): Ver | null {
   if (!raw) return null;
   const i = raw.indexOf(":");
+  // PLA-349: an address typed or pasted with the key alone (ver=APP-I12) opened nothing; it is that key's ficha.
+  if (i < 0) {
+    const bare = verOfKey(raw.trim());
+    if (bare) return bare;
+  }
   const kind = (i < 0 ? raw : raw.slice(0, i)) as Ver["kind"] | "oficio";
   const ref = i < 0 ? "" : raw.slice(i + 1);
   if (!(VER_KINDS as readonly string[]).includes(kind)) return null;
@@ -136,15 +159,17 @@ export function verOf(raw: string | null): Ver | null {
   if (kind === "sumar" || kind === "traer" || kind === "equipos" || kind === "compania") return { kind };
   if (kind === "adoptar") return ref ? { kind, team: ref } : null;
   if (kind === "tienda") return { kind, skill: ref || null };
+  if (kind === "revisiones") return { kind, check: ref || null };
   if (!ref) return null;
   if (kind === "pedido" || kind === "lienzo") return { kind: "idea", key: ref };
   if (kind === "pr") return Number.isFinite(Number(ref)) && Number(ref) > 0 ? { kind, n: Number(ref) } : null;
-  if (kind === "doc" || kind === "entrega") return { kind, id: ref };
+  if (kind === "doc" || kind === "entrega" || kind === "duda") return { kind, id: ref };
   // PLA-I71-2: the agent page is gone; its old address opens the chart with that agent selected.
   if (kind === "miembro" || kind === "oficio") return { kind: "miembro", agent: ref };
   if (kind === "maq") return { kind, what: ref };
   if (kind === "tabla") return { kind, name: ref };
   if (kind === "camino") return { kind, sec: ref };
+  if (kind === "pantalla") return { kind, route: ref };
   return { kind, key: ref } as Ver;
 }
 
@@ -161,10 +186,13 @@ export function verParam(v: Ver): string {
       return `adoptar:${v.team}`;
     case "tienda":
       return v.skill ? `tienda:${v.skill}` : "tienda";
+    case "revisiones":
+      return v.check ? `revisiones:${v.check}` : "revisiones";
     case "pr":
       return `pr:${v.n}`;
     case "doc":
     case "entrega":
+    case "duda":
       return `${v.kind}:${v.id}`;
     case "miembro":
       return `${v.kind}:${v.agent}`;
@@ -174,6 +202,8 @@ export function verParam(v: Ver): string {
       return `tabla:${v.name}`;
     case "camino":
       return `camino:${v.sec}`;
+    case "pantalla":
+      return `pantalla:${v.route}`;
     default:
       return `${v.kind}:${v.key}`;
   }
@@ -194,10 +224,14 @@ export function tabOfVer(v: Ver): Tab {
     case "equipos":
     case "adoptar":
     case "compania":
+    case "revisiones":
       return "equipo";
     case "maq":
     case "tabla":
       return "maquinas";
+    case "parte":
+    case "pantalla":
+      return "mapa";
     default:
       return "todo";
   }
@@ -217,7 +251,7 @@ export function atOf(search: string): At {
   const listLine = /^(sueltos|guardadas)(:|$)/.test(q.get("ver") ?? "");
   const tab: Tab = ver && (!t || (q.get("t") && OLD_TAB[q.get("t")!] && tabOfVer(ver) !== t)) ? tabOfVer(ver) : (t ?? (step || listLine ? "todo" : ENTRY));
   const v = q.get("v") as View | null;
-  const view: View = slug ? "corriente" : v && (VIEWS as readonly string[]).includes(v) ? v : "corriente";
+  const view: View = slug ? "corriente" : v && (VIEWS as readonly string[]).includes(v) ? v : q.get("v") === "asistente" ? "pedir" : "corriente";
   const paso = tab === "todo" ? step : null;
   return paso ? { view, slug, tab, ver, paso } : { view, slug, tab, ver };
 }
@@ -245,12 +279,12 @@ export const pasoAt = (slug: string, k: string | null): Partial<At> => (k ? { sl
 export const HOME = "/ceo";
 export const hrefOf = (at: Partial<At> & { extra?: Record<string, string> }) => `${HOME}${searchOf(at)}`;
 
-/** PLA-113 (guided test PLA-86, F-2): the old project page (/p/<slug>) is reached on purpose only, from Ajustes
- * («Abrir la página del proyecto», with ?pagina). Every other link to it (Inicio, Bandeja, Máquina, the brief, a
- * thread) opens the project in La corriente, and ?task=KEY opens that step, idea or initiative there. Null: stay. */
-export function oldProjectHref(slug: string, search: string): string | null {
+/** PLA-113 (guided test PLA-86, F-2): every link to /p/<slug> (Inicio, Bandeja, Máquina, the brief, a thread) opens
+ * the project in La corriente, and ?task=KEY opens that step, idea or initiative there. The old project page it once
+ * kept behind ?pagina is gone, so that address lands in La corriente too. */
+export function oldProjectHref(slug: string, search: string): string {
+  if (!slug) return HOME;
   const q = new URLSearchParams(search);
-  if (q.has("pagina") || !slug) return null;
   const key = q.get("task")?.trim();
   if (!key) return hrefOf({ slug });
   const ver: Ver = /-IDEA\d+$/i.test(key) ? { kind: "idea", key } : /-I\d+$/i.test(key) ? { kind: "iniciativa", key } : { kind: "paso", key };
@@ -261,7 +295,6 @@ export function oldProjectHref(slug: string, search: string): string | null {
 export function legacyHref(at: Partial<At>): string {
   const slug = at.slug ?? null;
   if (!slug) {
-    if (at.view === "asistente") return "/ceo?asistente";
     if (at.view === "tetoca") return "/ceo?edificio";
     if (at.view === "brief") return "/ceo?v=brief";
     return "/ceo";
@@ -335,7 +368,21 @@ export function countWords(n: number, one: string, many: string, fem = false, la
 
 export const thousands = (n: number) => n.toLocaleString("en-US");
 
-/** «MAR 17 NOV · 15:06» in the screen's time zone. */
+/** PLA-I92-10 (F-4): the browser's own time zone (where the owner sits), never the server's. */
+export const browserTimeZone = (): string | undefined => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** PLA-I92-10 (F-4): the header clock, always in the browser's local time. It took the company's week time zone (the
+ * server's, UTC under a service) once that read arrived and local time before it, so it changed between loads. */
+// PLA-I120-2: in sentence case, «lun 21 dic, 15:02».
+export const headerClock = (now: number): string => clockLine(now, browserTimeZone()).toLocaleLowerCase(LOCALE).replace(" · ", ", ");
+
+/** «MAR 17 NOV · 15:06» in the given time zone (the browser's when none). */
 export function clockLine(now: number, timeZone?: string): string {
   const d = new Date(now);
   const day = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric", month: "short", timeZone })
@@ -351,7 +398,7 @@ export function clockLine(now: number, timeZone?: string): string {
 export const BUILT: { views: View[]; tabs: Tab[]; vers: Ver["kind"][] } = {
   views: [...VIEWS],
   tabs: [...TABS],
-  vers: ["entrega", "pedido", "guardadas", "paso", "iniciativa", "sueltos", "miembro", "sumar", "tienda", "traer", "equipos", "adoptar", "compania", "idea", "lienzo", "pr", "doc", "maq", "tabla", "camino"],
+  vers: ["entrega", "duda", "pedido", "guardadas", "paso", "iniciativa", "sueltos", "miembro", "sumar", "tienda", "traer", "equipos", "adoptar", "compania", "revisiones", "idea", "lienzo", "pr", "doc", "maq", "tabla", "camino", "parte", "pantalla"],
 };
 export function isBuilt(at: Partial<At>): boolean {
   if (!at.slug) return BUILT.views.includes(at.view ?? "corriente");
@@ -400,6 +447,11 @@ export const pedirChipAria = (mode: AskMode, language: Language = getLanguage())
 /** The key hint: `/` at rest, `↵` while the input has focus. */
 export const pedirKeyHint = (focused: boolean): string => (focused ? "↵" : "/");
 /** `/` focuses the input unless a field already has focus, a modifier is held, or a sheet is open. */
+// PLA-I114-1: the floating Pedir button shows only on a project's Panel and Todo. On the other tabs (Mapa above all)
+// it covered the page's own buttons; there the panel opens only when asked («Pedir un cambio aquí»).
+export const PEDIR_FLOTA_TABS: readonly Tab[] = ["panel", "todo"];
+export const pedirFlotaShows = (tab: Tab | null | undefined): boolean => !!tab && PEDIR_FLOTA_TABS.includes(tab);
+
 export function slashFocuses(e: { key: string; meta?: boolean; ctrl?: boolean; alt?: boolean }, active: { tag: string; editable?: boolean } | null, sheetOpen: boolean): boolean {
   if (e.key !== "/" || e.meta || e.ctrl || e.alt || sheetOpen) return false;
   if (!active) return true;
@@ -407,7 +459,7 @@ export function slashFocuses(e: { key: string; meta?: boolean; ctrl?: boolean; a
 }
 
 // ---- PLA-I62-9: the building's addresses, each to its screen in La corriente (null: nothing to move).
-//   ?edificio (Oficina) → Te toca · ?asistente → Asistente · ?nuevo → the Nuevo proyecto sheet · ?decision=<id> → its card
+//   ?edificio (Oficina) → Te toca · ?asistente → Pedir, with no project chosen · ?nuevo → the Nuevo proyecto sheet · ?decision=<id> → its card
 //   in Te toca · ?piso=<slug> → the project (with ?nivel=maquinas → Máquinas) · ?f=<ficha ref> → its tab and what it
 //   opens · ?m=<slug>:<agent> → the teammate · ?plan=<slug> → the board · ?add=<slug> → Sumar. ?doc=<id> stays (a sheet).
 const FICHA_TAB: Record<string, Tab> = { resumen: "todo", pedido: "todo", ideas: "todo", diseno: "todo", prs: "camino", docs: "ajustes", motores: "motores" };
@@ -416,7 +468,7 @@ export function fromBuilding(search: string, ref: { kind: string; [k: string]: u
   const legacy = ["edificio", "asistente", "nuevo", "decision", "piso", "f", "m", "plan", "add", "nivel"].some((k) => q.has(k));
   if (!legacy) return null;
   const keep: Record<string, string> = q.has("doc") ? { doc: q.get("doc")! } : {};
-  if (q.has("asistente")) return searchOf({ view: "asistente", extra: keep });
+  if (q.has("asistente")) return searchOf({ view: "pedir", extra: { ...keep, p: "_" } });
   if (q.has("nuevo")) return searchOf({ view: "corriente", extra: { ...keep, hoja: "nuevo" } });
   const slug = refSlug ?? q.get("piso");
   if (q.has("decision") && !slug) return searchOf({ view: "tetoca", extra: { ...keep, decision: q.get("decision")! } });

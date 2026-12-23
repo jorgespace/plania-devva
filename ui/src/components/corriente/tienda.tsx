@@ -15,6 +15,7 @@ import { FILTERS, filterCounts, matches, searchOf, seatListAfter, usageLine, typ
 import { TIENDA_WORDS } from "@/lib/tienda-words";
 import { Btn, Label, ReadError, Switch, useOnce } from "./parts";
 import { NewSkillPanel } from "./oficio-skill";
+import { XIcon } from "./organigrama";
 
 export type TiendaLinks = { pick: (slug: string | null) => string; tryIn: (agent: string, slug: string) => string; traer: string };
 const tiendaKey = (slug: string) => ["tienda", slug];
@@ -50,12 +51,18 @@ const Side = ({ p, s, store, links }: { p: OrgProject; s: TiendaSkill; store: Ti
   const sw = skillWords(s);
   const wide = s.scope && s.scope !== "agent";
   return (
-    <aside className="cor-card eq-side tda-side" aria-label={sw.name} data-tienda-skill={s.slug}>
-      <span className="agt-post-head">
-        <Label>{s.origin === "factory" ? w.sideFactory : s.origin === "brought" ? w.sideBrought : w.sideYours}</Label>
-        <span className="org-tag ok">{w.textOnly}</span>
-      </span>
-      <b className="eq-side-name">{sw.name}</b>
+    <aside className="eq-drawer tda-side" aria-label={sw.name} data-tienda-skill={s.slug}>
+      <header className="eq-drawer-head">
+        <span className="eq-drawer-who tda-side-kind">
+          <Label>{s.origin === "factory" ? w.sideFactory : s.origin === "brought" ? w.sideBrought : w.sideYours}</Label>
+          <span className="org-tag ok">{w.textOnly}</span>
+        </span>
+        <Link to={links.pick(null)} replace className="eq-x" aria-label={w.close} data-control="cerrar-habilidad">
+          <XIcon />
+        </Link>
+      </header>
+      <div className="eq-drawer-body">
+      <h2 className="tda-side-name">{sw.name}</h2>
       <p className="cor-text">{w.whenUsed(sw.line)}</p>
       <pre className="agt-pre tda-text" tabIndex={0}>
         {card.data ? ownerText(card.data.body) : "…"}
@@ -65,7 +72,7 @@ const Side = ({ p, s, store, links }: { p: OrgProject; s: TiendaSkill; store: Ti
           {w.newVersionSee}
         </Link>
       )}
-      <Label as="p">{w.whoCarries(p.title)}</Label>
+      <h3 className="tda-who-h">{w.whoCarries(p.title)}</h3>
       {wide && <p className="cor-cap">{w.scopeNote(s.scope!)}</p>}
       <ul className="tda-seats">
         {s.carriers.map((c) => {
@@ -78,40 +85,41 @@ const Side = ({ p, s, store, links }: { p: OrgProject; s: TiendaSkill; store: Ti
           );
         })}
       </ul>
-      <p className="cor-cap" role="status">
+      <p className="cor-state ok" role="status">
         {flip.isPending || copy.isPending ? w.saving : flip.error || copy.error ? <span className="cor-state bad">{w.failed(((flip.error ?? copy.error) as ApiError)?.code ?? "NETWORK")}</span> : copy.isSuccess ? w.copied : flip.isSuccess ? w.saved : ""}
       </p>
-      <div className="eq-side-foot">
-        {s.origin === "factory" && seat && copyFor === null && (
-          <Btn kind="secondary" onClick={() => setCopyFor(seat)} data-control="hacer-copia">
-            {w.copy}
-          </Btn>
-        )}
-        {s.origin === "factory" && copyFor !== null && (
-          <span className="tda-copy" role="group" aria-label={w.copyFor}>
-            <label className="cor-cap" htmlFor={`tda-copy-${s.slug}`}>
-              {w.copyFor}
-            </label>
-            <select id={`tda-copy-${s.slug}`} className="cor-input" value={copyFor} onChange={(e) => setCopyFor(e.target.value)} data-control="copia-para">
-              {store.seats.map((x) => (
-                <option key={x.agent} value={x.agent}>
-                  {p.team.find((m) => m.agent === x.agent)?.puesto ?? seatName(x.role)}
-                </option>
-              ))}
-            </select>
-            <Btn kind="primary" disabled={copy.isPending} onClick={() => onceCopy(() => copy.mutateAsync(copyFor))} data-control="hacer-copia-si">
-              {w.copyGo}
-            </Btn>
-            <Btn kind="quiet" onClick={() => setCopyFor(null)} data-control="hacer-copia-no">
-              {w.copyCancel}
-            </Btn>
-          </span>
-        )}
+      <div className="eq-row tda-foot-row">
         {seat && (
-          <Link className="cor-btn secondary" to={links.tryIn(seat, s.slug)} data-control="probarla">
+          <Link className="cor-btn primary" to={links.tryIn(seat, s.slug)} data-control="probarla">
             {w.tryIt}
           </Link>
         )}
+        {s.origin === "factory" && seat && copyFor === null && (
+          <Btn kind="quiet" onClick={() => setCopyFor(seat)} data-control="hacer-copia">
+            {w.copy}
+          </Btn>
+        )}
+      </div>
+      {s.origin === "factory" && copyFor !== null && (
+        <span className="tda-copy" role="group" aria-label={w.copyFor}>
+          <label className="cor-cap" htmlFor={`tda-copy-${s.slug}`}>
+            {w.copyFor}
+          </label>
+          <select id={`tda-copy-${s.slug}`} className="cor-select" value={copyFor} onChange={(e) => setCopyFor(e.target.value)} data-control="copia-para">
+            {store.seats.map((x) => (
+              <option key={x.agent} value={x.agent}>
+                {p.team.find((m) => m.agent === x.agent)?.puesto ?? seatName(x.role)}
+              </option>
+            ))}
+          </select>
+          <Btn kind="secondary" disabled={copy.isPending} onClick={() => onceCopy(() => copy.mutateAsync(copyFor))} data-control="hacer-copia-si">
+            {w.copyGo}
+          </Btn>
+          <Btn kind="quiet" onClick={() => setCopyFor(null)} data-control="hacer-copia-no">
+            {w.copyCancel}
+          </Btn>
+        </span>
+      )}
       </div>
     </aside>
   );
@@ -130,7 +138,7 @@ export const TiendaPage = ({ p, selected, links, nav }: { p: OrgProject; selecte
   const po = p.team.find((m) => m.template === "product-owner")?.agent ?? p.team[0]?.agent ?? null;
   const oficio = useQuery({ queryKey: ["oficio", p.slug, po], queryFn: () => api.oficio(p.slug, po!), enabled: creating && !!po });
   return (
-    <div className="tda" data-tienda={all.length}>
+    <div className={`tda eqn nv-page ${(creating && oficio.data) || chosen ? "has-panel" : ""}`} data-tienda={all.length}>
       <h2 className="sr-only">{w.inCompany}</h2>
       <div className="eq-head">
         {nav}
@@ -190,7 +198,7 @@ export const TiendaPage = ({ p, selected, links, nav }: { p: OrgProject; selecte
                   return (
                     <li key={s.slug}>
                       <Link to={links.pick(s.slug === selected ? null : s.slug)} replace className={`tda-card ${s.slug === selected ? "sel" : ""}`} aria-current={s.slug === selected ? "true" : undefined} data-skill={s.slug}>
-                        <span className="sum-card-top">
+                        <span className="tda-card-top">
                           <b className="tda-name">{sw.name}</b>
                           <span className={`org-tag ${s.origin === "brought" ? "ok" : s.origin === "yours" ? "vi" : ""}`}>
                             {w.origin[s.origin]}
@@ -199,6 +207,7 @@ export const TiendaPage = ({ p, selected, links, nav }: { p: OrgProject; selecte
                         </span>
                         <span className="sum-card-line tda-line">{sw.line}</span>
                         <span className="tda-foot">
+                          {s.upstream ? <span className="tda-use am">{w.newVersion}</span> : <span className="tda-use">{usageLine(s)}</span>}
                           <span className="tda-who">
                             {s.carriers.map((c) => (
                               <span key={c.agent} className={`tda-seat ${c.on ? "on" : ""}`} title={seatName(q.data!.seats.find((x) => x.agent === c.agent)?.role ?? c.agent)}>
@@ -206,7 +215,6 @@ export const TiendaPage = ({ p, selected, links, nav }: { p: OrgProject; selecte
                               </span>
                             ))}
                           </span>
-                          {s.upstream ? <span className="org-tag am">{w.newVersion}</span> : <span className="cor-cap">{usageLine(s)}</span>}
                         </span>
                       </Link>
                     </li>
@@ -216,15 +224,15 @@ export const TiendaPage = ({ p, selected, links, nav }: { p: OrgProject; selecte
             )}
           </div>
           {creating && oficio.data ? (
-            <aside className="cor-card eq-side tda-side" aria-label={w.newSkill}>
+            <aside className="eq-drawer tda-side tda-new" aria-label={w.newSkill}>
+              <div className="eq-drawer-body">
               <NewSkillPanel o={oficio.data} seat={seatName(oficio.data.role)} onClose={() => setCreating(false)} onOpen={() => setCreating(false)} />
+              </div>
             </aside>
           ) : chosen && q.data ? (
             <Side key={chosen.slug} p={p} s={chosen} store={q.data} links={links} />
           ) : (
-            <aside className="cor-card eq-side eq-side-empty" aria-label={w.pick}>
-              <p className="cor-text">{w.pick}</p>
-            </aside>
+            <p className="sr-only">{w.pick}</p>
           )}
         </div>
       )}

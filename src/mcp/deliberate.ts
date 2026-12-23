@@ -7,7 +7,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Identity } from "../auth/tokens.js";
 import type { Db } from "../db/client.js";
-import { DRAFTS_MAX, DRAFTS_MIN, RUNS_PER_USE, USES_PER_WEEK } from "../runner/deliberate/caps.js";
+import { DRAFTS_MAX, DRAFTS_MIN, RUNS_PER_USE } from "../runner/deliberate/caps.js";
 import { startUse, type UseRequest } from "../runner/deliberate/use.js";
 import type { Ctx } from "./tx.js";
 
@@ -34,7 +34,7 @@ export const registerDeliberateTools = (
         "A planner's run on its own ticket only (by its own run token; DELIBERATE_FORBIDDEN for a worker, a verifier, another run or an agent token): before a step that cannot be undone, ask Plania to think it through.",
         `Plania runs ${DRAFTS_MIN} or ${DRAFTS_MAX} drafts from clean contexts, each from a different side, one critic and one judge with a written rubric, then checks the judge's answer in code; the owner gets at most two options, each with its worst case, as a question only he answers. You never see or choose the options, and nothing is debated.`,
         "Only for work whose asking level is always (DELIBERATE_BELOW_ALWAYS otherwise); one use at a time per ticket (DELIBERATE_OPEN).",
-        `Caps: ${RUNS_PER_USE} runs per use and ${USES_PER_WEEK} uses a week for the whole company (DELIBERATE_CAP, before any run starts). It only queues the use; the reply is its id.`,
+        `Cap: ${RUNS_PER_USE} runs per use (DELIBERATE_CAP, before any run starts); no weekly limit. It only queues the use; the reply is its id.`,
         "question: what the owner faces, in plain words. facts: what the drafts may rely on, one plain sentence each (they read nothing else). sides: keys from the kit (default: safest, simplest, easiest_to_undo).",
       ].join(" "),
       inputSchema: {

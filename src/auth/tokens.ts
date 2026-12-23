@@ -83,7 +83,8 @@ export type Identity = {
   tokenId: string;
   agent: string;
   machine: string | null;
-  scopes: TokenScope[];
+  // PLA-I103-4: a question run's token carries answer (read tools plus answer_consulta), which no screen token has.
+  scopes: (TokenScope | "answer")[];
   // PLA-82 (F-12): the runner names the run it started (X-Plania-Run), so a run whose agent invents its own
   // session_id is still known as its roster agent. It grants nothing a run session in actor.session_id does not.
   runSession?: string;
@@ -100,5 +101,5 @@ export async function findToken(db: Db, secret: string): Promise<Identity | null
     await writeVia(db, (uow) => uow.update("agentTokens", { id: row.id }, { lastUsedAt: uow.now }));
   }
   const runId = row.name.startsWith("run:") ? row.name.slice(4) : null;
-  return { tokenId: row.id, agent: row.agent, machine: row.machine, scopes: row.scopes as TokenScope[], ...(runId ? { runId } : {}) };
+  return { tokenId: row.id, agent: row.agent, machine: row.machine, scopes: row.scopes as (TokenScope | "answer")[], ...(runId ? { runId } : {}) };
 }

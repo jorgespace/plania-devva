@@ -154,6 +154,15 @@ test("I64-1 #1 the server's move, Cerrar, a request nobody took, a stray questio
   assert.equal(c.grupos[0].cosas.length, 5);
 });
 
+test("PLA-I88-7: a request nobody took that is a step of an initiative is that initiative's row, counted once", () => {
+  const board = { initiatives: [ini("MIC-I3", [tk("MIC-11", "lista"), tk("MIC-12", "lista")])], loose: [], loose_done: 0, done_initiatives: [] };
+  const quiet = cosasOf({ p: project("micasa", { tablero: board }), decisions: [], ficha: { ideas: [], promoted: [] } });
+  const stale = cosasOf({ p: project("micasa", { tablero: board, stale_requests: [{ key: "MIC-12", title: "Paso MIC-12", since: "2026-11-16T10:00:00Z" }] }), decisions: [], ficha: { ideas: [], promoted: [] } });
+  assert.equal(stale.abiertas, quiet.abiertas, "the count does not move when the server's list does");
+  assert.equal(find(stale, "MIC-12"), undefined);
+  assert.deepEqual(find(stale, "MIC-I3").palanca, { kind: "reenviar", key: "MIC-12" });
+});
+
 test("I64-1 #2 #3 a promoted idea is not a row of its own and never waits on «Constrúyelo»", () => {
   const { p, ficha } = mianovia();
   const c = cosasOf({ p, decisions: [], ficha });
@@ -207,6 +216,8 @@ test("PLA-62 #4: a stuck pedido's clock is its «Constrúyelo», not the idea's 
   const ficha = { ideas: [fIdea("MIA-IDEA2", { origin: "owner", stop: "lista", state: "valvula", updated_at: "2026-11-17T17:00:00Z", ordered_at: "2026-11-17T08:53:00Z" })], promoted: [] };
   const c = cosasOf({ p, decisions: [], ficha });
   assert.equal(find(c, "MIA-IDEA2").since, "2026-11-17T08:53:00Z");
+  // PLA-I88-2 #4: with nobody on it, the stuck order is the owner's turn, with «Despertar».
+  assert.deepEqual([find(c, "MIA-IDEA2").grupo, find(c, "MIA-IDEA2").palanca], ["toca", { kind: "despertar", key: "MIA-IDEA2" }]);
   // Without the event (an older server) it falls back to the idea's time.
   const f2 = { ideas: [fIdea("MIA-IDEA2", { origin: "owner", stop: "lista", state: "valvula", updated_at: "2026-11-17T12:00:00Z" })], promoted: [] };
   assert.equal(find(cosasOf({ p, decisions: [], ficha: f2 }), "MIA-IDEA2").since, "2026-11-17T12:00:00Z");
@@ -268,4 +279,18 @@ test("PLA-194: steps that wait on the owner with no delivery say their own reaso
   const i5 = find(cosasOf({ p: one, decisions: [], ficha: { ideas: [], promoted: [] } }), "TND-I5");
   assert.equal(i5.espera, "«Paso TND-9»: Falta tu llave de pagos.");
   assert.equal(i5.cap, "0 DE 1 · TE ESPERA");
+});
+
+test("PLA-344: steps accepted on a one-branch initiative count as done on the Panel, also while QA runs; not when sent back", () => {
+  const steps = [
+    tk("ACC-1", "en_revision", { status: "In review", accepted: true }),
+    tk("ACC-2", "en_qa", { status: "In review", accepted: true, phase: 2 }),
+    tk("ACC-3", "devuelto", { status: "Ready", accepted: true, phase: 3 }),
+    tk("ACC-4", "en_revision", { status: "In review", phase: 4 }),
+  ];
+  const p = project("acc", { tablero: { initiatives: [ini("ACC", steps)], loose: [], loose_done: 0, done_initiatives: [] } });
+  const c = find(cosasOf({ p, decisions: [], ficha: null }), "ACC");
+  assert.deepEqual(c.hilo.tramos.map((t: any) => t.tono === "hecho"), [true, true, false, false]);
+  assert.equal(c.hilo.publicado, false);
+  assert.match(JSON.stringify(c), /2 de 4/i);
 });

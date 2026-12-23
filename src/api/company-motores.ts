@@ -58,10 +58,10 @@ export async function setMotores(db: Db, input: MotoresInput): Promise<{ changed
       if (!changed.includes(agent)) changed.push(agent);
     }
     if (floor) {
-      const runner = { ...(p.settings?.runner ?? {}), ...Object.fromEntries(Object.entries(floor).filter(([, v]) => v !== undefined)) };
+      const runner = { ...p.settings?.runner, ...Object.fromEntries(Object.entries(floor).filter(([, v]) => v !== undefined)) };
       // Only the runner key is replaced; the rest of the settings stay as they are now.
       const now = await uow.get("projects", { id: p.id });
-      await uow.update("projects", { id: p.id }, { settings: { ...(now?.settings ?? {}), runner } as typeof p.settings });
+      await uow.update("projects", { id: p.id }, { settings: { ...now?.settings, runner } as typeof p.settings });
       await emit("project.runner", null, { runner });
     }
     if (ceiling !== undefined) {

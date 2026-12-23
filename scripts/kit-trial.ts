@@ -1,4 +1,4 @@
-// PLA-I3-19: trials of Plania's own prompts (docs/maintenance.md "Prompt trials"). One change to kit/ at a time, run
+// PLA-I86-8 (fork PLA-I3-19): trials of Plania's own prompts (docs/maintenance.md "Prompt trials"). One change to kit/ at a time, run
 // against the prompt cases of the replay set (replay/cases/*.json with "kind": "prompt": real misses of Plania's agents).
 //
 // Usage:
@@ -13,6 +13,9 @@
 //      Plania's env; tests inject a fake), and each run's output is judged by the case's own check.
 //   4. The verdict: proven only when every case passes 10 of 10 with the change and at most 4 of 10 without. Anything
 //      else, no case included, is not proven, with the counts (exit 1). Proven exits 0.
+//   5. On the MacBook (PLA-I86-8): it runs one claude at a time, and it refuses to start (exit 2) when the machine is
+//      short of memory or disk by the same reading admission uses (readMachine, min_free_mb from PLANIA_MIN_FREE_MB or
+//      1500, PLANIA_MIN_FREE_DISK_GB or 5): a trial is optional and never pushes out the plan's own runs.
 // It changes nothing in kit/, opens no PR and merges nothing: a person reads the verdict and merges. Run it after a model
 // upgrade, or once a quarter, or before a kit change is merged. It is never a job that runs by itself.
 import { spawn } from "node:child_process";
@@ -22,8 +25,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { defaultGit, type GitFn } from "../src/runner/worktree.js";
+import { memoryRoom, readMachine, type MachineFacts } from "../src/runner/admission.js";
 import { denySettings } from "../src/runner/deny.js";
-import { claudeArgs, claudeBin, replayEnv } from "./replay.js";
+import { claudeBin, replayEnv } from "./replay.js";
+
+// A prompt trial's run: the kit file appended, no Plania server, a few turns. Ticket replays start runs the runner's
+// way instead (scripts/replay.ts replayArgs, PLA-I96-6); a prompt case only checks one answer's words.
+export function claudeArgs(input: { prompt: string; settingsPath: string; mcpConfigPath: string; maxTurns: number; rolePrompt: string | null; kit: string | null; model: string | null }): string[] {
+  const args = ["-p", input.prompt, "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", "--permission-prompts", "none", "--settings", input.settingsPath, "--mcp-config", input.mcpConfigPath, "--strict-mcp-config", "--max-turns", String(input.maxTurns)];
+  if (input.rolePrompt) args.push("--append-system-prompt-file", input.rolePrompt);
+  if (input.kit) args.push("--plugin-dir", input.kit);
+  if (input.model) args.push("--model", input.model);
+  return args;
+}
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -197,9 +211,26 @@ export type TrialReport = {
   cases: CaseOutcome[];
 };
 
-export async function runKitTrial(input: { repo?: string; base: string; change: string; casesDir?: string; cases?: string[]; engine: Engine; git?: GitFn; tmpDir?: string; log?: (line: string) => void }): Promise<TrialReport> {
+// PLA-I86-8: the floors the trial keeps free, as admission's (min_free_mb defaults to 1500 in company_settings).
+export const TRIAL_MIN_FREE_MB = 1500;
+export const TRIAL_MIN_FREE_DISK_GB = 5;
+
+/** Null when the machine has room for one more claude; otherwise the plain reason it does not. A null reading has room. */
+export function machineShort(f: MachineFacts | null, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!f) return null;
+  const minMb = Number(env.PLANIA_MIN_FREE_MB ?? TRIAL_MIN_FREE_MB);
+  const minDisk = Number(env.PLANIA_MIN_FREE_DISK_GB ?? TRIAL_MIN_FREE_DISK_GB);
+  if (f.freeDiskGb < minDisk) return `the machine has ${f.freeDiskGb.toFixed(1)} GB of disk free, under ${minDisk}: try again when there is more`;
+  if (!memoryRoom(f, minMb)) return `the machine has ${Math.round(f.freeMb)} MB of memory free, under what one more run needs over ${minMb}: try again when Plania's runs end`;
+  return null;
+}
+
+export async function runKitTrial(input: { repo?: string; base: string; change: string; casesDir?: string; cases?: string[]; engine: Engine; git?: GitFn; tmpDir?: string; log?: (line: string) => void; machine?: () => Promise<MachineFacts | null>; env?: NodeJS.ProcessEnv }): Promise<TrialReport> {
   const repo = input.repo ?? ROOT;
   const log = input.log ?? (() => undefined);
+  // PLA-I86-8: a trial never starts on a Mac short of memory or disk; nothing is read or written then.
+  const short = machineShort(await (input.machine ?? (() => readMachine(tmpdir(), input.env ?? process.env)))().catch(() => null), input.env ?? process.env);
+  if (short) return { verdict: "refused", file: null, refused: null, reason: short, cases: [] };
   const change = await resolveChange({ repo, base: input.base, change: input.change, git: input.git });
   if (!change.ok) return { verdict: "refused", file: null, refused: change, reason: refusalText(change), cases: [] };
   const all = loadPromptCases(input.casesDir ?? path.join(ROOT, "replay", "cases"), input.cases ?? []);

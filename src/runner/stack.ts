@@ -50,19 +50,31 @@ export async function stackedOn(db: Q, blockerId: string): Promise<{ id: string;
 // starts from that branch, as long as the plan it was built for is still the current one.
 export const EARLY_EVENT = "esqueleto.temprano";
 
+export type EarlyBase = { idea: string; branch: string; ideaId: string; docVersion: number | null };
+
+/** PLA-I108-1: the early skeleton's branch of an initiative, whichever of its steps asks: the idea it was promoted from
+ *  has a skeleton built for the plan that is still current. (Read only through a phase-1 step before: an initiative
+ *  whose first admitted step was another one got a branch without the skeleton.) */
+export async function earlyBranchOfInitiative(db: Q, ini: { projectId: string; key: string }): Promise<EarlyBase | null> {
+  const r = readerOf(db);
+  const idea = await r.get("tasks", { projectId: ini.projectId, kind: "idea", promotedTo: ini.key });
+  if (!idea) return null;
+  const evs = await r.find("events", { taskId: idea.id, type: [EARLY_EVENT, "stage.delivered"] }, { orderBy: [{ column: "id", desc: true }] });
+  const early = evs.find((e) => e.type === EARLY_EVENT);
+  const plan = evs.find((e) => e.type === "stage.delivered" && (e.payload as { stage?: string }).stage === "planning");
+  if (!early || !plan) return null;
+  const docVersion = (early.payload as { doc_version?: number }).doc_version;
+  if (docVersion !== (plan.payload as { doc_version?: number }).doc_version) return null;
+  const branch = (early.payload as { branch?: string }).branch;
+  return branch ? { idea: idea.key, branch, ideaId: idea.id, docVersion: docVersion ?? null } : null;
+}
+
 export async function earlyBaseOf(db: Q, taskId: string): Promise<{ idea: string; branch: string } | null> {
   const r = readerOf(db);
   const t = await r.get("tasks", { id: taskId });
   if (!t?.parentId || t.phase !== 1) return null;
   const init = await r.get("tasks", { id: t.parentId });
   if (!init) return null;
-  const idea = await r.get("tasks", { projectId: t.projectId, kind: "idea", promotedTo: init.key });
-  if (!idea) return null;
-  const evs = await r.find("events", { taskId: idea.id, type: [EARLY_EVENT, "stage.delivered"] }, { orderBy: [{ column: "id", desc: true }] });
-  const early = evs.find((e) => e.type === EARLY_EVENT);
-  const plan = evs.find((e) => e.type === "stage.delivered" && (e.payload as { stage?: string }).stage === "planning");
-  if (!early || !plan) return null;
-  if ((early.payload as { doc_version?: number }).doc_version !== (plan.payload as { doc_version?: number }).doc_version) return null;
-  const branch = (early.payload as { branch?: string }).branch;
-  return branch ? { idea: idea.key, branch } : null;
+  const early = await earlyBranchOfInitiative(db, { projectId: t.projectId, key: init.key });
+  return early ? { idea: early.idea, branch: early.branch } : null;
 }

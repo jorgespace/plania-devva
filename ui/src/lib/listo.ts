@@ -8,7 +8,8 @@ import { defineWords, getLanguage, words, type Language } from "./i18n.js";
 
 export type ListoEstado = "ready" | "missing" | "not_needed";
 // The same shape the server sends. why is a folder check code, "no_code" or absent.
-export type ListoItem = { id: string; state: ListoEstado; blocks: boolean; why?: string; seat?: string; path?: string; branch?: string };
+// PLA-I89-4: keys, the auth secret names the app's env file leaves empty (capture, why "auth_secret_missing").
+export type ListoItem = { id: string; state: ListoEstado; blocks: boolean; why?: string; seat?: string; path?: string; branch?: string; keys?: string[] };
 export type Listo = { slug: string; title: string; items: ListoItem[]; blocking: number; tasks: number };
 
 const ROLES = ["product-owner", "taller", "research", "artist", "asistente", "qa", "copy", "seguridad", "marketing", "data"] as const;
@@ -77,7 +78,9 @@ export const LISTO_WORDS = defineWords({
       nombre: "cómo arranca la app",
       listo: "Plania sabe arrancarla y tomarle fotos.",
       falta: "Sin esto, las entregas llegan sin fotos de la pantalla.",
-    } as Item4,
+      // PLA-I89-4: the photo pass logs in, and the app's local values lack the secret its login signs with.
+      sinSecreto: (names: string) => `Las fotos entran con un usuario de prueba, pero a los valores locales de la app les falta ${names}, así que no podrá iniciar sesión. Ponla en Máquinas › Llaves.`,
+    },
     verify: {
       titulo: "Lo que QA comprueba",
       nombre: "la lista de pruebas de QA",
@@ -184,6 +187,7 @@ export const LISTO_WORDS = defineWords({
       nombre: "how the app starts",
       listo: "Plania knows how to start it and take pictures of it.",
       falta: "Without this, deliveries arrive with no pictures of the screen.",
+      sinSecreto: (names: string) => `The pictures sign in with a test user, but the app's local values lack ${names}, so it cannot sign in. Set it in Machines › Keys.`,
     },
     verify: {
       titulo: "What QA checks",
@@ -280,7 +284,10 @@ function palabrasOf(language: Language): Record<string, Palabras> {
       },
       noHaceFalta: w.noCode,
     },
-    capture: fixed(w.capture, w.noCode),
+    capture: {
+      ...fixed(w.capture, w.noCode),
+      falta: (i) => (i.why === "auth_secret_missing" && i.keys?.length ? w.capture.sinSecreto(i.keys.join(", ")) : w.capture.falta),
+    },
     verify: fixed(w.verify, w.noCode),
     "context.glossary": fixed(w.glossary),
     "context.commands": fixed(w.commands),

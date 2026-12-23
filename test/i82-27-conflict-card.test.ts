@@ -22,7 +22,9 @@ test("PLA-I82-27: a MERGE_CONFLICT keeps the card in place with that state, not 
   const acts = readFileSync(new URL("../ui/src/components/corriente/acts.ts", import.meta.url), "utf8");
   assert.match(acts, /e\.code === "MERGE_CONFLICT"\) \{\s*setActed\(/);
   const card = readFileSync(new URL("../ui/src/components/corriente/pendiente.tsx", import.meta.url), "utf8");
-  assert.match(card, /d\.state\.result\?\.conflict \? "" : "✓ "/);
+  // PLA-299: the done-line moved into DoneLine; the conflict still drops the check mark.
+  assert.match(card, /const conflict = !!state\.result\?\.conflict;/);
+  assert.match(card, /\{conflict \? "" : "✓ "\}/);
 });
 
 test("PLA-I82-27: Plania's return is never counted as the owner's word against QA", () => {

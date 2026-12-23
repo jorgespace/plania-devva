@@ -29,7 +29,7 @@ export type UsageTotal = {
   cache_create: number;
 };
 
-// PLA-I46-5: the week as Máquina shows it, from the runner's own runs: used is input + output; cache apart.
+// PLA-I46-5: the week as Máquina shows it, from the runner's own runs: used is every kind of token (PLA-I96-1); cache also apart.
 export type UsageWeek = { week: string; starts_at: string; used: number; input: number; output: number; cache_read: number; cache_create: number };
 
 export type UsageSummary = {
@@ -242,7 +242,7 @@ export function registerUsageTools(
     {
       description: [
         "Totals of reported tokens per agent, project and week (input, output, cache_read, cache_create). label is reportado.",
-        "screen is that week as Máquina shows it, from the runner's runs: used is input + output, cache reads and writes apart.",
+        "screen is that week as Máquina shows it, from the runner's runs: used is every kind of token, cache reads and writes also listed apart.",
         "Filter by project slug, agent, or week (YYYY-Www). The numbers are informational.",
       ].join(" "),
       inputSchema: {

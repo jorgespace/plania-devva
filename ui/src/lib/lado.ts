@@ -38,6 +38,7 @@ export const LADO_WORDS = defineWords({
     strip: "Los pasos de la iniciativa",
     reading: "Leyendo el paso",
     readFailed: "No se pudo leer el resumen del paso.",
+    retry: "Reintentar",
   },
   en: {
     espera: "What it waits for",
@@ -64,6 +65,7 @@ export const LADO_WORDS = defineWords({
     strip: "The initiative's steps",
     reading: "Reading the step",
     readFailed: "The step's summary could not be read.",
+    retry: "Try again",
   },
 });
 

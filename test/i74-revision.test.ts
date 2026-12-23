@@ -2,13 +2,13 @@
 // and a time for each; installed packages never cross package managers; a missing or refused host token is red; it
 // runs at setup and nightly; «Constrúyelo» warns when the last pass is red or old; the copies' waits come from its
 // measured cold start. Every outside call is a fake (git, the shell, the process, the browser, the host, the disk,
-// the plan). A throwaway store for Plania's own data.
+// the plan). Test DB only.
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const TMP = mkdtempSync(path.join(tmpdir(), "plania-i74-revision-"));
@@ -26,7 +26,7 @@ type Json = Record<string, any>;
 type RevisionDeps = import("../src/captures/revision.js").RevisionDeps;
 
 const jorge = () => ({ Cookie: `${SESSION_COOKIE}=${createSession()}` });
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 
 const REPO = path.join(TMP, "repo");
@@ -111,6 +111,8 @@ const deps = (over: Partial<RevisionDeps> = {}): RevisionDeps => ({
   footprints: true,
   serverRoot: path.join(TMP, "not-plania"),
   pgPathFor: async () => "/usr/bin",
+  // PLA-I87-17: no copy of the app's database by default, so the older cases keep the empty base.
+  copyDb: async () => ({ ok: false, error: "no copy in these tests", tail: [] }),
   ...over,
 });
 
@@ -122,22 +124,17 @@ const CAPTURE = {
   session: { login_path: "/entrar", user: "prueba@example.com", user_field: "email", password_field: "password", password_command: "npm run usuario -- {user}" },
   database: { env_var: "DATABASE_URL", migrate_command: "npx prisma migrate deploy" },
 };
-// The project's settings, changed in JS as the jsonb operators did (|| merges the top level, - drops a key).
-const patchSettings = (slug: string, fn: (s: Json) => Json) =>
-  store.fix(async (uow) => {
-    const p = (await uow.get("projects", { slug }))!;
-    await uow.update("projects", { id: p.id }, { settings: fn({ ...p.settings }) as never });
-  });
-const setSettings = (slug: string, extra: Json = {}) => patchSettings(slug, (s) => ({ ...s, capture: CAPTURE, local: { repo_path: REPO }, vercel: { project_id: "prj_1" }, ...extra }));
+const setSettings = (slug: string, extra: Json = {}) =>
+  raw.query(`update projects set settings = settings || $1::jsonb where slug = $2`, [JSON.stringify({ capture: CAPTURE, local: { repo_path: REPO }, vercel: { project_id: "prj_1" }, ...extra }), slug]);
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db } = makeDb());
   await setSettings("zigzag");
 });
 
 after(async () => {
-  await store.end();
+  await raw.end();
   rmSync(TMP, { recursive: true, force: true });
 });
 
@@ -155,13 +152,50 @@ beforeEach(async () => {
   photo = { ok: true, page: "panel", url: "http://localhost:3400/panel" };
   deploy = { status: 200, body: { deployments: [{ uid: "dpl_1", state: "READY", created: clock - 3 * 3_600_000, meta: { githubCommitSha: "f00dbabe1234" } }] } };
   fetchCalls = [];
-  await store.fix(async (uow) => {
-    await uow.delete("events", { type: "revision.pass" });
-    await uow.update("footprints", { releasedAt: null }, { releasedAt: uow.now });
-  });
+  await raw.query(`delete from events where type = 'revision.pass'`);
+  await raw.query(`update footprints set released_at = now() where released_at is null`);
 });
 
 const stepOf = (p: Json, id: string) => p.steps.find((s: Json) => s.id === id);
+
+// PLA-I87-17: a photo test user from a second seed was never in the empty check-up base, so every check-up photo failed
+// while delivery copies (copies of the app's database) photographed fine; the failure read caution on readiness.
+test("PLA-I87-17: the app and its photo run on a copy of the app's database; the empty base still proves migrations and seed", async () => {
+  const copies: Json[] = [];
+  let dropped = 0;
+  let photoEnv: Json | undefined;
+  revision.setRevisionDeps(
+    deps({
+      copyDb: (async (_db: unknown, input: Json) => {
+        copies.push(input);
+        return { ok: true, env: { DATABASE_URL: "postgres://localhost:5432/app_dev_chequeo" }, name: "app_dev_chequeo", drop: async () => void dropped++ };
+      }) as never,
+      photo: async (i) => {
+        photoEnv = i.env;
+        return photo as any;
+      },
+    }),
+  );
+  const p = await revision.revisar(db, "zigzag", "owner");
+  assert.equal(stepOf(p, "base").estado, "ok");
+  const migrations = execCalls.filter((c) => c.command === "npx prisma migrate deploy");
+  assert.equal(migrations.length, 2);
+  for (const m of migrations) assert.equal(m.env!.DATABASE_URL, "postgres://localhost:5432/app_dev_revision", "migrations and seed on the empty base");
+  assert.equal(copies.length, 1);
+  assert.equal(copies[0]!.suffix, "_chequeo");
+  assert.equal(copies[0]!.cfg.env_var, "DATABASE_URL");
+  assert.equal(spawned[0]!.env.DATABASE_URL, "postgres://localhost:5432/app_dev_chequeo", "the app starts on the copy");
+  assert.equal(photoEnv?.DATABASE_URL, "postgres://localhost:5432/app_dev_chequeo", "the photo's test user is made in the copy");
+  assert.equal(stepOf(p, "foto").estado, "ok");
+  assert.equal(dropped, 1, "the copy is dropped at the end");
+
+  // A copy that cannot be made falls back to the empty base, as before.
+  revision.resetRevision();
+  spawned = [];
+  revision.setRevisionDeps(deps({ copyDb: async () => ({ ok: false, error: "no", tail: [] }) }));
+  await revision.revisar(db, "zigzag", "owner");
+  assert.equal(spawned[0]!.env.DATABASE_URL, "postgres://localhost:5432/app_dev_revision");
+});
 
 describe("the check-up's eight steps", () => {
   test("#1 all eight run on a fresh copy, in order, each with a result and a measured time; the pass is one event", async () => {
@@ -207,12 +241,12 @@ describe("the check-up's eight steps", () => {
     assert.deepEqual(killed, [9101]);
     assert.ok(cmds.some((c) => c.includes("drop database if exists app_dev_revision") && !c.includes("create")));
     assert.equal(existsSync(path.join(WT_ROOT, "zigzag", "_revision")), false);
-    const live = (await store.find("footprints", { releasedAt: null })).map((f) => ({ kind: f.kind }));
+    const live = (await raw.query(`select kind from footprints where released_at is null`)).rows;
     assert.deepEqual(live, []);
-    const ev = await store.find("events", { type: "revision.pass" });
+    const ev = (await raw.query(`select payload from events where type = 'revision.pass'`)).rows;
     assert.equal(ev.length, 1);
-    assert.equal((ev[0]!.payload as Json).steps.length, 8);
-    assert.equal((ev[0]!.payload as Json).cold_start_ms, 16_000);
+    assert.equal(ev[0].payload.steps.length, 8);
+    assert.equal(ev[0].payload.cold_start_ms, 16_000);
   });
 
   test("#1 a failing step is red with its last lines; the steps after it that need it are not done, the rest still run", async () => {
@@ -304,7 +338,7 @@ describe("#3 the host token", () => {
     revision.setRevisionDeps(deps({ env }));
     const p = await revision.revisar(db, "zigzag");
     assert.equal(stepOf(p, "deploy").estado, "fallo");
-    assert.match(stepOf(p, "deploy").detalle, /Falta la llave del host \(VERCEL_TOKEN\)/);
+    assert.match(stepOf(p, "deploy").detalle, /Falta la llave del host: guárdala en Despliegue › Conexiones \(o en VERCEL_TOKEN\)/);
     assert.equal(fetchCalls.length, 0);
     assert.equal(p.ok, false);
   });
@@ -320,7 +354,7 @@ describe("#3 the host token", () => {
     deploy = { status: 200, body: { deployments: [{ uid: "dpl_2", state: "ERROR", created: clock, meta: { githubCommitSha: "bad0000" } }] } };
     let p = await revision.revisar(db, "zigzag");
     assert.equal(stepOf(p, "deploy").estado, "fallo");
-    await patchSettings("zigzag", ({ vercel: _v, ...s }) => s);
+    await raw.query(`update projects set settings = settings - 'vercel' where slug = 'zigzag'`);
     p = await revision.revisar(db, "zigzag");
     assert.equal(stepOf(p, "deploy").estado, "aviso");
     await setSettings("zigzag");
@@ -425,7 +459,7 @@ describe("PLA-I74-7: waits from the measured cold start", () => {
   test("#1 a copy's start gives up after twice the measured cold start, not after the constant", async () => {
     coldPolls = 4; // 20 s
     await revision.revisar(db, "zigzag");
-    await patchSettings("zigzag", (s) => ({ ...s, start_branch: "sandbox" }));
+    await raw.query(`update projects set settings = settings || '{"start_branch":"sandbox"}'::jsonb where slug = 'zigzag'`);
     let t = 5_000_000;
     prueba.resetPrueba();
     prueba.setPruebaDeps({
@@ -453,8 +487,7 @@ describe("PLA-I74-7: waits from the measured cold start", () => {
       now: () => t,
       serverRoot: path.join(TMP, "not-plania"),
     });
-    const { database: _db, ...noBase } = CAPTURE;
-    await patchSettings("zigzag", (s) => ({ ...s, capture: noBase }));
+    await raw.query(`update projects set settings = settings - 'capture' || jsonb_build_object('capture', $1::jsonb) where slug = 'zigzag'`, [JSON.stringify({ ...CAPTURE, database: undefined })]);
     await prueba.encender(db, "zigzag", { stills: false });
     for (let i = 0; i < 500 && prueba.pruebaOf("zigzag")?.phase !== "failed"; i++) await new Promise((r) => setTimeout(r, 5));
     const r = prueba.pruebaOf("zigzag")!;
@@ -462,5 +495,137 @@ describe("PLA-I74-7: waits from the measured cold start", () => {
     assert.match(r.error!, /no respondió en 60 s/, "2 × 20 s is under the 60 s floor");
     prueba.stopAll();
     await setSettings("zigzag");
+  });
+});
+
+// PLA-290: a nightly check-up failed at «base» because the seed ran without the app's env file and with a guessed
+// script, «deploy» never read a host set in Despliegue, and the <db>_revision database outlived every pass (its drop
+// ran after the worktree it used as cwd was gone, failed unseen, and the footprint was released anyway).
+describe("PLA-290: seed env, seed choice, deploy host, the throwaway database's drop", () => {
+  const writeEnv = (text: string) => writeFileSync(path.join(REPO, ".env.local"), text);
+  const seedCall = () => execCalls.find((c) => /db:seed|seed:audit|seed\.ts/.test(c.command));
+
+  test("#1 the seed gets the env file's values, with the database variable pointing at the throwaway base", async () => {
+    writeEnv("DATABASE_URL=postgres://localhost:5432/app_dev\nUSE_LOCAL_PG=1\nexport AUTH_SECRET='dev-only'\n");
+    // A seed that needs USE_LOCAL_PG fails without it, as the hosted driver did.
+    revision.setRevisionDeps(
+      deps({
+        exec: async (command, opts) => {
+          execCalls.push({ command, env: opts.env });
+          if (/db:seed/.test(command) && opts.env?.USE_LOCAL_PG !== "1") return { code: 1, stdout: "", stderr: "TypeError: fetch failed\n" };
+          return { code: 0, stdout: "", stderr: "" };
+        },
+      }),
+    );
+    const p = await revision.revisar(db, "zigzag");
+    assert.equal(stepOf(p, "base").estado, "ok", stepOf(p, "base").detalle);
+    const seed = seedCall()!;
+    assert.equal(seed.command, "npm run db:seed");
+    assert.equal(seed.env!.USE_LOCAL_PG, "1");
+    assert.equal(seed.env!.AUTH_SECRET, "dev-only");
+    assert.equal(seed.env!.DATABASE_URL, "postgres://localhost:5432/app_dev_revision", "the file's own URL never wins");
+    assert.ok(seed.env!.PATH, "the checkout PATH is kept");
+  });
+
+  test("#2 capture.database.seed_command wins when set; unset, the script guess still applies", async () => {
+    await raw.query(`update projects set settings = jsonb_set(settings, '{capture,database,seed_command}', '"npm run db:seed:audit"') where slug = 'zigzag'`);
+    try {
+      const p = await revision.revisar(db, "zigzag");
+      assert.equal(stepOf(p, "base").estado, "ok");
+      assert.match(stepOf(p, "base").detalle, /npm run db:seed:audit/);
+      assert.ok(execCalls.some((c) => c.command === "npm run db:seed:audit"));
+      assert.ok(!execCalls.some((c) => c.command === "npm run db:seed"), "the guessed script is not run");
+    } finally {
+      await setSettings("zigzag");
+    }
+    assert.equal(revision.seedCommandOf(PKG, "npm", null), "npm run db:seed");
+    assert.equal(revision.seedCommandOf(PKG, "pnpm", "  "), "pnpm run db:seed");
+    assert.equal(revision.seedCommandOf({ scripts: { "prisma:seed": "x" } }, "npm"), "npm run prisma:seed");
+    assert.equal(revision.seedCommandOf({ prisma: { seed: "tsx s.ts" } }, "npm"), "npx prisma db seed");
+    assert.equal(revision.seedCommandOf({}, "npm"), null);
+    assert.equal(revision.seedCommandOf({}, "npm", "make seed"), "make seed");
+  });
+
+  const dropCalls: { cwd: string; existed: boolean; worktreeGone: boolean }[] = [];
+  const watchDrops = (dropCode = 0): RevisionDeps["exec"] =>
+    async (command, opts) => {
+      execCalls.push({ command, env: opts.env });
+      if (/drop database if exists app_dev_revision/.test(command) && !/create database/.test(command)) {
+        dropCalls.push({ cwd: opts.cwd, existed: existsSync(opts.cwd), worktreeGone: gitCalls.some((a) => a[0] === "worktree" && a[1] === "remove" && execCalls.length > 0) && !existsSync(path.join(WT_ROOT, "zigzag", revision.FOLDER)) });
+        return { code: dropCode, stdout: "", stderr: dropCode ? "ERROR: boom" : "" };
+      }
+      if (failing && failing.test(command)) return { code: 1, stdout: "", stderr: "Error: boom\n" };
+      return { code: 0, stdout: "", stderr: "" };
+    };
+  const liveDbFootprints = async () =>
+    (await raw.query(`select locator from footprints where kind = 'database' and locator like 'app_dev_revision@%' and released_at is null`)).rows.map((r) => r.locator as string);
+
+  test("#4 the drop runs before the worktree goes, in an existing folder, on a passing pass and after a failed seed", async () => {
+    for (const fail of [null, /db:seed/]) {
+      dropCalls.length = 0;
+      revision.resetRevision();
+      failing = fail;
+      revision.setRevisionDeps(deps({ exec: watchDrops(0) }));
+      const p = await revision.revisar(db, "zigzag");
+      assert.equal(stepOf(p, "base").estado, fail ? "fallo" : "ok");
+      assert.equal(dropCalls.length, 1, "the drop ran");
+      assert.ok(dropCalls[0]!.existed, `the drop's cwd exists (${dropCalls[0]!.cwd})`);
+      assert.equal(dropCalls[0]!.worktreeGone, false, "the worktree is removed after the drop");
+      assert.deepEqual(await liveDbFootprints(), [], "a dropped base's footprint is released");
+    }
+    // The server is stopped before anything else goes.
+    assert.ok(killed.length >= 1);
+  });
+
+  test("#4 a drop that fails keeps the database footprint registered", async () => {
+    dropCalls.length = 0;
+    revision.setRevisionDeps(deps({ exec: watchDrops(1) }));
+    await revision.revisar(db, "zigzag");
+    assert.equal(dropCalls.length, 1);
+    assert.deepEqual(await liveDbFootprints(), ["app_dev_revision@127.0.0.1:5432"], "Plania never records a live database as gone");
+  });
+
+  test("#6 a Vercel server picked in Despliegue and a key saved in Conexiones give a real deploy reading; neither names Despliegue", async () => {
+    const { MemoryCaminoKeyStore } = await import("../src/camino/keys.js");
+    const keys = new MemoryCaminoKeyStore();
+    await keys.set("zigzag", "vercel", "vc_saved_key");
+    const env: NodeJS.ProcessEnv = { ...process.env, PLANIA_WORKTREES_ROOT: WT_ROOT };
+    delete env.VERCEL_TOKEN;
+    const auths: (string | null)[] = [];
+    const fetchSeen = (async (url: string, init?: { headers?: Record<string, string> }) => {
+      auths.push(init?.headers?.Authorization ?? null);
+      return fakeFetch(url as never);
+    }) as unknown as typeof fetch;
+    const pid = (await raw.query(`select id from projects where slug = 'zigzag'`)).rows[0].id as string;
+    await raw.query(`update projects set settings = settings - 'vercel' where slug = 'zigzag'`);
+    try {
+      // Neither settings.vercel nor a production server: the aviso says where to set it.
+      revision.setRevisionDeps(deps({ env, keys, fetch: fetchSeen }));
+      let p = await revision.revisar(db, "zigzag");
+      assert.equal(stepOf(p, "deploy").estado, "aviso");
+      assert.match(stepOf(p, "deploy").detalle, /Despliegue/);
+      assert.equal(fetchCalls.length, 0);
+
+      await raw.query(`insert into camino (project_id, config, version) values ($1, $2, 1) on conflict (project_id) do update set config = excluded.config`, [
+        pid,
+        JSON.stringify({ envs: [{ id: "prod", name: "Producción", kind: "produccion", record: "prod", server: { provider: "vercel", project: "prj_camino", note: null } }] }),
+      ]);
+      revision.resetRevision();
+      p = await revision.revisar(db, "zigzag");
+      assert.equal(stepOf(p, "deploy").estado, "ok", stepOf(p, "deploy").detalle);
+      assert.match(stepOf(p, "deploy").detalle, /f00dbab/);
+      assert.ok(fetchCalls.at(-1)!.includes("projectId=prj_camino"));
+      assert.equal(auths.at(-1), "Bearer vc_saved_key", "the key saved in Conexiones is used");
+
+      // A server but no key anywhere: red, and it says where to save one.
+      revision.resetRevision();
+      revision.setRevisionDeps(deps({ env, keys: new MemoryCaminoKeyStore(), fetch: fetchSeen }));
+      p = await revision.revisar(db, "zigzag");
+      assert.equal(stepOf(p, "deploy").estado, "fallo");
+      assert.match(stepOf(p, "deploy").detalle, /Despliegue › Conexiones/);
+    } finally {
+      await raw.query(`delete from camino where project_id = $1`, [pid]);
+      await setSettings("zigzag");
+    }
   });
 });

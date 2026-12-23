@@ -23,6 +23,8 @@ export type MandoItem = {
   parent_key?: string | null;
   /** The tasks it waits for (task blockers only). */
   waits?: string[];
+  /** PLA-I88-1: an idea that became an initiative or a ticket: it is closed from what it became. */
+  promoted_to?: string | null;
   /** An initiative's steps (key and status), read when the menu opens. */
   children?: MandoChild[];
 };
@@ -107,7 +109,7 @@ const ACTIONS: { id: ActionId; key: string; kinds: readonly MandoKind[]; open: b
   { id: "date", key: "T", kinds: ["ticket"], open: true, why: () => null },
   { id: "move", key: "M", kinds: ["ticket"], open: true, why: () => null },
   { id: "copy", key: "C", kinds: ["ticket", "initiative", "idea"], open: null, why: () => null },
-  { id: "discard", key: "D", kinds: ["ticket", "initiative", "idea"], open: true, danger: true, why: (i, w) => (i.kind === "initiative" && stuckLanded(i).length ? w.why.landedChecks(stuckLanded(i).join(", ")) : null) },
+  { id: "discard", key: "D", kinds: ["ticket", "initiative", "idea"], open: true, danger: true, why: (i, w) => (i.kind === "initiative" && stuckLanded(i).length ? w.why.landedChecks(stuckLanded(i).join(", ")) : i.kind === "idea" && i.promoted_to ? w.why.promoted(i.promoted_to) : null) },
   { id: "reopen", key: "R", kinds: ["ticket", "initiative", "idea"], open: false, why: () => null },
 ];
 
@@ -189,3 +191,19 @@ export const moveChoices = (all: readonly Lugar[], self: Pick<Lugar, "parent_key
   all.filter((t) => t.kind === "initiative" && t.key !== self.parent_key && !isClosed(t.status));
 /** A date the owner typed (the date input gives YYYY-MM-DD), or null to clear it. */
 export const dateOk = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(new Date(`${v}T00:00:00Z`).getTime());
+
+// ---- the redesigned menu and bar (canvas «Todo, Mapa y Marca redesign», boards TodoMando, TodoElegidos*)
+
+/** The menu's actions in three blocks, each under a thin line: what moves it, what changes it, what takes it away. */
+export const MENU_BLOCK: Record<string, 0 | 1 | 2> = { first: 0, postpone: 0, wait: 0, note: 0, move: 0, edit: 1, date: 1, copy: 1, discard: 2, reopen: 2 };
+export const menuBlock = (id: string): 0 | 1 | 2 => MENU_BLOCK[id] ?? 1;
+
+/** What the chosen items are, counted by kind in a fixed order: «2 iniciativas · 1 idea». */
+export function kindsLine(kinds: readonly MandoKind[], language?: Language): string {
+  const w = words(MANDO_WORDS, language);
+  return (["initiative", "ticket", "idea"] as const)
+    .map((k) => [k, kinds.filter((x) => x === k).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${n} ${w.bulkKinds[k]![n === 1 ? 0 : 1]}`)
+    .join(" · ");
+}

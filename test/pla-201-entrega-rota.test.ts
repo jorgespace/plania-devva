@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { makeDb } = await import("../src/db/client.js");
@@ -21,24 +21,21 @@ const { actionsFor } = await import("../src/runner/threads.js");
 const scratch = mkdtempSync(path.join(tmpdir(), "plania-201-"));
 const me = { actor: { agent: "taller", session_id: "s-201" } };
 const REPO = "o/micasa";
-let ts: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 let pid = "";
 
 before(async () => {
-  ts = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
   await seedOrg(db);
-  await ts.fix(async (u) => {
-    await u.update("projects", {}, { runsPaused: true });
-    const p = (await u.get("projects", { slug: "micasa" }))!;
-    pid = p.id;
-    await u.update("projects", { id: pid }, { settings: { ...(p.settings ?? {}), github: { repo: REPO }, qa: { verify: [{ name: "test", command: "jest" }] } } as never });
-  });
+  await raw.query(`update projects set runs_paused = true`);
+  pid = (await raw.query(`update projects set settings = settings || $1::jsonb where slug = 'micasa' returning id`, [JSON.stringify({ github: { repo: REPO }, qa: { verify: [{ name: "test", command: "jest" }], verify_on_finish: true } })])).rows[0].id;
 });
 after(async () => {
   await closeDb?.();
+  await raw?.end();
 });
 
 test("the rule: open step, open green PR, refused finish on that PR's head", () => {
@@ -64,43 +61,40 @@ test("a refused finish marks the step; «Entregar así» makes it a delivery the
 
   const key = ((await writes.createTask(db, { project: "micasa", title: "Quitar el flujo viejo", scope: "s", checks: ["c"], status: "Ready", work_type: "code" } as never, me)) as { key: string }).key;
   await surface.start(db, { project: "micasa", key, workspace: { worktree_path: dir, branch: "plania/x" } }, me as never);
-  const tid = (await ts.get("tasks", { key }))!.id;
+  const tid = (await raw.query(`select id from tasks where key = $1`, [key])).rows[0].id;
   const url = `https://github.com/${REPO}/pull/41`;
   // CI red on GitHub too, so the local failure is not taken for flaky (PLA-200): a plain refusal.
-  await ts.fix((u) =>
-    u.insert("pullRequests", { projectId: pid, repo: REPO, number: 41, url, title: "pr", taskId: tid, state: "open", headSha: head, headBranch: "plania/x", baseBranch: "sandbox", ciState: "failure", ghUpdatedAt: new Date() }),
+  await raw.query(
+    `insert into pull_requests (project_id, repo, number, url, title, task_id, state, head_sha, head_branch, base_branch, ci_state, gh_updated_at) values ($1, $2, 41, $3, 'pr', $4, 'open', $5, 'plania/x', 'sandbox', 'failure', now())`,
+    [pid, REPO, url, tid, head],
   );
   const failing = async (command: string) => (command === "jest" ? { code: 1, stdout: "● Agenda › muestra la cita\n1 failing", stderr: "" } : { code: 0, stdout: "", stderr: "" });
   const input = { project: "micasa", key, result: { kind: "unit", verdict: "pass", cite: "ok", check_ns: [1] }, pr_url: url, branch: "plania/x" };
   await assert.rejects(surface.finish(db, input as never, me as never, { exec: failing, appEnv: () => new Map(), load: () => 0 }), /VERIFY_FAILED/);
-  const ev = (await ts.find("events", { taskId: tid, type: "verify.failed" })) as { payload: Record<string, any> }[];
+  const ev = (await raw.query(`select payload from events where task_id = $1 and type = 'verify.failed'`, [tid])).rows;
   assert.equal(ev.length, 1);
-  assert.deepEqual([ev[0]!.payload.name, ev[0]!.payload.head], ["test", head]);
+  assert.deepEqual([ev[0].payload.name, ev[0].payload.head], ["test", head]);
 
   const p = await findProject(db, "micasa");
   assert.equal((await projectEtapas(db, p)).byTicket.get(key)!.entrega_rota, undefined, "CI red: nothing to offer");
-  await ts.fix((u) => u.update("pullRequests", { number: 41 }, { ciState: "success" }));
+  await raw.query(`update pull_requests set ci_state = 'success' where number = 41`);
   const rota = (await projectEtapas(db, p)).byTicket.get(key)!.entrega_rota!;
   assert.deepEqual([rota.check, rota.line, rota.pr], ["test", "1 failing", url]);
 
   // The run asked the owner what to do; delivering answers it.
-  await ts.fix(async (u) => {
-    await u.insert("questions", { projectId: pid, taskId: tid, question: "¿La cierro a mano?", askedBy: { agent: "taller", session_id: "s-201" } as never, statusBefore: "In progress" });
-    await u.update("tasks", { id: tid }, { status: "Needs owner" });
-  });
+  await raw.query(`insert into questions (project_id, task_id, question, asked_by, status_before) values ($1, $2, '¿La cierro a mano?', '{"agent":"taller","session_id":"s-201"}', 'In progress')`, [pid, tid]);
+  await raw.query(`update tasks set status = 'Needs owner' where id = $1`, [tid]);
   const out = await entregarPr(db, "micasa", key);
   assert.deepEqual(out, { delivered: true, key });
-  const t = (await ts.get("tasks", { id: tid }))!;
-  assert.deepEqual([t.status, t.owner, t.prUrl], ["In review", null, url]);
-  assert.equal(await ts.count("questions", { taskId: tid, answeredAt: null }), 0);
-  const waived = await ts.find("checks", { taskId: tid });
-  assert.ok(waived.length > 0 && waived.every((c) => /revisión local «test» en rojo/.test(c.waiveReason ?? "")), "open checks waived with the owner's reason, so Aceptar is not held");
-  const msg = (await ts.find("threadMessages"))
-    .filter((m) => JSON.stringify(m.links).includes(key))
-    .sort((a, b) => b.at.getTime() - a.at.getTime())[0]!;
+  const t = (await raw.query(`select status, owner, pr_url from tasks where id = $1`, [tid])).rows[0];
+  assert.deepEqual([t.status, t.owner, t.pr_url], ["In review", null, url]);
+  assert.equal((await raw.query(`select count(*)::int as n from questions where task_id = $1 and answered_at is null`, [tid])).rows[0].n, 0);
+  const waived = (await raw.query(`select waive_reason from checks where task_id = $1`, [tid])).rows;
+  assert.ok(waived.length > 0 && waived.every((c: { waive_reason: string | null }) => /revisión local «test» en rojo/.test(c.waive_reason ?? "")), "open checks waived with the owner's reason, so Aceptar is not held");
+  const msg = (await raw.query(`select * from thread_messages where links::text like $1 order by at desc limit 1`, [`%${key}%`])).rows[0];
   assert.match(msg.body, /la revisión local «test» no pasó/);
   assert.doesNotMatch(msg.body, new RegExp(key), "no ticket key in the words");
-  const actions = await actionsFor(db, { id: msg.id, authorAgent: msg.authorAgent, links: msg.links, questionId: null, actionState: null } as never, pid);
+  const actions = await actionsFor(db, { id: msg.id, authorAgent: msg.author_agent, links: msg.links, questionId: null, actionState: null } as never, pid);
   assert.deepEqual(actions, ["fusionar", "cambios"], "the usual merge path");
   assert.equal((await projectEtapas(db, p)).byTicket.get(key)!.entrega_rota, undefined, "delivered: the card is the delivery's now");
 

@@ -6,7 +6,8 @@
 //   runs                 finished runs of the group in the period (ok, fail or stopped; queued and skipped never ran)
 //   tickets_landed       tickets that entered Merged, Released or Done in the period and have a run of the group
 //   runs_per_ticket      the group's runs on those tickets over the tickets (runs up to LOOKBACK_DAYS before the
-//   tokens_per_ticket    period count: a ticket's cost includes the work that started earlier); input + output tokens
+//   tokens_per_ticket    period count: a ticket's cost includes the work that started earlier); every kind of token (input, output, cache
+//                        read and cache write: src/lib/run-tokens.ts, PLA-I96-1)
 //   qa_first             attempt-1 QA lanes that passed over attempt-1 lanes concluded (pass or fail) in the period
 //   sent_back            QA-passed deliveries the owner sent back with «Pedir cambios», over QA-passed deliveries
 //   failures             failed runs by the reason in the run summary; max-turn failures are also counted apart
@@ -28,6 +29,7 @@ import { ToolError, findProject } from "../mcp/queries.js";
 import { SYSTEM_ACTOR } from "../mcp/tx.js";
 import { readerOf } from "../store/port.js";
 import { gte, notNull } from "../store/types.js";
+import { runTokensOf } from "../lib/run-tokens.js";
 
 export const SCOREBOARD_GROUPS = ["role", "model", "prompt_version", "skills", "resumed"] as const;
 export type ScoreboardBy = (typeof SCOREBOARD_GROUPS)[number];
@@ -220,7 +222,7 @@ export async function scoreboard(db: Db, input: { days?: number; project?: strin
       requested_model: a.requestedModel,
       prompt_version: a.promptVersion,
       skills: a.skills,
-      tokens: Number(a.inputTokens) + Number(a.outputTokens),
+      tokens: runTokensOf(a),
       context_tokens: a.contextTokens === null ? null : Number(a.contextTokens),
       at,
       started: a.startedAt ?? a.queuedAt,

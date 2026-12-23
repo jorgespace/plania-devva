@@ -36,8 +36,8 @@ export function cleanEffort(v: string | null | undefined): Effort | null | undef
 
 export type MotorSource = "qa" | "consulta" | "seat" | "company" | "cli" | "step" | "sketch";
 
-// PLA-I3-13: a «Borrador» (sketch run, src/sketches/) is throwaway work, so it runs on the cheapest model whatever the
-// seat or the company asks for. One constant: change it here.
+// PLA-I86-3 (fork PLA-I3-13): a «Borrador» (sketch run, src/sketches/) is throwaway work, so it runs on the cheapest
+// model whatever the seat or the company asks for. One constant: change it here.
 export const SKETCH_MODEL = "haiku";
 export type Motor = { model: string | null; effort: Effort | null; source: { model: MotorSource; effort: MotorSource } };
 
@@ -50,7 +50,7 @@ export type MotorInput = {
   company: { model: string | null; effort: string | null };
   // PLA-I73-6: the effort the plan gave this step (high for the skeleton), over the seat's.
   stepEffort?: string | null;
-  // PLA-I3-13: a sketch run takes SKETCH_MODEL over everything else.
+  // PLA-I86-3: a sketch run takes SKETCH_MODEL over everything else.
   sketch?: boolean;
 };
 

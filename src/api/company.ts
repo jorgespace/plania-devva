@@ -42,6 +42,7 @@
 //   PLA-I67-3: …/team/:agent/lessons[/:id[/decide]]: lessons, the teach bar's rule, the owner's verdicts
 //        (src/api/company-oficio-lessons.ts); a proposal also shows in Te toca as kind leccion (id l-<uuid>)
 //   PUT  /api/company/motores  {project, seats?, company?}  PLA-I59-2: the Motores console's save (src/api/company-motores.ts)
+import { destrabar, SALIDAS } from "./destrabar.js";
 import { entregarPr } from "./entrega-rota.js";
 import { pedirArreglo } from "./deploy-fix.js";
 import { caminoRoutes } from "./company-camino.js";
@@ -50,6 +51,8 @@ import { getCookie } from "hono/cookie";
 import { z } from "zod";
 import { SESSION_COOKIE, verifySession } from "../auth/session.js";
 import { withDb } from "../db/client.js";
+import { boundedReader } from "../lib/bounded-read.js";
+import { machineLoadNow } from "../runner/admission.js";
 import { logoBytes, logosRead, refreshLogos } from "../brand/logos.js";
 import { marcaFile, marcaRead } from "../brand/marca.js";
 import { ToolError } from "../mcp/errors.js";
@@ -65,15 +68,19 @@ import { listConsultas } from "../pedidos/consultas.js";
 import { repoSetupRoutes } from "./repo-setup.js";
 import { CONTEXT_DOC_IDS, putContextDoc, putLibraryDoc, setAdvanced, setCapture, setCodeLocation, setReleaseStep, setVerifyList, settingsRead, type ContextDocId } from "./project-settings.js";
 import { AVANZADO_FIELDS } from "./settings-avanzado.js";
-import { askMode, askPo, pickNext, resendRequest, setProjectOptions, startTeammateNow, wakePo } from "./company-actions.js";
+import { askMode, askPo, pickNext, resendRequest, setProjectOptions, shapeLightIdea, startTeammateNow, wakePo } from "./company-actions.js";
 import { noteForAgent, resumeRun, stopOneRun } from "./company-runs.js";
 import { cancelOrder } from "./company-orders.js";
 import { construirPedido, descartarPedido, guardarPedido, pedidoDetail, restaurarPedido } from "./company-pedido.js";
-import { ideaDecisionRoutes, ideaDespertar, ideaDetail, ideaRespuesta, ideaVisto } from "./company-idea.js";
+import { empezarIniciativa } from "./company-empezar.js";
+import { ideaCuadraRoutes } from "./idea-cuadra.js";
+import { ideaFuentesRoutes } from "./idea-fuentes.js";
+import { ideaInvestigarRoutes } from "./idea-investigar.js";
+import { ideaLlegandoRoutes } from "./idea-llegando.js";
+import { ideaDecisionRoutes, ideaDespertar, ideaDetail, ideaMarcos, ideaRespuesta, ideaRuta, ideaVisto } from "./company-idea.js";
 import { frameBytes } from "../pedidos/frames.js";
 import { promptDoc } from "./company-extra.js";
 import { fichaRead, hechoRead, projectDocRead, pulsoRead } from "./company-ficha.js";
-import { panelRead } from "./company-panel.js";
 import { addTeamMember, companyRead, projectRead, serverTiming, type ReadProfile } from "./company-org.js";
 import { setMotores } from "./company-motores.js";
 import { checkMotor } from "../mcp/team.js";
@@ -90,8 +97,16 @@ import { conexionesRoutes } from "./company-conexiones.js";
 import { oficioTrialRoutes } from "./company-oficio-trials.js";
 import { oficioLessonRoutes } from "./company-oficio-lessons.js";
 import { equipoRoutes } from "./company-equipo.js";
+import { revisionesRoutes } from "./company-revisiones.js";
+import { gastoRoutes } from "./gasto.js";
 import { teamRoutes } from "./company-teams.js";
 import { defineWords, say } from "../words.js";
+import { LIGHT_IDEA_PREFIX, actOnLightIdea } from "../light/ideas.js";
+import { mapRead } from "../screen/map/store.js";
+import { rereadMap } from "../screen/map/project.js";
+import { nameParts, PART_NAME_MAX } from "../screen/map/names.js";
+import { fotosOf, takeMapPhotos } from "../screen/map/fotos.js";
+import { webCtx } from "../mcp/tx.js";
 
 // PLA-I2-10: the company routes' own refusals in the install's language; the Spanish is unchanged.
 export const COMPANY_ROUTE_WORDS = defineWords({
@@ -106,7 +121,7 @@ companyRoutes.use("*", async (c, next) => {
     return c.json({ error: "FORBIDDEN", hint: "the runner's settings and kill switches are the owner's screen only" }, 403);
   }
   if (!verifySession(getCookie(c, SESSION_COOKIE))) return c.json({ error: "UNAUTHORIZED" }, 401);
-  await next();
+  return next();
 });
 
 function fail(c: Context, e: unknown): Response {
@@ -163,6 +178,58 @@ companyRoutes.get("/projects/:slug/marca", async (c) => {
   return r ? c.json(r) : c.json({ error: "PROJECT_NOT_FOUND" }, 404);
 });
 
+// PLA-I110-1: the Mapa door's read, the project's app map as last read from its code (read null until then).
+companyRoutes.get("/projects/:slug/mapa", async (c) => {
+  const r = await withDb((db) => mapRead(db, c.req.param("slug")));
+  // PLA-I114-4: with the last «Tomar fotos» pass, so the door shows it going and fills in when it ends.
+  if (!r) return c.json({ error: "PROJECT_NOT_FOUND" }, 404);
+  const fotos = fotosOf(r.slug);
+  return c.json(fotos ? { ...r, fotos } : r);
+});
+
+// PLA-I114-4: «Tomar fotos». {} photographs every screen without a photo; {routes} those screens; {route, path} one
+// screen at an address the owner typed. Answers the pass at once (it goes on in the background). 404
+// PROJECT_NOT_FOUND, 409 MAP_NOT_READ | PHOTOS_RUNNING, 400 NOTHING_TO_TAKE | PATH_NOT_ROUTE.
+const TakePhotos = z
+  .object({ routes: z.array(z.string().min(1).max(300)).max(500).optional(), route: z.string().min(1).max(300).optional(), path: z.string().min(1).max(300).optional() })
+  .strict();
+companyRoutes.post("/projects/:slug/mapa/fotos", async (c) => {
+  const b = await body(c, TakePhotos);
+  if (b instanceof Response) return b;
+  const r = await withDb((db) => takeMapPhotos(db, c.req.param("slug"), b));
+  if (r.ok) return c.json({ fotos: r.fotos });
+  const status = r.error === "PROJECT_NOT_FOUND" ? 404 : r.error === "MAP_NOT_READ" || r.error === "PHOTOS_RUNNING" ? 409 : 400;
+  return c.json({ error: r.error, fotos: r.fotos ?? null }, status);
+});
+
+// PLA-I110-2: «Leer otra vez»: the start branch fetched and read now, even at the same commit; answers the new map.
+// 409 MAP_NO_REPO when the project has no repo Plania can read.
+companyRoutes.post("/projects/:slug/mapa/leer", async (c) => {
+  const slug = c.req.param("slug");
+  const r = await withDb((db) => rereadMap(db, slug));
+  if (!r) return c.json({ error: "PROJECT_NOT_FOUND" }, 404);
+  if (r.status === "no_repo") return c.json({ error: "MAP_NO_REPO" }, 409);
+  return c.json(await withDb((db) => mapRead(db, slug)));
+});
+
+// PLA-I110-5: «Renombrar partes»: the owner's names for parts of the map, {names: [{part, name}]}; name null gives a part
+// back the reader's name. A new read keeps them. Answers the map. 400 MAP_PART_UNKNOWN | MAP_PART_NAME,
+// 409 MAP_NOT_READ.
+const PartNames = z
+  .object({ names: z.array(z.object({ part: z.string().min(1).max(120), name: z.string().max(PART_NAME_MAX * 2).nullable() }).strict()).min(1).max(60) })
+  .strict();
+companyRoutes.post("/projects/:slug/mapa/partes", async (c) => {
+  const b = await body(c, PartNames);
+  if (b instanceof Response) return b;
+  const slug = c.req.param("slug");
+  try {
+    await withDb((db) => nameParts(db, slug, b.names, "owner", { ...webCtx, tool: "company.mapa.partes" }));
+    return c.json(await withDb((db) => mapRead(db, slug)));
+  } catch (e) {
+    return fail(c, e);
+  }
+});
+
 companyRoutes.get("/projects/:slug/marca/file", async (c) => {
   const r = await withDb((db) => marcaFile(db, c.req.param("slug"), c.req.query("path") ?? ""));
   if (!r) return c.json({ error: "FILE_NOT_FOUND" }, 404);
@@ -201,15 +268,6 @@ companyRoutes.get("/projects/:slug/pulso", async (c) => {
   }
 });
 
-// PLA-I81-4: what the Panel adds to the company read: how long a run of each seat usually takes.
-companyRoutes.get("/projects/:slug/panel", async (c) => {
-  try {
-    return c.json(await withDb((db) => panelRead(db, c.req.param("slug"))));
-  } catch (e) {
-    return fail(c, e);
-  }
-});
-
 // NEWPROJ-4: the readiness list. Reads only. Tests swap the environment, git and the filesystem (setReadinessDeps).
 let readinessDeps: ReadinessDeps = {};
 export const setReadinessDeps = (d: ReadinessDeps | null): void => {
@@ -239,7 +297,7 @@ const CodeBody = z.object({ version: Version, repo_path: z.string().max(500).opt
 const ReleaseBody = z
   .object({ version: Version, release: z.object({ from: z.string().max(100), into: z.string().max(100), env: z.string().max(40), mode: z.enum(["command", "merge"]).optional(), prod_migrations: z.enum(["deploy", "owner", "none"]).optional() }).strict().nullable() })
   .strict();
-const VerifyBody = z.object({ version: Version, commands: z.array(z.string().max(300)).max(8), no_build: z.string().trim().min(3).max(240).nullable().optional() }).strict();
+const VerifyBody = z.object({ version: Version, commands: z.array(z.string().max(300)).max(8), close: z.array(z.string().max(300)).max(8).optional(), quick: z.record(z.string().max(300), z.string().max(300)).optional(), no_build: z.string().trim().min(3).max(240).nullable().optional() }).strict();
 const ContextBody = z.object({ markdown: z.string().max(60_000), version: Version.optional() }).strict();
 // PLA-135: a library doc from Ajustes.
 const LibraryBody = z.object({ title: z.string().min(1).max(120), markdown: z.string().max(60_000), version: Version.optional() }).strict();
@@ -295,6 +353,9 @@ const CaptureBody = z
         install_command: z.string().max(300).nullable(),
         ready_path: z.string().max(300).nullable(),
         pages: z.array(z.object({ path: z.string().max(300), label: z.string().max(60) }).strict()).max(12),
+        // PLA-290: settings.capture.database's commands; left out, the database stays as it is.
+        migrate_command: z.string().max(300).nullable().optional(),
+        seed_command: z.string().max(300).nullable().optional(),
       })
       .strict()
       .nullable(),
@@ -366,12 +427,13 @@ companyRoutes.get("/projects/:slug/hecho", async (c) => {
 // PLA-I35-1 (src/api/company-decisions.ts): act on one Te toca row.
 const DecisionBody = z
   .object({
-    action: z.enum(["elegir", "responder", "hecho", "aplazar", "aceptar", "fusionar", "cambios", "empezar", "cambiar", "cancelar", "despues", "aplicar", "verificar", "aprobar", "once", "rechazar", "descartar"]), // PLA-I67-3: a lesson
+    action: z.enum(["elegir", "responder", "hecho", "aplazar", "aceptar", "fusionar", "cambios", "empezar", "cambiar", "cancelar", "despues", "aplicar", "verificar", "aprobar", "once", "rechazar", "descartar", "forma"]), // PLA-I67-3: a lesson. Plania Light: forma, «Darle forma»
     option: z.union([z.number().int().min(1).max(20), z.array(z.number().int().min(1).max(20)).min(1).max(5)]).optional(),
     text: z.string().trim().min(1).max(2000).optional(),
-    // PLA-I52-6, Devolver a Taller from El Probador: the pins the owner put on the pictures.
+    // PLA-I52-6, Devolver a Taller: the pins the owner put on the pictures. PLA-I109-3: on the photos of the change
+    // (side is accepted from an open screen of the old version and ignored).
     marcas: z
-      .array(z.object({ vista: z.string().max(40), side: z.enum(["antes", "despues"]), width: z.enum(["desktop", "phone"]), x: z.number().min(0).max(1), y: z.number().min(0).max(1), note: z.string().max(600) }).strict())
+      .array(z.object({ vista: z.string().max(40), side: z.enum(["antes", "despues"]).optional(), width: z.enum(["desktop", "phone"]), x: z.number().min(0).max(1), y: z.number().min(0).max(1), note: z.string().max(600) }).strict())
       .max(12)
       .optional(),
     // aplicar: the file and the lines the owner reviewed (a file step).
@@ -380,6 +442,11 @@ const DecisionBody = z
     // PLA-I46-11, Aprobar el plan: the answer kept for each question (0-based) and the check list as the owner left it.
     answers: z.array(z.number().int().min(0).max(3)).max(3).optional(),
     checklist: z.array(z.string().max(200)).max(3).optional(),
+    // PLA-259, Empezar on a project with El mundo on: how the owner will know it works, as he left the lines.
+    behaviours: z.array(z.object({ id: z.string().uuid().optional(), text: z.string().max(500) }).strict()).max(5).optional(),
+    // PLA-I88-18: the shape the owner picked for an order's plan before «Empezar».
+    shape: z.enum(["ticket", "extend", "initiative"]).optional(),
+    parent: z.string().trim().min(1).max(40).optional(),
   })
   .strict();
 
@@ -387,7 +454,9 @@ companyRoutes.post("/decisions/:id", async (c) => {
   const input = await body(c, DecisionBody);
   if (input instanceof Response) return input;
   try {
-    const out = await withDb((db) => actOnDecision(db, c.req.param("id"), input));
+    const id = c.req.param("id");
+    // Plania Light: an idea left on Light (src/light/ideas.ts), shaped only on this tap.
+    const out = id.startsWith(LIGHT_IDEA_PREFIX) ? await withDb((db) => actOnLightIdea(db, id.slice(LIGHT_IDEA_PREFIX.length), input.action, shapeLightIdea)) : await withDb((db) => actOnDecision(db, id, input));
     if ("error" in out) {
       const { status, ...rest } = out;
       return c.json(rest, status);
@@ -674,6 +743,12 @@ const send = (c: Context, out: object) => {
 companyRoutes.post("/runs/:id/stop", async (c) => send(c, await withDb((db) => stopOneRun(db, c.req.param("id")))));
 // PLA-201: «Entregar así», for a step whose PR is green but whose delivery was refused (src/api/entrega-rota.ts).
 companyRoutes.post("/projects/:slug/tasks/:key/entregar", async (c) => send(c, await withDb((db) => entregarPr(db, c.req.param("slug"), c.req.param("key")))));
+// PLA-I107-3: the ways out of a stuck step (src/api/destrabar.ts).
+companyRoutes.post("/projects/:slug/tasks/:key/destrabar", async (c) => {
+  const input = await body(c, z.object({ salida: z.enum(SALIDAS) }).strict());
+  if (input instanceof Response) return input;
+  return send(c, await withDb((db) => destrabar(db, c.req.param("slug"), c.req.param("key"), input.salida)));
+});
 companyRoutes.post("/runs/:id/resume", async (c) => send(c, await withDb((db) => resumeRun(db, c.req.param("id")))));
 companyRoutes.post("/projects/:slug/tasks/:key/note", async (c) => {
   const input = await body(c, z.object({ text: z.string().trim().min(2).max(1000) }).strict());
@@ -687,6 +762,8 @@ companyRoutes.post("/projects/:slug/pedidos/:key/guardar", async (c) => send(c, 
 companyRoutes.post("/projects/:slug/pedidos/:key/restaurar", async (c) => send(c, await withDb((db) => restaurarPedido(db, c.req.param("slug"), c.req.param("key")))));
 // PLA-I54-4: «Constrúyelo».
 companyRoutes.post("/projects/:slug/pedidos/:key/construir", async (c) => send(c, await withDb((db) => construirPedido(db, c.req.param("slug"), c.req.param("key")))));
+// PLA-301: «Empezar» on an initiative that has not started (src/api/company-empezar.ts).
+companyRoutes.post("/projects/:slug/iniciativas/:key/empezar", async (c) => send(c, await withDb((db) => empezarIniciativa(db, c.req.param("slug"), c.req.param("key")))));
 companyRoutes.post("/projects/:slug/pedidos/:key/descartar", async (c) => {
   const raw = await c.req.text();
   let json: unknown = {};
@@ -710,12 +787,31 @@ companyRoutes.route("/", oficioTrialRoutes);
 companyRoutes.route("/", oficioLessonRoutes);
 // PLA-I71-3: move, pause, retire and add seats; the owner decides a PO's proposal.
 companyRoutes.route("/", equipoRoutes);
+// PLA-I104: Equipo › Revisiones, a project's checks.
+companyRoutes.route("/", revisionesRoutes);
+// PLA-I96-3: what a step or an initiative spent (src/api/gasto.ts).
+companyRoutes.route("/", gastoRoutes);
 // PLA-I71-6: the team catalog and the whole company in a file.
 companyRoutes.route("/", teamRoutes);
 // PLA-I68: Camino, a project's path from code to people (src/api/company-camino.ts).
 companyRoutes.route("/", caminoRoutes);
 // PLA-I61 (La idea abierta, src/api/company-idea.ts): any idea, its stops and deliveries; seen, answers, wake, frames.
-companyRoutes.get("/projects/:slug/ideas/:key", async (c) => send(c, await withDb((db) => ideaDetail(db, c.req.param("slug"), c.req.param("key")))));
+// PLA-I92-6: within IDEA_READ_BOUND_MS, or the last good ficha (cached_at says when it was read); load is what the screen
+// reads to say «La máquina va lenta» (src/runner/admission.ts machineLoadNow).
+const IDEA_READ_BOUND_MS = 4_000;
+const ideaRead = boundedReader<Awaited<ReturnType<typeof ideaDetail>>>({ boundMs: IDEA_READ_BOUND_MS, keep: (v) => !("error" in v) });
+companyRoutes.get("/projects/:slug/ideas/:key", async (c) => {
+  const slug = c.req.param("slug");
+  const key = c.req.param("key");
+  const out = await withDb((db) => ideaRead(`${slug}\u0000${key}`, () => ideaDetail(db, slug, key)));
+  if ("error" in out.value) return send(c, out.value);
+  return c.json({ ...out.value, load: { ...(await machineLoadNow()), cached_at: out.cachedAt ? new Date(out.cachedAt).toISOString() : null } });
+});
+// PLA-I102-2..5: the idea's tools (No cuadra and Supuestos, Fuentes, Sigue investigando, Llegando).
+companyRoutes.route("/", ideaCuadraRoutes);
+companyRoutes.route("/", ideaFuentesRoutes);
+companyRoutes.route("/", ideaInvestigarRoutes);
+companyRoutes.route("/", ideaLlegandoRoutes);
 companyRoutes.post("/projects/:slug/ideas/:key/visto", async (c) => {
   const input = await body(c, z.object({ stop: z.string().min(1).max(20) }).strict());
   if (input instanceof Response) return input;
@@ -727,6 +823,8 @@ const Answer = z
     verdict: z.enum(["ok", "deshacer", "cambios", "opcion", "corregir"]),
     text: z.string().trim().max(1000).optional(),
     option: z.number().int().min(1).max(20).optional(),
+    // PLA-I119-1: the design option he picks (Diseño «opcion»).
+    group: z.string().trim().min(1).max(16).optional(),
     notes: z.array(z.object({ frame: z.string().min(1).max(16), x: z.number(), y: z.number(), text: z.string().max(600) }).strict()).max(30).optional(),
   })
   .strict();
@@ -737,7 +835,20 @@ companyRoutes.post("/projects/:slug/ideas/:key/respuesta", async (c) => {
 });
 // PLA-I74-8: «Pedir arreglo» on a failed production deploy.
 companyRoutes.post("/projects/:slug/initiatives/:key/arreglo", async (c) => send(c, await withDb((db) => pedirArreglo(db, c.req.param("slug"), c.req.param("key")))));
-companyRoutes.post("/projects/:slug/ideas/:key/despertar", async (c) => send(c, await withDb((db) => ideaDespertar(db, c.req.param("slug"), c.req.param("key")))));
+// PLA-I111-2: «Pedir diseño», «Pedir investigación» and «No hace falta» on the idea's route.
+const Ruta = z.object({ stage: z.enum(["research", "design"]), needed: z.boolean(), text: z.string().trim().max(400).optional() }).strict();
+companyRoutes.post("/projects/:slug/ideas/:key/ruta", async (c) => {
+  const input = await body(c, Ruta);
+  if (input instanceof Response) return input;
+  return send(c, await withDb((db) => ideaRuta(db, c.req.param("slug"), c.req.param("key"), input)));
+});
+companyRoutes.post("/projects/:slug/ideas/:key/despertar", async (c) => {
+  // PLA-356: an older screen sends no body. signed_in: he says Claude's session is back.
+  const input = (await c.req.json().catch(() => null)) as { signed_in?: unknown } | null;
+  return send(c, await withDb((db) => ideaDespertar(db, c.req.param("slug"), c.req.param("key"), { signedIn: input?.signed_in === true })));
+});
+// PLA-I88-5: Artist exports the frames of a design made before Plania kept them.
+companyRoutes.post("/projects/:slug/ideas/:key/marcos", async (c) => send(c, await withDb((db) => ideaMarcos(db, c.req.param("slug"), c.req.param("key")))));
 companyRoutes.get("/projects/:slug/ideas/:key/frames/:id", async (c) => {
   const r = await withDb((db) => frameBytes(db, c.req.param("slug"), c.req.param("key"), c.req.param("id")));
   if (!r) return c.json({ error: "FRAME_NOT_FOUND", hint: say(COMPANY_ROUTE_WORDS).noFrame }, 404);

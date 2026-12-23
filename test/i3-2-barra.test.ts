@@ -56,13 +56,14 @@ test("PLA-I77-6: paused, the head shows no Reanudar and no nudge; the bar resume
   assert.doesNotMatch(page, /reanudar=\{/);
   assert.match(page, /nudge=\{pausaDe\(paused, p\.paused\) === "proyecto" \? undefined : nudge\}/);
   assert.match(page, /primary=\{!p\.paused && c\.grupo === "toca"/);
-  assert.match(page, /primary=\{!p\.paused && !cosas\.grupos\[0\]\?\.cosas\.length\}/);
+  // PLA-I112-1: the floating Pedir keeps the rule: white only while nothing in the project waits on the owner.
+  assert.match(page, /primary=\{!project\.paused && !decisions\.some\(\(d\) => d\.project === project\.slug && pending\(d\)\)\}/);
 });
 
 test("I3-2: Borrar opens from Ajustes (the same ?hoja=borrar sheet), not from the bar", () => {
   const out = html(h(ajustes.AjustesBorrar, { title: "Café Lindo", to: "/ceo?proyecto=cafe-lindo&t=ajustes&hoja=borrar:cafe-lindo" }));
   assert.ok(out.includes(ajustesWords.SECCIONES.borrar.titulo));
-  assert.match(out, /<a class="cor-btn danger" data-control="borrar" href="\/ceo\?proyecto=cafe-lindo&amp;t=ajustes&amp;hoja=borrar:cafe-lindo"[^>]*>Borrar Café Lindo<\/a>/);
+  assert.match(out, /<a class="aj-btn red big" data-control="borrar" href="\/ceo\?proyecto=cafe-lindo&amp;t=ajustes&amp;hoja=borrar:cafe-lindo"[^>]*>Borrar Café Lindo<\/a>/);
   assert.equal(ajustesWords.borrarBoton("Café Lindo"), "Borrar Café Lindo");
   assert.match(page, /<Ajustes p=\{p\} borrarTo=\{hojaHref\("borrar", p\.slug\)\} docTo=/);
   assert.ok(!/data-control="borrar"/.test(strip), "the bar has no Borrar");

@@ -74,7 +74,7 @@ describe("plania on devva", () => {
     const events = (await call("list_events", { project: "zigzag" })).events as Json[];
     const types = events.map((e) => e.type);
     for (const t of ["task.created", "claim.acquired", "result.added"]) assert.ok(types.includes(t), `${t} in ${types.join(",")}`);
-    assert.deepEqual(events.map((e) => e.id), [...events.map((e) => e.id)].sort((a, b) => a - b), "events come back in id order");
+    assert.deepEqual(events.map((e) => e.id), events.map((e) => e.id).sort((a, b) => a - b), "events come back in id order");
   });
 
   test("a retried request id replays the first reply", async () => {

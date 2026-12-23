@@ -1,0 +1,244 @@
+/* PLA-I94-1 (PLA-IDEA44, canvas pass 2): the initiative ficha's frame. Header, rail on the left, the page beside it.
+   Every rule here is by class: the canvas runtime (and React text) wraps words in spans, and pass 1's bare `span`
+   rule hid the stop names and left only dots.
+   PLA-I106-1: the page scrolls as one (no card scrolls inside, nothing is clamped) and the frame's scale lives here. */
+
+/* PLA-I106-1: the ficha's scale. Every ficha stylesheet takes its sizes from these; a new literal is a defect.
+   Type: 20 page title · 16 question, answer and card title · 14 running text · 13 interface and rows · 12 notes and
+   dates · 11 mono caption. Nothing under 11. One card (12 radius, 16×18 padding, 12 gap), two control heights. */
+:root {
+  --fi-t-title: 20px; --fi-t-lead: 16px; --fi-t-read: 14px; --fi-t-ui: 13px; --fi-t-note: 12px; --fi-t-cap: 11px;
+  --fi-r: 12px; --fi-r-s: 8px; --fi-r-xs: 6px;
+  --fi-card-pad: 16px 18px; --fi-card-gap: 12px;
+  --fi-h: 32px; --fi-h-lg: 40px;
+  --fi-off: 0.45;
+  --fi-read: #e6e6ec; --fi-read-2: #dcdce4; --fi-soft: #b4b4c0; --fi-cap: #9292a0;
+  --fi-rail-bg: #070709; --fi-hover: #111118; --fi-on: #18181f;
+  --fi-scroll: color-mix(in srgb, var(--cor-text) 22%, transparent);
+  --fi-measure: 74ch;
+}
+
+.cor-pbody:has(> .cor-idea > .fi) { padding: 0; overflow: hidden; }
+.cor-idea:has(> .fi) { height: 100%; }
+
+.fi { --fi-rail: 260px; --fi-pad: 18px; --fi-gap: 12px; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--cor-bg); color: var(--cor-body); font-family: var(--cor-sans); font-size: var(--fi-t-ui); }
+@media (max-width: 1399px) {
+  .fi { --fi-rail: 236px; --fi-pad: 12px; --fi-gap: 8px; }
+}
+:where(.fi) :where(button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; cursor: pointer; text-align: left; }
+.fi :focus-visible { outline: 2px solid var(--cor-violet-3); outline-offset: 2px; }
+.fi-mono { font-family: var(--cor-mono); font-size: var(--fi-t-cap); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fi-cap); }
+.fi-num { font-variant-numeric: tabular-nums; letter-spacing: 0; }
+/* the shared question card and labels inside the frame take the frame's smallest size */
+.fi .cor-label, .fi .cor-state, .fi .cor-cap, .fi .cor-ficha-who { font-size: var(--fi-t-cap); }
+
+/* ---- header */
+.fi-head { flex: none; min-height: 52px; display: flex; align-items: center; gap: 12px; padding: 8px 20px; border-bottom: 1px solid var(--cor-line); background: linear-gradient(180deg, #0b0b10, #08080b); }
+.fi-head-id { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.fi-title { margin: 0; font-size: var(--fi-t-lead); font-weight: 600; color: var(--cor-text); letter-spacing: -0.015em; line-height: 1.25; text-wrap: balance; min-width: 0; }
+.fi-kind { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: var(--fi-t-cap); font-weight: 500; background: rgba(255, 180, 84, 0.1); color: #ffcf8f; }
+.fi-key { flex: none; font-family: var(--cor-mono); font-size: var(--fi-t-cap); letter-spacing: 0.02em; text-transform: uppercase; color: var(--cor-muted); white-space: nowrap; }
+.fi-key-sep { color: #5f5f6b; }
+.fi-key-born { color: #b9a5fb; }
+.fi-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px; font-size: var(--fi-t-note); font-weight: 500; white-space: nowrap; background: rgba(255, 255, 255, 0.06); color: var(--cor-body); }
+.fi-chip.big { height: 28px; padding: 0 11px; font-size: var(--fi-t-note); }
+.fi-dt { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.fi-chip.you { background: rgba(255, 180, 84, 0.13); color: var(--cor-amber); }
+.fi-chip.live { background: rgba(139, 92, 246, 0.18); color: var(--cor-violet-3); }
+.fi-chip.ok, .fi-chip.done { background: rgba(110, 231, 160, 0.11); color: var(--cor-green); }
+.fi-chip.bad { background: rgba(255, 122, 122, 0.12); color: var(--cor-red); }
+.fi-av { position: relative; width: 28px; height: 28px; letter-spacing: -0.02em; margin-left: -6px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: var(--fi-t-cap); font-weight: 600; box-shadow: 0 0 0 2px #09090c; background: #24242e; color: var(--cor-body); }
+.fi-av.product-owner { background: #2a1f4d; color: var(--cor-violet-3); }
+.fi-av.research { background: #1f2350; color: #a5b4fc; }
+.fi-av.artist { background: #3a1f4d; color: #e9b5fd; }
+.fi-av.taller { background: #123a36; color: #99f6e4; }
+.fi-btn { flex: none; height: var(--fi-h); padding: 0 12px; border-radius: var(--fi-r-s); border: 1px solid rgba(255, 255, 255, 0.14) !important; font-size: var(--fi-t-note); font-weight: 500; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; color: var(--cor-text) !important; transition: background 0.12s; }
+.fi-btn:hover:not(:disabled) { background: #17171f !important; }
+.fi-btn:disabled { opacity: var(--fi-off); cursor: default; }
+.fi-btn.sq { width: var(--fi-h); padding: 0; justify-content: center; }
+/* PLA-I106-6: a destructive action is quiet red: red words, a red-tinted edge and hover, never a filled slab. */
+.fi-btn.danger { color: var(--cor-red) !important; border-color: color-mix(in srgb, var(--cor-red) 45%, transparent) !important; background: color-mix(in srgb, var(--cor-red) 6%, transparent); }
+.fi-btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--cor-red) 14%, transparent) !important; }
+/* PLA-I106-6: a failure where it happened: one line and «Reintentar». */
+.fi-fallo { flex: none; margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: var(--fi-t-note); line-height: 1.45; color: var(--cor-red); }
+.fi-fallo-t { min-width: 0; overflow-wrap: anywhere; }
+/* PLA-I106-6: the «Acciones» menu could not read its item: the line and «Reintentar» side by side. */
+.cor-mando-fallo { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+/* PLA-I106-6: why a control is off, beside it (12px, soft, wraps). */
+/* PLA-365: the head keeps two buttons, «Acciones» and the ✕, one height and one style. */
+.fi-head .fi-btn.cor-mando-label[data-state="open"] { border-color: var(--cor-violet) !important; background: rgba(139, 92, 246, 0.2) !important; }
+.fi-head .fi-close { color: var(--cor-muted) !important; }
+.fi-head .fi-close:hover { color: var(--cor-text) !important; }
+.fi-why { margin: 0; font-size: var(--fi-t-note); line-height: 1.45; color: var(--fi-soft); overflow-wrap: anywhere; }
+.fi-kbd { font-family: var(--cor-mono); font-size: var(--fi-t-cap); padding: 1px 4px; border-radius: var(--fi-r-xs); background: #1b1b24; color: var(--cor-muted); }
+.fi-became { flex: none; margin: 0; padding: 8px 20px; border-bottom: 1px solid var(--cor-line); }
+
+/* ---- body */
+/* PLA-296: a question on the initiative itself, on any of its pages.
+   PLA-I106-2: its card is part of the page, right under the page's head (the order below: head, question, page);
+   nothing floats over the page and nothing scrolls inside. Folded, it is one line that still says what waits. */
+.fi-main > .fi-ph { order: -2; }
+.fi-aqui { order: -1; flex: none; display: flex; flex-direction: column; gap: 8px; }
+.fi-aqui-bar { display: flex; align-items: center; gap: 12px; min-height: var(--fi-h); }
+.fi-aqui:not(.open) .fi-aqui-bar { padding: 8px 12px 8px 18px; border: 1px solid rgba(255, 180, 84, 0.4); border-radius: var(--fi-r); background: linear-gradient(90deg, rgba(255, 180, 84, 0.07), transparent 60%), var(--cor-surface); }
+.fi-aqui-line { flex: 1; min-width: 0; margin: 0; font-size: var(--fi-t-read); line-height: 1.5; color: var(--cor-text); overflow-wrap: anywhere; }
+.fi-aqui-more { color: var(--cor-muted); }
+.fi-aqui-btn { flex: none; display: inline-flex; align-items: center; min-height: var(--fi-h); padding: 0 12px; border-radius: var(--fi-r-s); border: 1px solid var(--cor-line); background: transparent; color: var(--cor-text); font: inherit; font-weight: 500; cursor: pointer; }
+.fi-aqui-btn:hover { background: var(--fi-hover); }
+.fi-aqui-btn.amber { min-height: var(--fi-h-lg); padding: 0 16px; border-color: transparent; background: var(--cor-amber); color: #1a1206; font-weight: 600; }
+.fi-aqui-btn.amber:hover { background: #ffc477; }
+.fi-body { flex: 1; min-height: 0; display: flex; }
+/* PLA-I106-1: the page is the one thing that scrolls. Its children never shrink, so a card is as tall as what it
+   says; the page head stays in view while the rest moves under it. */
+.fi-main { flex: 1; min-width: 0; min-height: 0; padding: 0 var(--fi-pad) 24px; display: flex; flex-direction: column; gap: var(--fi-gap); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--fi-scroll) transparent; position: relative; }
+.fi-main > * { flex-shrink: 0; }
+.fi-main:not(:has(> .fi-ph)) { padding-top: var(--fi-pad); }
+.fi-scroll { flex: 1 0 auto; }
+
+/* ---- rail */
+/* PLA-I106-1: the whole rail scrolls as one, with a bar you can see; Resumen stays on top and the foot at the bottom. */
+.fi-rail { width: var(--fi-rail); flex: none; display: flex; flex-direction: column; padding: 0 10px; border-right: 1px solid var(--cor-line); background: var(--fi-rail-bg); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--fi-scroll) transparent; scroll-padding: 56px 0 60px; }
+/* PLA-I106-6: scroll-padding above: a stop reached with Tab lands clear of the pinned Resumen and foot, never under them. */
+.fi-rail > * { flex-shrink: 0; }
+.fi-resumen { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; margin-top: 10px; padding: 8px 10px; border-radius: var(--fi-r-s); color: var(--cor-violet-3); background-color: var(--fi-rail-bg); box-shadow: 0 -10px 0 0 var(--fi-rail-bg), 0 6px 8px -2px var(--fi-rail-bg); transition: background 0.12s; }
+.fi-resumen:hover { background-color: var(--fi-hover); }
+.fi-resumen.on { background-color: var(--fi-on); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 -10px 0 0 var(--fi-rail-bg), 0 6px 8px -2px var(--fi-rail-bg); }
+.fi-resumen-name { flex: 1; font-size: var(--fi-t-ui); font-weight: 600; color: var(--cor-text); }
+.fi-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 999px; font-size: var(--fi-t-cap); font-weight: 500; font-variant-numeric: tabular-nums; }
+.fi-badge.you { background: rgba(255, 180, 84, 0.13); color: var(--cor-amber); }
+.fi-sec { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 4px; }
+.fi-ri { position: relative; display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: var(--fi-h); padding: 7px 10px 7px 36px; border-radius: var(--fi-r-s); transition: background 0.12s; }
+.fi-ri.two { min-height: 44px; }
+.fi-ri:hover { background: var(--fi-hover); }
+.fi-ri.on { background: var(--fi-on); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+.fi-ri-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fi-ri-name { font-size: var(--fi-t-ui); font-weight: 500; color: #e8e8ee; line-height: 18px; overflow-wrap: anywhere; }
+.fi-ri.on .fi-ri-name { color: #fff; }
+/* PLA-I94-6: the time on the open stop keeps 4.5:1 against its lighter background (axe color-contrast). */
+.fi-ri.on .fi-ri-time { color: #9a9aa6; }
+.fi-ri-meta { font-size: var(--fi-t-note); line-height: 16px; color: var(--cor-muted); }
+.fi-ri-meta.you { color: var(--cor-amber); }
+.fi-ri-meta.live { color: var(--cor-violet-3); }
+.fi-ri-meta.ok { color: var(--cor-green); }
+.fi-ri-time { flex: none; font-family: var(--cor-mono); font-size: var(--fi-t-cap); line-height: 18px; color: #7d7d8a; font-variant-numeric: tabular-nums; }
+
+/* the state icons */
+.fi-ic { position: absolute; left: 11px; top: 8px; width: 16px; height: 16px; border-radius: 50%; display: flex; align-items: center; justify-content: center; z-index: 1; background: var(--fi-rail-bg); }
+.fi-ck { width: 10px; height: 10px; fill: none; stroke: transparent; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fi-ic.done { background: #7c5cf0; }
+.fi-ic.done .fi-ck { stroke: #fff; }
+.fi-ic.ok { background: #173d2a; box-shadow: inset 0 0 0 1.5px var(--cor-green); }
+.fi-ic.ok .fi-ck { stroke: var(--cor-green); }
+.fi-ic.you { box-shadow: inset 0 0 0 2px var(--cor-amber); }
+.fi-core { width: 6px; height: 6px; border-radius: 50%; background: var(--cor-amber); animation: fi-pulse 1.6s ease-out infinite; }
+.fi-ic.live { box-shadow: inset 0 0 0 2px rgba(167, 139, 250, 0.25); }
+.fi-spin { position: absolute; inset: 0; border-radius: 50%; border: 2px solid transparent; border-top-color: var(--cor-violet-3); animation: fi-spin 0.9s linear infinite; }
+.fi-ic.todo { box-shadow: inset 0 0 0 1.5px #44444f; }
+/* PLA-351: delivered before he sent an earlier stop back: it will be redone. */
+.fi-ic.redo { box-shadow: inset 0 0 0 1.5px #7c5cf0; }
+/* PLA-I111-1: a stop the idea's route leaves out: a dashed ring with a bar across, its name struck through. */
+.fi-ic.skip { box-shadow: inset 0 0 0 1.5px #5c5c68; }
+.fi-skip { width: 8px; height: 1.5px; border-radius: 1px; background: #8a8a96; }
+.fi-ri.skip .fi-ri-name { color: #a4a4b0; text-decoration: line-through; text-decoration-color: #6c6c78; }
+.fi-ri-meta.skip { color: #a4a4b0; }
+.fi-redo { width: 10px; height: 10px; fill: none; stroke: #a78bfa; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.fi-ln { position: absolute; left: 18.25px; width: 1.5px; top: 25px; height: calc(100% - 16px); z-index: 0; }
+.fi-ln.solid { background: #5b45c4; }
+.fi-ln.dash { background: repeating-linear-gradient(#3a3a46 0 3px, transparent 3px 6px); }
+.fi-ln.none { display: none; }
+@keyframes fi-pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 180, 84, 0.6); } 100% { box-shadow: 0 0 0 7px rgba(255, 180, 84, 0); } }
+@keyframes fi-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .fi-core, .fi-spin { animation: none; }
+}
+
+.fi-yes { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; padding: 6px 10px; border-radius: var(--fi-r-s); background: rgba(255, 180, 84, 0.07); color: var(--cor-amber); }
+.fi-yes-txt { flex: 1; font-size: var(--fi-t-note); line-height: 1.4; color: #ffcf8f; }
+.fi-yes .fi-ri-time { color: #c79a5c; }
+.fi-obra { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 10px 10px 6px; border-radius: var(--fi-r-s); transition: background 0.12s; }
+.fi-obra:hover { background: var(--fi-hover); }
+.fi-obra.on { background: var(--fi-on); }
+.fi-obra-top { display: flex; justify-content: space-between; width: 100%; }
+.fi-segs { display: flex; gap: 3px; width: 100%; }
+.fi-seg { flex: 1; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); }
+.fi-seg.ok { background: var(--cor-green); }
+.fi-seg.you { background: var(--cor-amber); }
+.fi-seg.live { background: var(--cor-violet-2); }
+.fi-steps { position: relative; }
+.fi-foot { position: sticky; bottom: 0; z-index: 3; margin-top: auto; flex: none; display: flex; gap: 2px; padding: 6px 0 8px; border-top: 1px solid rgba(255, 255, 255, 0.07); background: var(--fi-rail-bg); }
+.fi-foot-b { flex: 1 1 auto; min-width: 0; min-height: var(--fi-h); display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 6px; border-radius: var(--fi-r-s); color: var(--cor-muted); transition: background 0.12s; }
+.fi-foot-b:hover { background: #121218; }
+.fi-foot-b.on { background: var(--fi-on); }
+.fi-foot-name { color: var(--cor-text); }
+
+/* ---- a page's head */
+.fi-ph { position: sticky; top: 0; z-index: 6; flex: none; display: flex; align-items: flex-start; gap: 12px; margin: 0 calc(-1 * var(--fi-pad)); padding: 14px var(--fi-pad) 6px; background: linear-gradient(180deg, var(--cor-bg) 84%, transparent); }
+/* the controls beside the title sit on the title's line, under the eyebrow */
+.fi-ph > .fi-chip, .fi-ph > .fi-btn, .fi-ph > .fi-arrows { margin-top: 17px; }
+.fi-ph-t { flex: 1; min-width: 0; }
+.fi-ph-eye { margin-bottom: 5px; }
+.fi-ph-title { margin: 0; font-size: var(--fi-t-title); font-weight: 600; color: var(--cor-text); letter-spacing: -0.015em; line-height: 1.25; text-wrap: balance; max-width: 60ch; }
+.fi-ph .fi-chip { height: 28px; padding: 0 12px; font-size: var(--fi-t-note); }
+.fi-arrows { flex: none; display: flex; gap: 4px; }
+
+/* ---- docs */
+.fi-docs { list-style: none; margin: 0; padding: 6px 8px; border: 1px solid var(--cor-line); border-radius: var(--fi-r); background: var(--cor-surface); }
+.fi-doc { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: var(--fi-r-s); color: var(--cor-text); text-decoration: none; }
+.fi-doc:hover { background: #121218; }
+.fi-doc-t { width: 120px; font-weight: 500; }
+.fi-doc-m { flex: 1; color: var(--cor-muted); }
+/* PLA-I94: the slow-machine notice above an initiative's head, as a quiet line in the ficha's own padding. */
+.fi .fi-slow { margin: 0; padding: 6px var(--fi-pad) 0; color: var(--cor-muted, #9a9aa6); }
+
+/* PLA-I94-6: a missing image keeps its tile, never the broken-image icon. */
+.fi .fp-frame-pic[data-broken], .fi .fp-lb-img[data-broken], .fi .fr-thumb-img[data-broken] { visibility: hidden; }
+
+/* ---- PLA-325: a phone. The rail folds behind one full-width button that names the open page; the page below takes the
+   whole width and scrolls with the screen; the header wraps to two lines instead of overlapping. Above 640px nothing
+   changes: the fold's button is not shown and the rail stays on the left. */
+.fi-fold { display: none; }
+@media (max-width: 639px) {
+  .cor-pbody:has(> .cor-idea > .fi) { overflow: visible; }
+  .cor-idea:has(> .fi) { height: auto; }
+  .fi { height: auto; }
+  .fi-head { flex-wrap: wrap; gap: 8px 10px; padding: 10px 12px; }
+  .fi-head-id { flex: 1 1 100%; flex-wrap: wrap; gap: 4px 10px; }
+  .fi-title { flex: 1 1 100%; overflow-wrap: anywhere; }
+  .fi-key { white-space: normal; overflow-wrap: anywhere; }
+  .fi-kbd { display: none; }
+  .fi-head .fi-btn { min-height: 44px; }
+  .fi-head .fi-btn.sq { min-width: 44px; }
+  .fi-aqui-bar { flex-wrap: wrap; }
+  .fi-aqui-btn, .fi-aqui-btn.amber { min-height: 44px; }
+  .fi-became { padding: 8px 12px; }
+
+  .fi-body { flex-direction: column; }
+  /* PLA-I106-6: the phone page scrolls under the app's bottom bar: a control reached with the keyboard stops clear of it. */
+  html:has(.fi) { scroll-padding-bottom: 112px; }
+  .fi-fold { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 6px 16px; border-bottom: 1px solid var(--cor-line); background: var(--fi-rail-bg); color: var(--cor-violet-3); }
+  .fi-fold-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  /* PLA-I106-6: the open page's name reads whole; the bar grows a line when it is long. */
+  .fi-fold-name { font-size: var(--fi-t-read); font-weight: 600; line-height: 1.3; color: var(--cor-text); overflow-wrap: anywhere; }
+  .fi-fold-chev { flex: none; color: var(--cor-muted); transition: transform 0.15s; }
+  .fi-fold[aria-expanded="true"] .fi-fold-chev { transform: rotate(180deg); }
+  .fi-rail { display: none; width: 100%; max-height: 65vh; overflow-y: auto; border-right: 0; border-bottom: 1px solid var(--cor-line); }
+  .fi-rail.open { display: flex; }
+  .fi-rail .fi-steps { flex: none; overflow: visible; }
+  .fi-rail > * { flex-shrink: 0; }
+  .fi-rail .fi-foot { margin-top: 8px; }
+  .fi-resumen, .fi-ri, .fi-obra, .fi-foot-b { min-height: 44px; }
+  .fi-rail { padding: 10px; }
+  .fi-resumen, .fi-foot { position: static; box-shadow: none; }
+  .fi-main { overflow: visible; padding: 12px; }
+  .fi-ph { position: static; flex-wrap: wrap; margin: 0; padding: 0; background: none; }
+  .fi-ph > .fi-chip, .fi-ph > .fi-btn, .fi-ph > .fi-arrows { margin-top: 0; }
+}
+@media (max-width: 639px) and (prefers-reduced-motion: reduce) {
+  .fi-fold-chev { transition: none; }
+}
+/* PLA-I106-4: the turn bar's rules inside the frame (the card, the phone wrap) live in ficha-mesa.css. */
+
+/* PLA-I106: a card's caption keeps its gap. The shell's reset (.cor h4) outranks the one-class caption rules. */
+.fi h4.fs-h { margin-bottom: 10px; }
+.fi h4.fp-cap { margin-bottom: 8px; }
+.fi h4.fm-cap { margin-bottom: 6px; }

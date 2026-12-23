@@ -269,7 +269,7 @@ test("PLA-I67-2: «tu manera» is carried by the next fresh session of that agen
   const p = (await res.json()) as { manner: string; manner_version: string };
   assert.match(p.manner_version, /^[0-9a-f]{8}$/);
   const first = await runOnce("taller");
-  assert.match(first.seen.rolePrompt!, /^# Prompt: Taller\nNever main\.\n\n# Your owner's way for this seat\n[\s\S]*Primero la pantalla entera, luego el detalle\.\n$/);
+  assert.match(first.seen.rolePrompt!, /^# Prompt: Taller\nNever main\.\n\n# Your owner's way for this seat\n[\s\S]*Primero la pantalla entera, luego el detalle\.\n\n# Plania protocol\n/);
   assert.equal(first.row.manner_version, p.manner_version);
   const other = await runOnce("research");
   assert.doesNotMatch(other.seen.rolePrompt!, /owner's way/);

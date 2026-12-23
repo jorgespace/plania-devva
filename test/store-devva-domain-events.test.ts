@@ -41,7 +41,7 @@ describe("domain events", () => {
   });
 
   test("the type list is the one the ticket names", () => {
-    assert.deepEqual([...DOMAIN_EVENT_TYPES], ["change.approved", "run.wanted", "run.started", "run.ended", "scenario.passed", "scenario.failed", "change.delivered", "change.accepted", "change.landed"]);
+    assert.deepEqual([...DOMAIN_EVENT_TYPES], ["change.approved", "run.wanted", "run.started", "run.ended", "change.delivered", "change.accepted", "change.landed"]);
   });
 
   test("an event and its rows go out in one commit, and a reader resumes from its seq", async () => {
@@ -52,13 +52,13 @@ describe("domain events", () => {
       await uow.insert("machineState", { key: "approved.1", value: {} });
       await emitDomainEvent(uow, { type: "change.approved", projectId: P, taskKey: "DOM-1", payload: { by: "owner" } });
     });
-    await store.write(P, {}, (uow) => emitDomainEvent(uow, { type: "scenario.passed", projectId: P, taskKey: "DOM-1" }));
+    await store.write(P, {}, (uow) => emitDomainEvent(uow, { type: "run.wanted", projectId: P, taskKey: "DOM-1" }));
     off();
     assert.deepEqual(seen[0]!.changes.map((c) => c.table), ["machineState", "domainEvents"]);
     const events = await store.read((r) => readDomainEvents(r, { after: before }));
-    assert.deepEqual(events.map((e) => [e.type, e.taskKey]), [["change.approved", "DOM-1"], ["scenario.passed", "DOM-1"]]);
+    assert.deepEqual(events.map((e) => [e.type, e.taskKey]), [["change.approved", "DOM-1"], ["run.wanted", "DOM-1"]]);
     assert.ok(events[1]!.seq > events[0]!.seq);
-    assert.deepEqual((await store.read((r) => readDomainEvents(r, { after: events[0]!.seq }))).map((e) => e.type), ["scenario.passed"]);
+    assert.deepEqual((await store.read((r) => readDomainEvents(r, { after: events[0]!.seq }))).map((e) => e.type), ["run.wanted"]);
     assert.deepEqual((await store.read((r) => readDomainEvents(r, { types: ["change.approved"], projectId: P }))).length, 1);
     assert.deepEqual(events[0]!.payload, { by: "owner" });
     assert.ok(events[0]!.at instanceof Date);

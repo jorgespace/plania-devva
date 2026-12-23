@@ -1,135 +1,240 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { useMemo, useState, type FormEvent } from "react";
+import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Btn, Empty, Head, IconCheck, IconNext, IconRetry, IconTarget, IconWarn, KeyChip, Kicker, NightPage, ProjectLogo, Tag } from "@/components/bp-night";
 import { HechoForm } from "@/components/hecho";
 import { ReleaseRow } from "@/components/release-step";
 import { DelegadaBadge } from "@/components/delegada-badge";
 import { DelegationSwitch } from "@/components/delegation-switch";
-import { QuestionsPanel } from "@/components/resume";
-import { Kicker } from "@/components/plan/visuals";
 import { api } from "@/lib/api";
+import { PARTS } from "@/lib/corriente-parts-words";
 import { words } from "@/lib/i18n";
 import { actionWord, waitText } from "@/lib/inbox";
 import { INBOX_PAGE } from "@/lib/inbox-words";
-import { localTime } from "@/lib/time";
-import type { DelegatedReview, InboxGroup, InboxItem, Question } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { RESUME } from "@/lib/resume-words";
+import { useQuestionAnswer } from "@/lib/use-question-answer";
+import type { DelegatedReview, InboxGroup, InboxItem } from "@/lib/types";
 
 // Everything waiting on the owner, in three tabs (2.10): Decisiones (questions to answer), Pasos
 // (what only he can do: human actions and releases, each with Hecho) and Limpieza (what agents
 // left on the machine). Logged moves sit in the delegated list, not in a group.
+// The night look: canvas boards Bandeja, BandejaPasos, BandejaLimpieza, BandejaVacia, BandejaLeyendo, MovilBandeja.
+// The boards' «Abrir» on each row is not the app's: the ticket's key is the link, as before.
 
 // PLA-I2-10: the ids only; each tab's label and empty line are in lib/inbox-words.ts.
 const TABS: { id: InboxGroup }[] = [{ id: "decisiones" }, { id: "pasos" }, { id: "limpieza" }];
 
+const taskHref = (project: string, key: string) => `/p/${project}?task=${encodeURIComponent(key)}`;
+
 function Tabs({ tab, counts, onChange }: { tab: InboxGroup; counts: Record<InboxGroup, number>; onChange: (t: InboxGroup) => void }) {
   const w = words(INBOX_PAGE);
   return (
-    <div role="tablist" aria-label={w.tablist} className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-full border bg-background/60 p-1">
-      {TABS.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          role="tab"
-          id={`tab-${t.id}`}
-          aria-selected={tab === t.id}
-          aria-controls={`panel-${t.id}`}
-          onClick={() => onChange(t.id)}
-          className={cn(
-            "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-            tab === t.id ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {w.tabs[t.id].label}
-          <span className={cn("rounded-full px-1.5 text-[11px] font-semibold tabular-nums", tab === t.id ? "bg-background/20" : t.id === "limpieza" ? "bg-muted" : counts[t.id] ? "bg-orange-500 text-white" : "bg-muted")}>{counts[t.id]}</span>
-        </button>
-      ))}
+    <div role="tablist" aria-label={w.tablist} className="bp-pills">
+      {TABS.map((t) => {
+        // Amber marks what waits on him; Limpieza never does.
+        const waits = t.id !== "limpieza" && counts[t.id] > 0;
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls={`panel-${t.id}`}
+            onClick={() => onChange(t.id)}
+            className={`bp-pill${waits ? " amber" : ""}`}
+          >
+            {w.tabs[t.id].label}
+            <b className={waits ? "amber" : undefined}>{counts[t.id]}</b>
+          </button>
+        );
+      })}
     </div>
   );
 }
 
+/** On the phone the row is a card; the arrow opens the ticket (the key it hides there). */
+const Go = ({ project, itemKey }: { project: string; itemKey: string | null }) =>
+  itemKey ? (
+    <Link to={taskHref(project, itemKey)} className="bp-go" aria-label={itemKey}>
+      <IconNext />
+    </Link>
+  ) : null;
+
+// A question the team asked: its options are one click, or a free answer with an optional line for the decision log.
+function QuestionRow({ item, title, anchor }: { item: InboxItem; title: string; anchor?: string }) {
+  const w = words(INBOX_PAGE);
+  const rw = words(RESUME);
+  const flow = useQuestionAnswer(item.project, item.id);
+  const [free, setFree] = useState("");
+  const [decision, setDecision] = useState("");
+  const pending = flow.send.isPending;
+  const decided = decision.trim() || undefined;
+  const handleChoose = (option: string) => flow.send.mutate({ answer: option, decision: decided });
+  const handleSubmitFree = (e: FormEvent) => {
+    e.preventDefault();
+    if (free.trim()) flow.send.mutate({ answer: free.trim(), decision: decided });
+  };
+  const wait = w.waits(waitText(item.wait_s));
+  return (
+    <li id={anchor} className="scroll-mt-20">
+      <div className="bp-row">
+        <ProjectLogo slug={item.project} title={title} />
+        <div className="bp-row-main">
+          <div className="bp-row-top">
+            {item.key && <KeyChip to={taskHref(item.project, item.key)}>{item.key}</KeyChip>}
+            <b className="bp-row-t">{item.why}</b>
+            <Tag tone="amber" dot>
+              {w.question}
+            </Tag>
+          </div>
+          <span className="bp-row-s bp-wide-only">{item.title ?? title}</span>
+          <span className="bp-row-s bp-row-wait bp-mobile-only">{`${title} · ${wait}`}</span>
+        </div>
+        <span className="bp-row-r wait">{wait}</span>
+        <Go project={item.project} itemKey={item.key} />
+      </div>
+      <div className="bp-row-more">
+        <div className="bp-answer">
+          {(item.options ?? []).length > 0 && (
+            <div className="bp-answer-opts">
+              {(item.options ?? []).map((o) => (
+                <Btn key={o} small disabled={pending} onClick={() => handleChoose(o)}>
+                  {o}
+                </Btn>
+              ))}
+            </div>
+          )}
+          <form onSubmit={handleSubmitFree} className="bp-answer-free">
+            <input className="bp-input" value={free} onChange={(e) => setFree(e.target.value)} placeholder={rw.otherAnswer} aria-label={rw.otherAnswer} />
+            <Btn type="submit" small disabled={!free.trim() || pending}>
+              {rw.answer}
+            </Btn>
+          </form>
+          <input className="bp-input decision" value={decision} onChange={(e) => setDecision(e.target.value)} placeholder={rw.decisionPlaceholder} aria-label={rw.decision} />
+        </div>
+      </div>
+    </li>
+  );
+}
 
 // A human action a ticket waits on: the verb, the ticket, and Hecho with an optional note.
-function ActionRow({ item }: { item: InboxItem }) {
+function ActionRow({ item, title, anchor }: { item: InboxItem; title: string; anchor?: string }) {
   const w = words(INBOX_PAGE);
   const parsed = item.target?.source === "parsed";
+  const wait = w.waits(waitText(item.wait_s));
   return (
-    <li className="grid gap-2 px-4 py-3 text-sm sm:flex sm:flex-wrap sm:items-center sm:gap-x-3">
-      <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="font-medium">{item.why}</span>
-        <span className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
-          <Link to={`/p/${item.project}?task=${encodeURIComponent(item.key ?? "")}`} className="font-mono underline-offset-4 hover:underline">{item.key}</Link>
-          <span>{item.title}</span>
-          <span>{w.waits(waitText(item.wait_s))}</span>
-          {parsed && <span title={w.parsedTitle}>{w.parsed}</span>}
-          {item.pr_url && <a href={item.pr_url} target="_blank" rel="noreferrer" className="underline underline-offset-4">PR</a>}
-        </span>
-      </span>
-      <HechoForm slug={item.project} id={item.id} taskKey={item.key} className="sm:ml-auto" />
+    <li id={anchor} className="scroll-mt-20">
+      <div className="bp-row">
+        <ProjectLogo slug={item.project} title={title} />
+        <div className="bp-row-main">
+          <div className="bp-row-top">
+            {item.key && <KeyChip to={taskHref(item.project, item.key)}>{item.key}</KeyChip>}
+            <b className="bp-row-t">{item.why}</b>
+            {parsed && (
+              <span className="bp-parsed" title={w.parsedTitle}>
+                {w.parsed}
+              </span>
+            )}
+          </div>
+          <span className="bp-row-s">
+            {[item.title, title].filter(Boolean).join(" · ")}
+            {item.pr_url && (
+              <>
+                {" · "}
+                <a href={item.pr_url} target="_blank" rel="noreferrer" className="bp-link">
+                  PR
+                </a>
+              </>
+            )}
+          </span>
+          <span className="bp-row-s bp-row-wait bp-mobile-only">{`${title} · ${wait}`}</span>
+        </div>
+        <span className="bp-row-r wait">{wait}</span>
+        <HechoForm slug={item.project} id={item.id} taskKey={item.key} className="bp-hecho" />
+        <Go project={item.project} itemKey={item.key} />
+      </div>
     </li>
   );
 }
 
 // Something left on the machine that nobody claims, or whose ticket is long done: the command is for the owner to run.
-function DelegatedRow({ item, onSeen, busy }: { item: DelegatedReview; onSeen: () => void; busy: boolean }) {
+function FootprintRow({ item, title, anchor }: { item: InboxItem; title: string; anchor?: string }) {
+  const w = words(INBOX_PAGE);
+  const teardown = typeof item.target?.teardown === "string" ? item.target.teardown : "";
+  return (
+    <li id={anchor} className="scroll-mt-20">
+      <div className="bp-row r64">
+        <span className="bp-ico">
+          <IconTarget />
+        </span>
+        <div className="bp-row-main">
+          <div className="bp-row-top">
+            {item.key && item.project !== "machine" && <KeyChip to={taskHref(item.project, item.key)}>{item.key}</KeyChip>}
+            <Link to="/machine" className="bp-row-t sm bp-path">
+              {item.title}
+            </Link>
+          </div>
+          <span className="bp-row-s">{[title, item.why, w.since(waitText(item.wait_s))].filter(Boolean).join(" · ")}</span>
+        </div>
+      </div>
+      <div className="bp-row-more ico">{teardown ? <code className="bp-code">{teardown}</code> : <span className="bp-hint">{item.action_hint}</span>}</div>
+    </li>
+  );
+}
+
+function LeaseRow({ item, title, anchor }: { item: InboxItem; title: string; anchor?: string }) {
+  const w = words(INBOX_PAGE);
+  return (
+    <li id={anchor} className="scroll-mt-20">
+      <div className="bp-row r64">
+        <span className="bp-ico">
+          <IconTarget />
+        </span>
+        <div className="bp-row-main">
+          <div className="bp-row-top">
+            {item.key && <KeyChip to={taskHref(item.project, item.key)}>{item.key}</KeyChip>}
+            <b className="bp-row-t sm">{item.title}</b>
+          </div>
+          <span className="bp-row-s">{[title, item.why, w.since(waitText(item.wait_s))].filter(Boolean).join(" · ")}</span>
+        </div>
+      </div>
+      {item.action_hint && (
+        <div className="bp-row-more ico">
+          <span className="bp-hint">{item.action_hint}</span>
+        </div>
+      )}
+    </li>
+  );
+}
+
+// A logged answer or move the bot made for him: the «Delegada» badge keeps the quote and the time.
+function DelegatedRow({ item, title, onSeen, busy }: { item: DelegatedReview; title: string; onSeen: () => void; busy: boolean }) {
   const w = words(INBOX_PAGE);
   const what = item.action ? actionWord(item.action) : w.question;
   const choice = item.answer;
   return (
-    <li className="grid gap-1.5 px-4 py-3 text-sm">
-      <span className="flex flex-wrap items-center gap-x-2">
-        {item.key && (
-          <Link to={`/p/${item.project}?task=${encodeURIComponent(item.key)}`} className="font-mono text-xs underline-offset-4 hover:underline">
-            {item.key}
-          </Link>
-        )}
-        <span className="text-muted-foreground">{what}{choice ? ` · ${choice}` : ""}</span>
-        <Button variant="ghost" size="sm" className="ml-auto h-7" disabled={busy} onClick={onSeen} aria-label={w.markSeen(item.key ?? "")}>
+    <li>
+      <div className="bp-row r60">
+        <ProjectLogo slug={item.project} title={title} />
+        <div className="bp-row-main">
+          <div className="bp-row-top">
+            {item.key && <KeyChip to={taskHref(item.project, item.key)}>{item.key}</KeyChip>}
+            <b className="bp-row-t sm">
+              {what}
+              {choice ? ` · ${choice}` : ""}
+            </b>
+          </div>
+          <span className="bp-deleg">
+            <DelegadaBadge quote={item.quote} at={item.at} />
+          </span>
+        </div>
+        <Btn small disabled={busy} onClick={onSeen} aria-label={w.markSeen(item.key ?? "")}>
+          <IconCheck />
           {w.seen}
-        </Button>
-      </span>
-      <DelegadaBadge quote={item.quote} at={item.at} />
-    </li>
-  );
-}
-
-function LeaseRow({ item }: { item: InboxItem }) {
-  const w = words(INBOX_PAGE);
-  return (
-    <li className="grid gap-1 px-4 py-3 text-sm">
-      <span className="flex flex-wrap items-baseline gap-x-2">
-        {item.key && (
-          <Link to={`/p/${item.project}?task=${encodeURIComponent(item.key)}`} className="font-mono text-xs underline-offset-4 hover:underline">
-            {item.key}
-          </Link>
-        )}
-        <span className="font-medium">{item.title}</span>
-        <span className="text-muted-foreground">{item.why}</span>
-        <span className="text-xs text-muted-foreground">{w.since(waitText(item.wait_s))}</span>
-      </span>
-      <span className="text-xs text-muted-foreground">{item.action_hint}</span>
-    </li>
-  );
-}
-
-function FootprintRow({ item }: { item: InboxItem }) {
-  const w = words(INBOX_PAGE);
-  const teardown = typeof item.target?.teardown === "string" ? item.target.teardown : "";
-  return (
-    <li className="grid gap-1 px-4 py-3 text-sm">
-      <span className="flex flex-wrap items-baseline gap-x-2">
-        {item.key && item.project !== "machine" && (
-          <Link to={`/p/${item.project}?task=${encodeURIComponent(item.key)}`} className="font-mono text-xs underline-offset-4 hover:underline">{item.key}</Link>
-        )}
-        <Link to="/machine" className="font-mono text-xs font-medium break-all underline-offset-4 hover:underline">{item.title}</Link>
-        <span className="text-muted-foreground">{item.why}</span>
-        <span className="text-xs text-muted-foreground">{w.since(waitText(item.wait_s))}</span>
-      </span>
-      {teardown ? <code className="rounded-lg bg-surface-sunken px-2.5 py-1 font-mono text-xs leading-5 break-all whitespace-pre-wrap">{teardown}</code> : <span className="text-xs text-muted-foreground">{item.action_hint}</span>}
+        </Btn>
+      </div>
     </li>
   );
 }
@@ -137,13 +242,15 @@ function FootprintRow({ item }: { item: InboxItem }) {
 export function InboxPage() {
   const w = words(INBOX_PAGE);
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const inbox = useQuery({ queryKey: ["inbox"], queryFn: () => api.inbox() });
+  // The projects' names, from Inicio's cache, beside each logo.
+  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
+  const titleOf = (slug: string) => (slug === "machine" ? w.machine : (projects.data?.find((p) => p.slug === slug)?.title ?? slug));
 
   // PLA-06: a seen delegated answer or move leaves this list; the record stays on the server.
   const seen = useMutation({
     mutationFn: (ids: string[]) => api.reviewDelegated(ids),
-    onSuccess: (out) => toast(w.markedSeen(out.reviewed)),
+    onSuccess: (out) => toast(w.markedSeen(out.reviewed), { className: "bp-toast", icon: <IconCheck size={16} />, position: "bottom-center" }),
     onError: () => toast.error(w.markFailed),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["inbox"] }),
   });
@@ -176,89 +283,103 @@ export function InboxPage() {
     }));
   }, [inbox.data, tab]);
 
-  if (inbox.isPending) return <Skeleton className="h-40 rounded-2xl" />;
-  if (inbox.isError) return <p className="text-sm text-destructive">{w.loadFailed}</p>;
+  if (inbox.isPending) {
+    return (
+      <NightPage className="bp-bandeja">
+        <Head kicker={w.kicker} title={w.title} />
+        <div role="status" aria-busy="true" aria-label={w.title} className="bp-loading">
+          <span aria-hidden className="bp-skel" style={{ width: 300, maxWidth: "100%", height: 36 }} />
+          <span aria-hidden className="bp-skel" style={{ height: 68 }} />
+          <span aria-hidden className="bp-skel" style={{ height: 68 }} />
+        </div>
+      </NightPage>
+    );
+  }
+  if (inbox.isError) {
+    return (
+      <NightPage className="bp-bandeja">
+        <Head kicker={w.kicker} title={w.title} />
+        <div className="bp-empty-wrap" role="alert">
+          <Empty icon={<IconWarn />} tone="red" title={w.loadFailed}>
+            <Btn tone="primary" onClick={() => void inbox.refetch()}>
+              <IconRetry />
+              {words(PARTS).retry}
+            </Btn>
+          </Empty>
+        </div>
+      </NightPage>
+    );
+  }
 
-  const toQuestion = (i: InboxItem): Question => ({
-    id: i.id,
-    task_key: i.key ?? "",
-    question: i.why,
-    options: i.options ?? [],
-    asked_by: { agent: "", session_id: "" },
-    asked_at: i.waiting_since,
-    answer: null,
-    answered_by: null,
-    answered_at: null,
-    decision_id: null,
-    human_only: i.human_only,
+  const delegated = inbox.data.delegated;
+  // The first row of each project carries its anchor (links land on /inbox?tab=pasos#slug).
+  const rows = grouped.flatMap(({ project, questions, releases, actions, footprints, leases }) => {
+    const title = titleOf(project);
+    const out: React.ReactNode[] = [];
+    const anchor = () => (out.length === 0 ? project : undefined);
+    for (const item of releases) {
+      out.push(
+        <li key={item.id} id={anchor()} className="scroll-mt-20">
+          <ul className="bp-release">
+            <ReleaseRow item={item} />
+          </ul>
+        </li>,
+      );
+    }
+    for (const item of actions) out.push(<ActionRow key={item.id} item={item} title={title} anchor={anchor()} />);
+    for (const item of footprints) out.push(<FootprintRow key={item.id} item={item} title={title} anchor={anchor()} />);
+    for (const item of leases) out.push(<LeaseRow key={item.id} item={item} title={title} anchor={anchor()} />);
+    for (const item of questions) out.push(<QuestionRow key={item.id} item={item} title={title} anchor={anchor()} />);
+    return out;
   });
 
   return (
-    <div className="grid gap-8">
-      <header className="grid gap-2">
-        <Kicker>{w.kicker}</Kicker>
-        <h1 className="font-display text-4xl font-extrabold tracking-[-0.03em] sm:text-5xl">{w.title}</h1>
-        <p className="text-muted-foreground">
-          {w.count(inbox.data.count)}
-        </p>
-        <Tabs tab={tab} counts={counts} onChange={setTab} />
-      </header>
-      <DelegationSwitch />
-      {inbox.data.delegated.length > 0 && (
-        <section className="grid gap-3" aria-label={w.delegated}>
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-medium text-orange-600 dark:text-orange-400">
-              {w.delegated} <span className="tabular-nums text-muted-foreground">({inbox.data.delegated.length})</span>
-            </h2>
-            <Button variant="outline" size="sm" disabled={seen.isPending} onClick={() => seen.mutate(inbox.data.delegated.map((d) => d.id))}>
+    <NightPage className="bp-bandeja">
+      <Head
+        kicker={w.kicker}
+        title={w.title}
+        sub={w.count(inbox.data.count)}
+        side={
+          delegated.length > 0 ? (
+            <Btn small disabled={seen.isPending} onClick={() => seen.mutate(delegated.map((d) => d.id))}>
               {w.markAllSeen}
-            </Button>
+            </Btn>
+          ) : null
+        }
+      />
+      <Tabs tab={tab} counts={counts} onChange={setTab} />
+
+      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+        {rows.length === 0 ? (
+          <div className="bp-empty-wrap p90">
+            <Empty icon={<IconCheck size={24} />} tone="green" title={w.tabs[tab].empty} text={w.emptyLine} />
           </div>
-          <Card className="gap-0 py-0">
-            <CardContent className="px-0">
-              <ul className="divide-y">
-                {inbox.data.delegated.map((item) => <DelegatedRow key={item.id} item={item} busy={seen.isPending} onSeen={() => seen.mutate([item.id])} />)}
-              </ul>
-            </CardContent>
-          </Card>
+        ) : (
+          <div className="bp-glass bp-list">
+            <ul className="bp-rows">{rows}</ul>
+          </div>
+        )}
+      </div>
+
+      {delegated.length > 0 && (
+        <section className="bp-section" aria-label={w.delegated}>
+          <div className="bp-section-h">
+            <Kicker>
+              {w.delegated} <b>({delegated.length})</b>
+            </Kicker>
+          </div>
+          <div className="bp-glass">
+            <ul className="bp-rows">
+              {delegated.map((item) => (
+                <DelegatedRow key={item.id} item={item} title={titleOf(item.project)} busy={seen.isPending} onSeen={() => seen.mutate([item.id])} />
+              ))}
+            </ul>
+          </div>
         </section>
       )}
-
-      <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="grid gap-8">
-      {grouped.length === 0 && <p className="text-sm text-muted-foreground">{w.tabs[tab].empty}</p>}
-      {grouped.map(({ project, questions, releases, actions, footprints, leases }) => (
-        <section key={project} id={project} className="scroll-mt-20 grid gap-3">
-          <h2 className="font-display text-[15px] font-bold tracking-[0.08em] text-muted-foreground uppercase">
-            <Link to={project === "machine" ? "/machine" : `/p/${project}`} className="underline-offset-4 hover:underline">{project === "machine" ? w.machine : project}</Link>
-          </h2>
-          {releases.length > 0 && <ul className="grid gap-3">{releases.map((item) => <ReleaseRow key={item.id} item={item} />)}</ul>}
-          {actions.length > 0 && (
-            <Card className="gap-0 divide-y py-0">
-              <CardContent className="px-0">
-                <ul className="divide-y">{actions.map((item) => <ActionRow key={item.id} item={item} />)}</ul>
-              </CardContent>
-            </Card>
-          )}
-          {footprints.length > 0 && (
-            <Card className="gap-0 divide-y py-0">
-              <CardContent className="px-0">
-                <ul className="divide-y">{footprints.map((item) => <FootprintRow key={item.id} item={item} />)}</ul>
-              </CardContent>
-            </Card>
-          )}
-          {leases.length > 0 && (
-            <Card className="gap-0 divide-y py-0">
-              <CardContent className="px-0">
-                <ul className="divide-y">{leases.map((item) => <LeaseRow key={item.id} item={item} />)}</ul>
-              </CardContent>
-            </Card>
-          )}
-          {questions.length > 0 && (
-            <QuestionsPanel slug={project} questions={questions.map(toQuestion)} onOpen={(key) => navigate(`/p/${project}?task=${encodeURIComponent(key)}`)} />
-          )}
-        </section>
-      ))}
+      <div className="bp-switch">
+        <DelegationSwitch />
       </div>
-    </div>
+    </NightPage>
   );
 }

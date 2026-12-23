@@ -5,7 +5,7 @@
 //   saveTeam        a project's team as a template; its owner skill texts travel with it; lessons and references only
 //                   when ticked.
 //   adoptPreview    what adopting would do, computed without writing: who stays, who arrives (and what each brings),
-//                   who does not fit (eight seats), and for seats that already exist, what «also» would add.
+//                   who does not fit (always nobody since PLA-I88-12), and for seats that already exist, what «also» would add.
 //   adopt           the same plan, applied: new seats arrive paused; adoption is a copy (the template never follows).
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -17,7 +17,7 @@ import { readerOf } from "../store/port.js";
 import { ne, type Row } from "../store/types.js";
 import { kitRoot } from "./kit.js";
 import { listPacks, NO_SKILLS } from "./packs.js";
-import { addSeat, moveSeat, TEAM_MAX } from "./puestos.js";
+import { addSeat, moveSeat } from "./puestos.js";
 import { isTeamTemplate, teamOf } from "./team.js";
 import { defaultSkills } from "./kit.js";
 import { roleOf, writeVia } from "./limits.js";
@@ -194,17 +194,14 @@ export async function adoptPreview(db: Db, project: string, template: string, mo
   const have = new Map(team.map((a) => [roleKey(a), a]));
   const stays: AdoptPlan["stays"] = [];
   const arrives: AdoptPlan["arrives"] = [];
+  // PLA-I88-12: no seat cap any more, so every seat the team lacks arrives; no_room stays in the shape, empty.
   const noRoom: string[] = [];
-  let room = TEAM_MAX - team.length;
   for (const s of t.spec.seats) {
     const a = have.get(s.role);
     if (a) {
       const now = await seatSkills(db, a, env);
       stays.push({ role: s.role, agent: a.slug, adds: mode === "also" ? s.skills.filter((x) => !now.includes(x)) : [] });
-    } else if (room > 0) {
-      arrives.push({ role: s.role, title: s.title ?? null, reports_to: s.reports_to, skills: s.skills, motor: s.motor ?? null });
-      room -= 1;
-    } else noRoom.push(s.role);
+    } else arrives.push({ role: s.role, title: s.title ?? null, reports_to: s.reports_to, skills: s.skills, motor: s.motor ?? null });
   }
   for (const a of team) if (!stays.some((x) => x.agent === a.slug)) stays.push({ role: roleKey(a), agent: a.slug, adds: [] });
   return { template: t.slug, name: t.name, hash: t.hash, stays, arrives, no_room: noRoom, plan_note: { more_agents: arrives.length } };

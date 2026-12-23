@@ -1,0 +1,81 @@
+/* PLA-I91-4: Despliegue › Pruebas: four numbers, then one row per workflow (one open at a time). */
+
+.cpr-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.cpr-num { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 16px; border: 1px solid var(--cor-line-strong); border-radius: 12px; background: var(--cor-surface); }
+.cpr-num-l { font-size: 12.5px; color: var(--cor-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpr-num b { font: 700 22px/1.15 var(--font-display, var(--cor-sans)); color: var(--cor-text); }
+.cpr-num b.cpr-num-s { font-size: 18px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpr-num b.ok-t { color: var(--cor-green); }
+.cpr-num b.bad-t { color: var(--cor-red); }
+.cpr-num b.warn-t { color: var(--cor-amber); }
+
+.cpr { display: flex; flex-direction: column; gap: 6px; padding-top: 0; }
+.cpr > .cam-cap { padding: 0; }
+.cpr-tbl { border: 1px solid var(--cor-line-strong); border-radius: 12px; background: var(--cor-surface); overflow: hidden; }
+.cpr-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.3fr) minmax(0, 0.7fr) 148px 56px 16px;
+  gap: 14px;
+  align-items: center;
+  padding: 8px 16px;
+}
+.cpr-head { padding-block: 7px; font-size: 12.5px; font-weight: 600; color: var(--cor-muted); border-bottom: 1px solid var(--cor-line); }
+.cpr-row + .cpr-row { border-top: 1px solid var(--cor-line); }
+.cpr-btn { appearance: none; margin: 0; border: 0; border-radius: 0; background: transparent; text-align: left; box-sizing: border-box; width: 100%; cursor: pointer; font: inherit; font-family: var(--cor-sans); color: var(--cor-text); }
+.cpr-btn:hover { background: rgba(255, 255, 255, 0.025); }
+.cpr-btn:focus-visible { outline: 2px solid var(--cor-violet-3); outline-offset: -2px; }
+.cpr-row.open > .cpr-btn { background: rgba(255, 255, 255, 0.035); }
+
+.cpr-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cpr-name b { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; font-weight: 600; }
+.cpr-name .cam-chip { font-size: 11.5px; padding: 1px 7px; }
+.cpr-name .cor-mono { font-size: 11.5px; color: var(--cor-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpr-when, .cpr-req, .cpr-warn { font-size: 13px; color: var(--cor-body); min-width: 0; overflow-wrap: anywhere; }
+.cpr-req.ok-t { color: var(--cor-green); }
+.cpr-req.cam-hint, .cpr-warn.cam-hint { font-size: 13px; color: var(--cor-muted); }
+.cpr-warn.warn-t { color: var(--cor-amber); font-weight: 600; }
+.cpr-runs { display: flex; align-items: center; min-width: 0; }
+.cpr-runs .cam-hint { font-size: 12.5px; }
+.cpr-spark { display: inline-flex; gap: 2px; align-items: center; }
+.cpr-spark i { width: 5px; height: 16px; border-radius: 2px; background: var(--cor-line-strong); }
+.cpr-spark i.ok { background: var(--cor-green); }
+.cpr-spark i.bad { background: var(--cor-red); }
+.cpr-arrow { color: var(--cor-muted); font-size: 18px; line-height: 1; justify-self: end; transition: transform 0.15s; }
+.cpr-row.open .cpr-arrow { transform: rotate(90deg); }
+
+.cpr-open { display: flex; flex-direction: column; gap: 12px; padding: 6px 16px 18px; background: rgba(0, 0, 0, 0.28); border-top: 1px solid var(--cor-line); }
+.cpr-sentence { margin: 8px 0 0; font-size: 13px; color: var(--cor-body); }
+.cpr-facts { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12.5px; color: var(--cor-body); }
+.cpr-facts .warn-t { color: var(--cor-amber); }
+.cpr-facts .bad-t { color: var(--cor-red); }
+.cpr-job-h { display: block; font-size: 13px; font-weight: 600; color: var(--cor-body); margin-bottom: 4px; }
+.cpr-warns ul { list-style: none; margin: 0 0 4px; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.cpr-warns .warn-t { color: var(--cor-amber); }
+.cpr-jobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px 24px; }
+.cpr-job { min-width: 0; }
+.cpr-job .cam-why summary { min-height: 32px; }
+.cpr-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.cpr-step { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 32px; font-size: 13px; color: var(--cor-text); }
+.cpr-step.off { opacity: 0.55; }
+.cpr-step-n { font: 12px var(--cor-mono); color: var(--cor-muted); text-align: right; }
+.cpr-step-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpr-step-t.cor-mono { font-size: 12px; }
+.cpr-step .cor-btn.link { min-height: 28px; font-size: 12.5px; }
+.cpr-step .cor-input { min-width: 0; }
+
+@media (max-width: 900px) {
+  .cpr-nums { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cpr-head { display: none; }
+  .cpr-grid { grid-template-columns: minmax(0, 1fr) auto auto 16px; gap: 6px 12px; }
+  .cpr-name { grid-column: 1 / span 3; grid-row: 1; }
+  .cpr-arrow { grid-column: 4; grid-row: 1; }
+  .cpr-when { grid-column: 1 / span 4; grid-row: 2; }
+  .cpr-req { grid-column: 1; grid-row: 3; }
+  .cpr-runs { grid-column: 2; grid-row: 3; }
+  .cpr-warn { grid-column: 3; grid-row: 3; }
+}
+
+/* PLA-I91-4: an explained step shows no button until the line is hovered or focused. */
+.cpr-step .cpr-step-edit { opacity: 0; }
+.cpr-step:hover .cpr-step-edit, .cpr-step:focus-within .cpr-step-edit { opacity: 1; }
+@media (hover: none) { .cpr-step .cpr-step-edit { opacity: 1; } }

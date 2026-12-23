@@ -1,0 +1,162 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import"
+  ],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "eqeqeq": [
+      "error",
+      "smart"
+    ],
+    "no-var": "error",
+    "prefer-const": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/await-thenable": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "test/**"
+      ],
+      "rules": {
+        "typescript/no-floating-promises": "off"
+      }
+    },
+    {
+      "files": [
+        "src/**"
+      ],
+      "rules": {
+        "plania/write-through-writetx": "error"
+      }
+    },
+    {
+      "files": [
+        "src/db/**"
+      ],
+      "rules": {
+        "plania/write-through-writetx": "off"
+      }
+    },
+    {
+      "files": [
+        "src/mcp/**"
+      ],
+      "rules": {
+        "plania/tool-error-only": "error",
+        "plania/server-dates": "error"
+      }
+    },
+    {
+      "files": [
+        "ui/src/lib/*-words.ts",
+        "src/words.ts",
+        "src/**/*-words.ts",
+        "src/**/words.ts"
+      ],
+      "rules": {
+        "plania/no-keys-in-words": "error"
+      }
+    },
+    {
+      "files": [
+        "src/**"
+      ],
+      "rules": {
+        "import/no-cycle": [
+          "error",
+          {
+            "ignoreTypes": true
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/db/**",
+        "src/lib/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/runner/**",
+                  "**/mcp/**",
+                  "**/api/**"
+                ],
+                "allowTypeImports": true,
+                "message": "PLA-I98-3: src/db and src/lib are the bottom layer; they import no runner, mcp or api (type imports are fine)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/mcp/**",
+        "src/runner/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/api/**"
+                ],
+                "allowTypeImports": true,
+                "message": "PLA-I98-3: the API sits above mcp and the runner; they never import it (type imports are fine)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "ui/src/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "../../src/**",
+                  "../../../src/**",
+                  "../../../../src/**"
+                ],
+                "allowTypeImports": true,
+                "message": "PLA-I98-3: the screen is apart from the server; it may import the server's types only."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "dist/**",
+    "node_modules/**",
+    "drizzle/**",
+    "kit/**",
+    "replay/**",
+    "test/fixtures/**"
+  ],
+  "jsPlugins": [
+    "./config/oxlint-plania.mjs"
+  ]
+}

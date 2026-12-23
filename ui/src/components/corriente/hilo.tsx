@@ -1,23 +1,13 @@
-// PLA-I64-2: a thing's thread, small (PLA-IDEA27's hilo, the row size): six idea stops, the «Constrúyelo» valve, one
-// segment per step of its construction, Published. One piece, reused by the project's list and (PLA-I65) the ficha.
-// Decorative: the row says the same in words (its caps line and «qué toca»).
-// PLA-I3-4: given onOpen, the construction segments are buttons in a toolbar (one tab stop per row, ←/→ inside it,
-// ↑/↓ to the same step of the row above or below), each with a tooltip that names the step. The rest of the thread
-// (idea stops, valve, end dot) stays decorative. Without onOpen (small threads, Hecho rows, the ghost row) all of it is.
+// PLA-I64-2: a thing's thread (PLA-IDEA27's hilo). PLA-I3-4: its construction segments are buttons in a toolbar (one
+// tab stop per row, ←/→ inside it, ↑/↓ to the same step of the row above or below), each with a tooltip that names the
+// step. Redesign (canvas «Todo, Mapa y Marca redesign»): the row draws the rest itself (todo.tsx: the ring, the count,
+// an idea's dots), so only the steps' toolbar and its tooltip live here; the old thread and its stop-name header went.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { PARADAS, paradaName, paradaShort, type Hilo as HiloT, type Tramo, type TramoTono } from "@/lib/cosas";
-import { firstOpen, rovingNext, tramoTip, tramoWords } from "@/lib/tramo";
+import { type Tramo, type TramoTono } from "@/lib/cosas";
+import { firstOpen, rovingNext, tramoTip } from "@/lib/tramo";
 
 const cls = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(" ");
-
-const Stop = ({ i, h }: { i: number; h: HiloT }) => {
-  if (h.idea === null) return <span aria-hidden />;
-  if (i < h.idea) return <span aria-hidden><i className="cor-h-d" /></span>;
-  if (i > h.idea) return <span aria-hidden><i className="cor-h-r" /></span>;
-  const t = h.ideaTono;
-  return <span aria-hidden>{t === "toca" ? <i className="cor-h-y" /> : t === "vivo" ? <i className="cor-h-a" /> : t === "quieto" ? <i className="cor-h-r on" /> : <i className="cor-h-d" />}</span>;
-};
 
 const SEG: Record<TramoTono, string> = { hecho: "on", vivo: "live", toca: "you", fila: "fila", quieto: "" };
 
@@ -65,8 +55,8 @@ const TramoTooltip = ({ t, i, n, el }: { t: Tramo; i: number; n: number; el: HTM
   );
 };
 
-/** The construction segments as buttons. */
-const Pasos = ({ tramos, fin, label, onOpen, openKey }: { tramos: Tramo[]; fin: boolean; label: string; onOpen: (key: string) => void; openKey?: string | null }) => {
+/** The construction segments as buttons. segOf: the class of segment i (the redesigned row colours them by its tone). */
+export const Pasos = ({ tramos, fin, label, onOpen, openKey, segOf }: { tramos: Tramo[]; fin: boolean; label: string; onOpen: (key: string) => void; openKey?: string | null; segOf?: (i: number) => string }) => {
   const [active, setActive] = useState(() => firstOpen(tramos));
   const [tip, setTip] = useState<Tip | null>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -145,7 +135,7 @@ const Pasos = ({ tramos, fin, label, onOpen, openKey }: { tramos: Tramo[]; fin: 
             }}
             onKeyDown={(e) => onKey(e, i)}
           >
-            <i className={(fin ? "fin" : SEG[t.tono]) || undefined} />
+            <i className={(segOf ? segOf(i) : fin ? "fin" : SEG[t.tono]) || undefined} />
           </button>
         );
       })}
@@ -153,60 +143,3 @@ const Pasos = ({ tramos, fin, label, onOpen, openKey }: { tramos: Tramo[]; fin: 
     </span>
   );
 };
-
-/** PLA-I3-5: openKey is the step open in the panel beside the list (its button is pressed and ringed); undefined
- *  where steps do not open a panel (no aria-pressed at all). */
-export const Hilo = ({ h, small, onOpen, label = tramoWords().steps, openKey }: { h: HiloT; small?: boolean; onOpen?: (key: string) => void; label?: string; openKey?: string | null }) => {
-  const valve = h.valvula;
-  const fin = h.publicado;
-  const segs = h.tramos.length ? h.tramos.map((t) => (fin ? "fin" : SEG[t.tono])) : valve === "atorada" || valve === "toca" || valve === "pasando" ? ["", "", ""] : [];
-  const live = !small && !!onOpen && h.tramos.length > 0;
-  return (
-    <span className={cls("cor-hilo", h.idea === null && "born", small && "sm", live && "act", h.tramos.some((t) => t.tono === "vivo") || valve === "pasando" ? "flow" : null)} aria-hidden={live ? undefined : true} data-hilo={h.at}>
-      {[0, 1, 2, 3, 4, 5].map((i) => (
-        <Stop key={i} i={i} h={h} />
-      ))}
-      <span aria-hidden>{h.idea === null && valve === "abierta" && !h.tramos.length ? null : <i className={cls("cor-h-v", valve === "toca" || valve === "atorada" ? "wait" : valve === "pasando" || valve === "abierta" ? "on" : null)} />}</span>
-      <span className="cor-h-c">
-        {valve === "atorada" && <i className="cor-h-y" aria-hidden />}
-        {live ? (
-          <Pasos tramos={h.tramos} fin={fin} label={label} onOpen={onOpen!} openKey={openKey} />
-        ) : (
-          segs.length > 0 && (
-            <span className="cor-h-sg">
-              {segs.map((s, i) => (
-                <i key={i} className={s || undefined} />
-              ))}
-            </span>
-          )
-        )}
-      </span>
-      <span aria-hidden>{fin ? <i className="cor-h-e" /> : <i className="cor-h-r" />}</span>
-    </span>
-  );
-};
-
-// PLA-62: the short names. PLA-I3-3: the idea stops and Publicado are ~46 px wide at any width, so they always show
-// paradaShort() (lib/cosas.ts); construction has the room and spells its full name.
-/** PLA-109 (guided test PLA-86, F-41): in a narrow pane each stop is ~25 px and even the short names ran into each
- * other («BUZÓNENTEND.INVEST.»); there the header shows three letters, switched by the header's own width. */
-export const TINY = (p: (typeof PARADAS)[number]): string => paradaName(p).normalize("NFD").replace(/[\u0300-\u036f]/g, "").slice(0, 3);
-
-/** The list's header: the nine stops' names over the threads. */
-export const HiloHead = () => (
-  <span className="cor-hilo-wrap" aria-hidden>
-    <span className="cor-hilo head">
-      {PARADAS.map((p) =>
-        p === "valvula" ? (
-          <span key={p} />
-        ) : (
-          <span key={p} title={paradaName(p)}>
-            <span className="l">{paradaName(p)}</span>
-            <span className="s">{paradaShort(p)}</span>
-            <span className="t">{TINY(p)}</span>
-          </span>
-        ),
-      )}
-    </span>
-  </span>
-);

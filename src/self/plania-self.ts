@@ -3,6 +3,7 @@
 // live server's jobs.
 // Everything that decides "this project is Plania itself" goes through isSelfProject(), which compares repos on
 // disk, never a slug.
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
@@ -86,7 +87,7 @@ export const liveDatabaseName = (live: string | null | undefined): string | null
 
 // ---- a test copy of Plania
 
-export type CopySuffix = "_prueba" | "_entrega" | `_ini_${string}`;
+export type CopySuffix = "_prueba" | "_entrega" | "_antes" | `_ini_${string}`;
 
 /** The copy's own store: the live prefix with the suffix, on the same engine. Null when the result is not a prefix. */
 export function copyStorePrefix(live: string | null | undefined, suffix: CopySuffix): { name: string } | null {
@@ -134,13 +135,30 @@ export function rewriteEnvText(text: string, overrides: Record<string, string>):
 export function envFileValue(text: string, name: string): string | null {
   let found: string | null = null;
   for (const line of text.split(/\r?\n/)) {
-    const m = new RegExp(`^\s*(?:export\s+)?${name}\s*=\s*(.*)$`).exec(line);
+    const m = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=\\s*(.*)$`).exec(line);
     if (m) found = m[1]!.trim().replace(/^(['"])(.*)\1$/, "$2");
   }
   return found;
 }
 
 // ---- a run of the Plania project
+
+/** The throwaway store a run of Plania itself is given, one per folder: t_run_<first 6 of the sha256 of its root>. The
+ * t_ in front is the mark of every test store (test/helpers.ts), which no live store has. */
+export const runStorePrefix = (root: string): string => `t_run_${createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 6)}`;
+
+/**
+ * PLA-I103-16 (H-17): what a run of the Plania project starts with, so that no default leads to the live store. A server
+ * or a script started with no PLANIA_DEVVA_PREFIX opens the store named plania, the live one of most installs, and
+ * before this such a run was kept off it only by deny rules and prompt text. Now the variable names the run folder's own
+ * throwaway store. The process environment wins over env files, so a copied .env changes nothing.
+ * A dev server started from the run runs no jobs and wakes nobody. Null when that store would be the live one.
+ */
+export function selfRunEnv(liveEnv: NodeJS.ProcessEnv, cwd: string): Record<string, string> | null {
+  const prefix = runStorePrefix(cwd);
+  if (prefix === liveStorePrefix(liveEnv)) return null;
+  return { PLANIA_DEVVA_PREFIX: prefix, PLANIA_JOBS: "0", PLANIA_EVENT_WAKES: "0" };
+}
 
 /** One sentence when a run of the Plania project would reach the live store, else null: a variable of the run that
  * names the live store (PLANIA_DEVVA_PREFIX) or carries the engine's token (DEVVA_TOKEN), or an env file in the run's

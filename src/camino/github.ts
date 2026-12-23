@@ -90,6 +90,7 @@ type RepoJson = {
   allow_rebase_merge?: boolean;
   delete_branch_on_merge?: boolean;
   allow_update_branch?: boolean;
+  squash_merge_commit_title?: string;
   security_and_analysis?: { dependabot_security_updates?: { status?: string } } | null;
 };
 
@@ -204,7 +205,7 @@ export async function discoverGithub(api: GhApi, repo: string, roles: string[], 
     const full = await limited(
       4,
       rulesRes.data.map((r) => async () => {
-        const d = await getJson<{ id: number; name: string; enforcement: string; target: string; conditions?: { ref_name?: { include?: string[] } }; rules?: { type: string; parameters?: { required_status_checks?: { context: string }[]; required_approving_review_count?: number } }[]; bypass_actors?: unknown[] }>(api, `${R}/rulesets/${r.id}`);
+        const d = await getJson<{ id: number; name: string; enforcement: string; target: string; conditions?: { ref_name?: { include?: string[] } }; rules?: { type: string; parameters?: { required_status_checks?: { context: string }[]; required_approving_review_count?: number; allowed_merge_methods?: string[] } }[]; bypass_actors?: unknown[]; current_user_can_bypass?: string }>(api, `${R}/rulesets/${r.id}`);
         const x = d.data ?? { ...r };
         return {
           id: x.id,
@@ -219,6 +220,9 @@ export async function discoverGithub(api: GhApi, repo: string, roles: string[], 
                 rule_types: (x.rules ?? []).map((ru) => ru.type),
                 bypass: Array.isArray(d.data.bypass_actors) ? d.data.bypass_actors.length : 0,
                 approvals: (x.rules ?? []).find((ru) => ru.type === "pull_request")?.parameters?.required_approving_review_count ?? null,
+                // PLA-I89-3: whether the owner (the token's user) may skip it, and how a PR into it may merge.
+                can_bypass: d.data.current_user_can_bypass ?? null,
+                merge_methods: (x.rules ?? []).find((ru) => ru.type === "pull_request")?.parameters?.allowed_merge_methods ?? null,
               }
             : {}),
         } satisfies GhRuleset;
@@ -384,7 +388,7 @@ export async function discoverGithub(api: GhApi, repo: string, roles: string[], 
       merge:
         rj.allow_squash_merge === undefined
           ? null
-          : { squash: !!rj.allow_squash_merge, merge: !!rj.allow_merge_commit, rebase: !!rj.allow_rebase_merge, delete_on_merge: !!rj.delete_branch_on_merge, suggest_update: !!rj.allow_update_branch },
+          : { squash: !!rj.allow_squash_merge, merge: !!rj.allow_merge_commit, rebase: !!rj.allow_rebase_merge, delete_on_merge: !!rj.delete_branch_on_merge, suggest_update: !!rj.allow_update_branch, squash_title: rj.squash_merge_commit_title ?? null },
     },
     token,
     branches,

@@ -3,7 +3,7 @@
 // a ticket Blocked after two failures in a row, and nothing but safe text in the reading list.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { resetTestStore, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 const { makeDb } = await import("../src/db/client.js");
@@ -12,7 +12,7 @@ const { createSession, SESSION_COOKIE } = await import("../src/auth/session.js")
 const { scoreboard, failureReason, scrub } = await import("../src/api/scoreboard.js");
 
 type Db = ReturnType<typeof makeDb>["db"];
-let store: TestStore;
+let raw: TestDb;
 let db: Db;
 const NOW = new Date();
 const DAY = 86_400_000;
@@ -24,15 +24,16 @@ const agentId = new Map<string, string>();
 const taskId = new Map<string, string>();
 
 async function agent(slug: string, role: string, project: string): Promise<void> {
-  const r = await store.fix((uow) => uow.insert("agents", { slug, name: slug, role, kind: "coder", projectId: projectId.get(project)!, roleTemplate: role }));
-  agentId.set(slug, r.id);
+  const r = await raw.query("insert into agents (slug, name, role, kind, project_id, role_template) values ($1, $1, $2, 'coder', $3, $2) returning id", [slug, role, projectId.get(project)]);
+  agentId.set(slug, r.rows[0].id);
 }
 
 async function ticket(project: string, key: string, status: string, changedDaysAgo: number): Promise<void> {
-  const r = await store.fix((uow) =>
-    uow.insert("tasks", { projectId: projectId.get(project)!, kind: "ticket", key, title: `Ticket ${key}`, status, workType: "code", statusChangedAt: ago(changedDaysAgo), updatedAt: ago(changedDaysAgo) }),
+  const r = await raw.query(
+    "insert into tasks (project_id, kind, key, title, status, work_type, status_changed_at, updated_at) values ($1, 'ticket', $2, $3, $4, 'code', $5, $5) returning id",
+    [projectId.get(project), key, `Ticket ${key}`, status, ago(changedDaysAgo)],
   );
-  taskId.set(key, r.id);
+  taskId.set(key, r.rows[0].id);
 }
 
 type RunSeed = {
@@ -49,59 +50,58 @@ type RunSeed = {
   skills?: string[];
   input?: number;
   output?: number;
+  cacheRead?: number;
+  cacheCreate?: number;
   context?: number | null;
 };
 async function run(s: RunSeed): Promise<void> {
   const ended = ago(s.endedDaysAgo);
   const started = new Date(ended.getTime() - 30 * 60_000);
   const live = s.status === "queued";
-  await store.fix((uow) =>
-    uow.insert("agentRuns", {
-      agentId: agentId.get(s.agent)!,
-      projectId: projectId.get(s.project)!,
-      taskKey: s.key,
-      role: s.role,
-      status: s.status,
-      summary: s.summary,
-      resumed: s.resumed ?? false,
-      queuedAt: started,
-      startedAt: live ? null : started,
-      endedAt: live ? null : ended,
-      inputTokens: s.input ?? 0,
-      outputTokens: s.output ?? 0,
-      requestedModel: s.model ?? null,
-      promptVersion: s.prompt ?? null,
-      skills: s.skills ?? [],
-      contextTokens: s.context ?? null,
-      cwd: "/secret/cwd",
-      worktreePath: "/secret/worktree",
-      logPath: "/secret/log.jsonl",
-      workKey: s.key ?? "general",
-    }),
+  await raw.query(
+    `insert into agent_runs (agent_id, project_id, task_key, role, status, summary, resumed, queued_at, started_at, ended_at, input_tokens, output_tokens, cache_read_tokens, cache_create_tokens,
+       requested_model, prompt_version, skills, context_tokens, cwd, worktree_path, log_path, work_key)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $18, $19, $13, $14, $15, $16, '/secret/cwd', '/secret/worktree', '/secret/log.jsonl', $17)`,
+    [
+      agentId.get(s.agent),
+      projectId.get(s.project),
+      s.key,
+      s.role,
+      s.status,
+      s.summary,
+      s.resumed ?? false,
+      started,
+      live ? null : started,
+      live ? null : ended,
+      s.input ?? 0,
+      s.output ?? 0,
+      s.model ?? null,
+      s.prompt ?? null,
+      s.skills ?? [],
+      s.context ?? null,
+      s.key ?? "general",
+      s.cacheRead ?? 0,
+      s.cacheCreate ?? 0,
+    ],
   );
 }
 
 async function lane(project: string, key: string, attempt: number, status: string, createdDaysAgo: number, endedDaysAgo: number, returned: boolean, notes: string): Promise<void> {
-  await store.fix((uow) =>
-    uow.insert("qaLanes", {
-      projectId: projectId.get(project)!,
-      taskId: taskId.get(key)!,
-      taskKey: key,
-      attempt,
-      status: status as never,
-      returned,
-      notes,
-      createdAt: ago(createdDaysAgo),
-      startedAt: ago(createdDaysAgo),
-      endedAt: ago(endedDaysAgo),
-    }),
+  await raw.query(
+    "insert into qa_lanes (project_id, task_id, task_key, attempt, status, returned, notes, created_at, started_at, ended_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)",
+    [projectId.get(project), taskId.get(key), key, attempt, status, returned, notes, ago(createdDaysAgo), ago(endedDaysAgo)],
   );
 }
 
 async function statusEvent(project: string, key: string, from: string, to: string, daysAgo: number, actor: Record<string, string> = { agent: "plania", session_id: "system" }): Promise<void> {
-  await store.fix((uow) =>
-    uow.insert("events", { projectId: projectId.get(project)!, taskId: taskId.get(key)!, taskKey: key, type: "task.status", actor: actor as never, payload: { from, to }, createdAt: ago(daysAgo) }),
-  );
+  await raw.query("insert into events (project_id, task_id, task_key, type, actor, payload, created_at) values ($1, $2, $3, 'task.status', $4, $5, $6)", [
+    projectId.get(project),
+    taskId.get(key),
+    key,
+    JSON.stringify(actor),
+    JSON.stringify({ from, to }),
+    ago(daysAgo),
+  ]);
 }
 
 const TDD = "tdd@11111111";
@@ -110,7 +110,7 @@ const V1 = "v3:aaaaaaaaaaaa";
 const V2 = "v4:bbbbbbbbbbbb";
 
 async function seed(): Promise<void> {
-  for (const r of await store.find("projects")) projectId.set(r.slug, r.id);
+  for (const r of (await raw.query("select id, slug from projects")).rows) projectId.set(r.slug, r.id);
   await agent("taller-zig", "taller", "zigzag");
   await agent("qa-zig", "qa", "zigzag");
   await agent("taller-mic", "taller", "micasa");
@@ -119,7 +119,7 @@ async function seed(): Promise<void> {
   // outside the period and still counts toward what the ticket cost.
   await ticket("zigzag", "ZIG-1", "Merged", 2);
   await statusEvent("zigzag", "ZIG-1", "In review", "Merged", 2);
-  await run({ agent: "taller-zig", project: "zigzag", key: "ZIG-1", role: "taller", status: "ok", summary: "ok: success, 9 turns", endedDaysAgo: 40, model: "opus", prompt: V1, skills: [TDD], input: 5000, output: 500 });
+  await run({ agent: "taller-zig", project: "zigzag", key: "ZIG-1", role: "taller", status: "ok", summary: "ok: success, 9 turns", endedDaysAgo: 40, model: "opus", prompt: V1, skills: [TDD], input: 5000, output: 500, cacheRead: 3000, cacheCreate: 1000 });
   await run({ agent: "taller-zig", project: "zigzag", key: "ZIG-1", role: "taller", status: "ok", summary: "ok: success, 12 turns", endedDaysAgo: 5, model: "opus", prompt: V1, skills: [TDD], input: 1000, output: 200, context: 50_000 });
   await lane("zigzag", "ZIG-1", 1, "pass", 4.9, 4.8, false, "Todo bien.");
   await run({ agent: "qa-zig", project: "zigzag", key: "ZIG-1", role: "qa", status: "ok", summary: "ok: success, 4 turns", endedDaysAgo: 4.8, model: "sonnet", input: 300, output: 100 });
@@ -132,17 +132,12 @@ async function seed(): Promise<void> {
   await lane("zigzag", "ZIG-2", 1, "fail", 5.95, 5.9, true, "Falla el test de login en /Users/jorge/Developer/zigzag/src/login.ts con SESSION_SECRET=abc123 puesto.");
   await run({ agent: "taller-zig", project: "zigzag", key: "ZIG-2", role: "taller", status: "ok", summary: "ok: success, 8 turns, session b1", endedDaysAgo: 5, resumed: true, model: "sonnet", skills: [TDD, REVIEW], input: 500, output: 100, context: 90_000 });
   await lane("zigzag", "ZIG-2", 2, "pass", 4.95, 4.9, false, "Pasa: el login ya responde.");
-  await store.fix(async (uow) => {
-    const thread = await uow.insert("threads", { kind: "project", projectId: projectId.get("zigzag")! });
-    await uow.insert("threadMessages", {
-      threadId: thread.id,
-      authorAgent: "taller-zig",
-      authorRole: "taller",
-      body: "Entrega de ZIG-2",
-      actionState: { action: "cambios", at: ago(4).toISOString(), result: { ticket: "ZIG-2", status: "Ready", text: "El botón no se ve en el teléfono.", wake: "queued" } } as never,
-      at: ago(4.5),
-    });
-  });
+  const thread = await raw.query("insert into threads (kind, project_id) values ('project', $1) returning id", [projectId.get("zigzag")]);
+  await raw.query("insert into thread_messages (thread_id, author_agent, author_role, body, action_state, at) values ($1, 'taller-zig', 'taller', 'Entrega de ZIG-2', $2, $3)", [
+    thread.rows[0].id,
+    JSON.stringify({ action: "cambios", at: ago(4).toISOString(), result: { ticket: "ZIG-2", status: "Ready", text: "El botón no se ve en el teléfono.", wake: "queued" } }),
+    ago(4.5),
+  ]);
   await run({ agent: "taller-zig", project: "zigzag", key: "ZIG-2", role: "taller", status: "ok", summary: "ok: success, 6 turns, session b1", endedDaysAgo: 3.5, resumed: true, model: "sonnet", skills: [TDD, REVIEW], input: 600, output: 100, context: 100_000 });
   await lane("zigzag", "ZIG-2", 2, "pass", 3.45, 3.4, false, "Pasa.");
 
@@ -170,12 +165,12 @@ async function seed(): Promise<void> {
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db } = makeDb());
 });
 
 after(async () => {
-  await store.end();
+  await raw.end();
 });
 
 const group = (board: Awaited<ReturnType<typeof scoreboard>>, key: string | null) => {
@@ -220,7 +215,8 @@ test("by model: runs, landed tickets and their cost, QA, send-backs, failures, B
   assert.equal(opus.runs, 5); // skipped and queued never ran; the 40-day-old run is outside the period
   assert.equal(opus.tickets_landed, 1);
   assert.equal(opus.runs_per_ticket, 2); // the old run still counts toward ZIG-1
-  assert.equal(opus.tokens_per_ticket, 6700);
+  // PLA-I96-1: cache reads and writes count (5500 + 4000 cache + 1200).
+  assert.equal(opus.tokens_per_ticket, 10700);
   assert.deepEqual(opus.qa_first, { passed: 1, concluded: 1, rate: 1 });
   assert.deepEqual(opus.sent_back, { count: 0, passed: 1, rate: 0 });
   assert.deepEqual(opus.failures, {
@@ -353,11 +349,7 @@ test("to_read keeps the latest 30", async () => {
   assert.equal(board.to_read.length, 30);
   assert.equal(board.to_read[0]!.key, "ZIG-4");
   assert.equal(board.total.failures.max_turns, 36);
-  // task_key like 'MIC-1__'
-  await store.fix(async (uow) => {
-    const keys = (await uow.find("agentRuns")).flatMap((r) => (r.taskKey && /^MIC-1..$/.test(r.taskKey) ? [r.taskKey] : []));
-    await uow.delete("agentRuns", { taskKey: keys });
-  });
+  await raw.query("delete from agent_runs where task_key like 'MIC-1__'");
 });
 
 test("GET /api/scoreboard: the screen's cookie only, and the filters are checked", async () => {

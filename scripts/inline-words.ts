@@ -17,6 +17,8 @@ const ENGLISH_GUARD = new Set(["a", "an", "the", "of", "to", "is", "in", "on", "
 
 /** True when a piece of text reads as a Spanish sentence. */
 export function isSpanish(text: string): boolean {
+  // Quotes around a placeholder («…») hold no word, and an identifier (marca-que-mande-el-repo) is not a sentence.
+  if (!/\p{L}/u.test(text) || /^[a-z0-9]+(-[a-z0-9]+)+$/.test(text)) return false;
   if (MARKS.test(text)) return true;
   const words = text.toLowerCase().match(/[a-zñ]+/g) ?? [];
   if (words.length < 2) return false;
@@ -27,6 +29,8 @@ export function isSpanish(text: string): boolean {
   if (english > 0 && english >= hits + weak) return false;
   return hits >= 2 || (hits >= 1 && weak >= 1) || weak >= 3;
 }
+
+const REGEX = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/[a-z]*/y;
 
 export type Finding = { line: number; text: string };
 
@@ -108,6 +112,13 @@ export function texts(src: string): Finding[] {
         i++;
       }
       i += 2;
+      continue;
+    }
+    if (c === "/") {
+      // A regular expression, where a value may start: a quote inside it opens no string.
+      REGEX.lastIndex = i;
+      const re = /[(,=:[!&|?{;]\s*$/.test(src.slice(Math.max(0, i - 20), i)) ? REGEX.exec(src) : null;
+      i += re ? re[0].length : 1;
       continue;
     }
     if (c === '"' || c === "'") {

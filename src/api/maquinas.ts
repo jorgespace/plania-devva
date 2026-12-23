@@ -12,6 +12,7 @@
 //   POST /:slug/maquinas/vaciar-y-sembrar       {rows}: truncate and seed again, the only writing path (F2)
 //   GET  /:slug/maquinas/llaves                 variable names, set or missing, never a value (F3)
 //   POST /:slug/maquinas/llaves                 {name, value}: one value into the app's env file; answers names only (PLA-116)
+//   POST /:slug/maquinas/llaves/compilaciones   {name, on}: builds get that key or not (settings.runner.test_env, PLA-298)
 //   GET  /:slug/maquinas/pruebas, POST …        the last test run; start one (F3)
 //   GET  /:slug/maquinas/recorrido              Cómo probarla's steps and the test user (F3)
 //   POST /:slug/maquinas/recorrido/contrasena   a fresh password for the test user, once (F3)
@@ -25,6 +26,7 @@
 //   GET  /:slug/maquinas/entrar                 the test user and its kept password, for the eye (PLA-I72-4)
 //   POST /:slug/maquinas/entrar/cambiar         Cambiarla: a new one in the app and every running copy (PLA-I72-4)
 //   POST /:slug/maquinas/copias/reiniciar-encendidas  restart every running copy, after a key changed (PLA-I72-4)
+//   GET  /:slug/maquinas/tropiezos              what runs tripped on that was the machine's, by kind (PLA-I100-1)
 // And, for the building: GET /api/maquinas/tablero, every floor's server (F7).
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -35,13 +37,14 @@ import { idOf, pruebaOf, pruebaRead, reiniciar, pruebaLog } from "../captures/pr
 import { MaquinaError } from "../maquinas/errors.js";
 import { appEnvOf, baseLever, configurar, maquinasRead, projectOf } from "../maquinas/machines.js";
 import { filas, migrar, sembrar, tablas, vaciarYSembrar } from "../maquinas/reader.js";
-import { llaves, ponerLlave } from "../maquinas/llaves.js";
+import { llaveParaCompilaciones, llaves, ponerLlave } from "../maquinas/llaves.js";
 import { correrPruebas, pruebasRead } from "../maquinas/pruebas.js";
 import { cambiarContrasena, entrarRead, nuevaContrasena, recorrido } from "../maquinas/recorrido.js";
 import { secretValues } from "../maquinas/env.js";
 import { copiaAction, copiasRead, reiniciarEncendidas, type CopiaAction } from "../maquinas/copias.js";
 import { borrarCache, numerosRead } from "../maquinas/numeros.js";
 import { borrarSobrante, borrarTodo, sobrantesRead } from "../maquinas/sobrantes.js";
+import { envFailuresRead } from "../runner/env-failures.js";
 
 export const maquinasRoutes = new Hono();
 export const tableroRoutes = new Hono();
@@ -87,6 +90,10 @@ maquinasRoutes.post("/:slug/maquinas/llaves", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { name?: unknown; value?: unknown };
   return answer(c, (db) => ponerLlave(db, c.req.param("slug"), body.name, body.value));
 });
+maquinasRoutes.post("/:slug/maquinas/llaves/compilaciones", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { name?: unknown; on?: unknown };
+  return answer(c, (db) => llaveParaCompilaciones(db, c.req.param("slug"), body.name, body.on));
+});
 maquinasRoutes.get("/:slug/maquinas/pruebas", (c) => answer(c, (db) => pruebasRead(db, c.req.param("slug"))));
 maquinasRoutes.post("/:slug/maquinas/pruebas", (c) => answer(c, (db) => correrPruebas(db, c.req.param("slug"))));
 maquinasRoutes.get("/:slug/maquinas/recorrido", (c) => answer(c, (db) => recorrido(db, c.req.param("slug"))));
@@ -98,6 +105,13 @@ maquinasRoutes.get("/:slug/maquinas/entrar", (c) => answer(c, (db) => entrarRead
 maquinasRoutes.post("/:slug/maquinas/entrar/cambiar", (c) => answer(c, (db) => cambiarContrasena(db, c.req.param("slug"))));
 maquinasRoutes.post("/:slug/maquinas/copias/reiniciar-encendidas", (c) => answer(c, (db) => reiniciarEncendidas(db, c.req.param("slug"))));
 maquinasRoutes.get("/:slug/maquinas/numeros", (c) => answer(c, (db) => numerosRead(db, c.req.param("slug"))));
+// PLA-I100-1: counted from what runs already report; the card's key stays out of what the screen is sent.
+maquinasRoutes.get("/:slug/maquinas/tropiezos", (c) =>
+  answer(c, async (db) => {
+    const read = await envFailuresRead(db, await projectOf(db, c.req.param("slug")));
+    return { ...read, kinds: read.kinds.map((k) => ({ ...k, card: k.card ? "open" : null })) };
+  }),
+);
 maquinasRoutes.get("/:slug/maquinas/sobrantes", (c) => answer(c, (db) => sobrantesRead(db, c.req.param("slug"))));
 maquinasRoutes.delete("/:slug/maquinas/sobrantes", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { expected?: unknown };

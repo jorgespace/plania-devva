@@ -65,3 +65,15 @@ test("get_inbox lists a delivery waiting for the owner, as Te toca does, and a s
   await store.fix((u) => u.update("threadMessages", {}, { actionState: { action: "aceptar", at: u.now.toISOString(), result: {} } as never }));
   assert.equal((await inboxWithTurns(db, p)).items.filter((i) => i.kind === "delivery").length, 0);
 });
+
+// PLA-I101-5: every held delivery read «Entregada: espera tu visto bueno.» whatever stopped it.
+test("PLA-I101-5: a held delivery's why is its hold reason; one with nothing held keeps the generic line", async () => {
+  const { deliveryItems } = await import("../src/mcp/inbox-turns.js");
+  const base = { kind: "pr", state: null, actions: ["fusionar", "cambios"], project: "micasa", ref: "MIC-1", title: "t", at: new Date().toISOString(), links: [] } as never as import("../src/api/company-decisions.js").Decision;
+  const [held] = deliveryItems([{ ...base, id: "a", sola: { entra: false, motivo: "Borrar datos: siempre te pregunta, la decides tú." } } as never]);
+  assert.equal(held!.why, "Entregada y detenida: borrar datos: siempre te pregunta, la decides tú.");
+  const [photo] = deliveryItems([{ ...base, id: "b", hold: "Faltan fotos: la copia no arrancó" } as never]);
+  assert.equal(photo!.why, "Entregada y detenida: faltan fotos: la copia no arrancó");
+  const [plain] = deliveryItems([{ ...base, id: "c" } as never]);
+  assert.equal(plain!.why, "Entregada: espera tu visto bueno.");
+});

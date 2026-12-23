@@ -1,0 +1,52 @@
+/* PLA-I96-3: what a step, an initiative and an agent spent (components/corriente/gasto.tsx). One line closed; the
+   split and the list price open under it. No coloured stripe on any edge. */
+.gs-card { flex: none; display: flex; flex-direction: column; gap: 6px; }
+.gs-card .fs-h { margin: 0; }
+.gs-line { margin: 0; font-size: var(--fi-t-ui); line-height: 1.45; color: var(--cor-text); font-variant-numeric: tabular-nums; }
+/* PLA-I106-2: a 32px target, in the frame's interface size. */
+.gs-open { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0; border: 0; background: none; font-size: var(--fi-t-ui); color: var(--cor-violet-2, var(--cor-text)); cursor: pointer; }
+.gs-open:hover, .gs-week:hover { text-decoration: underline; }
+.gs-open:focus-visible, .gs-kv:focus-visible, .gs-retry:focus-visible { outline: 2px solid var(--cor-violet-2, currentColor); outline-offset: 2px; border-radius: 3px; }
+.gs-drop { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--cor-line); }
+/* PLA-I106-6: the lists are as tall as their rows and a long name wraps: nothing scrolls inside, nothing is cut. */
+.gs-runs, .gs-steps { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.gs-run, .gs-step { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 12px; row-gap: 2px; align-items: baseline; font-size: var(--fi-t-ui); }
+.gs-who { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; color: var(--cor-text); }
+.gs-hint { color: var(--cor-muted); }
+.gs-n { color: var(--cor-text); font-variant-numeric: tabular-nums; text-align: right; }
+.gs-t { color: var(--cor-muted); font-size: var(--fi-t-note); text-align: right; white-space: nowrap; }
+.gs-parts { grid-column: 1 / -1; color: var(--cor-muted); font-size: var(--fi-t-note); line-height: 1.4; }
+.gs-price { margin: 0; font-size: var(--fi-t-note); line-height: 1.4; color: var(--cor-muted); }
+/* PLA-I106-6: the read failed: one line where it happened and «Reintentar» (32px). */
+.gs-fail { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: var(--fi-t-note); line-height: 1.45; color: var(--cor-red); }
+.gs-fail.row { justify-content: space-between; }
+.gs-fail-t { min-width: 0; }
+.gs-retry { flex: none; display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px; border: 1px solid var(--cor-line-strong, var(--cor-line)); border-radius: var(--fi-r-s); background: none; color: var(--cor-text); font: inherit; font-weight: 500; cursor: pointer; }
+.gs-retry:hover:not(:disabled) { background: var(--fi-hover); }
+.gs-retry:disabled { opacity: var(--fi-off); cursor: default; }
+/* The initiative's line: a row of Avance that is also a button. */
+.gs-tokens { display: flex; flex-direction: column; gap: 6px; }
+.gs-kv { width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.gs-kv:disabled { cursor: default; }
+/* PLA-I106-6: the row that opens the detail is a 32px target. It keeps its line in the legend (the margins give back
+   what the height adds), so the key and the figure stay on the grid of the rows above. */
+.gs-kv:not(:disabled) { position: relative; min-height: 32px; margin: -7px 0; align-items: center; }
+/* Opened, the initiative's breakdown is a panel under the Avance card (as «Pedir cambios» is under its card), so the
+   card keeps its height. */
+.fr-avance { position: relative; }
+.fr-avance .gs-tokens .gs-drop { position: absolute; z-index: 20; left: -1px; right: -1px; top: calc(100% + 6px); padding: 12px 14px; border-radius: var(--fi-r); border: 1px solid var(--cor-line-strong, var(--cor-line)); background: #121218; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6); white-space: normal; }
+/* The legend gains a line: its rows sit one pixel closer so the card keeps its height. */
+.fr-legend:has(.gs-tokens) { gap: 1px; }
+/* The agent's week. */
+.gs-week { padding: 0; }
+.eq-kv > .gs-semana { flex-wrap: wrap; }
+.gs-semana > .gs-week-drop { flex-basis: 100%; margin: 0 0 10px; padding-top: 10px; text-align: left; }
+.gs-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.gs-grid > div { display: flex; flex-direction: column; gap: 2px; text-align: left; }
+.gs-grid-k { font-size: var(--fi-t-note); color: var(--cor-muted); }
+.gs-grid-v { font-size: var(--fi-t-ui); color: var(--cor-text); }
+/* A phone's thumb: the doors that open the detail are 44px tall there. */
+@media (max-width: 639px) {
+  .gs-open, .gs-week { min-height: 44px; display: inline-flex; align-items: center; }
+  .gs-kv { min-height: 44px; align-items: center; }
+}

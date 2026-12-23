@@ -59,8 +59,10 @@ export type ReadinessItem = {
   id: ReadinessId;
   state: ReadinessState;
   blocks: boolean;
-  why?: RepoCheckCode | "no_code" | "not_found" | GithubAccessWhy;
+  why?: RepoCheckCode | "no_code" | "not_found" | GithubAccessWhy | "auth_secret_missing";
   seat?: string;
+  /** PLA-I89-4: capture: the app's auth secret names its env file leaves empty (names only, never a value). */
+  keys?: string[];
   path?: string;
   branch?: string;
 };
@@ -72,7 +74,30 @@ export type Readiness = { slug: string; title: string; items: ReadinessItem[]; b
 export type GithubAccess = "ok" | "gh_absent" | "gh_signed_out" | "gh_no_write" | "no_token";
 export type GithubAccessWhy = Exclude<GithubAccess, "ok">;
 
-export type ReadinessDeps = { env?: NodeJS.ProcessEnv; repoCheck?: RepoCheckDeps; exists?: (p: string) => boolean; githubAccess?: () => Promise<GithubAccess> };
+// PLA-I89-4: appKeys: the names the app needs and whether its env file sets them (Máquinas › Llaves by default).
+export type ReadinessDeps = {
+  env?: NodeJS.ProcessEnv;
+  repoCheck?: RepoCheckDeps;
+  exists?: (p: string) => boolean;
+  githubAccess?: () => Promise<GithubAccess>;
+  appKeys?: (slug: string) => Promise<{ name: string; set: boolean }[]>;
+};
+
+// PLA-I89-4: the secret an app signs its login sessions with, under the names common auth libraries read (Auth.js
+// and NextAuth, Better Auth, plain session, JWT or cookie secrets, Rails/Django-style secret keys). Without it a
+// signed-in photo pass cannot log in, though the app starts. Public (browser) names never count.
+export const AUTH_SECRET_NAME = /^(?:NEXT|BETTER_)?AUTH_SECRET$|^(?:[A-Z][A-Z0-9]*_)?(?:SESSION|JWT|COOKIE)_SECRET$|^SECRET_KEY(?:_BASE)?$/;
+const defaultAppKeys = async (db: Db, slug: string) => (await (await import("../maquinas/llaves.js")).llaves(db, slug)).llaves;
+
+/** The capture item: ready when settings.capture is set, unless the photo pass logs in (capture.session) and the
+ * app's env file leaves an auth secret it lists empty. An unreadable app (no folder on this machine) adds nothing. */
+export async function captureItem(settings: ProjectSettings, keys: () => Promise<{ name: string; set: boolean }[]>): Promise<ReadinessItem> {
+  if (!settings.capture) return { id: "capture", state: "missing", blocks: false };
+  if (!settings.capture.session) return { id: "capture", state: "ready", blocks: false };
+  const list = await keys().catch(() => []);
+  const missing = list.filter((k) => !k.set && AUTH_SECRET_NAME.test(k.name)).map((k) => k.name);
+  return missing.length ? { id: "capture", state: "missing", blocks: false, why: "auth_secret_missing", keys: missing } : { id: "capture", state: "ready", blocks: false };
+}
 
 let ghCache: { at: number; access: GithubAccess } | null = null;
 const GH_CACHE_MS = 60_000;
@@ -144,7 +169,8 @@ export async function projectReadiness(db: Db, slug: string, deps: ReadinessDeps
     const access = await (deps.githubAccess ?? (() => defaultGithubAccess(env, settings.github?.token_env)))();
     items.push(access === "ok" ? { id: "github", state: "ready", blocks: false } : { id: "github", state: "missing", blocks: false, why: access });
   }
-  withCode("capture", !!settings.capture);
+  if (noCode) withCode("capture", false);
+  else items.push(await captureItem(settings, () => (deps.appKeys ?? ((s) => defaultAppKeys(db, s)))(project.slug)));
   // PLA-I74-9: the host's production build counts as a check.
   withCode("verify", verifyListOf({ settings }, repoPathOf(slug, settings, env)).length > 0);
 

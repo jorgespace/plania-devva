@@ -1,12 +1,12 @@
 // PLA-I61 (La idea abierta): the trail names the role, Artist's frames live in Plania, one idea read with its stops and
 // deliveries, «visto», answers that send the idea back and wake its owner, and the Diseño tab counting frames.
-// Throwaway store and a scratch canvases folder; fake values only.
+// Throwaway DB and a scratch canvases folder; fake values only.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
-import { resetTestStore, useOwnerCode, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useOwnerCode, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 await useOwnerCode();
@@ -29,7 +29,7 @@ const { roleOfSession } = await import("../src/api/company-pedido.js");
 const { numbered } = await import("../src/api/company-idea.js");
 
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 const jorge = () => ({ Cookie: `${SESSION_COOKIE}=${createSession()}`, "Content-Type": "application/json" });
@@ -38,19 +38,8 @@ const get = async (url: string) => {
   const res = await app.request(url, { headers: jorge() });
   return { status: res.status, body: (await res.json()) as Json };
 };
-const versionOf = async (key: string) => (await store.get("tasks", { key }))!.version;
-const stageOf = async (key: string) => (await store.get("tasks", { key }))!.stage;
-// The slugs of the agents with a run on a task (queued only when asked).
-const runSlugs = async (key: string, status?: string) => {
-  const slugs = new Map((await store.find("agents")).map((a) => [a.id, a.slug]));
-  return (await store.find("agentRuns", status ? { taskKey: key, status } : { taskKey: key })).filter((r) => slugs.has(r.agentId)).map((r) => slugs.get(r.agentId)!);
-};
-// Every run, and the run locks that go with them (on delete cascade).
-const deleteRuns = () =>
-  store.fix(async (uow) => {
-    await uow.delete("runLocks", {});
-    await uow.delete("agentRuns", {});
-  });
+const versionOf = async (key: string) => (await raw.query(`select version from tasks where key = $1`, [key])).rows[0].version as number;
+const stageOf = async (key: string) => (await raw.query(`select stage from tasks where key = $1`, [key])).rows[0].stage as string;
 // The runner writes as plania-runner with a seat-named session.
 const RUN = (seat: string) => ({ actor: { agent: "plania-runner", session_id: `${seat}-micasa-idea-20261117` } });
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAFElEQVR4nGM8IWLDwMDAxAAGUAoAFagBHl5+zA0AAAAASUVORK5CYII=", "base64");
@@ -62,6 +51,9 @@ const idea = async (text: string) => {
 const detail = async (key: string) => {
   const r = await get(`/api/company/projects/micasa/ideas/${key}`);
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  // PLA-I92-6: every answer says how the machine is doing, and whether this is a fresh read (cached_at null).
+  assert.deepEqual(Object.keys(r.body.load ?? {}).sort(), ["cached_at", "overload", "stall"]);
+  assert.equal(r.body.load.cached_at, null);
   return r.body;
 };
 const RESEARCH = [
@@ -99,31 +91,26 @@ async function toPlan(text: string): Promise<string> {
     RUN("artist"),
   );
   await writes.setTask(db, { project: "micasa", key, stage: "planning", version: await versionOf(key) } as never, RUN("artist"));
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   return key;
 }
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
   await seedOrg(db);
-  const row = (await store.get("projects", { slug: "micasa" }))!;
-  const p = { id: row.id, slug: row.slug, title: row.title };
+  const [p] = (await raw.query(`select id, slug, title from projects where slug = 'micasa'`)).rows;
   for (const t of ["research", "artist"] as const) await ensureMember(db, p, t, { reportsTo: "ceo", note: "test" });
-  await store.fix((uow) => uow.insert("goals", { projectId: p.id, title: "Lanzar la beta" }));
+  await raw.query(`insert into goals (project_id, title) values ($1, 'Lanzar la beta')`, [p.id]);
 });
 beforeEach(async () => {
-  await store.fix(async (uow) => {
-    await uow.delete("runLocks", {});
-    await uow.delete("agentRuns", {});
-    await uow.update("runnerSettings", { id: 1 }, { companyPaused: false });
-    await uow.update("projects", {}, { runsPaused: true });
-    await uow.update("projects", { slug: "micasa" }, { runsPaused: false });
-  });
+  await raw.query(`delete from agent_runs`);
+  await raw.query(`update runner_settings set company_paused = false`);
+  await raw.query(`update projects set runs_paused = (slug <> 'micasa')`);
 });
 after(async () => {
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -204,11 +191,10 @@ test("I61-4: me gusta marks the trail and undoes; pide cambios with notes sends 
   const res = await post(url, { stop: "diseno", verdict: "cambios", notes: [{ frame: "B1", x: 52.4, y: 26, text: "Los filtros ocupan media pantalla" }, { frame: "T", x: 10, y: 10, text: "Más contraste" }] });
   assert.equal(res.status, 200, await res.clone().text());
   assert.equal(await stageOf(key), "design");
-  const woke = await runSlugs(key, "queued");
+  const woke = (await raw.query(`select a.slug from agent_runs r join agents a on a.id = r.agent_id where r.task_key = $1 and r.status = 'queued'`, [key])).rows.map((r) => r.slug);
   assert.equal(woke.length, 1, JSON.stringify(woke));
-  assert.match(woke[0]!, /artist/);
-  const [last] = await store.find("events", { taskKey: key, type: "note" }, { orderBy: [{ column: "id", desc: true }], limit: 1 });
-  const note = String((last!.payload as { text?: unknown }).text);
+  assert.match(woke[0], /artist/);
+  const note = (await raw.query(`select payload->>'text' as t from events where task_key = $1 and type = 'note' order by id desc limit 1`, [key])).rows[0].t as string;
   assert.match(note, /El dueño pide cambios en Diseño/);
   assert.match(note, /Marco B1 \(Listado\), punto 52% desde la izquierda y 26% desde arriba: Los filtros ocupan media pantalla/);
   d = await detail(key);
@@ -222,18 +208,18 @@ test("I61-4: another option sends it back to Investigación; correcting the PO g
   assert.equal((await post(url, { stop: "investigacion", verdict: "opcion", option: 9 })).status, 400);
   assert.equal((await post(url, { stop: "investigacion", verdict: "opcion", option: 2 })).status, 200);
   assert.equal(await stageOf(key), "research");
-  const research = await runSlugs(key);
+  const research = (await raw.query(`select a.slug from agent_runs r join agents a on a.id = r.agent_id where r.task_key = $1`, [key])).rows.map((r) => r.slug);
   assert.deepEqual(research.filter((s) => /artist/.test(s)), [], "one move back: Artist is not woken on the way");
   assert.ok(research.some((s) => /research/.test(s)));
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   assert.equal((await post(url, { stop: "entendido", verdict: "corregir" })).status, 400);
   assert.equal((await post(url, { stop: "entendido", verdict: "corregir", text: "No es la app entera, solo el registro" })).status, 200);
   assert.equal(await stageOf(key), "idea");
-  const po = await runSlugs(key, "queued");
+  const po = (await raw.query(`select a.slug from agent_runs r join agents a on a.id = r.agent_id where r.task_key = $1 and r.status = 'queued'`, [key])).rows.map((r) => r.slug);
   assert.deepEqual(po, ["po-micasa"]);
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   assert.equal((await post(`/api/company/projects/micasa/ideas/${key}/despertar`)).status, 200);
-  const woke = await runSlugs(key, "queued");
+  const woke = (await raw.query(`select a.slug from agent_runs r join agents a on a.id = r.agent_id where r.task_key = $1 and r.status = 'queued'`, [key])).rows.map((r) => r.slug);
   assert.deepEqual(woke, ["po-micasa"]);
   assert.ok((await detail(key)).trail.some((x: Json) => x.kind === "despertar"));
 });
@@ -270,4 +256,47 @@ test("I61-6: each request counts the deliveries he has not opened and names the 
   const d = await detail(key);
   assert.equal(d.unseen, 3, "the idea view agrees, and Lista is not counted");
   assert.equal(d.stops.find((s: Json) => s.stop === "lista").seen, true);
+});
+
+test("PLA-I88-5: a design made before Plania kept frames is not Artist's miss; «Traer los marcos» wakes Artist for the frames only", async () => {
+  const key = await idea("Agenda de citas");
+  await docsMod.attachDoc(db, { project: "micasa", key, title: "Design", markdown: "## Approach\nx\n## Scope\ny\n## Out of scope\nz" }, RUN("artist"));
+  // A Design doc written after frames existed, with none: the notice stays as it was (frames_old false).
+  let d = await detail(key);
+  assert.deepEqual([d.frames.length, d.frames_old, d.frames_asked], [0, false, false]);
+  // Written before 2026-11-17 07:20Z: the old design.
+  await raw.query(`update docs set updated_at = '2026-11-16T05:45:00Z' where task_id = (select id from tasks where key = $1) and title = 'Design'`, [key]);
+  d = await detail(key);
+  assert.equal(d.frames_old, true);
+  const stage = await stageOf(key);
+  await raw.query(`delete from agent_runs`);
+  const r = await post(`/api/company/projects/micasa/ideas/${key}/marcos`);
+  assert.equal(r.status, 200, await r.clone().text());
+  const runs = (await raw.query(`select a.slug, r.reason from agent_runs r join agents a on a.id = r.agent_id where r.task_key = $1 and r.status = 'queued'`, [key])).rows;
+  assert.equal(runs.length, 1);
+  assert.match(runs[0].slug, /artist/);
+  assert.match(runs[0].reason, /^frames only:/);
+  assert.match(runs[0].reason, /do not call deliver_stage/);
+  assert.equal(await stageOf(key), stage, "the stage does not move");
+  d = await detail(key);
+  assert.equal(d.frames_asked, true);
+  // A frames run that ended without frames (skipped, failed) gives the button back instead of «trayendo» for good.
+  await raw.query(`update agent_runs set status = 'skipped', ended_at = now() where task_key = $1 and status = 'queued'`, [key]);
+  d = await detail(key);
+  assert.deepEqual([d.frames_asked, d.frames_old], [false, true], "pressed again from the screen");
+  assert.equal((await post(`/api/company/projects/micasa/ideas/${key}/marcos`)).status, 200);
+  assert.equal((await detail(key)).frames_asked, true);
+  // Refusals: an idea with frames, and one with no design.
+  const plain = await idea("Sin diseño aún");
+  assert.equal((await post(`/api/company/projects/micasa/ideas/${plain}/marcos`)).status, 409);
+  const done = await toPlan("Con marcos ya");
+  assert.equal((await post(`/api/company/projects/micasa/ideas/${done}/marcos`)).status, 409);
+  // The Artist brief for a frames-only wake: no new canvas and no stage delivery.
+  const { userPrompt } = await import("../src/runner/runner.js");
+  const { framesOnlyReason } = await import("../src/pedidos/frames.js");
+  const base = { agent: "artist-micasa", project: { slug: "micasa", title: "MiCasa" }, goal: null, task: { key, title: "x" }, workspace: null, sessionId: "run-1", role: "artist" };
+  const brief = userPrompt({ ...base, reason: framesOnlyReason(key) });
+  assert.match(brief, /Only the frames this time/);
+  assert.doesNotMatch(brief, /deliver the Design stage with deliver_stage as usual/);
+  assert.doesNotMatch(brief, /then move its stage with set_task/);
 });

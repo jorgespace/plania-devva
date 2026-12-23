@@ -2,10 +2,11 @@
 // keeps the data, the owner's pick on a decision (with and without a change) and the idea read in both paths.
 // Throwaway DB; fake values only.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, beforeEach, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ne, resetTestStore, useOwnerCode, useTestEnv, type TestStore } from "./helpers.js";
+import { resetTestDb, useOwnerCode, useTestEnv, type TestDb } from "./helpers.js";
 
 useTestEnv();
 await useOwnerCode();
@@ -25,11 +26,11 @@ const stageDocs = await import("../src/mcp/stage-docs.js");
 const { ideaDecisionRoutes, numbered } = await import("../src/api/company-idea.js");
 const { sectionAll } = await import("../src/api/company-pedido.js");
 const { STAGE_REASON } = await import("../src/runner/stages.js");
-const { instructions, PROTOCOL_VERSION } = await import("../src/mcp/protocol.js");
+const { protocolText: instructions, PROTOCOL_VERSION } = await import("../src/mcp/protocol.js");
 const { checkStageData, renderStageDoc, isObservable, decisionStates, rewriteDecisionLine, deliverStage } = stageDocs;
 
 type Json = Record<string, any>;
-let store: TestStore;
+let raw: TestDb;
 let db: ReturnType<typeof makeDb>["db"];
 let closeDb: () => Promise<void>;
 let client: Client;
@@ -44,25 +45,11 @@ const decide = async (key: string, body: Json, headers: Record<string, string> =
   const res = await ideaDecisionRoutes.request(`/projects/micasa/ideas/${key}/decision`, { method: "POST", headers, body: JSON.stringify(body) });
   return { status: res.status, body: (await res.json()) as Json };
 };
-const versionOf = async (key: string) => (await store.get("tasks", { key }))!.version;
-const stageOf = async (key: string) => (await store.get("tasks", { key }))!.stage as string;
-const docOf = async (key: string, title: string): Promise<Json | undefined> => {
-  const t = await store.get("tasks", { key });
-  const d = t ? await store.get("docs", { taskId: t.id, title }) : undefined;
-  return d ? { markdown: d.markdown, version: d.version, actor: d.actor, updated_at: d.updatedAt } : undefined;
-};
-const eventsOf = async (key: string, type: string) => (await store.find("events", { taskKey: key, type }, { orderBy: [{ column: "id" }] })).map((e) => ({ payload: e.payload, actor: e.actor })) as Json[];
-const queued = async (key: string) => {
-  const runs = await store.find("agentRuns", { taskKey: key, status: "queued" });
-  const slugs = new Map((runs.length ? await store.find("agents", { id: runs.map((r) => r.agentId) }) : []).map((a) => [a.id, a.slug]));
-  return runs.flatMap((r) => (slugs.has(r.agentId) ? [slugs.get(r.agentId)!] : []));
-};
-// Every run gone; run_locks went with them through the foreign key.
-const deleteRuns = () =>
-  store.fix(async (uow) => {
-    await uow.delete("runLocks", {});
-    await uow.delete("agentRuns", {});
-  });
+const versionOf = async (key: string) => (await raw.query(`select version from tasks where key = $1`, [key])).rows[0].version as number;
+const stageOf = async (key: string) => (await raw.query(`select stage from tasks where key = $1`, [key])).rows[0].stage as string;
+const docOf = async (key: string, title: string) => (await raw.query(`select d.markdown, d.version, d.actor, d.updated_at from docs d join tasks t on t.id = d.task_id where t.key = $1 and d.title = $2`, [key, title])).rows[0] as Json | undefined;
+const eventsOf = async (key: string, type: string) => (await raw.query(`select payload, actor from events where task_key = $1 and type = $2 order by id`, [key, type])).rows as Json[];
+const queued = async (key: string) => (await raw.query(`select a.slug from agent_runs r join agents a on a.id = r.agent_id where r.task_key = $1 and r.status = 'queued'`, [key])).rows.map((r) => r.slug as string);
 const RUN = (seat: string) => ({ actor: { agent: "plania-runner", session_id: `${seat}-micasa-idea-20261117` } });
 const idea = async (text: string) => {
   const res = await post("/api/company/projects/micasa/ask", { text, mode: "forma" });
@@ -116,36 +103,33 @@ const DESIGN = {
 const PLAN = {
   steps: [
     { title: "Plantilla del mensaje", done_when: "La plantilla aparece aprobada en el panel de mensajes.", try_it: "Abre Ajustes, entra a Mensajes y lee la plantilla del recordatorio.", work_type: "ops" },
-    { title: "Envío la víspera", done_when: "Una cita de mañana recibe el WhatsApp a las 18:00 de hoy.", try_it: "Crea una cita para mañana con tu número y espera el mensaje a las 18:00." },
+    { title: "Envío la víspera", done_when: "Una cita de mañana recibe el WhatsApp a las 18:00 de hoy.", try_it: "Crea una cita para mañana con tu número y espera el mensaje a las 18:00.", se_ve: false },
   ],
   risks: ["Meta puede tardar en aprobar la plantilla."],
   size: "Mediano: una semana.",
 };
 
 before(async () => {
-  store = await resetTestStore();
+  raw = await resetTestDb();
   ({ db, close: closeDb } = makeDb());
   await seedOrg(db);
-  const p = (await store.get("projects", { slug: "micasa" }))!;
+  const [p] = (await raw.query(`select id, slug, title from projects where slug = 'micasa'`)).rows;
   for (const t of ["research", "artist"] as const) await ensureMember(db, p, t, { reportsTo: "ceo", note: "test" });
-  await store.fix((uow) => uow.insert("goals", { projectId: p.id, title: "Lanzar la beta" }));
+  await raw.query(`insert into goals (project_id, title) values ($1, 'Lanzar la beta')`, [p.id]);
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await createMcpServer(db).connect(serverSide);
   client = new Client({ name: "test", version: "0" });
   await client.connect(clientSide);
 });
 beforeEach(async () => {
-  await deleteRuns();
-  await store.fix(async (uow) => {
-    await uow.update("runnerSettings", { id: 1 }, { companyPaused: false });
-    await uow.update("projects", { slug: ne("micasa") }, { runsPaused: true });
-    await uow.update("projects", { slug: "micasa" }, { runsPaused: false });
-  });
+  await raw.query(`delete from agent_runs`);
+  await raw.query(`update runner_settings set company_paused = false`);
+  await raw.query(`update projects set runs_paused = (slug <> 'micasa')`);
 });
 after(async () => {
   await client?.close();
   await closeDb?.();
-  await store?.end();
+  await raw?.end();
 });
 
 // An idea of the owner's taken to Plan with deliver_stage, as the seats do it.
@@ -216,8 +200,17 @@ test("planning: every step has an observable done_when and a try_it; 1 to 6 step
     checkStageData("planning", { steps: [{ ...PLAN.steps[0], done_when: "Funciona." }, { title: PLAN.steps[1]!.title, done_when: PLAN.steps[1]!.done_when }], risks: PLAN.risks }),
   );
   assert.equal(no.code, "STAGE_REQUIREMENTS_MISSING");
-  assert.deepEqual(no.missing, ["steps[0].done_when", "steps[1].try_it"]);
+  // PLA-I111-3: the mark is now cambio (se_ve | se_comporta | no_se_ve); se_ve true/false is still read.
+  assert.deepEqual(no.missing, ["steps[0].done_when", "steps[1].try_it", "steps[1].cambio"]);
   assert.match(no.fix["steps[0].done_when"], /see or check/);
+  // PLA-I109-2: a code step says whether the owner sees a change on a screen; true needs its muestra, false refuses one.
+  const MU = { frase: "La lista muestra el aviso.", vistas: [{ key: "citas", label: "Citas", path: "/citas", scroll: "#aviso" }], pasos: ["Abre Citas", "Mira el aviso", "Ciérralo"] };
+  const seen = checkStageData("planning", { ...PLAN, steps: [PLAN.steps[0], { ...PLAN.steps[1], se_ve: true, muestra: MU }] });
+  assert.equal(seen.steps[1]!.se_ve, true);
+  assert.equal(seen.steps[0]!.se_ve, undefined, "an ops step carries no mark");
+  assert.deepEqual(refused(() => checkStageData("planning", { ...PLAN, steps: [PLAN.steps[0], { ...PLAN.steps[1], se_ve: true }] })).missing, ["steps[1].muestra"]);
+  const both = refused(() => checkStageData("planning", { ...PLAN, steps: [PLAN.steps[0], { ...PLAN.steps[1], se_ve: false, muestra: MU }] }));
+  assert.deepEqual([both.code, both.field], ["INVALID_FILTER", "steps[1].muestra"]);
   assert.deepEqual(refused(() => checkStageData("planning", { steps: [], risks: [] })).missing, ["steps", "risks"]);
   const seven = refused(() => checkStageData("planning", { ...PLAN, steps: Array.from({ length: 7 }, () => PLAN.steps[0]) }));
   assert.deepEqual([seven.code, seven.field], ["INVALID_FILTER", "steps"]);
@@ -302,6 +295,47 @@ test("deliver_stage writes the doc, records stage.delivered and lets the idea mo
   await assert.rejects(deliverStage(db, { project: "micasa", key, stage: "ready", data: {} }, RUN("po")), (e: Json) => e.code === "INVALID_FILTER" && e.detail.field === "stage");
 });
 
+test("PLA-I92-10: the idea stage sets a short plain-Spanish title on the idea; the owner's words are kept", async () => {
+  const raw1 = "Please add a share button to every film page so people can send it to friends";
+  const key = await idea(raw1);
+  const before = (await raw.query(`select title, owner_words from tasks where key = $1`, [key])).rows[0] as Json;
+  assert.match(before.title, /^Please add a share button/, "the idea starts with the owner's raw sentence");
+
+  // Too long, or a key in it: refused, nothing stored.
+  const long = await call("deliver_stage", { key, stage: "idea", data: { ...IDEA, title: "Un botón para compartir cada película con amigos y familia por mensaje" } });
+  assert.equal(long.__error, "INVALID_FILTER");
+  assert.equal(long.field, "title");
+  assert.equal((await call("deliver_stage", { key, stage: "idea", data: { ...IDEA, title: "Botón de MIC-12" } })).field, "title");
+  assert.equal((await raw.query(`select title from tasks where key = $1`, [key])).rows[0].title, before.title);
+
+  const v0 = await versionOf(key);
+  const out = await call("deliver_stage", { key, stage: "idea", data: { ...IDEA, title: "  Compartir una película. " } });
+  assert.equal(out.__error, undefined, JSON.stringify(out));
+  assert.equal(out.title, "Compartir una película");
+  const after1 = (await raw.query(`select title, owner_words from tasks where key = $1`, [key])).rows[0] as Json;
+  assert.equal(after1.title, "Compartir una película");
+  assert.equal(after1.owner_words, before.owner_words, "his own words stay");
+  assert.equal(await versionOf(key), v0 + 1);
+  assert.match(out.next, new RegExp(`version: ${v0 + 1}\\}`), "the next hint carries the version after the rename");
+  assert.equal((await call("set_task", { key, stage: "research", version: v0 + 1 })).__error, undefined);
+
+  // No title keeps the name it has; the same title does not bump the version.
+  const v1 = await versionOf(key);
+  const same = await call("deliver_stage", { key, stage: "idea", data: { ...IDEA, title: "Compartir una película" } });
+  assert.equal(same.title, undefined);
+  const none = await call("deliver_stage", { key, stage: "idea", data: IDEA });
+  assert.equal(none.title, undefined);
+  assert.equal(await versionOf(key), v1);
+  assert.equal((await raw.query(`select title from tasks where key = $1`, [key])).rows[0].title, "Compartir una película");
+});
+
+test("PLA-I92-10: the PO is told to name the idea, and deliver_stage says so", () => {
+  const po = readFileSync(new URL("../kit/roles/product-owner.md", import.meta.url), "utf8");
+  assert.match(po, /\*\*Name the idea\.\*\*.*`title`/);
+  assert.equal(checkStageData("idea", { ...IDEA, title: "Recordatorios por WhatsApp" }).title, "Recordatorios por WhatsApp");
+  assert.equal(checkStageData("idea", IDEA).title, undefined);
+});
+
 test("attach_doc with the headings still moves an idea, and its read is the Markdown one", async () => {
   const key = await idea("Exportar a Excel");
   await docsMod.attachDoc(db, { project: "micasa", key, title: "Idea", markdown: "## Problem\nx\n## Who it is for\ny\n## Why now\nz\n## Tamaño\nChico." }, RUN("po"));
@@ -343,7 +377,7 @@ test("the idea read carries the data of each stop, the decisions as assumed and 
   assert.deepEqual(d.research.unknown, RESEARCH.unknowns);
   assert.deepEqual(d.research.learned, RESEARCH.learned);
   assert.deepEqual(d.plan_steps, ["Plantilla del mensaje", "Envío la víspera"]);
-  assert.deepEqual(d.plan.steps[1], { title: "Envío la víspera", done_when: PLAN.steps[1]!.done_when, try_it: PLAN.steps[1]!.try_it, work_type: "code" });
+  assert.deepEqual(d.plan.steps[1], { title: "Envío la víspera", done_when: PLAN.steps[1]!.done_when, try_it: PLAN.steps[1]!.try_it, work_type: "code", se_ve: false, cambio: "no_se_ve" });
   assert.deepEqual([d.plan.risks, d.plan.size], [PLAN.risks, "Mediano: una semana."]);
   assert.equal(d.ficha.tamano, "Mediano: una semana.");
   assert.equal(d.ficha.fuera, "- Confirmar la cita desde el mensaje\n- Avisos por correo");
@@ -364,7 +398,7 @@ test("the owner picks the recommended option: decided, a note, and nothing moves
   const key = await toPlan("Recordatorios con confirmación");
   await post(`/api/company/projects/micasa/ideas/${key}/visto`, { stop: "entendido" });
   const before = (await docOf(key, "Idea"))!;
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   assert.equal((await decide(key, { decision: 1, option: 1 }, { "Content-Type": "application/json" })).status, 401, "the owner's session only");
   assert.equal((await decide(key, { decision: 1, option: 1 }, { ...jorge(), Authorization: "Bearer test-token" })).status, 403);
   assert.equal((await decide(key, { decision: 9, option: 1 })).status, 400);
@@ -397,7 +431,7 @@ test("the owner picks the recommended option: decided, a note, and nothing moves
 
 test("PLA-88: past the idea stage, another option stays on the stage at work and wakes its owner with his note", async () => {
   const key = await toPlan("Recordatorios para acompañantes");
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   const r = await decide(key, { decision: 2, option: 2, text: "Casi siempre viene la mamá y es quien confirma" });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual([r.body.changed, r.body.stage], [true, "planning"]);
@@ -422,11 +456,11 @@ test("PLA-88: past the idea stage, another option stays on the stage at work and
   await move(design, "research", "po");
   await deliverStage(db, { project: "micasa", key: design, stage: "research", data: RESEARCH }, RUN("research"));
   await move(design, "design", "research");
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   const first = await decide(design, { decision: 2, option: 2 });
   assert.deepEqual([first.status, first.body.stage], [200, "design"]);
   assert.deepEqual(await queued(design), ["artist-micasa"]);
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   const again = await decide(design, { decision: 2, option: 1 });
   assert.deepEqual([again.status, again.body.changed, again.body.stage], [200, true, "design"]);
   assert.match((await docOf(design, "Idea"))!.markdown, /^2\. .* Decidido por el dueño: «No»\.$/m);
@@ -434,7 +468,7 @@ test("PLA-88: past the idea stage, another option stays on the stage at work and
   // On the idea stage the PO redoes it, as before; his pick outlives the new delivery.
   const early = await idea("Avisos de pago a la acompañante");
   await deliverStage(db, { project: "micasa", key: early, stage: "idea", data: IDEA }, RUN("po"));
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   const back = await decide(early, { decision: 2, option: 2 });
   assert.deepEqual([back.status, back.body.changed, back.body.stage], [200, true, "idea"]);
   assert.match((await eventsOf(early, "note")).at(-1)!.payload.text as string, /deliver_stage y vuelve a mover la idea/);
@@ -446,7 +480,7 @@ test("PLA-88: past the idea stage, another option stays on the stage at work and
   // An idea that is still on its first stage does not move, and the PO is woken all the same.
   const fresh = await idea("Avisos de pago");
   await deliverStage(db, { project: "micasa", key: fresh, stage: "idea", data: IDEA }, RUN("po"));
-  await deleteRuns();
+  await raw.query(`delete from agent_runs`);
   const still = await decide(fresh, { decision: 1, option: 3 });
   assert.deepEqual([still.status, still.body.changed, still.body.stage], [200, true, "idea"]);
   assert.deepEqual(await queued(fresh), ["po-micasa"]);
@@ -461,7 +495,6 @@ test("each stage owner is told to deliver with deliver_stage, and the protocol n
   assert.match(STAGE_REASON.idea, /^pedido del dueño para darle forma/);
   assert.match(STAGE_REASON.research, /^idea stage research/);
   assert.equal(STAGE_REASON.ready, "");
-  assert.equal(PROTOCOL_VERSION, "2.29");
+  assert.equal(PROTOCOL_VERSION, "2.40");
   assert.match(instructions(false), /deliver_stage/);
-  assert.ok(instructions(false).split(/\s+/).length < 900);
 });

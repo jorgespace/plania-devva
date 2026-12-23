@@ -15,6 +15,8 @@ import { commandOf } from "../brief/claude.js";
 import { findChrome } from "../captures/chrome.js";
 import { readDevva, type DevvaProbe } from "../install/connect.js";
 import { pgDumpFor } from "../jobs/backup.js";
+import { isolationOf } from "../runner/isolation.js";
+import { runTools } from "../runner/run-path.js";
 import { installLanguage, type Language } from "../language.js";
 import {
   MACHINE_ITEMS,
@@ -44,6 +46,8 @@ export type MachineCheckDeps = {
   freeDisk?: (dir: string) => Promise<number | null>;
   totalMemory?: () => number;
   findChrome?: () => string | null;
+  /** PLA-I100-3: the programs a run's shell needs that this machine lacks (src/runner/run-path.ts by default). */
+  missingRunTools?: (env: NodeJS.ProcessEnv) => string[];
   /** PLA-I2-10: the words' language; the install's (src/language.ts) by default. */
   language?: Language;
 };
@@ -54,6 +58,9 @@ const versionIn = (text: string): string | null => text.match(/\d+\.\d+(?:\.\d+)
 const majorOf = (version: string | null | undefined): number => Number(version?.split(".")[0] ?? 0) || 0;
 
 export const defaultDevvaProbe: DevvaProbe = readDevva;
+
+const PG_PROGRAMS = new Set(["psql", "createdb"]);
+const defaultMissingRunTools = (env: NodeJS.ProcessEnv): string[] => runTools(env).missing.filter((name) => !PG_PROGRAMS.has(name));
 
 const defaultFreeDisk = async (dir: string): Promise<number | null> => {
   try {
@@ -128,6 +135,12 @@ export async function machineCheck(deps: MachineCheckDeps = {}): Promise<Machine
   const dump = await programVersion(exec, pgDumpFor(0, env), env);
   put(machineItem("pg_dump", dump ? "ok" : "absent", { version: dump }));
 
+  // PLA-I100-3: what a run's shell needs besides: npm and npx beside Node. Looked for where the runner looks when it
+  // starts a run, and each missing one named. psql and createdb serve only a project with a Postgres database of its
+  // own, like pg_dump, whose optional item above already says they are missing: they never stop an install here.
+  const lacking = (deps.missingRunTools ?? defaultMissingRunTools)(env);
+  put(machineItem("run_tools", lacking.length ? "absent" : "ok", lacking.length ? { tools: lacking } : {}));
+
   // git, gh
   const git = await programVersion(exec, "git", env);
   put(machineItem("git", git ? "ok" : "absent", { version: git }));
@@ -145,6 +158,9 @@ export async function machineCheck(deps: MachineCheckDeps = {}): Promise<Machine
     // No result, or a run that could not start, is what a signed-out Claude looks like from here.
     else put(machineItem("claude_session", "signed_out"));
   }
+
+  // PLA-I95-2: whether runs load the account's own Claude setup. Unset or off is a caution with how to turn it on.
+  put(machineItem("isolation", isolationOf(env) === "project" ? "ok" : "off"));
 
   // Disk and memory
   const free = await (deps.freeDisk ?? defaultFreeDisk)(env.HOME ?? process.cwd());

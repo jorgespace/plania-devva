@@ -1,0 +1,31 @@
+/* PLA-I102-3 (PLA-IDEA46): «De dónde sale» in the desk's left column (250 px, 216 below 1400x760).
+   PLA-I106-4: the list is as tall as its sources and each one reads whole; controls are 32px tall. */
+.fm-src:has(.ff) .fm-pics { grid-template-columns: repeat(4, 1fr); }
+.ff { flex: none; display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.06); scroll-margin-top: 72px; }
+.ff-head { margin: 0; }
+.ff-title { color: var(--cor-text); font-weight: 600; font-size: var(--fi-t-ui); }
+.ff-count { font-size: var(--fi-t-cap); color: var(--fi-cap); }
+.ff-list { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.ff-none { font-size: var(--fi-t-ui); }
+.ff-group { display: flex; flex-direction: column; gap: 4px; }
+.ff-kind { margin: 0; font-weight: 400; }
+.ff-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.ff-item { display: flex; align-items: baseline; gap: 8px; margin: 0 -4px; padding: 6px 4px; border-radius: var(--fi-r-xs); font-size: var(--fi-t-ui); line-height: 20px; color: var(--fi-read-2); }
+.ff-item.on { background: rgba(139, 92, 246, 0.16); }
+.ff-n { flex: none; min-width: 12px; font-size: var(--fi-t-cap); color: var(--cor-violet-3); }
+.ff-line { min-width: 0; overflow-wrap: anywhere; }
+/* a linked source is a 32px target: the row is 32px and the link fills its height */
+.ff-a { display: inline-block; margin: -6px 0; padding: 6px 0; color: var(--cor-violet-4); text-decoration: underline; text-decoration-color: rgba(196, 181, 253, 0.4); text-underline-offset: 2px; }
+.ff-a:hover { text-decoration-color: var(--cor-violet-3); }
+.ff-second { color: var(--fi-cap); }
+.fi-btn.ff-add { flex: none; justify-content: center; width: 100%; }
+.ff-form { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.ff-lab { display: flex; flex-direction: column; gap: 4px; }
+.ff-in { height: var(--fi-h); padding: 0 10px; font: inherit; font-size: var(--fi-t-ui); color: var(--cor-text); background: #121218; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: var(--fi-r-s); min-width: 0; }
+.ff-in:focus-visible { outline: 2px solid var(--cor-violet-3); outline-offset: 0; }
+.ff-form-b { display: flex; flex-wrap: wrap; gap: 8px; }
+.ff-cites { display: inline-flex; margin: -8px 0 -8px 2px; vertical-align: middle; }
+.ff-cite { position: relative; z-index: 0; display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: var(--fi-h); padding: 0 4px; font-size: var(--fi-t-cap); line-height: 1; color: var(--cor-violet-3); background: none; border: 0; cursor: pointer; text-decoration: none; }
+.ff-cite::before { content: ""; position: absolute; z-index: -1; inset: 7px 3px; border-radius: var(--fi-r-xs); background: rgba(139, 92, 246, 0.12); }
+.ff-cite:hover, .ff-cite:focus-visible { color: var(--cor-text); }
+.ff-cite:hover::before, .ff-cite:focus-visible::before { background: rgba(139, 92, 246, 0.26); }

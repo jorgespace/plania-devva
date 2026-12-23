@@ -77,6 +77,8 @@ export const CAMBIOS_WORDS = defineWords({
       detail: "Detalle",
     },
     keepMine: "Volver a leer y conservar mis cambios",
+    /** A switch's state, said after its title (Ajustes y Despliegue redesign: «Título · encendido»). */
+    sw: { on: "encendido", off: "apagado" },
     kept: "Listo: se volvió a leer el camino y tus cambios siguen en la lista. Revisa y aplica de nuevo.",
     leave: "Tienes cambios sin aplicar. Si sales, se pierden.",
     prOpen: (n: number) => `Propuesta #${n} abierta`,
@@ -129,6 +131,7 @@ export const CAMBIOS_WORDS = defineWords({
       detail: "Detail",
     },
     keepMine: "Read again and keep my changes",
+    sw: { on: "on", off: "off" },
     kept: "Done: the path was read again and your changes are still in the list. Review and apply again.",
     leave: "You have changes that are not applied. If you leave, they are lost.",
     prOpen: (n: number) => `PR #${n} open`,

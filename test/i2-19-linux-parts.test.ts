@@ -161,7 +161,7 @@ describe("the machine job reads Linux (check 3)", () => {
     writeFileSync(path.join(repo, ".env.local"), "DATABASE_URL=postgres://zig@127.0.0.1:5433/zigzag_dev\n");
     await store.fix(async (uow) => {
       const z = (await uow.get("projects", { slug: "zigzag" }))!;
-      await uow.update("projects", { id: z.id }, { settings: { ...(z.settings ?? {}), local: { repo_path: repo } } as typeof z.settings });
+      await uow.update("projects", { id: z.id }, { settings: { ...z.settings, local: { repo_path: repo } } as typeof z.settings });
     });
     const fp = async (kind: string, locator: string, details: Record<string, unknown>, slug: string | null) => {
       const projectId = slug ? await store.projectId(slug) : null;

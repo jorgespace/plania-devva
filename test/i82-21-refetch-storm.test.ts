@@ -91,7 +91,7 @@ test("PLA-I82-21: logos and Marca only on a project change; the machine only on 
 test("PLA-I82-21: the live stream goes through the refresher and never cancels a read in flight", () => {
   const src = readFileSync(new URL("../ui/src/lib/live.tsx", import.meta.url), "utf8");
   assert.match(src, /createRefresher\(\(queryKey\) => void queryClient\.invalidateQueries\(\{ queryKey \}, \{ cancelRefetch: false \}\)\)/);
-  const handler = src.slice(src.indexOf('addEventListener("change"'), src.indexOf("source.onerror"));
+  const handler = src.slice(src.indexOf("onChange: (data)"), src.indexOf("stream.start()"));
   assert.doesNotMatch(handler, /invalidateQueries/, "the change handler itself invalidates nothing directly");
   assert.match(src, /invalidateQueries\(undefined, \{ cancelRefetch: false \}\)/, "the reconnect catch-up does not cancel either");
 });

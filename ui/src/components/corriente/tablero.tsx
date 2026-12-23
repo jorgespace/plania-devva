@@ -11,13 +11,13 @@ import { etapaWord, statusWord } from "@/lib/etapas";
 import type { LogEntry } from "@/lib/types";
 import type { CorrienteActs } from "./acts";
 import { Btn, Key, Label, ReadError, State } from "./parts";
-import { LOCALE } from "@/lib/locale";
 import { words } from "@/lib/i18n";
 import { TABLERO_WORDS } from "@/lib/tablero-words";
 import { WAIVER_WORDS, waiverLine } from "@/lib/waiver";
 import { TASK_PATCH_WORDS } from "@/lib/task-patch-words";
 import { canReopen, prChip, reopenPatch } from "@/lib/paso";
 import { useState, type FormEvent } from "react";
+import { historiaLine } from "@/lib/historia";
 
 export type BoardLinks = { paso: (key: string) => string; iniciativa: (key: string) => string; entrega: (d: Decision) => string; sueltos: string; doc: (id: string) => string };
 
@@ -46,27 +46,16 @@ export const run = (slug: string, a: CardAct, acts: CorrienteActs) => {
   if (a.kind === "primero") return acts.pickNext(slug, a.key);
   if (a.kind === "quitar") return acts.cancelOrder(slug, a.key);
   if (a.kind === "detener") return acts.stopRun(a.runId);
+  if (a.kind === "empezar") return acts.empezar(slug, a.key);
   return acts.decisions.decide(a.decision, { action: a.action }, "aceptar");
 };
 export const busyOf = (a: CardAct, acts: CorrienteActs) =>
-  a.kind === "primero" ? acts.busy === `next-${a.key}` : a.kind === "quitar" ? acts.busy === `cancel-${a.key}` : a.kind === "detener" ? acts.busy === `stop-${a.runId}` : acts.decisions.busy?.id === a.decision.id;
+  a.kind === "primero" ? acts.busy === `next-${a.key}` : a.kind === "quitar" ? acts.busy === `cancel-${a.key}` : a.kind === "empezar" ? acts.busy === `empezar-${a.key}` : a.kind === "detener" ? acts.busy === `stop-${a.runId}` : acts.decisions.busy?.id === a.decision.id;
 
-export const RESULT_WORD = (v: string) => {
-  const w = words(TABLERO_WORDS);
-  return (v === "pass" ? [w.pass, "ok"] : v === "fail" ? [w.fail, "bad"] : [w.warning, undefined]) as [string, "ok" | "bad" | undefined];
-};
-export function logLine(e: LogEntry): string {
-  const w = words(TABLERO_WORDS);
-  const p = e.payload ?? {};
-  const s = (k: string) => (typeof p[k] === "string" ? (p[k] as string) : null);
-  if (s("note")) return s("note")!;
-  // PLA-112 (guided test PLA-86, F-4): the owner's words for the status («Quitar» read «Pasó a Won't do»).
-  if (s("to")) return w.movedTo(statusWord(s("to")!));
-  if (s("status")) return w.movedTo(statusWord(s("status")!));
-  if (s("cite")) return s("cite")!;
-  return e.type.replace(/^task\./, "").replace(/_/g, " ");
+// PLA-297: the owner's words for every event (lib/historia.ts); the machine's bookkeeping is null (not shown).
+export function logLine(e: LogEntry): string | null {
+  return historiaLine(e, statusWord);
 }
-export const dayOf = (iso: string) => new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "short" }).format(new Date(iso)).toUpperCase().replace(".", "");
 
 /** PLA-I64-7: what the board's card offered on a step (Hacer primero, Detener, Quitar, Aceptar), now in its view. */
 export const PasoActs = ({ p, t, acts, decisions, noAccept = false }: { p: OrgProject; t: ProjectTicket; acts: CorrienteActs; decisions: Decision[]; noAccept?: boolean }) => {
@@ -77,12 +66,20 @@ export const PasoActs = ({ p, t, acts, decisions, noAccept = false }: { p: OrgPr
   if (!list.length && !lista) return null;
   const w = words(TABLERO_WORDS);
   const go = (a: CardAct) =>
-    a.kind === "primero" ? acts.pickNext(p.slug, a.key) : a.kind === "detener" ? acts.stopRun(a.runId) : a.kind === "quitar" ? acts.cancelOrder(p.slug, a.key) : acts.decisions.decide(a.decision, { action: a.action }, "paso-aceptar");
+    a.kind === "primero"
+      ? acts.pickNext(p.slug, a.key)
+      : a.kind === "detener"
+        ? acts.stopRun(a.runId)
+        : a.kind === "quitar"
+          ? acts.cancelOrder(p.slug, a.key)
+          : a.kind === "empezar"
+            ? acts.empezar(p.slug, a.key)
+            : acts.decisions.decide(a.decision, { action: a.action }, "paso-aceptar");
   const busy = (a: CardAct) => (a.kind === "aceptar" ? acts.decisions.busy?.id === a.decision.id : acts.busy === actBusyKey(a) || acts.busy === `stop-${a.kind === "detener" ? a.runId : ""}`);
   return (
     <div className="cor-acts" data-paso-acts={t.key}>
       {list.map((a) => (
-        <Btn key={a.kind} kind={a.kind === "aceptar" ? "primary" : "secondary"} onClick={() => go(a)} disabled={busy(a)} aria-label={actAria(a, t.title)} data-control={`paso-${a.kind}`}>
+        <Btn key={a.kind} kind={a.kind === "aceptar" || a.kind === "empezar" ? "primary" : "secondary"} onClick={() => go(a)} disabled={busy(a)} aria-label={actAria(a, t.title)} data-control={`paso-${a.kind}`}>
           {actLabel(a)}
         </Btn>
       ))}

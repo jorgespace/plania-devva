@@ -17,6 +17,8 @@ import type { Q } from "../mcp/tx.js";
 import { repoPathOf } from "../runner/worktree.js";
 import { readerOf } from "../store/port.js";
 import { gt, gte, lt, ne, notNull, type Row } from "../store/types.js";
+import { KEY_WARN_DAYS, keyWarnings } from "../camino/key-health.js";
+import type { CaminoConfig } from "../camino/types.js";
 import { loadBriefProjects, loadBriefSettings, resolveBriefSettings } from "./settings.js";
 import type { BriefSettings, Status } from "./types.js";
 
@@ -152,6 +154,9 @@ export type FactsProject = {
     stale: boolean;
   }[];
   merged_branches_not_deleted: string[];
+  // PLA-I92-11: saved host keys (Despliegue › Conexiones y llaves) that expire within KEY_WARN_DAYS days of the
+  // window's end, or already did (days <= 0). From the stored expiry only: the brief makes no call to the service.
+  keys_expiring?: { provider: string; days: number; expires_at: string }[];
   thread: FactsThread;
 };
 
@@ -424,6 +429,8 @@ async function projectFacts(db: Q, p: Project, s: BriefSettings, w: FactsWindow,
   }
 
   const pt = await r.get("threads", { kind: "project", projectId: p.id });
+  const cam = await r.get("camino", { projectId: p.id });
+  const keys_expiring = keyWarnings((cam?.config as CaminoConfig | undefined)?.connections, now, KEY_WARN_DAYS);
 
   return {
     slug: p.slug,
@@ -446,17 +453,20 @@ async function projectFacts(db: Q, p: Project, s: BriefSettings, w: FactsWindow,
     release,
     envs,
     merged_branches_not_deleted,
+    keys_expiring,
     thread: await threadFacts(db, pt?.id ?? null, pt?.readAt ?? null, w),
   };
 }
 
-async function previousBrief(db: Q, w: FactsWindow): Promise<Facts["previous_brief"]> {
+async function previousBrief(db: Q, w: FactsWindow, left: ReadonlySet<string>): Promise<Facts["previous_brief"]> {
   const r = readerOf(db);
   const [prev] = await r.find("morningBriefs", { generatedAt: lt(w.to) }, { orderBy: [{ column: "generatedAt", desc: true }], limit: 1 });
   if (!prev) return null;
   const data = prev.data as { items?: unknown; ideas?: unknown };
-  const items = Array.isArray(data.items) ? (data.items as Record<string, unknown>[]) : [];
-  const ideas = Array.isArray(data.ideas) ? (data.ideas as Record<string, unknown>[]) : [];
+  // PLA-379: nothing of a project this brief leaves out (paused, or switched off).
+  const kept = (rows: unknown) => (Array.isArray(rows) ? (rows as Record<string, unknown>[]) : []).filter((r) => !(typeof r.app === "string" && left.has(r.app)));
+  const items = kept(data.items);
+  const ideas = kept(data.ideas);
   const ids = items.map((i) => String(i.id ?? "")).filter(Boolean);
   const checked = new Set(ids.length ? (await r.find("briefChecks", { itemId: ids })).map((c) => c.itemId) : []);
   return {
@@ -512,7 +522,9 @@ export async function buildFacts(db: Q, window: FactsWindow, opts: BuildFactsOpt
   const env = opts.env ?? process.env;
   const stored = opts.settings ?? (await loadBriefSettings(db));
   const s = resolveBriefSettings(stored, env);
-  const order = (await loadBriefProjects(db, stored)).filter((bp) => bp.include);
+  const every = await loadBriefProjects(db, stored);
+  const order = every.filter((bp) => bp.include);
+  const left = new Set(every.filter((bp) => !bp.include).map((bp) => bp.slug));
   const r = readerOf(db);
   const rows = order.length ? await r.find("projects", { slug: order.map((bp) => bp.slug) }) : [];
   const errors: FactsSourceError[] = [];
@@ -532,7 +544,7 @@ export async function buildFacts(db: Q, window: FactsWindow, opts: BuildFactsOpt
     github_mode: s.github_mode,
     projects: list,
     company_thread: await threadFacts(db, ct?.id ?? null, ct?.readAt ?? null, window),
-    previous_brief: await previousBrief(db, window),
+    previous_brief: await previousBrief(db, window, left),
     source_errors: errors,
   };
   return redactFacts(facts, env);

@@ -3,11 +3,11 @@ import type { Db } from "../db/client.js";
 import type { footprints, Task } from "../db/schema.js";
 import { bus } from "../events.js";
 import { FOOTPRINT_KINDS, type FootprintKind } from "../jobs/machine/infer.js";
-import { readerOf, uowOf } from "../store/port.js";
+import { readerOf, storeOf, uowOf } from "../store/port.js";
 import { ToolError } from "./errors.js";
 import { footprintShape, sameMachine } from "./footprint-read.js";
 import { findProject, findTask } from "./queries.js";
-import { iso, writeTx, type Ctx, type Emit, type Q } from "./tx.js";
+import { iso, webCtx, writeTx, type Ctx, type Emit, type Q } from "./tx.js";
 
 // Declarations (PLA-I1-4): an agent says what it started that outlives its command, with the command
 // that removes it. The `machine` job (src/jobs/machine) sees the same things on the machine; a declaration
@@ -40,8 +40,12 @@ export function normalizeLocator(kind: FootprintKind, raw: string): string {
   switch (kind) {
     case "server": {
       const m = /^(?:port:|(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])?:)?(\d{1,5})$/i.exec(s);
-      if (!m) throw bad("locator", "a server is port:3069 (or 3069, :3069)", { kind });
-      return `port:${port(m[1]!)}`;
+      if (m) return `port:${port(m[1]!)}`;
+      // PLA-I97-3: runs wrote the command or a URL ("next dev :3112", "http://localhost:3100/panel", "puerto 3100"):
+      // one port in it is the server.
+      const found = new Set([...s.matchAll(/(?:(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])?:|\b(?:port|puerto|-p|--port)[\s=:]*)(\d{2,5})\b/gi)].map((x) => x[1]!));
+      if (found.size === 1) return `port:${port([...found][0]!)}`;
+      throw bad("locator", "a server is port:3069 (or 3069, :3069): its port alone", { kind, fix: found.size > 1 ? `several ports in ${JSON.stringify(s)}: register one footprint per port` : `no port in ${JSON.stringify(s)}: pass the port it listens on` });
     }
     case "db_server": {
       const m = /^(?:(postgres|postgresql|redis|mysql|mariadb|mongodb):)?:?(\d{1,5})$/i.exec(s);
@@ -50,6 +54,10 @@ export function normalizeLocator(kind: FootprintKind, raw: string): string {
       return `${engine === "postgresql" ? "postgres" : engine}:${port(m[2]!)}`;
     }
     case "database": {
+      // PLA-I97-3: a connection URL or host:port/name (seven refusals in a month) is name@host:port. Any user or
+      // password in the URL is dropped, never stored.
+      const url = /^(?:postgres(?:ql)?:\/\/(?:[^@/\s]*@)?)?([A-Za-z0-9.-]+|\[::1\])(?::(\d{1,5}))?\/([A-Za-z0-9_$.-]{1,63})(?:\?\S*)?$/i.exec(s);
+      if (url) return normalizeLocator(kind, `${url[3]}@${url[1]}:${url[2] ?? "5432"}`);
       const m = /^([A-Za-z0-9_$.-]{1,63})(?:@(.*))?$/.exec(s);
       if (!m) throw bad("locator", "a database is name@host:port (name alone means @127.0.0.1:5432)", { kind });
       let host = "127.0.0.1";
@@ -239,9 +247,17 @@ export async function releaseRow(tx: Q, emit: Emit, row: Row, reason: string): P
 }
 
 // machine: only for the owner's screen (its actor machine is "screen"); agents release on their own machine.
-export type ReleaseInput = { project: string; locator: string; kind?: string; machine?: string };
+// PLA-I97-3: id (from register_footprint's reply) releases that row; runs sent it 11 times and the schema refused it.
+export type ReleaseInput = { project: string; locator?: string; id?: string; kind?: string; machine?: string };
 
-export async function releaseFootprint(db: Db, input: ReleaseInput, ctx: Ctx) {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type ReleaseReply = { locator?: string; id?: string; kind?: string; released: boolean; footprint?: ReturnType<typeof replyShape> };
+
+export async function releaseFootprint(db: Db, input: ReleaseInput, ctx: Ctx): Promise<ReleaseReply> {
+  if (input.id !== undefined) return releaseById(db, { ...input, id: input.id }, ctx);
+  if (!input.locator?.trim()) throw bad("locator", "pass locator (as you registered it, e.g. port:3069) or id (footprint.id in register_footprint's reply)");
+  const locator = input.locator;
   const machineName = (ctx.human ? input.machine : undefined)?.trim() || ctx.actor.machine?.trim();
   if (!machineName) throw bad("machine", "actor.machine is required: set it on the actor, or use an agent token that has a machine");
   const kinds = input.kind ? [kindOf(input.kind)] : [...FOOTPRINT_KINDS];
@@ -250,7 +266,7 @@ export async function releaseFootprint(db: Db, input: ReleaseInput, ctx: Ctx) {
   let firstError: ToolError | undefined;
   for (const k of kinds) {
     try {
-      wanted.set(`${k}\0${normalizeLocator(k, input.locator)}`, k);
+      wanted.set(`${k}\0${normalizeLocator(k, locator)}`, k);
     } catch (e) {
       firstError ??= e as ToolError;
     }
@@ -258,21 +274,67 @@ export async function releaseFootprint(db: Db, input: ReleaseInput, ctx: Ctx) {
   if (!wanted.size) throw firstError ?? bad("locator", "does not fit any kind");
   const p = await findProject(db, input.project);
 
-  const result = await writeTx(db, p, ctx, async (tx, emit) => {
+  const result = await writeTx(db, p, ctx, async (tx, emit): Promise<ReleaseReply> => {
     const machine = await canonicalMachine(tx, machineName);
     const locators = [...new Set([...wanted.keys()].map((k) => k.split("\0")[1]!))];
     // Read inside the serialized write: the rows cannot change before releaseRow updates them.
     const found = (await uowOf(tx).find("footprints", { machine, locator: locators, releasedAt: null })).filter((r) => wanted.has(`${r.kind}\0${r.locator}`));
     if (found.length > 1) throw bad("kind", "the locator matches several kinds: pass kind", { kinds: found.map((r) => r.kind) });
     const row = found[0];
-    if (!row) return { locator: input.locator, released: false };
-    // Observed rows have no holder: anyone in their project (or in none) may say it is gone.
-    const holderSession = row.holder?.session_id;
-    const mine = holderSession ? holderSession === ctx.actor.session_id : !row.projectId || row.projectId === p.id;
-    if (!ctx.human && !mine) throw new ToolError("FOOTPRINT_HELD", { locator: row.locator, kind: row.kind, holder: row.holder, purpose: row.purpose });
-    const saved = await releaseRow(tx, emit, row, ctx.human ? "released by the owner" : "released by its holder");
-    const ref = await taskRef(tx, saved.taskId);
-    return { locator: saved.locator, kind: saved.kind, released: true, footprint: replyShape(saved, ref?.key ?? null) };
+    if (!row) return { locator, released: false };
+    return releaseOwned(tx, emit, row, p.id, ctx);
+  });
+  bus.publish({ type: "footprint", project: "" });
+  return result;
+}
+
+// Observed rows have no holder: anyone in their project (or in none) may say it is gone.
+async function releaseOwned(tx: Q, emit: Emit, row: Row, projectId: string, ctx: Ctx): Promise<ReleaseReply> {
+  const holderSession = row.holder?.session_id;
+  const mine = holderSession ? holderSession === ctx.actor.session_id : !row.projectId || row.projectId === projectId;
+  if (!ctx.human && !mine) throw new ToolError("FOOTPRINT_HELD", { locator: row.locator, kind: row.kind, holder: row.holder, purpose: row.purpose });
+  const saved = await releaseRow(tx, emit, row, ctx.human ? "released by the owner" : "released by its holder");
+  const ref = await taskRef(tx, saved.taskId);
+  return { locator: saved.locator, kind: saved.kind, released: true, footprint: replyShape(saved, ref?.key ?? null) };
+}
+
+// PLA-335: the owner takes any row off the machine list from the screen, whoever declared it, so a row the
+// timers miss is never stuck for good. Bookkeeping only: nothing on the machine is stopped or deleted.
+// A row with a project is released through writeTx (event footprint.released, reason owner); a row with
+// none cannot carry an event (events.project_id is NOT NULL) and is only marked released.
+export type OwnerReleaseReply = { id: string; released: boolean; reason?: "not_found" | "already_released" };
+
+export async function ownerReleaseFootprint(db: Db, id: string): Promise<OwnerReleaseReply> {
+  if (!UUID.test(id)) throw bad("id", "a footprint id (uuid)");
+  id = id.toLowerCase(); // the store compares text; Postgres read a uuid in either case
+  const r = readerOf(db);
+  const row = await r.get("footprints", { id });
+  if (!row) return { id, released: false, reason: "not_found" };
+  if (row.releasedAt) return { id, released: false, reason: "already_released" };
+  const [p] = row.projectId ? await r.find("projects", { id: row.projectId }) : [];
+  const releaseLocked = async (tx: Q, emit: Emit | null): Promise<OwnerReleaseReply> => {
+    const uow = uowOf(tx);
+    const locked = await uow.get("footprints", { id, releasedAt: null });
+    if (!locked) return { id, released: false, reason: "already_released" };
+    if (emit) await releaseRow(tx, emit, locked, "owner");
+    else await uow.update("footprints", { id }, { releasedAt: uow.now, state: "released", updatedAt: uow.now });
+    return { id, released: true };
+  };
+  const result = p
+    ? await writeTx(db, p, { ...webCtx, tool: "screen.machine" }, (tx, emit) => releaseLocked(tx, emit))
+    : await storeOf(db).write("", {}, (uow) => releaseLocked(uow.sql, null));
+  if (result.released) bus.publish({ type: "footprint", project: "" });
+  return result;
+}
+
+async function releaseById(db: Db, input: ReleaseInput & { id: string }, ctx: Ctx): Promise<ReleaseReply> {
+  if (!UUID.test(input.id)) throw bad("id", "the id register_footprint returned (a uuid); or pass locator instead");
+  const p = await findProject(db, input.project);
+  const result = await writeTx(db, p, ctx, async (tx, emit): Promise<ReleaseReply> => {
+    const row = await uowOf(tx).get("footprints", { id: input.id.toLowerCase(), releasedAt: null });
+    // A row of another project is not this call's to see.
+    if (!row || (row.projectId && row.projectId !== p.id)) return { id: input.id, released: false };
+    return releaseOwned(tx, emit, row, p.id, ctx);
   });
   bus.publish({ type: "footprint", project: "" });
   return result;

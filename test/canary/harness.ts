@@ -7,10 +7,9 @@
 //     real git worktrees; a git-backed fake GitHub; a fake host that answers READY or ERROR.
 // Faked at their existing seams: the claude process (RunnerDeps.spawn), the install and dev-server processes
 // (setPruebaDeps, QaDeps.startApp), the browser (ProbadorDeps.capture, QaDeps.capture), gh (releaseGh.run) and the
-// GitHub and host HTTP APIs (GithubDeps.fetch, VercelDeps.fetch). No network, no real claude, test store only.
+// GitHub and host HTTP APIs (GithubDeps.fetch, VercelDeps.fetch). No network, no real claude, test database only.
 import assert from "node:assert/strict";
 import { exec, execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -18,7 +17,7 @@ import { PassThrough } from "node:stream";
 import { FakeGithub } from "./fake-github.js";
 import { FakeHost } from "./fake-host.js";
 import { gitIn, head, makeFixture, type Fixture, type Locker } from "./fixture.js";
-import { TEST_BEARER, type TestStore } from "../helpers.js";
+import { TEST_BEARER, type TestDb } from "../helpers.js";
 
 type Json = Record<string, any>;
 type Db = any;
@@ -36,6 +35,7 @@ export async function loadMods() {
     runner: await import("../../src/runner/runner.js"),
     heartbeat: await import("../../src/jobs/heartbeat.js"),
     qa: await import("../../src/runner/qa.js"),
+    verification: await import("../../src/runner/verification-lane.js"),
     probador: await import("../../src/captures/probador.js"),
     prueba: await import("../../src/captures/prueba.js"),
     github: await import("../../src/jobs/github.js"),
@@ -47,7 +47,7 @@ export async function loadMods() {
     turns: await import("../../src/jobs/turns.js"),
     capture: await import("../../src/captures/run.js"),
     revision: await import("../../src/captures/revision.js"),
-    diff: await import("../../src/captures/diff.js"),
+    diff: await import("../../src/captures/png.js"),
     etapa: await import("../../src/api/etapa.js"),
   };
 }
@@ -123,7 +123,7 @@ export type Options = {
 export type World = Awaited<ReturnType<typeof makeWorld>>;
 
 let worlds = 0;
-export async function makeWorld(m: Mods, store: TestStore, db: Db, scratch: string, opts: Options) {
+export async function makeWorld(m: Mods, raw: TestDb, db: Db, scratch: string, opts: Options) {
   const n = ++worlds;
   const slug = `canary-${opts.locker}-${n}`;
   const prefix = `C${opts.locker === "npm" ? "N" : "P"}${String.fromCharCode(64 + n)}`;
@@ -150,17 +150,14 @@ export async function makeWorld(m: Mods, store: TestStore, db: Db, scratch: stri
     qa: { enabled: true, verify: [{ name: "tests", command: "node --test test/*.test.mjs" }] },
     ...(opts.revision === "por_modulo" ? {} : { velocidad: { revision: "por_paso" } }),
   };
-  const pid = await store.fix(async (uow) => {
-    const p = await uow.insert("projects", { slug, title: `Canary ${opts.locker} ${n}`, keyPrefix: prefix, settings: settings as never, runsPaused: false });
-    // The setup sheet always leaves a goal; a run with none is skipped («no goal»).
-    await uow.insert("goals", { projectId: p.id, title: "Que la dueña vea a sus clientes" });
-    return p.id;
-  });
+  const pid = (await raw.query(`insert into projects (slug, title, key_prefix, settings, runs_paused) values ($1, $2, $3, $4, false) returning id`, [slug, `Canary ${opts.locker} ${n}`, prefix, JSON.stringify(settings)])).rows[0].id as string;
+  // The setup sheet always leaves a goal; a run with none is skipped («no goal»).
+  await raw.query(`insert into goals (project_id, title) values ($1, 'Que la dueña vea a sus clientes')`, [pid]);
   await m.seedOrg(db);
   const project = { id: pid, slug, title: `Canary ${opts.locker} ${n}` };
   await m.team.ensureMember(db, project, "qa");
   // Every wake in the canary is an event's: no cadence wakes, so a missing wake shows as nobody's turn (PLA-164).
-  await store.fix((uow) => uow.update("agents", {}, { heartbeatMinutes: null }));
+  await raw.query(`update agents set heartbeat_minutes = null`);
 
   // ---- Fakes at their seams
 
@@ -324,12 +321,7 @@ export async function makeWorld(m: Mods, store: TestStore, db: Db, scratch: stri
 
   async function parseRun(prompt: string, headers: Record<string, string>, pid: number): Promise<Run> {
     const session = /actor session_id (run-[0-9a-f]+)/.exec(prompt)?.[1] ?? headers["X-Plania-Run"] ?? "";
-    // The run whose id (without dashes) starts with the session's, newest first.
-    const run = (await store.find("agentRuns"))
-      .filter((r) => r.id.replace(/-/g, "").startsWith(session.slice(4)))
-      .sort((a, b) => (b.queuedAt?.getTime() ?? 0) - (a.queuedAt?.getTime() ?? 0))[0];
-    const agent = run ? await store.get("agents", { id: run.agentId }) : undefined;
-    const row = run ? { slug: agent?.slug, role: run.role } : undefined;
+    const row = (await raw.query(`select a.slug, r.role from agent_runs r join agents a on a.id = r.agent_id where replace(r.id::text, '-', '') like $1 order by r.queued_at desc limit 1`, [`${session.slice(4)}%`])).rows[0];
     // A builder's prompt names its ticket on «Ticket:»; QA's review prompt on «the delivery of KEY:».
     const key = /^Ticket: ([A-Z0-9]+-[A-Z0-9-]+): /m.exec(prompt)?.[1] ?? /on the delivery of ([A-Z0-9]+-[A-Z0-9-]+): /.exec(prompt)?.[1] ?? null;
     const ws = /^Workspace: (\S+)(?: on branch (\S+))?, base (\S+)\./m.exec(prompt);
@@ -374,13 +366,9 @@ export async function makeWorld(m: Mods, store: TestStore, db: Db, scratch: stri
 
   // ---- Reads for the asserts
 
-  const task = async (key: string) => (await store.get("tasks", { projectId: pid, key })) as Json | undefined;
-  // This project's events, oldest first.
-  const events = async (type?: string) => store.find("events", { projectId: pid, ...(type ? { type } : {}) }, { orderBy: [{ column: "id" }] });
-  const runsOf = async () =>
-    Promise.all(
-      (await store.find("agentRuns", { projectId: pid }, { orderBy: [{ column: "queuedAt" }] })).map(async (r) => ({ slug: (await store.get("agents", { id: r.agentId }))?.slug, status: r.status, task_key: r.taskKey, summary: r.summary })),
-    );
+  const one = async (sql: string, args: unknown[] = []) => (await raw.query(sql, args)).rows[0] as Json | undefined;
+  const all = async (sql: string, args: unknown[] = []) => (await raw.query(sql, args)).rows as Json[];
+  const task = (key: string) => one(`select * from tasks where project_id = $1 and key = $2`, [pid, key]);
 
   /** The decision cards the floor shows for this project (GET /api/company, as the screen reads it). */
   const cards = async () => {
@@ -393,38 +381,43 @@ export async function makeWorld(m: Mods, store: TestStore, db: Db, scratch: stri
    * turnOf (PLA-I74-5) lands, the canary reads the same facts itself: a live or queued run, a QA lane or a photo pass
    * at work, a card or a stop that waits on the owner, or a wait outside (the host, CI) with an end. */
   const turn = async (): Promise<{ who: "agent" | "owner" | "outside" | "done" | "nobody"; why: string }> => {
-    const live = await store.count("agentRuns", { projectId: pid, status: ["queued", "running", "starting"] });
-    if (live) return { who: "agent", why: `${live} run(s) queued or running` };
-    const lane = await store.count("qaLanes", { projectId: pid, status: ["queued", "checking", "reviewing"] });
-    if (lane) return { who: "agent", why: "QA lane at work" };
-    const photos = (await store.find("tasks", { projectId: pid })).filter((t) => (t.probador as { state?: string } | null)?.state === "tomando").length;
-    if (photos) return { who: "agent", why: "El Probador taking photos" };
+    const live = await one(`select count(*)::int n from agent_runs where project_id = $1 and status in ('queued', 'running', 'starting')`, [pid]);
+    if (live!.n) return { who: "agent", why: `${live!.n} run(s) queued or running` };
+    const lane = await one(`select count(*)::int n from qa_lanes where project_id = $1 and status in ('queued', 'checking', 'reviewing')`, [pid]);
+    if (lane!.n) return { who: "agent", why: "QA lane at work" };
+    const photos = await one(`select count(*)::int n from tasks where project_id = $1 and probador->>'state' = 'tomando'`, [pid]);
+    if (photos!.n) return { who: "agent", why: "El Probador taking photos" };
     const idea = w.ideaKey ? await task(w.ideaKey) : null;
     if (!idea) return { who: "nobody", why: "no request yet" };
-    if (!idea.promotedTo) {
+    if (!idea.promoted_to) {
       if (idea.stage === "ready") {
-        const built = await store.count("events", { taskId: idea.id, type: "pedido.construir" });
-        return built ? { who: "nobody", why: "«Constrúyelo» said and no run on it" } : { who: "owner", why: "the plan waits for «Constrúyelo»" };
+        const built = await one(`select count(*)::int n from events where task_id = $1 and type = 'pedido.construir'`, [idea.id]);
+        return built!.n ? { who: "nobody", why: "«Constrúyelo» said and no run on it" } : { who: "owner", why: "the plan waits for «Constrúyelo»" };
       }
-      const asked = await store.count("questions", { taskId: idea.id, answeredAt: null });
-      if (asked) return { who: "owner", why: "a question waits for the owner" };
+      const asked = await one(`select count(*)::int n from questions where task_id = $1 and answered_at is null`, [idea.id]);
+      if (asked!.n) return { who: "owner", why: "a question waits for the owner" };
       return { who: "nobody", why: `idea at stage ${idea.stage} with no run` };
     }
-    const parent = await task(idea.promotedTo);
-    const steps = parent ? await store.find("tasks", { projectId: pid, parentId: parent.id }, { orderBy: [{ column: "phase" }, { column: "key" }] }) : [];
+    const steps = await all(`select key, status from tasks where project_id = $1 and parent_id = (select id from tasks where project_id = $1 and key = $2) order by phase, key`, [pid, idea.promoted_to]);
     if (steps.length && steps.every((s) => s.status === "Done" || s.status === "Released")) return { who: "done", why: "in production" };
-    const ids = new Set((await store.find("tasks", { projectId: pid })).map((t) => t.id));
-    const open = (await store.find("questions", { answeredAt: null })).filter((q) => ids.has(q.taskId)).length;
-    if (open) return { who: "owner", why: "a question waits for the owner" };
+    const open = await one(`select count(*)::int n from questions q join tasks t on t.id = q.task_id where t.project_id = $1 and q.answered_at is null`, [pid]);
+    if (open!.n) return { who: "owner", why: "a question waits for the owner" };
     const c = await cards();
     if (c.length) return { who: "owner", why: `card: ${c.map((x) => x.kind).join(", ")}` };
     // A step that reached In review since its last QA lane: the next heartbeat's sweep opens the lane (queued QA).
-    const lanes = await store.find("qaLanes", { projectId: pid });
-    const awaitingQa = (await store.find("tasks", { projectId: pid, status: "In review" })).filter(
-      (t) => !lanes.some((l) => l.taskId === t.id && t.statusChangedAt !== null && l.createdAt.getTime() >= t.statusChangedAt.getTime()),
-    ).length;
-    if (awaitingQa) return { who: "agent", why: "QA lane opens on the next sweep" };
-    if (steps.some((s) => s.status === "Merged") && !(await store.count("events", { projectId: pid, type: "release.merged" }))) return { who: "owner", why: "Publicar waits" };
+    const awaitingQa = await one(
+      `select count(*)::int n from tasks t where t.project_id = $1 and t.status = 'In review' and not exists (select 1 from qa_lanes l where l.task_id = t.id and l.created_at >= t.status_changed_at)`,
+      [pid],
+    );
+    if (awaitingQa!.n) return { who: "agent", why: "QA lane opens on the next sweep" };
+    // PLA-I99-12: a step approved on its initiative's one branch waits for Plania: the close of the whole (its checks,
+    // photos and QA's walk), then the landing of the initiative's pull request on the next sweep.
+    const landing = await one(
+      `select count(*)::int n from tasks t where t.project_id = $1 and t.status = 'In review' and exists (select 1 from events e where e.task_id = t.id and e.type = 'step.accepted' and e.created_at >= t.status_changed_at)`,
+      [pid],
+    );
+    if (landing!.n) return { who: "agent", why: "the initiative's close and landing" };
+    if (steps.some((s) => s.status === "Merged") && !(await one(`select 1 as x from events where project_id = $1 and type = 'release.merged'`, [pid]))) return { who: "owner", why: "Publicar waits" };
     if (steps.some((s) => s.status === "Merged")) return { who: "outside", why: "waiting for the deploy" };
     return { who: "nobody", why: `steps ${steps.map((s) => `${s.key} ${s.status}`).join(", ")}` };
   };
@@ -434,20 +427,26 @@ export async function makeWorld(m: Mods, store: TestStore, db: Db, scratch: stri
   const turns: { tick: number; who: string; why: string; plania?: { key: string; turn: string; why: string | null }[] }[] = [];
   let ticks = 0;
   const born = Date.now();
-  const qaDeps = () => ({ runner: deps, env: deps.env, worktreeRoot: worktrees, git: realGit, exec: realExec, startApp: async () => ({ ok: true, error: null, stop: async () => undefined }), capture, freePort: async () => 4900 + n, publicUrl: "http://localhost:3738" });
-  const probadorDeps = () => ({ force: true, settleMs: 0, orphanMs: 60_000, capture, pollMs: 5 });
+  const qaDeps = () => ({ runner: deps, env: deps.env, appEnv: () => new Map<string, string>(), load: () => 0, worktreeRoot: worktrees, git: realGit, exec: realExec, startApp: async () => ({ ok: true, error: null, stop: async () => undefined }), capture, freePort: async () => 4900 + n, publicUrl: "http://localhost:3738" });
   async function tick(): Promise<void> {
     ticks += 1;
     if (process.env.CANARY_DEBUG) console.log(`[canary] tick ${ticks}`, JSON.stringify(turns.at(-1) ?? null));
     const now = new Date();
     await m.actions.waitForAskWakes();
-    // The QA lane's checks first, with their fakes: the heartbeat's own sweep then only drives the review run.
+    // PLA-I108-8: the verification lane first: the delivered commit's checks, in the lane's own clean checkout, with
+    // the real shell for the fixture's tests and a fake install (no network). QA then reuses its result.
+    const laneExec = async (command: string, o: { cwd: string; env?: NodeJS.ProcessEnv }) =>
+      /\b(npm ci|(npm|pnpm|yarn) install)\b/.test(command) ? (installs.push({ command, cwd: o.cwd, by: "verificacion" }), { code: 0, stdout: "", stderr: "" }) : realExec(command, o);
+    await m.verification.sweepVerifications(db, now, { env: deps.env, appEnv: () => new Map<string, string>(), load: () => 0, worktreeRoot: worktrees, git: realGit, exec: laneExec, clone: async () => false, wait: true } as never);
+    // The one finish itself started in the background (kickVerifications) ends too: the close must not overtake it.
+    await m.verification.waitForVerifications();
+    // The QA lane's checks next, with their fakes: the heartbeat's own sweep then only drives the review run.
     await m.qa.sweepQa(db, now, qaDeps() as never);
     await m.qa.waitForQa();
-    await m.heartbeat.runHeartbeat(db, now, { runner: deps } as never);
+    // PLA-I108 (join): the close of an initiative on one branch always runs (the whole list, the one before and after):
+    // it gets the same fakes as QA's checks (no real app, no real browser) and is waited for, so a tick is a whole close.
+    await m.heartbeat.runHeartbeat(db, now, { runner: deps, close: { ...qaDeps(), wait: true } } as never);
     await m.runner.waitForAllRuns();
-    await m.probador.sweepProbador(db, now, probadorDeps() as never);
-    await m.probador.waitForProbador();
     const p = await m.queries.findProject(db, slug);
     await m.github.pollGithubProject(db, p, { fetch: net as never, env: { GITHUB_TOKEN: "canary-token" }, now });
     await m.vercel.pollVercelProject(db, p, { fetch: net as never, env: opts.host === "none" ? {} : { VERCEL_TOKEN: "canary-token" }, now });
@@ -470,7 +469,7 @@ export async function makeWorld(m: Mods, store: TestStore, db: Db, scratch: stri
       await tick();
       assert.deepEqual(fakeErrors, [], `a scripted agent failed while waiting for ${what}`);
     }
-    assert.fail(`${what} did not happen in ${max} ticks. Last turns: ${JSON.stringify(turns.slice(-6))}; runs: ${JSON.stringify(await runsOf())}`);
+    assert.fail(`${what} did not happen in ${max} ticks. Last turns: ${JSON.stringify(turns.slice(-6))}; runs: ${JSON.stringify(await all(`select a.slug, r.status, r.task_key, r.summary from agent_runs r join agents a on a.id = r.agent_id where r.project_id = $1 order by r.queued_at`, [pid]))}`);
   }
 
   const w = {
@@ -521,8 +520,8 @@ export async function makeWorld(m: Mods, store: TestStore, db: Db, scratch: stri
     click,
     cards,
     task,
-    events,
-    store,
+    one,
+    all,
     tick,
     until,
     turn,
@@ -554,8 +553,18 @@ const RESEARCH = {
   unknowns: ["Cuántos clientes tiene hoy."],
 };
 const DESIGN = { approach: "La página Clientes muestra una lista con el nombre de cada cliente.", scope: ["La lista en la página Clientes"], out_of_scope: ["Buscar y filtrar"] };
-const MUESTRA = { frase: "La página Clientes muestra la lista de clientes.", vistas: [{ key: "clientes", label: "Clientes", path: "/clientes" }], pasos: ["Abre Clientes", "Mira la lista", "Vuelve a Inicio"] };
-const PLAN = { steps: [{ title: "Lista de clientes", done_when: "La página Clientes muestra los clientes en una lista", try_it: "Abre Clientes y mira la lista", work_type: "code", muestra: MUESTRA }], risks: ["Ninguno conocido"], size: "Un paso pequeño" };
+const MUESTRA = { frase: "La página Clientes muestra la lista de clientes.", vistas: [{ key: "clientes", label: "Clientes", path: "/clientes", scroll: "#clientes" }], pasos: ["Abre Clientes", "Mira la lista", "Vuelve a Inicio"] };
+/** PLA-I109-2: the builder's look at its delivered commit, as src/captures/look.ts records it: one clean photo per size
+ * of the muestra's view, with the box of the part its scroll names. */
+async function lookAt(w: World, key: string, commit: string): Promise<void> {
+  await w.one(
+    `insert into capture_stills (project_id, task_id, run_id, page_key, page_label, path, viewport, width, height, status, file, commit, actor, side, dirty, part)
+     select t.project_id, t.id, gen_random_uuid(), 'clientes', 'Clientes', '/clientes', s.vp, s.w, 900, 'ok', repeat('a', 64) || '.png', $2, '{"agent":"taller","session_id":"look"}'::jsonb, 'mira', false, '{"x":0,"y":40,"w":600,"h":80}'::jsonb
+     from tasks t, (values ('desktop', 1440), ('phone', 390)) s(vp, w) where t.key = $1`,
+    [key, commit],
+  );
+}
+const PLAN = { steps: [{ title: "Lista de clientes", done_when: "La página Clientes muestra los clientes en una lista", try_it: "Abre Clientes y mira la lista", work_type: "code", se_ve: true, muestra: MUESTRA }], risks: ["Ninguno conocido"], size: "Un paso pequeño" };
 
 async function idea(run: Run): Promise<Json> {
   return run.call("get_task", { project: run.project, key: run.key });
@@ -624,6 +633,9 @@ export const SCRIPTS: Record<string, Script> = {
     const pr = await w.github.gh(["pr", "create", "--repo", w.github.repo, "--base", "sandbox", "--head", branch, "--title", `${run.key}: la lista de clientes`, "--body", `Plania: ${run.key}`]);
     const url = pr.stdout.trim();
     const t = await run.call("get_task", { project: run.project, key: run.key });
+    // PLA-I109-2: a builder looks at its delivered commit before finish; its photos (both sizes, the part found) are what
+    // the owner sees. The browser is fake here, so the look's stills are recorded as look records them.
+    await lookAt(w, run.key, head(ws.path));
     const out = await run.tryCall("finish", {
       project: run.project,
       key: run.key,
@@ -640,6 +652,7 @@ export const SCRIPTS: Record<string, Script> = {
       gitIn(ws.path, "-c", "user.name=taller", "-c", "user.email=taller@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", `${run.key}: arreglo la prueba`);
       gitIn(ws.path, "push", "-q", "origin", `HEAD:${branch}`);
       w.github.pushed(branch);
+      await lookAt(w, run.key, head(ws.path));
       await run.call("finish", { project: run.project, key: run.key, pr_url: url, branch, result: { kind: "test", verdict: "pass", cite: "node --test test/*.test.mjs: pass", command: "node --test test/*.test.mjs", commit: head(ws.path), branch, check_ns: (t.checks as Json[]).map((c) => c.n) }, muestra: MUESTRA });
     }
     await closingLine(run, `Entregué ${run.key}: ${url}`);
@@ -647,7 +660,10 @@ export const SCRIPTS: Record<string, Script> = {
   // Asistente answers what Plania already says; a PO's product question is the owner's, so it leaves it.
   asistente: async () => "La pregunta es del dueño.",
   // QA's review run: its report is the run's final text, a qa-report block over the PO's checks.
+  // PLA-I99-4: a step of an initiative has no review of its own; QA walks the whole once, at its close, on a run with no
+  // step, and reports in a close-report block.
   qa: async (run) => {
+    if (!run.key) return "Recorrí la iniciativa completa.\n```close-report\n" + JSON.stringify({ verdict: "pass", notes: "Todo hace lo que pide.", findings: [] }) + "\n```";
     const t = await run.call("get_task", { project: run.project, key: run.key });
     const checklist = (t.checks as Json[]).map((c) => ({ n: c.n, mark: "pass", note: "Visto en la página Clientes." }));
     return "Revisé la entrega.\n```qa-report\n" + JSON.stringify({ spec: { verdict: "pass", notes: "Hace lo que pide el paso." }, code: { verdict: "pass", notes: "Cambio pequeño y claro." }, checklist, walked: true }) + "\n```";

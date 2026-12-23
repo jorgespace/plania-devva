@@ -37,9 +37,7 @@ export const SHA_PIN = /@[0-9a-f]{40}$/;
 // A paused step's condition: an event that never happens. actionlint refuses a constant «false»; this it accepts, and
 // it reads as what it is.
 const PAUSED = "camino-paused";
-const PAUSE_NOTE_MARK = "Paused from Plania (Despliegue)";
-// PLA-I2-3: files paused before the rename carry the old mark; unpausing still clears it.
-const PAUSE_NOTE_MARKS = [PAUSE_NOTE_MARK, "Paused from Plania (Camino)"];
+const PAUSE_NOTE_MARK = "Paused from Plania (Camino)";
 export const PAUSE_IF = "${{ github.event_name == '" + PAUSED + "' }}";
 
 /** The check name GitHub reports for one value of a job's matrix: the value replaces an expression in the name, or is added in parentheses. */
@@ -222,7 +220,7 @@ export const edits = {
       const cur = m.get("if");
       if (cur !== undefined && (String(cur).includes(PAUSED) || cur === false || cur === "${{ false }}")) {
         m.delete("if");
-        if (PAUSE_NOTE_MARKS.some((k) => String(m.commentBefore ?? "").includes(k))) m.commentBefore = null;
+        if (String(m.commentBefore ?? "").includes(PAUSE_NOTE_MARK)) m.commentBefore = null;
       } else if (cur === undefined) {
         place(d, m, "if", PAUSE_IF, { before: ["uses", "run", "with", "env"] });
         // PLA-I70-42: the file says why this step never runs.
@@ -250,7 +248,7 @@ export function newWorkflow(scripts: string[], pm: "npm" | "pnpm" | "yarn", bran
   const lines = [
     "name: CI",
     "",
-    "# Proposed by Plania (Despliegue › Tests) with the project's own scripts.",
+    "# Proposed by Plania (Camino › Tests) with the project's own scripts.",
     "on:",
     "  pull_request:",
     `    branches: [${branches.join(", ")}]`,
@@ -355,7 +353,7 @@ export const minutesOf = (runs: RunRow[]): number => Math.round(runs.reduce((a, 
 // ---- the dependency bot
 export type DepsForm = { on: boolean; interval: "daily" | "weekly" | "monthly"; target: string | null; group: boolean; auto_patch: boolean; actions?: boolean };
 export function dependabotYml(f: DepsForm, ecosystems: string[]): string {
-  const lines = ["# Proposed by Plania (Despliegue › Tests › Updates).", "version: 2", "updates:"];
+  const lines = ["# Proposed by Plania (Camino › Tests › Updates).", "version: 2", "updates:"];
   for (const eco of ecosystems) {
     lines.push("  - package-ecosystem: " + eco, '    directory: "/"', "    schedule:", "      interval: " + f.interval);
     if (f.target) lines.push("    target-branch: " + f.target);
@@ -403,7 +401,7 @@ export function depsFormOf(f: DepFile | null, defaultBranch: string): DepsForm {
 export const AUTO_PATCH_YML = [
   "name: Dependabot patch auto-merge",
   "",
-  "# Proposed by Plania (Despliegue › Tests › Updates): only patch updates, and only through the repo's required checks.",
+  "# Proposed by Plania (Camino › Tests › Updates): only patch updates, and only through the repo's required checks.",
   "on: pull_request",
   "",
   "permissions:",
@@ -488,3 +486,43 @@ export function lostRequired(before: string, after: string | null, path: string,
 }
 /** The required check names a workflow produces (turning it off leaves them waiting forever). */
 export const requiredIn = (text: string, path: string, required: string[]): string[] => readWorkflow(path, text).checkNames.filter((n) => required.includes(n));
+
+/** Ajustes y Despliegue redesign: a workflow file's change as numbered lines. Unchanged lines carry their number in the
+ * new file; added and removed lines carry none. Only `context` lines around each change are kept; a gap between two
+ * hunks is one «gap» line. A line diff by longest common subsequence: enough for a workflow file. */
+export type DiffLine = { t: " " | "+" | "-"; s: string; n: number | null } | { t: "gap" };
+export function fileDiff(before: string, after: string, context = 3): DiffLine[] {
+  const a = before.split("\n");
+  const b = after.split("\n");
+  const n = a.length;
+  const m = b.length;
+  const L = Array.from({ length: n + 1 }, () => Array.from({ length: m + 1 }, () => 0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i]![j] = a[i] === b[j] ? L[i + 1]![j + 1]! + 1 : Math.max(L[i + 1]![j]!, L[i]![j + 1]!);
+  const all: { t: " " | "+" | "-"; s: string; n: number | null }[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) {
+      all.push({ t: " ", s: b[j]!, n: j + 1 });
+      i++;
+      j++;
+    } else if (i < n && (j >= m || L[i + 1]![j]! >= L[i]![j + 1]!)) {
+      all.push({ t: "-", s: a[i]!, n: null });
+      i++;
+    } else {
+      all.push({ t: "+", s: b[j]!, n: null });
+      j++;
+    }
+  }
+  const near = all.map(() => false);
+  all.forEach((x, k) => {
+    if (x.t === " ") return;
+    for (let d = Math.max(0, k - context); d <= Math.min(all.length - 1, k + context); d++) near[d] = true;
+  });
+  const out: DiffLine[] = [];
+  all.forEach((x, k) => {
+    if (near[k]) out.push(x);
+    else if (k > 0 && near[k - 1] && all.slice(k).some((_, q) => near[k + q])) out.push({ t: "gap" });
+  });
+  return out;
+}

@@ -1,0 +1,157 @@
+/* The member profile in Equipo (boards Ficha*): its tabs, the teach bar and the lesson proposal in the canvas kit's
+   pieces. Equipo's night look (equipo-night.css) draws the drawer; this file only reshapes what the Ficha boards draw
+   differently, and every rule carries .eq-drawer.agt so it outranks the `.eqn .agt …` rule it replaces.
+   The narrow profile is the board's 540px wide (Equipo's other drawers keep 460). */
+
+/* ---- the board's width for the profile (not the wide reading view) */
+@media (min-width: 640px) {
+  .eqn .eq-drawer.agt:not(.wide) { width: 540px; }
+  .eq.eqn.has-panel:has(.eq-drawer.agt:not(.wide)) .eq-main { margin-right: 540px; }
+}
+/* On a phone the profile is Equipo's bottom sheet, full width. With the outer shell's floating tabs
+   (barra-inicio.css .bi-tabs: 12 px up, 64 px tall, 76 px taken, painted above the page) it runs to the screen's foot,
+   as the sheets do (hojas-night.css), keeps the tabs' 76 px as inner padding and stops 11 px under the 53 px header. */
+@media (max-width: 639px) {
+  body:has(.bi-tabs) .eqn .eq-drawer.agt { bottom: 0; max-height: calc(100svh - 64px - env(safe-area-inset-top, 0px)); padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* ---- the tabs: flat pills, the open one in blue glass, the count in bold */
+.eqn .eq-drawer.agt .agt-tabs { gap: 2px; padding: 0 0 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); flex-wrap: wrap; overflow: visible; }
+.eqn .eq-drawer.agt .agt-tab { height: 36px; padding: 0 14px; gap: 8px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: #a9b4c8; font-size: 13px; font-weight: 500; text-decoration: none; }
+.eqn .eq-drawer.agt .agt-tab:hover { color: #f4f7fc; background: rgba(255, 255, 255, 0.04); }
+.eqn .eq-drawer.agt .agt-tab[aria-selected="true"] { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); color: #ffffff; }
+.eqn .eq-drawer.agt .agt-tab:focus-visible { outline: 2px solid #8fd0ff; outline-offset: 2px; }
+.eqn .eq-drawer.agt .agt-tab .cor-cap { font-family: "Geist Variable", Geist, system-ui, sans-serif; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; color: #f4f7fc; }
+/* Something waits on the owner in this tab: the amber mark of the board's count. */
+.eqn .eq-drawer.agt .agt-tab .org-dot.espera { width: 7px; height: 7px; border-radius: 50%; transform: none; background: #ffc46b; box-shadow: 0 0 0 3px rgba(255, 196, 107, 0.18); }
+
+/* ---- the teach bar: a round field and a ghost button */
+.eqn .eq-drawer.agt .ofi-teach .ofi-teach-input { height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(11, 18, 34, 0.5); color: #f4f7fc; font-size: 14px; }
+.eqn .eq-drawer.agt .ofi-teach .ofi-teach-input::placeholder { color: #8b97ad; }
+.eqn .eq-drawer.agt .ofi-teach .ofi-teach-input:focus-visible { outline: none; border-color: rgba(143, 208, 255, 0.6); box-shadow: 0 0 0 3px rgba(143, 208, 255, 0.18); }
+.eqn .eq-drawer.agt .ofi-teach > .cor-btn { height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: #dfe6f2; font-size: 13px; font-weight: 500; }
+.eqn .eq-drawer.agt .ofi-teach > .cor-btn:not(:disabled):hover { background: rgba(255, 255, 255, 0.09); color: #ffffff; }
+
+/* ---- the lesson proposal (board FichaLecciones): a glass card with the amber edge, its kind in mono, small pills */
+.eqn .eq-drawer.agt .ofi-proposal { gap: 10px; padding: 16px; border-radius: 18px; border: 1px solid rgba(255, 196, 107, 0.4); background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.035)); }
+.eqn .eq-drawer.agt .ofi-proposal .ofi-side-head .cor-label { font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace; font-size: 11px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; color: #ffc46b; }
+.eqn .eq-drawer.agt .ofi-proposal .ofi-side-head .cor-label::before { content: none; }
+.eqn .eq-drawer.agt .ofi-proposal .ofi-proposal-text { font-size: 14.5px; font-weight: 400; line-height: 1.5; color: #f4f7fc; }
+.eqn .eq-drawer.agt .ofi-proposal-foot { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 0; border-top: 0; }
+.eqn .eq-drawer.agt .ofi-proposal .ofi-actions-two { display: contents; }
+.eqn .eq-drawer.agt .ofi-proposal .ofi-links { display: contents; }
+.eqn .eq-drawer.agt .ofi-proposal-foot .cor-btn { flex: none; width: auto; height: 32px; min-height: 32px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 500; text-decoration: none; }
+.eqn .eq-drawer.agt .ofi-proposal-foot .cor-btn.primary { border: 0; color: #0b1222; font-weight: 600; background: linear-gradient(180deg, #ffffff 0%, #dbe9f8 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 6px 18px rgba(143, 208, 255, 0.16), 0 1px 2px rgba(0, 0, 0, 0.35); }
+.eqn .eq-drawer.agt .ofi-proposal-foot .cor-btn.secondary { border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: #dfe6f2; }
+.eqn .eq-drawer.agt .ofi-proposal-foot .cor-btn.link { border: 1px solid transparent; background: transparent; color: #a9b4c8; }
+.eqn .eq-drawer.agt .ofi-proposal-foot .cor-btn.link:hover { color: #f4f7fc; }
+
+/* ---- her lessons (FichaLecciones): each one an inset row, its words over its origin, its actions as quiet pills */
+.eqn .eq-drawer.agt [data-lessons-panel] .ofi-shelf-list { display: flex; flex-direction: column; gap: 8px; }
+.eqn .eq-drawer.agt [data-lessons-panel] .ofi-shelf-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 10px; padding: 12px 14px; border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 14px; background: rgba(11, 18, 34, 0.4); }
+.eqn .eq-drawer.agt [data-lessons-panel] .ofi-lesson-foot { display: contents; }
+.eqn .eq-drawer.agt [data-lessons-panel] .ofi-lesson-text { grid-column: 1; font-size: 14px; line-height: 1.45; color: #dfe6f2; }
+.eqn .eq-drawer.agt [data-lessons-panel] .ofi-lesson-foot > .cor-cap { grid-column: 1; font-family: inherit; font-size: 12px; letter-spacing: 0; text-transform: none; color: #8b97ad; }
+.eqn .eq-drawer.agt [data-lessons-panel] .ofi-lesson-acts { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 2px; }
+.eqn .eq-drawer.agt [data-lessons-panel] .ofi-lesson-acts .cor-btn.link { height: 32px; min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: #a9b4c8; font-size: 13px; font-weight: 500; text-decoration: none; }
+.eqn .eq-drawer.agt [data-lessons-panel] .ofi-lesson-acts .cor-btn.link:hover { color: #f4f7fc; background: rgba(255, 255, 255, 0.05); }
+
+/* ---- Conexiones (FichaConexiones): «Conectar otra» is a ghost pill with its plus, at its own width */
+.eqn .eq-drawer.agt .cnx-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.eqn .eq-drawer.agt .cnx-actions > .cor-btn { flex: none; width: auto; height: 36px; min-height: 36px; padding: 0 14px; border-radius: 999px; font-size: 13px; font-weight: 500; }
+.eqn .eq-drawer.agt .cnx-actions > .cor-btn.secondary { display: inline-flex; align-items: center; gap: 8px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: #dfe6f2; }
+.eqn .eq-drawer.agt .cnx-actions > [data-control="conectar-otra"]::before { content: ""; width: 15px; height: 15px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23dfe6f2' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E") center / 15px no-repeat; }
+.eqn .eq-drawer.agt .cnx-actions > .cor-btn.quiet { border: 1px solid transparent; background: transparent; color: #a9b4c8; }
+
+/* ---- the wide reading views (FichaCatalogo, FichaConectar, FichaExperto, FichaHistorial…): a 15px title, its way back
+   as a blue link (the × closers keep their round button), section names in mono capitals. */
+.eqn .eq-drawer.agt.wide .ofi-side-head > .cor-label { font-family: "Geist Variable", Geist, system-ui, sans-serif; font-size: 15px; font-weight: 600; letter-spacing: 0; text-transform: none; color: #f4f7fc; }
+.eqn .eq-drawer.agt.wide .ofi-side-head > .cor-btn.quiet:not([aria-label]) { height: auto; min-height: 24px; padding: 0; border: 0; background: none; color: #8fd0ff; font-size: 13px; font-weight: 500; }
+.eqn .eq-drawer.agt.wide .ofi-side-head > .cor-btn.quiet:not([aria-label]):hover { color: #bfe4ff; }
+.eqn .eq-drawer.agt.wide .cnx-section > h3.cor-label { margin: 0; font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace; font-size: 10.5px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: #8b97ad; }
+
+/* ---- the catalog (FichaCatalogo): each entry a glass card, its mark a 24px blue tile; the ones for her seat with no
+   violet wash. Connect (FichaConectar): the step numbers as 22px outlined circles, the chosen key and agents as on pills. */
+.eqn .eq-drawer.agt.wide .cnx-entry { gap: 8px; padding: 14px; border-radius: 18px; border: 1px solid rgba(255, 255, 255, 0.1); background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.035)); }
+.eqn .eq-drawer.agt.wide .cnx-entry.on { border-color: color-mix(in srgb, #7fe0a8 32%, transparent); }
+.eqn .eq-drawer.agt.wide .cnx-mark { border-radius: 7px; background: color-mix(in srgb, #8fd0ff 14%, transparent); color: #bfe4ff; }
+.eqn .eq-drawer.agt.wide .cnx-entry-top .cnx-mark { width: 24px; height: 24px; border-radius: 7px; }
+.eqn .eq-drawer.agt.wide .cnx-entry-top b { color: #f4f7fc; font-size: 14px; font-weight: 600; }
+.eqn .eq-drawer.agt.wide .cnx-entry > .cor-cap:not(.cor-muted) { color: #c6cfdf; font-size: 12.5px; }
+.eqn .eq-drawer.agt.wide .cnx-chip { height: 24px; padding: 0 9px; font-size: 11.5px; }
+.eqn .eq-drawer.agt.wide .cnx-step { padding-bottom: 14px; border-bottom-color: rgba(255, 255, 255, 0.06); }
+.eqn .eq-drawer.agt.wide .cnx-step-h { gap: 10px; font-size: 14px; font-weight: 600; color: #f4f7fc; }
+.eqn .eq-drawer.agt.wide .cnx-step-h i { width: 22px; height: 22px; border: 1px solid rgba(255, 255, 255, 0.22); background: none; color: #dfe6f2; font-size: 11px; }
+.eqn .eq-drawer.agt.wide .cnx-pick button { min-height: 32px; padding: 0 12px 0 8px; border-radius: 999px; border-color: rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.04); color: #c6cfdf; font-size: 13px; font-weight: 500; }
+.eqn .eq-drawer.agt.wide .cnx-pick button[aria-pressed="true"] { border-color: rgba(143, 208, 255, 0.35); background: rgba(143, 208, 255, 0.1); color: #fff; }
+.eqn .eq-drawer.agt.wide .cnx-pick .org-glyph { border-radius: 50%; }
+.eqn .eq-drawer.agt.wide .cnx-code .k { color: #8fd0ff; }
+
+/* ---- her references (FichaReferencias): each a glass card with a 120x84 still, its host in mono and what it is for
+   as a chip; one to avoid has a dashed edge. The drop zone is a dashed inset with the clip mark. */
+.eqn .eq-drawer.agt [data-refs-open] .ofi-side-head .cor-label { font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace; font-size: 10.5px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: #8b97ad; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list { gap: 10px; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list .ofi-ref-row { grid-template-columns: 120px minmax(0, 1fr); grid-template-rows: repeat(4, auto); align-content: start; align-items: start; column-gap: 14px; row-gap: 4px; min-height: 0; padding: 14px; border-radius: 18px; border: 1px solid rgba(255, 255, 255, 0.1); background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.035)); }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list .ofi-ref-row[data-stance="avoid"] { border-style: dashed; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list .ofi-ref-row:hover { background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.05)); }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list .ofi-ref-row.sel { border-color: rgba(143, 208, 255, 0.45); }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list .ofi-ref-row:focus-visible { outline: 2px solid #8fd0ff; outline-offset: 2px; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list .ofi-ref-thumb { grid-row: 1 / 5; width: 120px; height: 84px; box-sizing: border-box; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.1); background: linear-gradient(160deg, color-mix(in srgb, #8fd0ff 16%, #0f1830), #0f1830); color: #8fd0ff; font-size: 18px; object-fit: cover; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list [data-stance="avoid"] .ofi-ref-thumb:not(img) { background: linear-gradient(160deg, color-mix(in srgb, #ff9a9a 16%, #0f1830), #0f1830); color: #ff9a9a; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list .ofi-row-name { grid-column: 2; font-size: 14px; font-weight: 600; color: #f4f7fc; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-host { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace; font-size: 11.5px; color: #8b97ad; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-stance { grid-column: 2; justify-self: start; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 500; --t: #8fd0ff; border: 1px solid color-mix(in srgb, var(--t) 40%, transparent); background: color-mix(in srgb, var(--t) 10%, transparent); color: color-mix(in srgb, var(--t) 60%, #ffffff); }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-stance::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--t); }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-stance.avoid { --t: #ff9a9a; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list .ofi-ref-row > .cor-cap { grid-column: 2; font-family: inherit; font-size: 12px; letter-spacing: 0; text-transform: none; color: #8b97ad; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-drop { gap: 8px; padding: 18px; border-radius: 14px; border: 1px dashed rgba(255, 255, 255, 0.16); background: rgba(11, 18, 34, 0.4); }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-drop::before { content: ""; width: 20px; height: 20px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238fd0ff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7'/%3E%3C/svg%3E") center / 20px no-repeat; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-drop > :first-child:not(.cor-cap) { height: auto; padding: 0; border: 0; background: none; font-size: 14px; font-weight: 400; color: #dfe6f2; }
+.eqn .eq-drawer.agt [data-refs-open] .ofi-ref-drop:focus-visible { outline: 2px solid #8fd0ff; outline-offset: 2px; }
+
+/* ---- trying a skill (FichaProbar): the title with its way back as a link, before and after as two insets, each
+   labelled in mono (after in blue), the answer in body text. */
+.eqn .eq-drawer.agt .ofi-trial { display: flex; flex-direction: column; gap: 12px; }
+.eqn .eq-drawer.agt .ofi-trial-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.eqn .eq-drawer.agt .ofi-trial-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; color: #f4f7fc; }
+.eqn .eq-drawer.agt .ofi-trial-head .cor-cap { margin: 2px 0 0; font-size: 12px; color: #8b97ad; }
+.eqn .eq-drawer.agt .ofi-trial-head > .cor-btn { flex: none; height: auto; min-height: 24px; padding: 0; border: 0; background: none; box-shadow: none; color: #8fd0ff; font-size: 13px; font-weight: 500; }
+.eqn .eq-drawer.agt .ofi-trial-head > .cor-btn:hover { color: #bfe4ff; }
+.eqn .eq-drawer.agt .ofi-trial-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.eqn .eq-drawer.agt .ofi-trial-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 14px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.06); background: rgba(11, 18, 34, 0.4); box-shadow: none; }
+.eqn .eq-drawer.agt .ofi-trial-col :is(h3.cor-label, p.cor-label) { margin: 0; font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace; font-size: 10.5px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: #8b97ad; }
+.eqn .eq-drawer.agt .ofi-trial-col[data-trial-side="after"] h3.cor-label { color: #8fd0ff; }
+.eqn .eq-drawer.agt .ofi-trial-col .cor-cap { font-size: 12px; color: #8b97ad; }
+.eqn .eq-drawer.agt .ofi-trial-scroll { display: flex; flex-direction: column; gap: 8px; }
+.eqn .eq-drawer.agt .ofi-trial-answer { margin: 0; font-size: 13.5px; line-height: 1.5; color: #c6cfdf; }
+
+/* ---- what changed (FichaHistorial): a dot by kind, the sentence, the day in mono on the right */
+.eqn .eq-drawer.agt [data-history] .ofi-history { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.eqn .eq-drawer.agt [data-history] .ofi-history > li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); font-size: 13.5px; line-height: 1.45; color: #dfe6f2; --t: #a9b4c8; }
+.eqn .eq-drawer.agt [data-history] .ofi-history > li::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--t); }
+.eqn .eq-drawer.agt [data-history] .ofi-history > li > :not(.ofi-history-at) { flex: 1; min-width: 0; }
+.eqn .eq-drawer.agt [data-history] .ofi-history-at { order: 2; flex: none; margin-left: auto; font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace; font-size: 11px; letter-spacing: 0; text-transform: none; color: #8b97ad; }
+.eqn .eq-drawer.agt [data-history] .ofi-history > li:is([data-kind="lesson_approved"], [data-kind="lesson_taught"], [data-kind="skill_new"]) { --t: #7fe0a8; }
+.eqn .eq-drawer.agt [data-history] .ofi-history > li:is([data-kind="skill_version"], [data-kind="lesson_merged"], [data-kind="lesson_back"]) { --t: #8fd0ff; }
+.eqn .eq-drawer.agt [data-history] .ofi-history > li:is([data-kind="lesson_proposed"], [data-kind^="lesson_repeat"]) { --t: #ffc46b; }
+
+/* ---- what the next run carries: the board's 8px blue bar */
+.eqn .eq-drawer.agt .ofi-budget-bar { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); }
+
+@media (max-width: 639px) {
+  .eqn .eq-drawer.agt .agt-tab { height: 44px; }
+  /* the wide view's note under her name is longer than a phone: it wraps instead of being cut */
+  .eqn .eq-drawer.agt.wide .eq-drawer-who .agt-status { white-space: normal; }
+  .eqn .eq-drawer.agt.wide .cnx-pick button { min-height: 44px; }
+  .eqn .eq-drawer.agt .ofi-trial-cols { grid-template-columns: minmax(0, 1fr); flex: none; }
+  .eqn .eq-drawer.agt :is(.ofi-trial, .ofi-trial-cols, .ofi-trial-col) { flex: none; min-height: auto; }
+  .eqn .eq-drawer.agt .ofi-trial-scroll { flex: none; overflow: visible; margin-right: 0; padding-right: 0; }
+  .eqn .eq-drawer.agt .ofi-trial-head > .cor-btn { min-height: 44px; }
+  .eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list .ofi-ref-row { grid-template-columns: 96px minmax(0, 1fr); }
+  .eqn .eq-drawer.agt [data-refs-open] .ofi-ref-list .ofi-ref-thumb { width: 96px; height: 68px; }
+  .eqn .eq-drawer.agt .cnx-actions > .cor-btn { height: 44px; min-height: 44px; }
+  .eqn .eq-drawer.agt .ofi-proposal-foot .cor-btn, .eqn .eq-drawer.agt .ofi-teach > .cor-btn, .eqn .eq-drawer.agt .ofi-teach .ofi-teach-input { height: 44px; min-height: 44px; }
+  .eqn .eq-drawer.agt [data-lessons-panel] .ofi-shelf-list > li { grid-template-columns: minmax(0, 1fr); }
+  .eqn .eq-drawer.agt [data-lessons-panel] .ofi-lesson-acts { grid-column: 1; grid-row: auto; }
+  .eqn .eq-drawer.agt [data-lessons-panel] .ofi-lesson-acts .cor-btn.link { height: 44px; }
+}

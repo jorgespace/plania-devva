@@ -19,6 +19,9 @@ export function liveKeys(e: LiveChange): QueryKey[] {
   if (e.type === "footprint") keys.push(["machine"]);
   // PLA-I66-1: a project logo may have changed (a new version found in its repo).
   if (e.type === "project") keys.push(["logos"], ["marca", e.project]);
+  // PLA-273: a release merged, shipped or recorded is a project-wide event: the Panel's production stop and
+  // Despliegue read Camino, and the project page its own read; neither changed until a reload.
+  if (e.type === "project" && e.project) keys.push(["camino", e.project], ["company-project", e.project]);
   // The open step or idea reads again when it is the one that changed.
   if (e.key) keys.push(["task", e.project, e.key], ["idea", e.project, e.key]);
   return keys;
@@ -58,7 +61,7 @@ export function createRefresher(invalidate: (key: QueryKey) => void, ms = REFRES
 
 // ---- PLA-I82-20: what an owner's action reads again
 
-export type OwnerAction = "motores" | "a-lista" | "aceptar" | "publicar";
+export type OwnerAction = "motores" | "a-lista" | "aceptar" | "publicar" | "empezar" | "despliegue";
 
 /** The queries the open view reads after one of the owner's actions; each is refreshed right away (not throttled). */
 export function afterAction(action: OwnerAction, slug: string, key?: string): QueryKey[] {
@@ -70,12 +73,20 @@ export function afterAction(action: OwnerAction, slug: string, key?: string): Qu
     // The step's card, the list and the Panel all said «Está en Backlog» until a reload.
     case "a-lista":
       return [...base, ...(key ? [["task", slug, key] as QueryKey, ["idea", slug] as QueryKey] : [["task", slug] as QueryKey])];
+    // PLA-301: the initiative started: its steps' turns change everywhere they show.
+    case "empezar":
+      return [...base, ["task", slug], ["idea", slug], ["panel-pulso", slug]];
     // An accepted delivery leaves Te toca, the step moves on, the Panel's counts change.
     case "aceptar":
       return [...base, ["inbox"], ["digest"], ["task", slug], ["idea", slug], ["thread"], ["panel-pulso", slug]];
     // Published: nothing waits to be published, the Panel's production and Despliegue's history change.
     case "publicar":
       return [...base, ["inbox"], ["digest"], ["release"], ["camino", slug], ["panel-pulso", slug], ["task", slug], ["idea", slug]];
+    // PLA-329: a change applied in Despliegue (who migrates production, its database) moves what Publicar and Te toca
+    // say; the sheet kept «Falta un dato» until a reload while the live stream was down. Camino's own read is set by
+    // the apply itself, so it is not read again here.
+    case "despliegue":
+      return [...base, ["inbox"], ["digest"], ["release"], ["company-project", slug], ["panel-pulso", slug]];
   }
 }
 

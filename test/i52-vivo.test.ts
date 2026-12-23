@@ -115,7 +115,12 @@ describe("En vivo", () => {
   test("PLA-158 (F-27): a tab left open on the live copy (its live-reload socket) never keeps it from closing", async () => {
     const { connect } = await import("node:net");
     const ws = http.createServer();
-    ws.on("upgrade", (_req, socket) => socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"));
+    // PLA-332: the dev server's side of the live-reload socket, to see the proxy end it when it stops.
+    let devSide: import("node:stream").Duplex | null = null;
+    ws.on("upgrade", (_req, socket) => {
+      devSide = socket;
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+    });
     await new Promise<void>((r) => ws.listen(0, "127.0.0.1", () => r()));
     try {
       vivo.setVivoDeps({ target: () => ({ port: (ws.address() as AddressInfo).port, worktree: null }), signIn: async () => [], tailscale: null });
@@ -125,10 +130,17 @@ describe("En vivo", () => {
       tab.on("error", () => undefined);
       tab.write("GET /_next/webpack-hmr HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
       await switched;
+      const devClosed = new Promise<boolean>((resolve) => {
+        devSide!.once("end", () => resolve(true));
+        devSide!.once("close", () => resolve(true));
+        setTimeout(() => resolve(false), 1500).unref();
+      });
       const t0 = Date.now();
       await vivo.stopVivo("zigzag");
       assert.ok(Date.now() - t0 < 1500, `stopped in ${Date.now() - t0} ms`);
       assert.equal(vivo.vivoRead("zigzag"), null);
+      // PLA-332: the proxy's connection on to the dev server ends with it; it kept the test process alive for good.
+      assert.equal(await devClosed, true, "the dev server's live-reload socket is ended when the proxy stops");
       tab.destroy();
     } finally {
       ws.closeAllConnections();

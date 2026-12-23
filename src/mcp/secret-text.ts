@@ -36,8 +36,9 @@ export function secretField(input: unknown, known: string[] = knownSecrets(proce
   return walk(input, "", 0);
 }
 
-export function refuseSecretText(input: unknown): void {
-  const hit = secretField(input);
+// PLA-298: extra: other values to refuse too (every project's app keys, src/mcp/app-secrets.ts).
+export function refuseSecretText(input: unknown, extra: string[] = []): void {
+  const hit = secretField(input, extra.length ? [...knownSecrets(process.env), ...extra] : knownSecrets(process.env));
   if (hit) {
     throw new ToolError("SECRET_IN_TEXT", {
       field: hit.field,

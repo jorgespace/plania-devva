@@ -18,6 +18,8 @@ export type SettingControl =
   | "camino.entornos"
   | "ajustes.pruebas"
   | "ajustes.vista"
+  // PLA-I86-10: «Cuándo me pregunta», its own section in Ajustes (ui/src/components/corriente/cuando-pregunta.tsx).
+  | "ajustes.pregunta"
   | "ajustes.arranque"
   | "ajustes.avanzado"
   | "motores"
@@ -52,7 +54,11 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       release_target: "El entorno al que debe llegar un paso para contar como publicado.",
       release_on: "Qué cuenta como publicado: que el entorno corra el cambio, o que la rama publicada lo tenga.",
       auto_done: "Un paso publicado con todo comprobado se cierra solo.",
+      light_photos: "Las fotos de lo que espera tu respuesta salen a tu Plania Light, para verlas en el teléfono. Se borran de allá cuando respondes.",
       velocidad: "Cómo se construye rápido: el siguiente paso empieza encima del entregado, revisas una vez por módulo, cuántos pasos a la vez y si el esqueleto empieza antes de «Constrúyelo».",
+      sealed: "Las revisiones de QA, o todo el trabajo, corren encerradas en la Mac: ninguna corrida lee las claves de Plania.",
+      crew: "Quién trabaja en este proyecto: los diez puestos de siempre, o cuatro funciones (una planea, otra construye, otra comprueba sin haber visto la obra y otra mantiene el orden), cada una con pocas herramientas. Con cuatro funciones, encierra al menos las revisiones en «Trabajo encerrado».",
+      asking: "Cuándo te pregunta, por tipo de trabajo: siempre, al final o solo si falla. Pagos, borrar datos, iniciar sesión y publicar siempre te preguntan.",
       branch_pattern: "La forma que debe tener el nombre de cada rama (una expresión regular).",
       claim_from: "De dónde toma trabajo un agente que pide el siguiente: de lo pendiente o solo de lo listo.",
       resources: "Cosas compartidas que se apartan por turnos (un puerto, una base), con su tiempo máximo.",
@@ -61,18 +67,16 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "Los comandos de la base de la app, cuando Plania no los encuentra solo.",
       identity: "En qué lugar sale el proyecto en las listas (menor primero).",
       team: "Cuántos minutos sin señal hacen que un agente cuente como atorado.",
-      sealed: "Las revisiones de QA, o todo el trabajo, corren encerradas en un contenedor con la imagen del producto; solo QA ve los escenarios ocultos.",
-      world: "Cada cambio se prueba en una copia de la app con personas inventadas, y lo que apruebas con tus palabras se vuelve una prueba oculta que quien construye no puede leer. Tus datos reales solo si tú lo enciendes.",
-      asking: "Cuándo te pregunta, por tipo de trabajo: siempre, al final o solo si falla. Pagos, borrar datos, iniciar sesión y publicar siempre te preguntan.",
-      night: "De noche, los cambios que aprobaste se trabajan solos contra sus pruebas ocultas, dentro de la parte del plan semanal que tú le das. De noche no se publica nada ni entra nada que siempre te pregunta.",
-      crew: "Quién trabaja en este proyecto: los diez puestos de siempre, o cuatro funciones (una planea, otra construye, otra comprueba sin haber visto la obra y otra mantiene el orden), cada una con pocas herramientas.",
     },
     defecto: {
       start_branch: "la rama de prueba de siempre.",
       release_target: "el entorno «prod».",
       release_on: "Plania lo decide según lo que tiene el proyecto.",
       auto_done: "encendido.",
-      velocidad: "pasos encima del entregado, una revisión por módulo, 2 a la vez, esqueleto temprano.",
+      light_photos: "encendido, si hay un Plania Light conectado.",
+      velocidad: "pasos encima del entregado, una revisión por módulo, 2 a la vez, esqueleto temprano, la iniciativa entra completa al final.",
+      sealed: "apagado: todo corre como siempre.",
+      crew: "los diez puestos: todo corre como siempre.",
       branch_pattern: "cualquier nombre de rama.",
       claim_from: "de lo pendiente.",
       resources: "sin tope propio.",
@@ -81,10 +85,8 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "Plania los busca en el repositorio.",
       identity: "Por nombre, en orden alfabético.",
       team: "120 minutos.",
-      sealed: "apagado: todo corre como siempre.",
-      world: "apagado: todo corre como siempre.",
-      night: "0 %: no hay trabajo de noche.",
-      crew: "los diez puestos: todo corre como siempre.",
+      // «Otros ajustes de QA» showed the English default on the screen (canvas note ajustes-hallazgos).
+      qa: "sin lista de comprobación; los demás interruptores de QA, apagados.",
     },
   },
   en: {
@@ -105,7 +107,11 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       release_target: "The environment a step must reach to count as published.",
       release_on: "What counts as published: the environment running the change, or the published branch having it.",
       auto_done: "A published step with everything checked closes by itself.",
+      light_photos: "The pictures of what waits for your answer go to your Plania Light, to see them on the phone. They are deleted there once you answer.",
       velocidad: "How building goes fast: the next step starts on top of the delivered one, you review once per module, how many steps at once, and whether the skeleton starts before «Build it».",
+      sealed: "QA's reviews, or all the work, run shut in on the Mac: no run reads Plania's keys.",
+      crew: "Who works on this project: the usual ten seats, or four functions (one plans, one builds, one checks without having seen the build, one keeps things tidy), each with few tools. With four functions, shut in at least the reviews in «Shut-in work».",
+      asking: "When you are asked, per kind of work: always, at the end or only if it fails. Payments, deleting data, signing in and publishing always ask you.",
       branch_pattern: "The shape every branch name must have (a regular expression).",
       claim_from: "Where an agent asking for the next one takes work from: what is pending, or only what is ready.",
       resources: "Shared things taken in turns (a port, a database), with their longest hold.",
@@ -114,18 +120,16 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "The commands for the app's database, when Plania does not find them by itself.",
       identity: "Where the project shows in lists (lowest first).",
       team: "How many minutes without a signal make an agent count as stuck.",
-      sealed: "QA's reviews, or all the work, run shut inside a container with the product's image; only QA sees the hidden scenarios.",
-      world: "Each change is tried on a copy of the app with invented people, and what you approve in your own words becomes a hidden test the builder cannot read. Your real data only if you turn it on.",
-      asking: "When you are asked, per kind of work: always, at the end or only if it fails. Payments, deleting data, signing in and publishing always ask you.",
-      night: "At night, the changes you approved are worked on by themselves against their hidden tests, inside the share of the weekly plan you give it. At night nothing is published and nothing that always asks you goes in.",
-      crew: "Who works on this project: the usual ten seats, or four functions (one plans, one builds, one checks without having seen the build, one keeps things tidy), each with few tools.",
     },
     defecto: {
       start_branch: "the usual test branch.",
       release_target: "the «prod» environment.",
       release_on: "Plania decides from what the project has.",
       auto_done: "on.",
-      velocidad: "steps on top of the delivered one, one review per module, 2 at once, early skeleton.",
+      light_photos: "on, if a Plania Light is connected.",
+      velocidad: "steps on top of the delivered one, one review per module, 2 at once, early skeleton, the initiative goes in whole at the end.",
+      sealed: "off: everything runs as always.",
+      crew: "the ten seats: everything runs as always.",
       branch_pattern: "any branch name.",
       claim_from: "from what is pending.",
       resources: "no cap of its own.",
@@ -134,10 +138,7 @@ export const SETTING_WORDS = defineWords<SettingWords>({
       maquinas: "Plania looks for them in the repository.",
       identity: "By name, in alphabetical order.",
       team: "120 minutes.",
-      sealed: "off: everything runs as always.",
-      world: "off: everything runs as always.",
-      night: "0%: no night work.",
-      crew: "the ten seats: everything runs as always.",
+      qa: "no verify list; the other QA switches off.",
     },
   },
 });
@@ -156,7 +157,13 @@ export const SETTINGS = {
     default: "a project made on the screen ships from the screen (mode merge, start branch → main, env prod); one made by the script or the MCP tool has none, and an older one keeps what it has",
     get frase() { return say(SETTING_WORDS).frase.release; },
   },
-  qa: { tier: "basic", control: "ajustes.pruebas", default: "no verify list; the other QA switches off", get frase() { return say(SETTING_WORDS).frase.qa; } },
+  qa: {
+    tier: "basic",
+    control: "ajustes.pruebas",
+    default: "no verify list; the other QA switches off",
+    get frase() { return say(SETTING_WORDS).frase.qa; },
+    get defecto() { return say(SETTING_WORDS).defecto.qa!; },
+  },
   capture: { tier: "basic", control: "ajustes.arranque", default: "none until Máquinas guesses it from the dev script", get frase() { return say(SETTING_WORDS).frase.capture; } },
   preview_url: { owner_only: "an agent could point the owner's preview link anywhere", tier: "basic", control: "camino.entornos", default: "none", get frase() { return say(SETTING_WORDS).frase.preview_url; } },
   // PLA-I66-6: the switch on the Marca door.
@@ -199,14 +206,52 @@ export const SETTINGS = {
     get frase() { return say(SETTING_WORDS).frase.auto_done; },
     reason: "On is what a new owner wants; off keeps every closing by hand.",
   },
+  // PLA-I122: src/light/cards.ts reads it.
+  light_photos: {
+    owner_only: "on, pictures of the app leave this machine for the owner's Plania Light",
+    tier: "advanced",
+    get defecto() { return say(SETTING_WORDS).defecto.light_photos!; },
+    control: "ajustes.avanzado",
+    default: "on, once a Plania Light is connected",
+    get frase() { return say(SETTING_WORDS).frase.light_photos; },
+    reason: "Nothing leaves without a connected Light; turn it off for a project whose screens must stay on this computer.",
+  },
   velocidad: {
     tier: "advanced",
     get defecto() { return say(SETTING_WORDS).defecto.velocidad!; },
     control: "ajustes.avanzado",
-    default: "apilar on, revision por_modulo, carriles 2, esqueleto_temprano on, verificar on",
+    default: "apilar on, revision por_modulo, carriles 2, esqueleto_temprano on, verificar on, una_rama on, una_sesion on, una_sesion_pasos 3, pasos_a_la_vez on",
     get frase() { return say(SETTING_WORDS).frase.velocidad; },
     reason: "PLA-I73: measured on guided test 3, most of a module's time was waiting between steps.",
     owner_only: "It decides when work is accepted without the owner and how much runs at once.",
+  },
+  // PLA-I83-7: Trabajo encerrado, the Mac wall (src/runner/sealed.ts, docs/sealed-runs.md).
+  sealed: {
+    tier: "advanced",
+    get defecto() { return say(SETTING_WORDS).defecto.sealed!; },
+    control: "ajustes.avanzado",
+    default: "off",
+    get frase() { return say(SETTING_WORDS).frase.sealed; },
+    reason: "PLA-I83-7: the Mac wall around each run.",
+    owner_only: "Off, a run could read Plania's own secrets.",
+  },
+  // PLA-I3-12 (PLA-I86-1): the ten roles or the four functions (src/runner/functions.ts, docs/functions.md).
+  crew: {
+    tier: "advanced",
+    get defecto() { return say(SETTING_WORDS).defecto.crew!; },
+    control: "ajustes.avanzado",
+    default: "roles: the ten roles, every run as before",
+    get frase() { return say(SETTING_WORDS).frase.crew; },
+    reason: "Projects work as before on the ten roles; switch one product at a time.",
+    owner_only: "it decides who works on the project and which tools each run is offered",
+  },
+  // PLA-I86-10 (fork PLA-I3-15): «Cuándo me pregunta», per kind of work (src/asking/levels.ts, docs/asking.md).
+  asking: {
+    tier: "basic",
+    control: "ajustes.pregunta",
+    default: "every kind always: each delivery flows as before",
+    get frase() { return say(SETTING_WORDS).frase.asking; },
+    owner_only: "a lighter level lets changes land without the owner looking at each one",
   },
   branch_pattern: {
     tier: "advanced",
@@ -272,54 +317,6 @@ export const SETTINGS = {
     default: "idle after 120 minutes",
     get frase() { return say(SETTING_WORDS).frase.team; },
     reason: "Two hours suits runs of any length the runner starts.",
-  },
-  // PLA-I3-7: runs in a container through El motor (src/runner/sealed.ts, docs/sealed-runs.md).
-  sealed: {
-    tier: "advanced",
-    get defecto() { return say(SETTING_WORDS).defecto.sealed!; },
-    control: "ajustes.avanzado",
-    default: "off: no run goes into a container",
-    get frase() { return say(SETTING_WORDS).frase.sealed; },
-    reason: "It needs El motor, a product image and a sign-in variable on the machine; until then runs work as before.",
-    owner_only: "off, runs leave their container and a worker could reach the hidden scenarios",
-  },
-  // PLA-I3-8: El mundo, a preview and a data copy per change and hidden scenarios (src/world/, docs/world.md).
-  world: {
-    tier: "advanced",
-    get defecto() { return say(SETTING_WORDS).defecto.world!; },
-    control: "ajustes.avanzado",
-    default: "off: no behaviour holds a ticket and no data copy is made",
-    get frase() { return say(SETTING_WORDS).frase.world; },
-    reason: "Tickets work as before without it; turn it on per product once behaviours are written in your own words.",
-    owner_only: "with real_data on, an agent would put real personal data in a copy; off, it would drop the hidden scenarios a change must pass",
-  },
-  // PLA-I3-15: «Cuándo me pregunta», per kind of work (src/asking/levels.ts, docs/asking.md).
-  asking: {
-    tier: "basic",
-    control: "ajustes.vista",
-    default: "every kind always: each delivery flows as before",
-    get frase() { return say(SETTING_WORDS).frase.asking; },
-    owner_only: "a lighter level lets changes land without the owner looking at each one",
-  },
-  // PLA-I3-14: El turno de noche (src/runner/night/, docs/night-shift.md).
-  night: {
-    tier: "advanced",
-    get defecto() { return say(SETTING_WORDS).defecto.night!; },
-    control: "ajustes.avanzado",
-    default: "share_pct 0: no night work; from_hour 23, to_hour 7, attempts 3, plan_tokens 2000000",
-    get frase() { return say(SETTING_WORDS).frase.night; },
-    reason: "Nothing runs at night until the owner gives night work a share of the weekly plan.",
-    owner_only: "it spends the plan while the owner sleeps and starts runs nobody watches",
-  },
-  // PLA-I3-12: the ten roles or the four functions (src/runner/functions.ts, docs/functions.md).
-  crew: {
-    tier: "advanced",
-    get defecto() { return say(SETTING_WORDS).defecto.crew!; },
-    control: "ajustes.avanzado",
-    default: "roles: the ten roles, every run as before",
-    get frase() { return say(SETTING_WORDS).frase.crew; },
-    reason: "Projects work as before on the ten roles; switch one product at a time once its behaviours are written.",
-    owner_only: "it decides who works on the project and which tools each run is offered",
   },
 } as const satisfies Record<keyof ProjectSettings, SettingDef>;
 

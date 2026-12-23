@@ -3,7 +3,7 @@
 // and Plania reads it from the idea's planning delivery by the ticket's phase.
 import { ST } from "../state/status.js";
 import { readerOf, uowOf } from "../store/port.js";
-import { deliveredFor, type PlanStep } from "./stage-docs.js";
+import { cambioOfStep, deliveredFor, type PlanCambio, type PlanStep } from "./stage-docs.js";
 import type { Emit, Q } from "./tx.js";
 
 /** The plan steps of the idea promoted to this initiative, in order; null when there is none. */
@@ -63,11 +63,15 @@ export async function linkPlanSteps(tx: Q, emit: Emit, projectId: string, initia
 
 /** The blocked_by keys and areas a new step gets from its plan when the PO gave none: the tickets of the steps it
  * depends on (already filed, by phase) and the files it touches. */
-export async function planDefaults(db: Q, projectId: string, parent: { id: string; key: string }, phase: number): Promise<{ blockers: string[]; areas: string[] } | null> {
+export async function planDefaults(db: Q, projectId: string, parent: { id: string; key: string }, phase: number): Promise<{ blockers: string[]; areas: string[]; se_ve?: boolean; cambio?: PlanCambio } | null> {
   const steps = await planOfInitiative(db, projectId, parent.key);
   const step = steps?.[phase - 1];
-  if (!step || !steps!.some((s) => s.depends_on || s.files || s.esqueleto)) return null;
+  if (!step) return null;
+  // PLA-I109-2: the plan's mark travels to the ticket. PLA-I111-3: so does its kind of change, until finish reads the diff.
+  const cambio = cambioOfStep(step);
+  const marks = { ...(typeof step.se_ve === "boolean" ? { se_ve: step.se_ve } : {}), ...(cambio ? { cambio } : {}) };
+  if (!steps!.some((s) => s.depends_on || s.files || s.esqueleto)) return Object.keys(marks).length ? { blockers: [], areas: [], ...marks } : null;
   const siblings = await readerOf(db).find("tasks", { projectId, parentId: parent.id });
   const blockers = (step.depends_on ?? []).flatMap((i) => siblings.filter((s) => s.phase === i + 1).map((s) => s.key));
-  return { blockers, areas: step.files ?? [] };
+  return { blockers, areas: step.files ?? [], ...marks };
 }

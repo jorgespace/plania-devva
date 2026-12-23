@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { Db } from "../../db/client.js";
 import type { footprints } from "../../db/schema.js";
 import { bus } from "../../events.js";
@@ -17,6 +18,8 @@ import { GHOST_RELEASE_MS, computeVerdict, ownerFacts, suggestTeardown, type Dir
 //   declared and both rows are never `gone`: when their collector ran and did not see them they become
 //     `ghost` (declared and never seen for 5 minutes, or seen before and missed twice), and a ghost row is
 //     released (bookkeeping, nothing on the machine) an hour later with footprint.released reason ghost
+//   a declared worktree whose path is gone from this machine counts as collected even when its repo
+//     group never ran (its details.repo names no repo the collector scans), so it still turns ghost (PLA-333)
 //   the state of a row that was seen is recomputed every tick: live / system / orphan, or stale (infer.ts)
 // Plania never touches the machine here: this only writes the footprints table.
 
@@ -120,8 +123,9 @@ function withVerdict(d: Record<string, unknown>, v: Verdict): Record<string, unk
 
 export async function reconcile(
   db: Db,
-  a: { machine: string; now: Date; dir: Directory; inferred: Inferred[]; ran: Set<string> },
+  a: { machine: string; now: Date; dir: Directory; inferred: Inferred[]; ran: Set<string>; pathExists?: (p: string) => boolean },
 ): Promise<ReconcileResult> {
+  const pathExists = a.pathExists ?? existsSync;
   const { machine, now, dir } = a;
   const rows = await readerOf(db).find("footprints", { machine, releasedAt: null });
   const existing = new Map(rows.map((r) => [keyOf(r.kind, r.locator), r]));
@@ -214,6 +218,9 @@ export async function reconcile(
     if (seenKeys.has(keyOf(row.kind, row.locator))) continue;
     const collected = ran.has(groupOf(row.kind, row.locator, row.details));
     if (row.source !== "observed") {
+      // PLA-333: a declared worktree is its absolute path on this machine. When the path is gone it is
+      // missing whatever its repo group: a details.repo the collector never scans left such rows stuck.
+      const pathGone = row.kind === "worktree" && !collected && row.state !== "ghost" && !pathExists(row.locator);
       // Declared and both rows are not `gone`: the agent said it was there. Not seen by a collector
       // that ran makes it a ghost, and a ghost is released (this only edits our table) an hour later.
       if (row.state === "ghost") {
@@ -221,7 +228,7 @@ export async function reconcile(
         if (now.getTime() - since.getTime() >= GHOST_RELEASE_MS) ghostRelease.push(row);
         continue;
       }
-      if (!collected) continue; // a cache has no collector; Docker may be missing: never a ghost
+      if (!collected && !pathGone) continue; // a cache has no collector; Docker may be missing: never a ghost
       const v = computeVerdict({
         source: row.source as "declared" | "both",
         self: false,

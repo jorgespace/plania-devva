@@ -13,8 +13,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import type { Db } from "./client.js";
 import { devvaAddress, readDevva, type DevvaProbe } from "../install/connect.js";
-import { newInstallSettings } from "../runner/isolation.js";
-import { writeVia } from "../runner/limits.js";
+import { newInstallSettings } from "../lib/install-settings.js";
+import { storeOf } from "../store/port.js";
 import { DevvaStore } from "../store/devva.js";
 import { hashSetupCode, newSetupCode } from "../install-state.js";
 import { defineWords, say } from "../words.js";
@@ -142,7 +142,7 @@ export async function install(opts: InstallOptions): Promise<InstallResult> {
     const a = devvaAddress(env);
     // The engine the install reached, so the server finds the same one; an empty line of .env.example is filled.
     const engine = { DEVVA_HOST: a.host, DEVVA_PORT: String(a.port), DEVVA_TOKEN_FILE: a.tokenFile };
-    envKeys = writeSettings(opts.envPath, opts.examplePath, name, opts.secret ?? defaultSecret, { ...engine, ...(opts.tools?.() ?? {}) });
+    envKeys = writeSettings(opts.envPath, opts.examplePath, name, opts.secret ?? defaultSecret, { ...engine, ...opts.tools?.() });
     if (envKeys.length > 0) log(w.settings(opts.envPath, envKeys));
     setupCode = await issueSetupCode(store.handle, opts.envPath, opts.setupCode ?? newSetupCode);
   } finally {
@@ -161,7 +161,7 @@ export async function issueSetupCode(db: Db, envPath: string, make: () => string
   const code = make();
   // install_state belongs to no project: a company write. Writes are serialized, so a first start that finished
   // meanwhile is seen here and keeps its password.
-  const issued = await writeVia(db, async (uow) => {
+  const issued = await storeOf(db).write("", {}, async (uow) => {
     const row = await uow.get("installState", { id: 1 });
     if (!row) {
       await uow.insert("installState", { id: 1, setupCodeHash: hashSetupCode(code), setupCodeAt: uow.now });

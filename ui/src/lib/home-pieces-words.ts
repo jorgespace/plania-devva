@@ -1,5 +1,5 @@
 // PLA-I2-10: the words of Inicio's pieces (components/home/): the city, «Hoy», the machine card, the project
-// tiles, «Próximo» and «Te toca». The page shell's own words are in home-words.ts. Pure: no "@/" imports.
+// tiles and «Te toca». The page shell's own words are in home-words.ts. Pure: no "@/" imports.
 import { defineWords } from "./i18n.js";
 
 /** components/home/ciudad.tsx */
@@ -18,6 +18,8 @@ export const HOME_CITY = defineWords({
     cityLabel: "Las iniciativas en curso y en revisión",
     loose: (n: number) => `${n} ${n === 1 ? "cosa suelta te espera" : "cosas sueltas te esperan"}`,
     asleep: "Nada en curso ni en revisión. La ciudad duerme.",
+    asleepHint: "Pide algo y aquí verás levantarse la primera iniciativa.",
+    ofTotal: (closed: number, total: number) => `${closed} de ${total}`,
     officeLabel: "La ciudad: las iniciativas en curso y en revisión",
     legendButton: "Qué significa cada color",
   },
@@ -35,40 +37,10 @@ export const HOME_CITY = defineWords({
     cityLabel: "The initiatives in progress and in review",
     loose: (n: number) => `${n} ${n === 1 ? "loose thing waits on you" : "loose things wait on you"}`,
     asleep: "Nothing in progress or in review. The city sleeps.",
+    asleepHint: "Ask for something and the first initiative will rise here.",
+    ofTotal: (closed: number, total: number) => `${closed} of ${total}`,
     officeLabel: "The city: the initiatives in progress and in review",
     legendButton: "What each color means",
-  },
-});
-
-/** components/home/hoy.tsx */
-export const HOME_HOY = defineWords({
-  es: {
-    done: (n: number) => `${n} ${n === 1 ? "hecho" : "hechos"}`,
-    toReview: (n: number) => `${n} a revisar`,
-    prsMerged: (n: number) => `${n} ${n === 1 ? "PR fusionado" : "PRs fusionados"}`,
-    prsOpened: (n: number) => `${n} ${n === 1 ? "PR abierto" : "PRs abiertos"}`,
-    claims: (n: number) => `${n} ${n === 1 ? "tomado" : "tomados"}`,
-    blocked: (n: number) => `${n} ${n === 1 ? "bloqueado" : "bloqueados"}`,
-    last24h: "en las últimas 24 h",
-    sinceSeen: "desde tu último Visto",
-    today: "Hoy",
-    seen: "Visto",
-    waitsOnYou: "Te espera",
-    moreInInbox: (n: number) => `y ${n} más en la Bandeja`,
-  },
-  en: {
-    done: (n: number) => `${n} done`,
-    toReview: (n: number) => `${n} to review`,
-    prsMerged: (n: number) => `${n} ${n === 1 ? "PR merged" : "PRs merged"}`,
-    prsOpened: (n: number) => `${n} ${n === 1 ? "PR opened" : "PRs opened"}`,
-    claims: (n: number) => `${n} taken`,
-    blocked: (n: number) => `${n} blocked`,
-    last24h: "in the last 24 h",
-    sinceSeen: "since you last tapped Seen",
-    today: "Today",
-    seen: "Seen",
-    waitsOnYou: "Waiting on you",
-    moreInInbox: (n: number) => `and ${n} more in the Inbox`,
   },
 });
 
@@ -79,6 +51,8 @@ export const HOME_PARTS = defineWords({
     seen: (ago: string) => `vista ${ago}`,
     noPorts: "Ningún puerto vivo",
     ports: "Puertos vivos",
+    bases: "Bases",
+    orden: "Orden",
     databases: "bases de datos",
     inWorktrees: "en worktrees",
     findings: (n: number) => `${n} ${n === 1 ? "hallazgo" : "hallazgos"}`,
@@ -99,23 +73,20 @@ export const HOME_PARTS = defineWords({
     initiativesLeft: (n: number): string => (n === 1 ? "iniciativa por hacer" : "iniciativas por hacer"),
     tasksDone: (closed: number, total: number) => `${closed} de ${total} tareas hechas`,
     tasksOpen: (n: number): string => (n === 1 ? "tarea abierta" : "tareas abiertas"),
-    nothingWaits: "Nada te espera",
     moving: (n: number) => `${n} en marcha`,
     waiting: (n: number) => `${n} ${n === 1 ? "te espera" : "te esperan"}`,
     still: (n: number) => `${n} ${n === 1 ? "quieto" : "quietos"}`,
     paused: (n: number) => `${n} en pausa`,
     upToDate: (n: number) => `${n} al día`,
     projects: "Proyectos",
-    next: "Próximo",
-    overdue: "venció",
-    due: "vence",
-    notBefore: "no antes de",
   },
   en: {
     machine: "The machine",
     seen: (ago: string) => `seen ${ago}`,
     noPorts: "No live ports",
     ports: "Live ports",
+    bases: "Databases",
+    orden: "Order",
     databases: "databases",
     inWorktrees: "in worktrees",
     findings: (n: number) => `${n} ${n === 1 ? "finding" : "findings"}`,
@@ -136,17 +107,12 @@ export const HOME_PARTS = defineWords({
     initiativesLeft: (n: number): string => (n === 1 ? "initiative to do" : "initiatives to do"),
     tasksDone: (closed: number, total: number) => `${closed} of ${total} tasks done`,
     tasksOpen: (n: number): string => (n === 1 ? "open task" : "open tasks"),
-    nothingWaits: "Nothing waits on you",
     moving: (n: number) => `${n} running`,
     waiting: (n: number) => `${n} ${n === 1 ? "waits on you" : "wait on you"}`,
     still: (n: number) => `${n} idle`,
     paused: (n: number) => `${n} paused`,
     upToDate: (n: number) => `${n} up to date`,
     projects: "Projects",
-    next: "Coming up",
-    overdue: "overdue",
-    due: "due",
-    notBefore: "not before",
   },
 });
 

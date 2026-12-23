@@ -14,7 +14,7 @@ Paquete de habilidad de Plania (PLA-I46-12). Vive en Plania; el runner lo copia 
 2. **Verde.** Haz el cambio más pequeño que la hace pasar. Nada de extras.
 3. **Limpio.** Ordena el código con las pruebas en verde. Si una limpieza rompe algo, regresa.
 4. **Toda la suite.** Corre la suite completa y el typecheck del proyecto. Lo que ya fallaba antes, anótalo; no lo escondas.
-5. **PR.** Commit, push y PR a sandbox. En el cuerpo: «Plania: <KEY>», qué prueba fallaba antes y pasa ahora, y el comando que corriste.
+5. **PR.** Commit, push y PR a la rama de inicio (la base que nombra tu prompt de corrida). En el cuerpo: «Plania: <KEY>», qué prueba fallaba antes y pasa ahora, y el comando que corriste.
 
 ## Reglas
 - Una prueba por cada check del ticket. Si un check no se puede probar con código, dilo en la evidencia.

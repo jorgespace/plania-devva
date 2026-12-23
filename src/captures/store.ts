@@ -54,15 +54,16 @@ export type StillInput = {
   pageKey: string;
   pageLabel: string;
   path: string;
-  viewport: ViewportName;
+  viewport: string; // desktop | phone | a name from settings.capture.viewports (PLA-I105-1)
   width: number;
   height: number | null;
   commit: string | null;
   branch: string | null;
   actor: Actor;
-  side?: "antes" | "despues" | null; // PLA-I52-3: a delivery's pair
+  side?: "mira" | null; // PLA-I105-1: mira, a builder's look (PLA-I109-4: no before/after pairs any more)
   missing?: boolean;
-} & ({ ok: true; png: Buffer; url: string | null } | { ok: false; error: string; url: string | null });
+  dirty?: boolean; // PLA-I105-1
+} & ({ ok: true; png: Buffer; url: string | null; part?: { x: number; y: number; w: number; h: number } | null } | { ok: false; error: string; url: string | null });
 
 export async function recordStill(db: Db, slug: string, s: StillInput): Promise<CaptureStill> {
   const file = s.ok ? putFile(slug, s.png) : null;
@@ -89,6 +90,8 @@ export async function recordStill(db: Db, slug: string, s: StillInput): Promise<
         actor: s.actor,
         side: s.side ?? null,
         missing: Boolean(s.missing),
+        dirty: Boolean(s.dirty),
+        part: s.ok ? (s.part ?? null) : null,
       }),
     s.projectId,
   );
@@ -182,7 +185,9 @@ export async function latestStills(db: Db, slug: string, opts: { taskKey?: strin
     taskId = t.id;
   }
   // The newest still per page, viewport and status, in page, viewport and status order.
-  const stills = await reader.find("captureStills", taskId ? { projectId: p.id, taskId } : { projectId: p.id, side: null });
+  const stills = taskId
+    ? (await reader.find("captureStills", { projectId: p.id, taskId })).filter((r) => r.side !== "mira")
+    : await reader.find("captureStills", { projectId: p.id, side: null });
   const newest = new Map<string, CaptureStill>();
   for (const r of newestFirst(stills)) {
     const k = JSON.stringify([r.pageKey, r.viewport, r.status]);
